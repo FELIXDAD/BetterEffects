@@ -13,11 +13,20 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 
+use bae_model::ColdSort;
 use serde::{Deserialize, Serialize};
 
 /// What a runner asks while its plug-in waits for it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Question {
+    /// A frame command has requested a panel redraw.
+    Refresh,
+    /// Read the toolbar or choose an extended suite tool.
+    Tool(Option<u8>),
+    /// A change to a host panel outside a custom control's event.
+    Panel(crate::windows::Panel),
+    /// Progress of a long command in the runner.
+    Progress(crate::windows::Progress),
     /// The next general plug-in that may offer `suite`. It is started then, and the runner
     /// asks again if it does not offer it, or says [`Question::Offered`].
     WhoOffers {
@@ -31,16 +40,21 @@ pub enum Question {
     /// The general plug-in of the last answer runs and offers the suite.
     Offered,
     /// Every effect there is.
-    Effects,
+    Effects {
+        /// With the names AE's own have in its Chinese version, else in English.
+        chinese: bool,
+    },
 }
 
 impl Question {
     /// The answer where nothing is known of other plug-ins.
     pub fn unknown(&self) -> Answer {
         match self {
+            Question::Tool(id) => Answer::Tool(crate::windows::tool(*id)),
+            Question::Refresh | Question::Progress(_) | Question::Panel(_) => Answer::Noted,
             Question::WhoOffers { .. } => Answer::Plugin(None),
             Question::Offered => Answer::Noted,
-            Question::Effects => Answer::Effects(Vec::new()),
+            Question::Effects { .. } => Answer::Effects(Vec::new()),
         }
     }
 }
@@ -48,6 +62,10 @@ impl Question {
 /// The answer to a [`Question`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Answer {
+    /// Active extended tool, if the toolbar was available.
+    Tool(Option<u8>),
+    /// The user asked this particular operation to stop.
+    Cancelled,
     /// To [`Question::WhoOffers`]; none has it.
     Plugin(Option<PathBuf>),
     /// To [`Question::Offered`].
@@ -65,10 +83,13 @@ pub struct InstalledEffect {
     pub name: String,
     /// Its submenu in the Effect menu.
     pub category: String,
+    /// It is no plug-in's.
+    #[serde(default)]
+    pub own: bool,
 }
 
-/// Lists every effect there is.
-pub type Effects = dyn Fn() -> Vec<InstalledEffect> + Send + Sync;
+/// Lists every effect there is, for [`Question::Effects`].
+pub type Effects = dyn Fn(bool) -> Vec<InstalledEffect> + Send + Sync;
 
 /// A general plug-in's file.
 struct File {
@@ -131,11 +152,13 @@ impl General {
     /// Answers `question`.
     pub fn answer(&self, question: &Question) -> Answer {
         match question {
+            Question::Tool(id) => Answer::Tool(crate::windows::tool(*id)),
+            Question::Refresh | Question::Progress(_) | Question::Panel(_) => Answer::Noted,
             Question::WhoOffers { from, suite, not } => {
                 Answer::Plugin(self.who_offers(from, suite, not.as_deref()))
             }
             Question::Offered => Answer::Noted,
-            Question::Effects => Answer::Effects((self.effects)()),
+            Question::Effects { chinese } => Answer::Effects((self.effects)(*chinese)),
         }
     }
 
@@ -156,7 +179,7 @@ impl General {
             std::cmp::Reverse(both.take_while(|(a, b)| a == b).count())
         };
         let mut files: Vec<&File> = self.files.iter().collect();
-        files.sort_by_key(near);
+        files.cold_sort_by_cached_key(near);
         // (No lock is held while a file is read: others ask meanwhile.)
         let offers = |file: &&File| {
             if !suite.to_ascii_lowercase().contains("suite") {
@@ -192,7 +215,7 @@ impl General {
 fn names_in(plugin: &Path) -> Vec<String> {
     let code = crate::binary::library(plugin).and_then(|library| std::fs::read(library).ok());
     let mut names = suite_texts(&code.unwrap_or_default());
-    names.sort_unstable();
+    names.cold_sort();
     names.dedup();
     names
 }
@@ -276,10 +299,11 @@ mod tests {
             match_name: "Vendor Glow".into(),
             name: "Glow".into(),
             category: "Vendor".into(),
+            own: false,
         };
         let told = vec![effect.clone()];
         let files = [&far, &near, &other].map(|file| (file.clone(), None));
-        let general = General::new(files.into(), Box::new(move || told.clone()));
+        let general = General::new(files.into(), Box::new(move |_| told.clone()));
         let who = |suite: &str, not: Option<&PathBuf>| {
             let question = Question::WhoOffers {
                 from: root.join("Vendor/Glow.aex"),
@@ -309,7 +333,7 @@ mod tests {
             .collect();
         assert_eq!(names.len(), 3);
         std::fs::write(&near, b"nothing").unwrap();
-        let next = General::new(names, Box::new(Vec::new));
+        let next = General::new(names, Box::new(|_| Vec::new()));
         let question = Question::WhoOffers {
             from: near.clone(),
             suite: "Other Suite".into(),
@@ -317,7 +341,7 @@ mod tests {
         };
         assert_eq!(next.answer(&question), Answer::Plugin(Some(near)));
         assert_eq!(
-            general.answer(&Question::Effects),
+            general.answer(&Question::Effects { chinese: false }),
             Answer::Effects(vec![effect])
         );
         std::fs::remove_dir_all(&root).unwrap();

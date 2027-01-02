@@ -3,6 +3,7 @@
 //! (Cmd/Ctrl+2 …) work once the panels are registered (`late_bindings`).
 
 pub mod align;
+pub(crate) mod axes;
 pub mod character;
 pub mod info;
 pub(crate) mod kerning;
@@ -51,6 +52,8 @@ pub(crate) fn panels() -> Vec<(&'static str, PanelKind)> {
 pub(crate) const ZH: &[(&str, &str)] = &[
     ("Auto Color Display", "自动颜色显示"),
     ("Percent", "百分比"),
+    // (AE's button in Properties.)
+    ("Variable Font", "可变字体"),
     ("Web", "Web"),
     ("HSB", "HSB"),
     ("8-bpc (0-255)", "8-bpc (0-255)"),
@@ -90,6 +93,12 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Distribute Right", "按右分布"),
     // Character ($$$/AE/Character_Palette/*, $$$/AE/Plugin/CharPal/*).
     ("Set the font family", "设置字体系列"),
+    ("Show Favorite Fonts Only", "只看收藏"),
+    ("Show Variable Fonts Only", "只看可变字体"),
+    ("Favorite Fonts", "收藏的字体"),
+    ("Add to Favorites", "添加到收藏"),
+    ("Remove from Favorites", "取消收藏"),
+    ("No matching fonts", "没有匹配的字体"),
     ("Recent Fonts", "最近使用的字体"),
     ("Resolve Fonts", "解决字体问题"),
     (

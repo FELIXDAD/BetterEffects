@@ -27,7 +27,7 @@ use crate::value::Value;
 mod look;
 mod places;
 pub use look::FolderLook;
-pub use places::{Place, keep_in, known, named, project_is_at, shown};
+pub use places::{LocalMedia, Place, keep_in, known, named, project_is_at, recorded, shown};
 
 /// Attribute names on `Asset` prims.
 pub mod attrs {
@@ -118,6 +118,11 @@ impl AssetFile {
             hash: None,
             trim_start: None,
         }
+    }
+
+    /// Rebase a resolved file after Save As without touching the disk again.
+    pub fn rebase(&mut self, project: Option<&Path>) {
+        self.relative = project.and_then(|base| relative_path(base, Path::new(&self.original)));
     }
 
     /// Read from an `Asset` prim's attributes.
@@ -897,6 +902,13 @@ pub fn sequence_name(pattern: &str, (first, last): (i64, i64), part: bool) -> St
         &pattern[..start],
         &pattern[start + width..],
     )
+}
+
+/// What AE calls a sequence in alphabetical order, whose first frame is `file`: the folder
+/// they are in.
+pub fn folder_name(file: &str) -> Option<&str> {
+    let folder = file.rsplit(['/', '\\']).nth(1);
+    folder.filter(|name| !name.is_empty())
 }
 
 /// Whether the sequence `item` has the name it came with: read again, it is

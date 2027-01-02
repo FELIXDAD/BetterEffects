@@ -25,6 +25,8 @@ struct H {
     /// Modifiers egui last heard of.
     mods: Modifiers,
     shapes: Vec<egui::epaint::ClippedShape>,
+    #[cfg(target_os = "linux")]
+    ime_cursor: Option<Rect>,
     /// The accessibility tree of the last frame (menus are found by label).
     access: Option<egui::accesskit::TreeUpdate>,
     /// Where the input method's window goes in the last frame.
@@ -62,6 +64,8 @@ impl H {
             mods: Modifiers::NONE,
             access: None,
             ime: None,
+            #[cfg(target_os = "linux")]
+            ime_cursor: None,
             shapes: Vec::new(),
             side: None,
             side_first: false,
@@ -152,12 +156,17 @@ impl H {
         out.textures_delta.clear();
         self.access = out.platform_output.accesskit_update.take();
         self.ime = out.platform_output.ime.map(|i| i.cursor_rect);
+        #[cfg(target_os = "linux")]
+        {
+            self.ime_cursor = out.platform_output.ime.map(|ime| ime.cursor_rect);
+        }
         self.shapes = out.shapes;
         requests
     }
 
     /// Run the commands a frame asked for (the shell does this between frames).
     fn apply(&mut self, r: &PanelRequests) {
+        bae_ui::testing::assert_one_undo_step(&r.invocations);
         for inv in &r.invocations {
             let params = if inv.params.is_null() {
                 json!({})
@@ -366,9 +375,10 @@ impl H {
             &mut requests,
         );
         cx.focused = true;
+        // As the workbench does.
+        let inv = Invocation::with_params(id, params);
         assert!(
-            self.viewer
-                .on_action(&Invocation::with_params(id, params), &mut cx),
+            cx.one_step_of(&inv, |cx| self.viewer.on_action(&inv, cx)),
             "{id}"
         );
         requests
@@ -464,7 +474,7 @@ impl H {
 
 /// What `read` gets from the shared fonts, which can be busy for a moment:
 /// other tests lay out text too.
-fn shared_fonts<T>(read: impl Fn() -> Option<T>) -> T {
+pub(crate) fn shared_fonts<T>(read: impl Fn() -> Option<T>) -> T {
     let start = std::time::Instant::now();
     loop {
         if let Some(it) = read() {
@@ -564,6 +574,7 @@ fn tool_action(h: &H, id: &str, params: serde_json::Value) -> PanelRequests {
     requests
 }
 
+mod comp_length;
 mod context_menu;
 mod continuity;
 mod display;
@@ -571,8 +582,10 @@ mod drag;
 mod effect_points;
 mod first_drag;
 mod free_transform;
+mod gradient_points;
 mod guides;
 mod masks;
+mod mesh_points;
 mod motion_sketch;
 mod navigation;
 mod navigator;
@@ -585,5 +598,6 @@ mod selection;
 mod shape_tools;
 mod tools;
 mod type_tool;
+mod under_expression;
 mod view3d;
 mod view_options;

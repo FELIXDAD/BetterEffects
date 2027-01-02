@@ -2,7 +2,6 @@
 //! line being edited is the app's stage; [`Lines`] holds the others, and
 //! [`ProjectDocs::with_lines`] syncs them all.
 
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -31,6 +30,8 @@ pub fn fork(
     base: &ProjectVersion,
     layer_stack: &[SublayerId],
 ) -> Result<Stage, SyncError> {
+    // Even the current version needs an independent editable document.
+    crate::history::check_memory(crate::history::view_sizes(stage, None).0)?;
     let mut layers = Vec::new();
     for id in layer_stack {
         if let Some(live) = stage.sublayer(id) {
@@ -146,10 +147,7 @@ impl Lines {
         history: &History,
     ) -> Option<Box<dyn FnOnce() -> Result<Stage, SyncError> + Send>> {
         match self.idle.get(line)? {
-            Idle::Stage(s) => {
-                let read = s.snapshot_reader();
-                Some(Box::new(move || Ok(read()?)))
-            }
+            Idle::Stage(s) => Some(crate::history::checked_reader(s)),
             Idle::Docs(docs) => {
                 let stack = stack_of(line, history)?;
                 let pinned: Vec<(SublayerId, LoroDoc, Frontiers)> = stack
@@ -160,12 +158,15 @@ impl Lines {
                     })
                     .collect();
                 Some(Box::new(move || {
+                    crate::history::check_memory(
+                        pinned
+                            .iter()
+                            .map(|(_, doc, _)| crate::history::history_bytes(doc))
+                            .fold(0, u64::saturating_add),
+                    )?;
                     let mut layers = Vec::new();
                     for (id, doc, at) in pinned {
-                        let bytes = doc.export(ExportMode::SnapshotAt {
-                            version: Cow::Owned(at),
-                        })?;
-                        layers.push(Sublayer::from_snapshot(id, &bytes)?);
+                        layers.push(Sublayer::read_at(id, &doc, at)?);
                     }
                     Ok(Stage::from_sublayers(layers)?)
                 }))
@@ -223,7 +224,13 @@ impl Lines {
                     let forked = source
                         .filter(|s| ProjectVersion::current(s).includes(&b.base))
                         .map(|s| fork(s, &b.base, &b.layer_stack))
-                        .transpose()?;
+                        .transpose()
+                        .or_else(|error| match error {
+                            // Discovery can instead receive the branch from
+                            // the peer, just like a missing local base.
+                            SyncError::HistoryMemory(_) => Ok(None),
+                            other => Err(other),
+                        })?;
                     let idle = match forked {
                         Some(f) => Idle::Stage(Box::new(f)),
                         None => Idle::Docs(
@@ -286,7 +293,14 @@ impl Lines {
                 s.import_updates_batch(id, blobs)?;
             }
             Some(Idle::Docs(d)) if d.contains_key(id) => {
-                d[id].import_batch(blobs)?;
+                let target = d.get_mut(id).expect("held branch");
+                for blob in blobs {
+                    if let Some(base) = bae_model::Sublayer::incoming_baseline(target, blob)? {
+                        *target = base;
+                    } else {
+                        target.import(blob)?;
+                    }
+                }
             }
             _ => return Ok(Imported::UnknownDoc),
         }

@@ -17,12 +17,15 @@
 //! The crate has no UI, GPU or platform dependency (without `file`), so domain
 //! command crates can read preferences too.
 
+pub mod ae;
 #[cfg(feature = "file")]
 pub mod common;
 mod expr_themes;
 pub mod i18n;
 pub mod pages;
 pub mod schema;
+#[cfg(feature = "skin")]
+pub mod skin;
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -32,9 +35,17 @@ use serde_json::{Map, Value};
 
 pub use schema::{DefaultValue, Item, Kind, LABEL_NAMES, Opt, Os, PAGES, Page, Pref, Style, When};
 
-/// Ten percent of free space, expressed in the whole GiB the control accepts.
-pub fn automatic_disk_limit_gb(free: u64) -> u64 {
-    ((free / 10) >> 30).min(1024)
+/// Keep this much on the cache volume for the system and other programs.
+pub const DISK_RESERVE: u64 = 3 << 30;
+
+/// A quarter of the space including existing previews, in steps of 256 MiB.
+pub fn automatic_disk_limit_bytes(available: u64) -> u64 {
+    const STEP: u64 = 256 << 20;
+    (available / 4)
+        .min(available.saturating_sub(DISK_RESERVE))
+        .min(100 << 30)
+        / STEP
+        * STEP
 }
 
 /// File name in the config directory.
@@ -57,27 +68,21 @@ pub struct Preferences {
 
 impl Default for Preferences {
     fn default() -> Self {
-        let values = schema::all()
+        // (`collect` would sort the whole list first, by a sort of its own.)
+        let mut values = BTreeMap::new();
+        let all = schema::all()
             .iter()
             .filter(|p| !matches!(p.key, keys::RAM_RESERVED_GB | keys::DISK_LIMIT_GB))
-            .map(|p| (p.key, default_json(p)))
-            .collect();
+            .map(|p| (p.key, p.default_value()));
+        values.extend(all);
+        let of = |key| schema::find(key).unwrap().default_value();
         Self {
             values,
             extra: Map::new(),
-            ram_default: default_json(schema::find(keys::RAM_RESERVED_GB).unwrap()),
-            disk_default: default_json(schema::find(keys::DISK_LIMIT_GB).unwrap()),
+            ram_default: of(keys::RAM_RESERVED_GB),
+            disk_default: of(keys::DISK_LIMIT_GB),
             ram_max: 1024,
         }
-    }
-}
-
-fn default_json(p: &Pref) -> Value {
-    match p.default {
-        DefaultValue::Bool(v) => Value::Bool(v),
-        DefaultValue::Int(v) => Value::from(v),
-        DefaultValue::Float(v) => Value::from(v),
-        DefaultValue::Str(v) => Value::from(v),
     }
 }
 
@@ -93,13 +98,20 @@ fn validate(p: &Pref, v: &Value) -> Option<Value> {
             let f = v.as_f64().filter(|f| f.is_finite())?;
             Value::from(f.clamp(min, max))
         }
+        Kind::Choice { .. } if p.key == keys::LANGUAGE && v.as_str()?.starts_with("data:") => {
+            let value = v.as_str()?;
+            if value.len() > 220 || !value.is_ascii() || value.chars().any(char::is_control) {
+                return None;
+            }
+            Value::from(value)
+        }
         Kind::Choice { options, .. } => {
             let s = v.as_str()?;
             Value::from(options.iter().find(|o| o.value == s)?.value)
         }
         Kind::Color => Value::from(parse_color(v.as_str()?).map(format_color)?),
         Kind::Timecode => Value::from(parse_timecode(v.as_str()?).map(|_| v.as_str())??),
-        Kind::Text | Kind::Path => Value::from(v.as_str()?),
+        Kind::Text | Kind::Path | Kind::GraphicsCard => Value::from(v.as_str()?),
         Kind::AudioOutput => Value::from(v.as_str().filter(|id| !id.is_empty())?),
     })
 }
@@ -132,6 +144,35 @@ pub fn format_color(c: [u8; 3]) -> String {
 }
 
 impl Preferences {
+    /// Stable system IDs. Keep disconnected devices selected until explicitly removed.
+    pub fn video_devices(&self) -> impl Iterator<Item = &str> {
+        self.extra
+            .get("video.devices")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+    }
+
+    pub fn set_video_device(&mut self, id: &str, enabled: bool) {
+        if enabled == self.video_devices().any(|s| s == id) {
+            return;
+        }
+        let mut ids: Vec<_> = self
+            .video_devices()
+            .filter(|s| *s != id)
+            .map(Value::from)
+            .collect();
+        if enabled {
+            ids.push(id.into());
+        }
+        if ids.is_empty() {
+            self.extra.remove("video.devices");
+        } else {
+            self.extra.insert("video.devices".into(), Value::Array(ids));
+        }
+    }
+
     /// Values from a JSON object (the file's `data`); anything invalid falls back
     /// to its default. Returns the keys that were replaced.
     pub fn from_json(data: &Map<String, Value>) -> (Self, Vec<String>) {
@@ -159,6 +200,7 @@ impl Preferences {
             }
         }
         prefs.apply_transparency_preset();
+        prefs.keep_old_memory_settings(data);
         (prefs, fixed)
     }
 
@@ -169,6 +211,17 @@ impl Preferences {
             out.insert((*k).to_owned(), v.clone());
         }
         out
+    }
+
+    /// These of this computer with the values `data`, as [`Self::to_json`] gives them.
+    pub fn with_values(&self, data: &Map<String, Value>) -> Self {
+        let (prefs, _) = Self::from_json(data);
+        Self {
+            ram_default: self.ram_default.clone(),
+            disk_default: self.disk_default.clone(),
+            ram_max: self.ram_max,
+            ..prefs
+        }
     }
 
     /// Raw value of `key` (`None` for an unknown key).
@@ -208,6 +261,10 @@ impl Preferences {
                 self.values
                     .insert(keys::TRANSPARENCY_PRESET, Value::from("custom"));
             }
+            detail if keys::LEVEL_DETAILS.contains(&detail) => {
+                self.values
+                    .insert(keys::PERFORMANCE_LEVEL, Value::from("custom"));
+            }
             _ => self.update_expression_palette(key),
         }
         true
@@ -231,12 +288,37 @@ impl Preferences {
             .insert(keys::TRANSPARENCY_SECOND, Value::from(second));
     }
 
+    /// The numbers the performance level in effect stands for, for Preferences to show them:
+    /// the level stays what it is.
+    pub fn show_level(&mut self, details: &[(&'static str, Value)]) {
+        for (key, value) in details {
+            if let Some(p) = schema::find(key).filter(|p| keys::LEVEL_DETAILS.contains(&p.key))
+                && let Some(value) = validate(p, value)
+            {
+                self.values.insert(p.key, value);
+            }
+        }
+    }
+
+    /// Before there were levels (0.2.6) only these two could be set: whoever did keeps them.
+    fn keep_old_memory_settings(&mut self, data: &Map<String, Value>) {
+        let old = [keys::MAX_GPU_MEMORY_PERCENT, keys::PREVIEW_CACHE_MIB];
+        let changed = |key: &str| {
+            let usual = schema::find(key).map(|p| p.default_value());
+            data.contains_key(key) && self.values.get(key) != usual.as_ref()
+        };
+        if !data.contains_key(keys::PERFORMANCE_LEVEL) && old.into_iter().any(changed) {
+            self.values
+                .insert(keys::PERFORMANCE_LEVEL, Value::from("custom"));
+        }
+    }
+
     /// Resets `key` to its default.
     pub fn reset(&mut self, key: &str) {
         if matches!(key, keys::RAM_RESERVED_GB | keys::DISK_LIMIT_GB) {
             self.values.remove(key);
         } else if let Some(p) = schema::find(key) {
-            self.set(p.key, default_json(p));
+            self.set(p.key, p.default_value());
         }
     }
 
@@ -256,7 +338,12 @@ impl Preferences {
 
     /// An explicit cache budget takes priority over the measured default.
     pub fn set_cache_free_space(&mut self, free: u64) {
-        self.disk_default = Value::from(automatic_disk_limit_gb(free));
+        let bytes = automatic_disk_limit_bytes(free);
+        self.disk_default = if bytes.is_multiple_of(1 << 30) {
+            Value::from(bytes >> 30)
+        } else {
+            Value::from(bytes as f64 / (1_u64 << 30) as f64)
+        };
     }
 
     pub fn explicit_disk_limit_gb(&self) -> Option<u64> {
@@ -427,34 +514,70 @@ impl Preferences {
 
 /// Keys features read (the schema has them all).
 pub mod keys {
+    pub const TRANSMIT: &str = "video.enable_mercury_transmit";
+    pub const TRANSMIT_BACKGROUND: &str = "video.disable_video_output_when_in_background";
     pub const CACHE_FRAMES_WHEN_IDLE: &str = "previews.cache_frames_when_idle";
     pub const TRANSPARENCY_PRESET: &str = "grids_guides.transparency_grid_colors_preset";
     pub const TRANSPARENCY_FIRST: &str = "grids_guides.transparency_grid_color_1";
     pub const TRANSPARENCY_SECOND: &str = "grids_guides.transparency_grid_color_2";
     pub const PREVIEW_CACHE_MIB: &str = "memory_cpu.preview_cache_mib";
+    /// BAE: the performance level: `auto`, one of `bae_gpu::level`'s, or `custom`: the
+    /// numbers of [`LEVEL_DETAILS`].
+    pub const PERFORMANCE_LEVEL: &str = "memory_cpu.performance_level";
+    /// BAE: the level was asked for when BAE started for the first time (no control).
+    pub const LEVEL_ASKED: &str = "memory_cpu.performance_level_asked";
+    /// BAE: how large a frame is while it plays: `full`, `hd` or `half_hd` at most.
+    pub const PLAY_SIZE: &str = "memory_cpu.play_size";
+    /// BAE: frames of an export under way at once.
+    pub const FRAMES_AT_ONCE: &str = "memory_cpu.frames_at_once";
+    /// BAE: processes one plug-in draws in.
+    pub const PLUG_IN_PROCESSES: &str = "memory_cpu.plug_in_processes";
+    /// BAE: decoders one movie may have open.
+    pub const MOVIE_DECODERS: &str = "memory_cpu.movie_decoders";
+    /// What a performance level decides; changed one by one the level is `custom`.
+    pub const LEVEL_DETAILS: [&str; 6] = [
+        MAX_GPU_MEMORY_PERCENT,
+        PREVIEW_CACHE_MIB,
+        PLAY_SIZE,
+        FRAMES_AT_ONCE,
+        PLUG_IN_PROCESSES,
+        MOVIE_DECODERS,
+    ];
+    /// BAE: the name of the graphics card it draws with; empty: it chooses.
+    pub const GRAPHICS_CARD: &str = "memory_cpu.graphics_card";
     /// BAE: the share of the system's GPU memory budget BAE may use (caches
     /// and decoders give memory back beyond it).
     pub const MAX_GPU_MEMORY_PERCENT: &str = "memory_cpu.max_gpu_memory_percent";
     pub const DISK_LIMIT_GB: &str = "disk.max_disk_cache_size_gb";
     pub const RAM_RESERVED_GB: &str = "memory_cpu.ram_reserved_for_other_apps_gb";
     pub const LEVELS_OF_UNDO: &str = "general.levels_of_undo";
+    /// Local release preferred for scripts, presets and otherwise equal effects.
+    pub const AE_VERSION: &str = "folders.ae_version";
     /// BAE: more folders with plug-ins and scripts, one on each line.
     pub const ADDED_FOLDERS: &str = "folders.added";
+    /// Home offers to import After Effects' settings (no control).
+    pub const OFFER_AE_IMPORT: &str = "home.offer_ae_import";
     /// Character panel menu ▸ Show Font Names in English (AE keeps it with
     /// its preferences; off: localized family names in the Chinese UI).
     pub const SHOW_ENGLISH_FONT_NAMES: &str = "type.show_english_font_names";
     /// BAE: agents may connect to the running app over MCP (the Agent
     /// Activity panel switches it; AE has no such preference).
     pub const AGENT_MCP_ENDPOINT: &str = "agent.mcp_endpoint";
+    /// BAE: its own Quick Search opens with Ctrl+Space, in the place of FX Console.
+    pub const QUICK_SEARCH_BY_BAE: &str = "previews.quick_search_by_bae";
     // Appearance
     /// BAE: the UI language (`system`, `zh-CN`, `en`).
     pub const LANGUAGE: &str = "appearance.language";
+    pub const INTERFACE_SIZE: &str = "appearance.interface_size";
+    /// Original names and explanations from the effect dictionary.
+    pub const EFFECT_DICTIONARY_TIPS: &str = "appearance.show_effect_dictionary_tips";
     pub const PATH_POINT_SIZE: &str = "appearance.path_point_and_handle_size";
     pub const COLOR_THEME: &str = "appearance.color_theme";
-    /// BAE: the UI skin, a preset's id (`adobe`, `bae`, `nord`, …) or a custom
+    /// BAE: the UI skin, a preset's id (`adobe`, `bae`, `bae-slate`, `nord`, …) or a custom
     /// skin's (`custom-<n>`, [`crate::Preferences::custom_skins`]); unknown
-    /// ids draw the Adobe skin.
+    /// ids draw the Classic skin.
     pub const SKIN: &str = "appearance.skin";
+    pub const MOTION_SKIN: &str = "appearance.motion_skin";
     pub const LABEL_HANDLES: &str = "appearance.use_label_color_for_handles_and_paths";
     pub const MOTION_PATH_MODE: &str = "appearance.motion_path_mode";
     // Composition

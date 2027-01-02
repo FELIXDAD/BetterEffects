@@ -4,10 +4,11 @@
 //! context menus and dragging a layer in the viewer. A benchmark, run in an
 //! optimized build:
 //!
-//! `cargo test --release -p bae-shell --lib responsiveness -- --ignored --nocapture`
+//! `cargo test --release -p bae-shell --lib ui_frame_times_on_a_600_layer_project -- --ignored --nocapture`
 //!
 //! `ui_frame_times_on_a_heavy_project` has 200 layers,
-//! `ui_frame_times_on_a_1000_layer_project` 1000.
+//! `ui_frame_times_on_a_1000_layer_project` 1000. The 600-layer test also measures
+//! tessellation, color mapping and common panels. BAE_SMOKE_SKIN selects a preset.
 //! `BAE_HEAVY_VIDEO=<file.mp4>` makes a fifth of the layers video layers.
 
 use std::time::{Duration, Instant};
@@ -141,6 +142,7 @@ pub(super) fn heavy_project(h: &mut Ui, count: usize) {
 /// accounting is too coarse for individual frames.
 struct Times {
     name: &'static str,
+    finish_paint: bool,
     frames: Vec<Duration>,
     #[cfg(target_os = "macos")]
     cpu: Vec<Duration>,
@@ -159,9 +161,10 @@ fn thread_cpu() -> Duration {
 }
 
 impl Times {
-    fn new(name: &'static str) -> Self {
+    fn new(name: &'static str, finish_paint: bool) -> Self {
         Times {
             name,
+            finish_paint,
             frames: Vec::new(),
             #[cfg(target_os = "macos")]
             cpu: Vec::new(),
@@ -175,6 +178,15 @@ impl Times {
         #[cfg(target_os = "macos")]
         let c = thread_cpu();
         frame(h);
+        if self.finish_paint {
+            // The harness retains its shapes for hit testing after the frame.
+            let output = h.output();
+            let mut meshes = h
+                .ctx
+                .tessellate(output.shapes.clone(), output.pixels_per_point);
+            bae_ui::theme::apply_appearance(&mut meshes);
+            std::hint::black_box(meshes);
+        }
         self.frames.push(t.elapsed());
         #[cfg(target_os = "macos")]
         self.cpu.push(thread_cpu() - c);
@@ -186,6 +198,10 @@ impl Times {
             ms.sort_by(f64::total_cmp);
             ms
         };
+        if self.finish_paint {
+            let ns: Vec<_> = self.frames.iter().map(Duration::as_nanos).collect();
+            println!("skin_frame_ns {} {ns:?}", self.name);
+        }
         let ms = sorted(&self.frames);
         let at = |v: &[f64], q: f64| v[((v.len() - 1) as f64 * q).round() as usize];
         let wall = format!(
@@ -245,6 +261,12 @@ fn ui_frame_times_on_a_1000_layer_project() {
     ui_frame_times(1000);
 }
 
+#[test]
+#[ignore = "skin benchmark: run in release with --ignored --nocapture"]
+fn ui_frame_times_on_a_600_layer_project() {
+    ui_frame_times(600);
+}
+
 fn ui_frame_times(count: usize) {
     // The app's main thread runs at the user-interactive QoS (performance
     // cores); without it the test thread shares cores with builds and its
@@ -255,8 +277,23 @@ fn ui_frame_times(count: usize) {
         libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0);
     }
     let mut app = Gui::new();
+    let acceptance = count == 600;
+    let times = |name| Times::new(name, acceptance);
     if !app.with_gpu() {
+        assert!(!acceptance, "skin benchmark requires a GPU adapter");
         return;
+    }
+    if acceptance {
+        let skin = std::env::var("BAE_SMOKE_SKIN").unwrap_or_else(|_| "adobe".into());
+        let mut prefs = (*app.prefs.current()).clone();
+        prefs.set(bae_prefs::keys::SKIN, skin.as_str());
+        let selected = bae_ui::skin::selected(&prefs);
+        let id = selected
+            .as_ref()
+            .map_or(bae_ui::skin::ADOBE, |s| s.id.as_str());
+        assert_eq!(id, skin, "benchmark skin unavailable");
+        app.prefs.set(prefs.clone()).unwrap();
+        bae_ui::settings::apply(&prefs);
     }
     app.app.insert_resource(std::sync::Arc::new(
         bae_gpu::viewport::ViewportTextureRegistry::new(),
@@ -266,47 +303,57 @@ fn ui_frame_times(count: usize) {
     heavy_project(&mut h, count);
     let built = t.elapsed();
     pause(&mut h);
+    if acceptance {
+        assert_eq!(h.state().layers().len(), count);
+        for _ in 0..30 {
+            times("warmup").frame(&mut h, []);
+        }
+    }
     let mut report = vec![format!(
         "{} layers, built in {built:.2?}",
         h.state().layers().len()
     )];
 
     // Idle: nothing changes (the window repaints for an animation or a timer).
-    let mut idle = Times::new("idle");
+    let mut idle = times("idle");
     for _ in 0..60 {
         idle.frame(&mut h, []);
     }
     report.push(idle.report());
 
     // Scrub: drag the current-time indicator along the time ruler.
-    let head = timeline_header(&h).expect("timeline");
-    let tick = find_texts(&h, |t| t == "02s" || t == "02:00f")
-        .into_iter()
-        .find(|r| r.left() > head.right())
-        .unwrap_or_else(|| panic!("no ruler label in {:?}", painted_texts(&h)));
-    // From just left of the 2 s label to the right along the ruler.
-    let (y, x0) = (tick.center().y, tick.center().x - 120.0);
-    let mut scrub = Times::new("scrub");
+    // The second tick can be less than 120 pt from the left edge. Anchor
+    // both ends of the drag in the ruler, above the work area handles.
+    let ruler = h.get_by_label("Time Ruler").rect();
+    let (y, x0) = (ruler.top() + 8., ruler.left() + ruler.width() * 0.2);
+    let mut scrub = times("scrub");
     let start = egui::pos2(x0, y);
     scrub.frame(&mut h, [Event::PointerMoved(start)]);
     scrub.frame(&mut h, [button(start, true, PointerButton::Primary)]);
-    for i in 1..=120 {
-        let x = x0 + (i % 60) as f32 * 8.0;
+    let mut at_right = bae_model::Time::ZERO;
+    for i in 1_i32..=120 {
+        let x = x0 + (60 - (i - 60).abs()) as f32 * ruler.width() * 0.01;
         scrub.frame(&mut h, [Event::PointerMoved(egui::pos2(x, y))]);
+        if i == 60 {
+            at_right = h.state().now();
+        }
     }
     let moved = h.state().now();
     scrub.frame(
         &mut h,
         [button(egui::pos2(x0, y), false, PointerButton::Primary)],
     );
-    assert!(moved > bae_model::Time::ZERO, "the scrub moved the time");
+    assert!(
+        at_right > moved && moved > bae_model::Time::ZERO,
+        "the playhead followed both directions of the scrub"
+    );
     report.push(scrub.report());
     pause(&mut h);
 
     // Scroll the layer list down and back up.
     let first = rows(&h).first().copied().expect("layer rows");
     let over = first.center() + egui::vec2(100.0, 40.0);
-    let mut scroll = Times::new("scroll");
+    let mut scroll = times("scroll");
     scroll.frame(&mut h, [Event::PointerMoved(over)]);
     for i in 0..120 {
         let dy = if i < 60 { -60.0 } else { 60.0 };
@@ -325,7 +372,7 @@ fn ui_frame_times(count: usize) {
 
     // Click layers one after another (selection: Effect Controls, viewer
     // handles, timeline highlight).
-    let mut click = Times::new("click");
+    let mut click = times("click");
     for i in 0..30 {
         let rows = rows(&h);
         let at = rows[i % rows.len()].center();
@@ -339,8 +386,24 @@ fn ui_frame_times(count: usize) {
     report.push(click.report());
     pause(&mut h);
 
+    if acceptance {
+        for name in ["project", "effect_controls", "properties"] {
+            h.state_mut().workspace.show_panel(name);
+            h.state_mut().workspace.focus_panel(name);
+            settle(&mut h);
+            assert_eq!(h.state().workspace.focused_kind().as_deref(), Some(name));
+            let mut panel = times(name);
+            for _ in 0..120 {
+                panel.frame(&mut h, []);
+            }
+            report.push(panel.report());
+        }
+        println!("UI frame times, heavy project:\n  {}", report.join("\n  "));
+        return;
+    }
+
     // Right-click a layer (its context menu) and close it with Escape.
-    let mut menu = Times::new("menu");
+    let mut menu = times("menu");
     for i in 0..20 {
         let rows = rows(&h);
         let at = rows[(i * 3) % rows.len()].center();
@@ -367,7 +430,7 @@ fn ui_frame_times(count: usize) {
         .max_by(|a, b| a.area().total_cmp(&b.area()))
         .expect("composition viewer");
     let from = canvas.center();
-    let mut drag = Times::new("drag");
+    let mut drag = times("drag");
     drag.frame(&mut h, [Event::PointerMoved(from)]);
     drag.frame(&mut h, [button(from, true, PointerButton::Primary)]);
     for i in 1..=90 {
@@ -383,7 +446,7 @@ fn ui_frame_times(count: usize) {
     let some: Vec<PrimPath> = h.state().layers().into_iter().take(5).collect();
     h.state().session().lock().selected_layers = some;
     settle(&mut h);
-    let mut nudge = Times::new("nudge");
+    let mut nudge = times("nudge");
     for i in 0..30 {
         let k = if i % 2 == 0 {
             Key::ArrowRight
@@ -398,7 +461,7 @@ fn ui_frame_times(count: usize) {
     report.push(nudge.report());
 
     // Undo and redo those edits.
-    let mut undo = Times::new("undo/redo");
+    let mut undo = times("undo/redo");
     for i in 0..40 {
         let m = if i < 20 {
             Modifiers::COMMAND
@@ -428,7 +491,7 @@ fn ui_frame_times(count: usize) {
         .filter(|r| (r.center().y - label.center().y).abs() < 4.0 && r.left() > label.right())
         .min_by(|a, b| a.left().total_cmp(&b.left()))
         .expect("Opacity value");
-    let mut value_drag = Times::new("value drag");
+    let mut value_drag = times("value drag");
     let from = value.center();
     value_drag.frame(&mut h, [Event::PointerMoved(from)]);
     value_drag.frame(&mut h, [button(from, true, PointerButton::Primary)]);
@@ -444,7 +507,7 @@ fn ui_frame_times(count: usize) {
     let heavy = h.state().active_comp().expect("comp");
     new_comp(&mut h);
     let small = h.state().active_comp().expect("second comp");
-    let mut switch = Times::new("switch");
+    let mut switch = times("switch");
     for i in 0..20 {
         let to = if i % 2 == 0 { &heavy } else { &small };
         h.state().session().lock().open_comp(to);
@@ -457,7 +520,7 @@ fn ui_frame_times(count: usize) {
     report.push(switch.report());
 
     // Open and close a panel.
-    let mut panels = Times::new("panels");
+    let mut panels = times("panels");
     for _ in 0..10 {
         h.state_mut().invoke(Invocation::with_params(
             "window.panel",
@@ -476,7 +539,7 @@ fn ui_frame_times(count: usize) {
 
     // Every layer selected with its effects revealed (E), then scroll.
     key(&mut h, Modifiers::COMMAND, Key::A);
-    let mut reveal = Times::new("reveal E");
+    let mut reveal = times("reveal E");
     for e in key_events(Modifiers::NONE, Key::E) {
         reveal.frame(&mut h, [e]);
     }

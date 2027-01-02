@@ -36,7 +36,9 @@ mod chrome;
 mod claims;
 mod filenames;
 mod item_menu;
+mod output_picker;
 pub(crate) use filenames::add as add_to_queue;
+pub mod ae_templates;
 pub(crate) mod scripting;
 pub(crate) mod templates;
 use item_menu::{ItemAction, LogMode, RenderLog};
@@ -49,18 +51,30 @@ pub const FORMATS: &[ExportFormat] = &[
     ExportFormat::Png,
     ExportFormat::Tiff,
     ExportFormat::Jpeg,
+    ExportFormat::Targa,
+    ExportFormat::Dpx,
+    ExportFormat::Cineon,
+    ExportFormat::Psd,
+    #[cfg(windows)]
+    ExportFormat::Avi,
     ExportFormat::Exr,
     ExportFormat::H264,
     ExportFormat::Hevc,
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     ExportFormat::QuickTimeH264,
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     ExportFormat::QuickTimeHevc,
-    #[cfg(target_os = "macos")]
     ExportFormat::ProRes422,
     ExportFormat::ProRes,
+    ExportFormat::ProResLt,
+    ExportFormat::ProResProxy,
     ExportFormat::ProRes4444,
+    ExportFormat::ProRes4444Xq,
     ExportFormat::QuickTimeAnimation,
+    ExportFormat::Gif,
+    ExportFormat::Aiff,
+    ExportFormat::M4a,
+    ExportFormat::Mp3,
     ExportFormat::Wav,
 ];
 
@@ -149,7 +163,10 @@ const OM_TEMPLATES: [(&str, Option<OmSettings>); 12] = [
             DEFAULT_BIT_RATE_MBPS,
         )),
     ),
-    ("AIFF 48kHz", None),
+    (
+        "AIFF 48kHz",
+        Some((ExportFormat::Aiff, Channels::Rgb, DEFAULT_BIT_RATE_MBPS)),
+    ),
     (
         "H.264 - Match Render Settings - 40 Mbps",
         Some((ExportFormat::H264, Channels::Rgb, 40.0)),
@@ -222,7 +239,17 @@ pub(crate) fn render_summary(item: &QueueItem) -> Vec<(&'static str, String)> {
             "Quality:",
             tr(label_of(&QUALITIES, &layers.quality)).to_owned(),
         ),
-        ("Resolution:", tr(item.resolution.label()).to_owned()),
+        (
+            "Resolution:",
+            match item.resolution {
+                QueueResolution::Custom([x, y]) => format!("{} ({x} × {y})", tr("Custom")),
+                r => tr(r.label()).to_owned(),
+            },
+        ),
+        (
+            "Color Depth:",
+            tr(label_of(&RENDER_DEPTHS, &item.depth)).to_owned(),
+        ),
         (
             "Proxy Use:",
             tr(label_of(&PROXY_USES, &item.proxy_use)).to_owned(),
@@ -264,7 +291,7 @@ pub(crate) fn output_summary(module: &QueueOutput) -> Vec<(&'static str, String)
     {
         lines.push(("Size:", format!("{w} x {h}")));
     }
-    if !module.format.is_image() {
+    if module.format.carries_audio() {
         let audio = module.audio;
         lines.push(("Audio:", format!("{} kHz", f64::from(audio.rate) / 1000.0)));
     }
@@ -343,7 +370,7 @@ fn template_menu(
 ) -> Option<TemplatePick> {
     let resp = chrome::chevron_box(ui, label);
     let mut picked = None;
-    egui::Popup::menu(&resp).id(id).show(|ui| {
+    bae_ui::native_menu::show_popup(egui::Popup::menu(&resp).id(id), &mut |ui| {
         let current = items.iter().find(|(name, _)| Some(*name) == selected);
         let others = items.iter().filter(|(name, _)| Some(*name) != selected);
         if let Some(&(name, _)) = current {
@@ -386,15 +413,46 @@ fn mf_codec(format: ExportFormat) -> Option<bae_media::VideoCodec> {
 
 /// Formats the host can encode.
 pub fn format_available(format: ExportFormat) -> bool {
+    if format == ExportFormat::Avi {
+        return cfg!(windows);
+    }
+    if matches!(format, ExportFormat::M4a | ExportFormat::Mp3) {
+        #[cfg(windows)]
+        return bae_media::media_foundation::audio_available(format == ExportFormat::Mp3, false);
+        #[cfg(not(windows))]
+        return cfg!(target_os = "macos") && format == ExportFormat::M4a;
+    }
+    #[cfg(target_os = "macos")]
+    if matches!(format, ExportFormat::Hevc | ExportFormat::QuickTimeHevc) {
+        return !bae_media::apple::AvWriterFormat::hevc_encoder_missing();
+    }
     #[cfg(windows)]
     if let Some(codec) = mf_codec(format) {
         return bae_media::media_foundation::encoder_available(codec);
     }
-    // Animation movies are written by BAE itself on every platform.
-    format == ExportFormat::Wav
+    // Animation movies are written by BAE itself on every platform, ProRes where the system
+    // has no encoder.
+    matches!(format, ExportFormat::Installed(_))
+        || format.is_audio()
+        || format == ExportFormat::Gif
         || format == ExportFormat::QuickTimeAnimation
+        || format.is_prores()
         || format.is_image()
-        || cfg!(target_os = "macos")
+        || cfg!(any(target_os = "macos", target_os = "linux"))
+}
+
+/// What this computer lacks to write `format`, though it is offered
+/// ([`format_available`]): English, for [`tr`]. Linux writes movies with the
+/// `ffmpeg` of its distribution, which not everybody has.
+#[cfg(target_os = "linux")]
+pub(crate) fn cannot_encode(format: ExportFormat) -> Option<&'static str> {
+    use bae_media::VideoCodec;
+    let codec = match format {
+        ExportFormat::H264 | ExportFormat::QuickTimeH264 => VideoCodec::H264,
+        ExportFormat::Hevc | ExportFormat::QuickTimeHevc => VideoCodec::Hevc,
+        _ => return None,
+    };
+    bae_media::missing_encoder(codec, bae_gpu::warm_up::request_redraw)
 }
 
 #[cfg(windows)]
@@ -404,7 +462,12 @@ fn probe_movie_formats() {
         if let Err(err) = std::thread::Builder::new()
             .name("bae-output-formats".into())
             .spawn(|| {
-                for format in [ExportFormat::H264, ExportFormat::Hevc] {
+                for format in [
+                    ExportFormat::H264,
+                    ExportFormat::Hevc,
+                    ExportFormat::M4a,
+                    ExportFormat::Mp3,
+                ] {
                     format_available(format);
                     bae_gpu::warm_up::request_redraw();
                 }
@@ -417,6 +480,10 @@ fn probe_movie_formats() {
 
 /// The menu never waits for Media Foundation enumeration on the UI thread.
 pub(crate) fn ui_format_available(format: ExportFormat) -> bool {
+    #[cfg(windows)]
+    if matches!(format, ExportFormat::M4a | ExportFormat::Mp3) {
+        return bae_media::media_foundation::audio_available(format == ExportFormat::Mp3, true);
+    }
     #[cfg(windows)]
     if let Some(codec) = mf_codec(format) {
         return bae_media::media_foundation::cached_encoder_availability(codec) == Some(true);
@@ -439,7 +506,7 @@ pub enum Channels {
 /// Bits per channel a new output module of `format` writes: 8 (Millions of
 /// Colors), EXR half float (its 32-bit float option off, as in AE).
 pub fn default_bits(format: ExportFormat) -> u8 {
-    if format == ExportFormat::Exr { 16 } else { 8 }
+    depths(format).first().copied().unwrap_or(8)
 }
 
 /// The depths AE offers for `format` (bits per channel; EXR's Floating
@@ -448,11 +515,12 @@ pub fn default_bits(format: ExportFormat) -> u8 {
 /// picked in its Format Options (the Depth menu shows Millions of Colors).
 pub fn depths(format: ExportFormat) -> &'static [u8] {
     match format {
+        ExportFormat::Dpx | ExportFormat::Cineon => &[10],
         ExportFormat::Png => &[8, 16],
         ExportFormat::Tiff => &[8, 16, 32],
         ExportFormat::Exr => &[16, 32],
         ExportFormat::Hevc | ExportFormat::QuickTimeHevc => &[8, 10],
-        ExportFormat::Wav => &[],
+        f if f.is_audio() => &[],
         _ => &[8],
     }
 }
@@ -461,10 +529,20 @@ pub fn depths(format: ExportFormat) -> &'static [u8] {
 /// alpha, OpenEXR premultiplied (AE greys the menu).
 pub fn fixed_straight(format: ExportFormat, channels: Channels) -> Option<bool> {
     match (format, channels) {
-        (ExportFormat::Png, Channels::RgbAlpha) => Some(true),
+        (ExportFormat::Png | ExportFormat::Psd, Channels::RgbAlpha) => Some(true),
         (ExportFormat::Exr, Channels::RgbAlpha) => Some(false),
         _ => None,
     }
+}
+
+/// After Effects takes the movie for one with straight colour (nothing in it says which), so
+/// that soft edges come out dark there: ProRes 4444 as its own template writes it.
+pub fn read_as_straight(format: ExportFormat, channels: Channels, straight: bool) -> bool {
+    matches!(
+        format,
+        ExportFormat::ProRes4444 | ExportFormat::ProRes4444Xq
+    ) && channels == Channels::RgbAlpha
+        && !straight
 }
 
 /// AE's OpenEXR compressions: (name in its menu, `bae render` name); Piz is
@@ -506,22 +584,28 @@ pub fn supports_alpha(format: ExportFormat) -> bool {
 /// with Alpha" template.
 pub fn default_channels(format: ExportFormat) -> Channels {
     match format {
-        ExportFormat::ProRes4444 => Channels::RgbAlpha,
+        ExportFormat::ProRes4444 | ExportFormat::ProRes4444Xq => Channels::RgbAlpha,
         _ => Channels::Rgb,
     }
 }
 
 /// A new output module's format: AE's Movie Default, "H.264 - Match Render
 /// Settings - 15 Mbps" (systems without an H.264 encoder: PNG Sequence).
-pub(crate) const DEFAULT_FORMAT: ExportFormat = if cfg!(any(target_os = "macos", windows)) {
-    ExportFormat::H264
-} else {
+pub(crate) const DEFAULT_FORMAT: ExportFormat = if cfg!(target_os = "android") {
     ExportFormat::Png
+} else {
+    ExportFormat::H264
 };
 
 /// Target bit rate of a new H.264 / HEVC output module, in Mbps (AE 26's
 /// Movie Default "H.264 - Match Render Settings - 15 Mbps").
 pub const DEFAULT_BIT_RATE_MBPS: f64 = 15.0;
+
+/// Whether `format` has the Bitrate Encoding option, CBR or VBR, 1 pass
+/// (AE's H.264 Options; its QuickTime Options have none).
+pub fn has_bitrate_encoding(format: ExportFormat) -> bool {
+    matches!(format, ExportFormat::H264 | ExportFormat::Hevc)
+}
 
 /// Whether `format` has a target bit rate option.
 pub fn has_bit_rate(format: ExportFormat) -> bool {
@@ -543,6 +627,7 @@ pub(crate) enum QueueResolution {
     Half,
     Third,
     Quarter,
+    Custom([u32; 2]),
 }
 
 impl QueueResolution {
@@ -561,20 +646,42 @@ impl QueueResolution {
             Self::Half => "Half",
             Self::Third => "Third",
             Self::Quarter => "Quarter",
+            Self::Custom(_) => "Custom...",
         }
     }
 
-    pub(crate) fn resolve(self, current: u32) -> bae_render::Resolution {
-        use bae_render::Resolution;
-        match self {
-            Self::Current => Resolution::Custom(current),
-            Self::Full => Resolution::Full,
-            Self::Half => Resolution::Half,
-            Self::Third => Resolution::Third,
-            Self::Quarter => Resolution::Quarter,
+    pub(crate) fn from_steps(steps: [u32; 2]) -> Option<Self> {
+        match steps {
+            [0, 0] => Some(Self::Current),
+            [x, y] if x == y && x <= 4 => Some(Self::ALL[x as usize]),
+            [1..=99, 1..=99] => Some(Self::Custom(steps)),
+            _ => None,
         }
     }
+
+    pub(crate) fn steps(self, current: [u32; 2]) -> [u32; 2] {
+        match self {
+            Self::Current => current,
+            Self::Full => [1; 2],
+            Self::Half => [2; 2],
+            Self::Third => [3; 2],
+            Self::Quarter => [4; 2],
+            Self::Custom(steps) => steps.map(|n| n.clamp(1, 99)),
+        }
+    }
+
+    pub(crate) fn size(self, current: [u32; 2], info: &CompInfo) -> [u32; 2] {
+        let [x, y] = self.steps(current);
+        [info.width.div_ceil(x), info.height.div_ceil(y)]
+    }
 }
+
+pub(crate) const RENDER_DEPTHS: [(Option<u8>, &str); 4] = [
+    (None, "Current Settings"),
+    (Some(8), "8 bits per channel"),
+    (Some(16), "16 bits per channel"),
+    (Some(32), "32 bits per channel"),
+];
 
 /// State of a queued item.
 #[derive(Clone, Debug, PartialEq)]
@@ -597,8 +704,9 @@ pub enum ItemStatus {
         /// Wall time.
         seconds: f64,
         /// What some frames lack: effects left out of them, footage drawn
-        /// as colour bars because it could not be read (shown under the
-        /// item, "Done (with Warnings)").
+        /// as colour bars because it could not be read; and a movie that
+        /// is VBR where CBR was asked for (shown under the item, "Done
+        /// (with Warnings)").
         warnings: Vec<String>,
     },
     /// Failed with this message.
@@ -664,6 +772,7 @@ pub struct QueueItem {
     span: (Span, (i64, i64)),
     /// The rendered size, independent of the output module.
     pub(crate) resolution: QueueResolution,
+    pub(crate) depth: Option<u8>,
     /// Render Settings ▸ Proxy Use (Best Settings: none).
     pub(crate) proxy_use: ProxyUse,
     /// Render Settings ▸ Motion Blur (Best Settings: On for Checked Layers).
@@ -686,6 +795,9 @@ pub struct QueueItem {
     pub label: usize,
     /// When its render started (AE's Started column).
     pub started: Option<std::time::SystemTime>,
+    /// Where that render wrote its outputs, one for each: the panel shows these, whatever the
+    /// disk has become since.
+    written: Vec<PathBuf>,
     cancel: Arc<AtomicBool>,
 }
 
@@ -806,12 +918,17 @@ pub struct QueueOutput {
     template: Option<String>,
     /// Output format.
     pub format: ExportFormat,
+    /// Flattened settings for the selected movie module.
+    pub(crate) writer_options: Vec<u8>,
     /// Output file; for sequences a pattern (`name_[####].png`).
     pub output: String,
     /// Channels written.
     pub channels: Channels,
     /// H.264 / HEVC target bit rate in Mbps.
     pub bit_rate_mbps: f64,
+    /// Bitrate Encoding ▸ CBR instead of VBR, 1 pass (the formats of
+    /// [`has_bitrate_encoding`]).
+    pub constant_bit_rate: bool,
     /// QuickTime PCM audio, or AAC when unchecked.
     pub pcm_audio: bool,
     /// Bits per channel (see [`depths`]).
@@ -819,11 +936,18 @@ pub struct QueueOutput {
     /// Color: Straight (Unmatted) instead of Premultiplied (Matted); some
     /// formats fix it ([`fixed_straight`]).
     pub straight: bool,
-    /// TIFF `lzw`, an OpenEXR compression ([`EXR_COMPRESSIONS`]); `None`:
-    /// the format's default (TIFF uncompressed, EXR Piz).
+    /// TIFF `lzw`, Targa `rle`, an OpenEXR compression ([`EXR_COMPRESSIONS`]); `None`:
+    /// the format's default (TIFF and Targa uncompressed, EXR Piz).
     pub compression: Option<String>,
     /// Starting # of an image sequence; `None`: Use Comp Frame Number.
     pub start_number: Option<i64>,
+    /// Output Color Space, in a project OCIO manages the colors of
+    /// ([`bae_render::export::ExportSettings::color_space`]); empty: the working space.
+    pub color_space: String,
+    pub preserve_rgb: bool,
+    pub embed_profile: bool,
+    pub output_profile: String,
+    pub linear_light: Option<bool>,
     /// Resize and Crop.
     pub geometry: OutputGeometry,
     /// Output Audio, sample rate, bit depth and channels.
@@ -859,7 +983,7 @@ impl QueueAudio {
     /// AE's: 48 kHz, 16 Bit, Stereo; Output On for a sound file, else Auto.
     pub fn for_format(format: ExportFormat) -> Self {
         Self {
-            output: if format == ExportFormat::Wav {
+            output: if format.is_audio() {
                 OutputAudio::On
             } else {
                 OutputAudio::Auto
@@ -891,8 +1015,11 @@ pub const AUDIO_BITS: [u16; 3] = [8, 16, 32];
 /// The sample rates AE offers for `format`'s sound: AAC (H.264, QuickTime
 /// without PCM) takes fewer (Windows' encoder only 44.1 and 48 kHz).
 pub fn audio_rates(format: ExportFormat, pcm_audio: bool) -> &'static [u32] {
+    if matches!(format, ExportFormat::Mp3 | ExportFormat::M4a) {
+        return &[44100, 48000];
+    }
     let aac = matches!(format, ExportFormat::H264 | ExportFormat::Hevc)
-        || (format.is_quicktime() && format != ExportFormat::QuickTimeAnimation && !pcm_audio);
+        || (format.is_quicktime() && !format.only_pcm() && !pcm_audio);
     if aac && cfg!(windows) {
         &[44_100, 48_000]
     } else if aac {
@@ -948,14 +1075,21 @@ impl QueueOutput {
             naming,
             template: None,
             format,
+            writer_options: Vec::new(),
             output,
             channels: default_channels(format),
             bit_rate_mbps: DEFAULT_BIT_RATE_MBPS,
+            constant_bit_rate: false,
             pcm_audio: true,
             bits: default_bits(format),
             straight: false,
             compression: None,
             start_number: None,
+            color_space: String::new(),
+            preserve_rgb: false,
+            embed_profile: false,
+            output_profile: String::new(),
+            linear_light: None,
             geometry: OutputGeometry::default(),
             audio: QueueAudio::for_format(format),
             replace_agreed: None,
@@ -981,32 +1115,54 @@ impl QueueOutput {
             && !self.straight
             && self.compression.is_none()
             && self.start_number.is_none()
+            && self.color_space.is_empty()
+            && !self.preserve_rgb
+            && !self.embed_profile
+            && self.output_profile.is_empty()
+            && self.linear_light.is_none()
             && !self.geometry.resize
             && !self.geometry.crop
             && (self.format.is_image() || self.audio == QueueAudio::for_format(self.format))
+            && !self.holds_bit_rate()
     }
+
+    /// The movie is written at a constant bit rate (CBR).
+    pub fn holds_bit_rate(&self) -> bool {
+        self.constant_bit_rate && has_bitrate_encoding(self.format)
+    }
+
     /// Switches the format, the output's extension and its frame numbering
     /// with it (a movie is one file, a sequence numbers its files), and the
     /// channels to the format's default.
     pub fn set_format(&mut self, format: ExportFormat) {
         let from = self.format;
+        if from != format {
+            self.writer_options.clear();
+        }
         self.format = format;
         self.channels = default_channels(format);
         self.bits = default_bits(format);
         self.compression = None;
         // A sound file always writes sound; leaving one, back to Auto.
-        if format == ExportFormat::Wav {
+        if format.is_audio() {
+            if format != ExportFormat::Wav {
+                self.audio.bits = 16;
+            }
             self.audio.output = OutputAudio::On;
-        } else if from == ExportFormat::Wav {
+        } else if from.is_audio() {
             self.audio.output = OutputAudio::Auto;
+        }
+        if format == ExportFormat::Avi {
+            self.audio.bits = 16;
         }
         if !audio_rates(format, self.pcm_audio).contains(&self.audio.rate) {
             self.audio.rate = 48_000;
         }
         let path = Path::new(&self.output);
-        if !path.extension().is_some_and(|e| {
-            ExportFormat::parse(&e.to_string_lossy().to_ascii_lowercase()).is_some()
-        }) {
+        if !path
+            .extension()
+            .is_some_and(|e| known_extension(e).is_some())
+        {
             return;
         }
         let stem = path
@@ -1236,10 +1392,12 @@ impl RenderQueue {
             )],
             log: LogMode::Errors,
             log_file: None,
+            written: Vec::new(),
             start,
             end,
             span: (Span::WorkArea, (start, end)),
             resolution: QueueResolution::Full,
+            depth: None,
             proxy_use: ProxyUse::None,
             motion_blur: SwitchUse::Checked,
             frame_blending: SwitchUse::Checked,
@@ -1423,6 +1581,7 @@ impl RenderQueue {
         copy.render = true;
         copy.started = None;
         copy.log_file = None;
+        copy.written.clear();
         copy.cancel = Arc::default();
         copy.status = ItemStatus::Queued;
         if !keep_names {
@@ -1534,6 +1693,7 @@ impl RenderQueue {
             output.replace_agreed = None;
         }
         item.started = Some(std::time::SystemTime::now());
+        item.written.clear();
         Some(Job {
             id: item.id,
             comp: item.comp.clone(),
@@ -1555,6 +1715,7 @@ impl RenderQueue {
             start: item.start,
             end: item.end,
             resolution: item.resolution,
+            depth: item.depth,
             proxy_use: item.proxy_use,
             motion_blur: item.motion_blur,
             frame_blending: item.frame_blending,
@@ -1737,7 +1898,7 @@ fn unique_name(output: &str, used: &std::collections::HashSet<String>) -> String
 }
 
 /// A file-name-safe version of a comp name.
-fn sanitize(name: &str) -> String {
+pub(crate) fn sanitize(name: &str) -> String {
     let cleaned: String = name
         .chars()
         .map(|c| match c {
@@ -1776,6 +1937,7 @@ pub(crate) struct Job {
     preview_output: bool,
     start: i64,
     end: i64,
+    depth: Option<u8>,
     resolution: QueueResolution,
     proxy_use: ProxyUse,
     motion_blur: SwitchUse,
@@ -1803,6 +1965,7 @@ fn export_settings(
     audio_block: Option<Time>,
 ) -> ExportSettings {
     let mut settings = ExportSettings::new(job.format, output);
+    settings.writer_options.clone_from(&job.writer_options);
     // Colour bars nobody asked for do not belong in the movie.
     settings.stop_at_unreadable = true;
     if let Some(duration) = audio_block {
@@ -1813,9 +1976,9 @@ fn export_settings(
         settings.frames_in_flight = threads.min(bae_render::export::READBACK_DEPTH);
     }
     settings.pcm_audio = job.pcm_audio && job.format.is_quicktime();
-    if !job.format.is_image() {
+    if job.format.carries_audio() {
         settings.audio = job.audio.export();
-        if job.format == ExportFormat::Wav {
+        if job.format.is_audio() {
             settings.audio.output = bae_render::export::AudioOutput::On;
         }
     }
@@ -1831,7 +1994,9 @@ fn export_settings(
         settings.bits = Some(job.bits);
     }
     settings.compression = match job.format {
+        ExportFormat::Gif | ExportFormat::M4a | ExportFormat::Mp3 => job.compression.clone(),
         ExportFormat::Tiff => job.compression.clone().filter(|c| c == "lzw"),
+        ExportFormat::Targa => job.compression.clone().filter(|c| c == "rle"),
         ExportFormat::Jpeg => jpeg_quality(job.compression.as_deref())
             .map(|quality| (quality * 10).max(1).to_string()),
         ExportFormat::Exr => Some(
@@ -1845,6 +2010,11 @@ fn export_settings(
     if job.format.is_image() {
         settings.start_number = job.start_number;
     }
+    settings.color_space.clone_from(&job.color_space);
+    settings.preserve_rgb = job.preserve_rgb;
+    settings.embed_profile = job.embed_profile;
+    settings.output_profile.clone_from(&job.output_profile);
+    settings.linear_light = job.linear_light;
     let g = &job.geometry;
     if g.resize
         && let Some(size) = g.size
@@ -1859,6 +2029,7 @@ fn export_settings(
     }
     if has_bit_rate(job.format) {
         settings.bit_rate = Some((job.bit_rate_mbps.clamp(0.1, 800.0) * 1e6) as u64);
+        settings.constant_bit_rate = job.holds_bit_rate();
     }
     settings
 }
@@ -1926,6 +2097,9 @@ pub(crate) fn failure_message(error: &RenderError, tr: fn(&'static str) -> &'sta
             "The system's video encoder stopped answering. What was rendered is in “{file}”, but the end of the movie is missing. Restart BAE before you render again.",
         )
         .replace("{file}", &path.display().to_string()),
+        RenderError::UnverifiedMovie { path } => tr(UNVERIFIED_MOVIE)
+            .replace("{file}", &path.display().to_string()),
+        RenderError::RejectedBitRate => tr(REJECTED_BIT_RATE).to_owned(),
         RenderError::EncodeSize { codec, size } => tr(if *codec == "HEVC" {
             "{codec} could not be encoded at {size}. Choose ProRes, or a smaller size in the output module."
         } else {
@@ -1942,6 +2116,21 @@ pub(crate) fn failure_message(error: &RenderError, tr: fn(&'static str) -> &'sta
             .replace("{file}", file)
             .replace("{reason}", message),
         RenderError::Gpu(bae_gpu::GpuError::Stopped) => tr(GPU_STOPPED).to_owned(),
+        RenderError::LayerTooLarge {
+            layer,
+            frame: Some(frame),
+            size,
+            limit,
+        } => tr(LAYER_TOO_LARGE)
+            .replace("{frame}", &frame.to_string())
+            .replace("{layer}", layer.name())
+            .replace("{size}", &format!("{} × {}", size[0], size[1]))
+            .replace("{limit}", &limit.to_string()),
+        RenderError::NoMemoryAt { frame, .. } => {
+            tr(NO_MEMORY).replace("{frame}", &frame.to_string())
+        }
+        #[cfg(target_os = "linux")]
+        RenderError::NoEncoder(why) => tr(why).to_owned(),
         error => error.to_string(),
     }
 }
@@ -2017,12 +2206,25 @@ pub(crate) fn render_job(
     let total = times.len();
     // A `#` run in the name numbers the frames, one frame too (#207);
     // export_frames decides, like `bae render`.
+    let [x, y] = job
+        .resolution
+        .steps(crate::viewer::comp_steps(stage, &job.comp));
+    // Match the viewer: composite at the finer step, then integrate rectangular
+    // cells in working space before applying any output module settings.
+    let grid = (x != y).then(|| {
+        bae_render::DisplayGrid::new(
+            bae_render::IRect::from_size(info.width, info.height),
+            [x, y],
+        )
+    });
     let request = RenderRequest {
-        resolution: job
-            .resolution
-            .resolve(crate::viewer::comp_resolution(stage, &job.comp)),
+        resolution: bae_render::Resolution::Custom(x.min(y)),
+        roi: grid.map(|g| g.rect()),
         purpose: RenderPurpose::Final,
-        depth: crate::project::render_depth(stage),
+        depth: job
+            .depth
+            .map(bae_render::BitDepth::of_bits)
+            .unwrap_or_else(|| crate::project::render_depth(stage)),
         ..RenderRequest::default()
     };
     let destinations = job
@@ -2032,6 +2234,7 @@ pub(crate) fn render_job(
             let path = output_path(Path::new(&o.output), o.format, &info.name)?;
             let mut settings =
                 export_settings(o, path.clone(), job.render_threads, job.audio_block);
+            settings.grid = grid;
             settings.hardware_prores = job.hardware_prores;
             settings.segment_bytes = job.movie_segment_bytes;
             settings.validate(frames.rate, &request)?;
@@ -2051,7 +2254,10 @@ pub(crate) fn render_job(
     let mut first = None;
     let mut done = 0;
     let mut files = 0;
-    let mut warnings: Vec<String> = Vec::new();
+    let mut warnings: Vec<String> = crate::fonts_used::missing_fonts(stage, &job.comp)
+        .iter()
+        .map(|font| missing_font(stage, font))
+        .collect();
     let gpu = renderer.gpu().clone();
     if !gpu_runs_work(&gpu) {
         return Err(gpu_stopped());
@@ -2170,20 +2376,7 @@ pub(crate) fn render_job(
                 }
                 done += report.frames.len();
                 files += report.stats.files;
-                // Frames that lack an effect or show colour bars for footage
-                // that could not be read: not a clean render.
-                for w in report
-                    .failed_effects
-                    .iter()
-                    .map(|f| failed_effect(stage, f))
-                    .chain(
-                        report
-                            .failed_footage
-                            .iter()
-                            .map(|f| failed_footage(stage, f)),
-                    )
-                    .chain(report.short_effects.iter().map(|e| short_effect(stage, e)))
-                {
+                for w in report_warnings(stage, &report) {
                     if !warnings.contains(&w) {
                         warnings.push(w);
                     }
@@ -2203,6 +2396,38 @@ pub(crate) fn render_job(
     })
 }
 
+/// What an export says under its item when it is done: frames that lack an
+/// effect, show colour bars for footage that could not be read or lack characters
+/// of a text (not a clean render), and a movie that is VBR where CBR was asked for.
+fn report_warnings(stage: &Stage, report: &bae_render::ExportReport) -> Vec<String> {
+    let effects = report.failed_effects.iter();
+    let footage = report.failed_footage.iter();
+    let short = report.short_effects.iter();
+    let text = report.undrawn_text.iter();
+    effects
+        .map(|f| failed_effect(stage, f))
+        .chain(footage.map(|f| failed_footage(stage, f)))
+        .chain(short.map(|e| short_effect(stage, e)))
+        .chain(text.map(|t| undrawn_text(stage, t)))
+        .chain(
+            report
+                .bit_rate_limit
+                .map(|limit| limit.message(tr(bae_render::export::BitRateLimit::WARNING.0))),
+        )
+        .chain(
+            report
+                .no_constant_bit_rate
+                .then(|| tr(NO_CONSTANT_BIT_RATE).to_owned()),
+        )
+        .collect()
+}
+
+const UNVERIFIED_MOVIE: &str =
+    "The movie header could not be verified. The file was kept at “{file}”.";
+const REJECTED_BIT_RATE: &str = "The encoder could not write a movie at this bit rate. Choose a lower bit rate or another codec.";
+const NO_CONSTANT_BIT_RATE: &str =
+    "This computer's encoder has no constant bit rate: the movie was exported as VBR";
+
 /// The warning for footage that was drawn as colour bars.
 pub(crate) fn failed_footage(stage: &Stage, failed: &bae_render::FailedFootage) -> String {
     let names = failed.layers.iter();
@@ -2219,9 +2444,37 @@ pub(crate) fn failed_footage(stage: &Stage, failed: &bae_render::FailedFootage) 
         .replace("{frames}", &bae_render::frame_spans(&failed.frames))
 }
 
+/// The warning for text drawn with another font.
+fn missing_font(stage: &Stage, font: &bae_package::FontUse) -> String {
+    let names = font.users.iter();
+    let layers: Vec<String> = names
+        .map(|layer| bae_motion::query::display_name_of(stage, layer))
+        .collect();
+    tr(FONT_MISSING)
+        .replace("{font}", &font.name)
+        .replace("{layers}", &layers.join(", "))
+}
+
+/// The warning for characters that are missing in the picture of a text layer.
+pub(crate) fn undrawn_text(stage: &Stage, text: &bae_render::UndrawnText) -> String {
+    let layer = bae_motion::query::display_name_of(stage, &text.layer);
+    tr(TEXT_UNDRAWN)
+        .replace("{characters}", &text.characters)
+        .replace("{font}", &text.font)
+        .replace("{layer}", &layer)
+}
+
+const TEXT_UNDRAWN: &str = "“{characters}” is missing in the picture: the font “{font}” has no outlines for it (layer {layer})";
+const FONT_MISSING: &str =
+    "The font “{font}” is not on this computer: another one was drawn (layer {layers})";
 const BARS_MISSING: &str =
     "The file of “{file}” is missing: colour bars were rendered (layer {layers}, frames {frames})";
 const BARS_UNREADABLE: &str = "“{file}” could not be read: colour bars were rendered (layer {layers}, frames {frames}): {why}";
+
+const STYLES_LACK: &str =
+    "No graphics card: some styles of layer “{layer}” are missing in frames {frames}";
+const COARSER: &str = "Layer “{layer}” is less sharp in frames {frames}: it needs a larger picture than the graphics card has room for";
+const WITHOUT_OWN_BLUR: &str = "Effect “{effect}” was drawn without the motion blur it makes itself (frames {frames}): the plug-in stopped when it drew it. How the layer moves is blurred as before";
 
 /// The warning for an effect left out of frames.
 fn failed_effect(stage: &Stage, failed: &bae_render::FailedEffect) -> String {
@@ -2233,6 +2486,18 @@ fn failed_effect(stage: &Stage, failed: &bae_render::FailedEffect) -> String {
         )
         .replace("{layer}", layer.as_deref().unwrap_or(&failed.effect))
         .replace("{frames}", &bae_render::frame_spans(&failed.frames));
+    }
+    let about = match &*failed.message {
+        bae_render::STYLES_NEED_A_CARD => Some(STYLES_LACK),
+        bae_render::DRAWN_COARSER => Some(COARSER),
+        _ => None,
+    };
+    if let Some(about) = about {
+        let layer = PrimPath::new(&failed.effect);
+        let layer = layer.map(|l| bae_motion::query::display_name_of(stage, &l));
+        return tr(about)
+            .replace("{layer}", layer.as_deref().unwrap_or(&failed.effect))
+            .replace("{frames}", &bae_render::frame_spans(&failed.frames));
     }
     let Some(memory) = bae_aex::effect::memory_taken(&failed.message) else {
         return failed.warning();
@@ -2247,6 +2512,14 @@ fn failed_effect(stage: &Stage, failed: &bae_render::FailedEffect) -> String {
 /// settings ask for.
 fn short_effect(stage: &Stage, short: &bae_render::ShortEffect) -> String {
     let shortage = &short.shortage;
+    if shortage.own_blur {
+        return tr(WITHOUT_OWN_BLUR)
+            .replace(
+                "{effect}",
+                &crate::effects::instance_name(stage, &shortage.path),
+            )
+            .replace("{frames}", &bae_render::frame_spans(&short.frames));
+    }
     tr("Effect “{effect}” used {used} of the {asked} pictures its settings ask for (frames {frames}): GPU memory has no room for more")
         .replace("{effect}", &crate::effects::instance_name(stage, &shortage.path))
         .replace("{used}", &shortage.used.to_string())
@@ -2319,31 +2592,63 @@ fn gpu_stopped() -> RenderError {
 
 const UNREADABLE: &str = "The render stopped at frame {frame}: the footage “{file}” could not be read ({reason}). Check the file, or import it again, then render again.";
 
+const LAYER_TOO_LARGE: &str = "The render stopped at frame {frame}: layer “{layer}” needs an image of {size}, and this graphics card makes them up to {limit} on a side. Make the layer or its effects smaller, or render at a lower resolution.";
+const NO_MEMORY: &str = "There is not enough graphics memory for frame {frame}, so the render stopped there. Close other programs that use the graphics card, render at a lower resolution, or turn off Enable Multi-Frame Rendering in Preferences > Memory & CPU, then render again.";
 const GPU_STOPPED: &str = "The GPU stopped drawing, so the frames would come out black. Save the project and restart BAE, then render again.";
+
+// Only for replacing a suffix. A matching extension never chooses a module.
+fn known_extension(ext: &std::ffi::OsStr) -> Option<ExportFormat> {
+    let ext = ext.to_str()?;
+    ExportFormat::parse(&ext.to_ascii_lowercase())
+        .or_else(|| ExportFormat::writers().find(|f| ext.eq_ignore_ascii_case(f.extension())))
+}
 
 /// The output file to write (AE rules):
 /// - an empty one is refused (it would land in the process's working
 ///   directory, `/` for an app started from Finder);
 /// - a folder (ending in a separator, or an existing directory) gets
 ///   `<comp>_[####].<ext>` inside it;
+/// - one that is not a whole path is in the folder outputs begin in, not in the program's;
 /// - the format decides the extension: a missing one is added, another image
 ///   or movie extension is replaced (the panel says so,
 ///   [`extension_follows_format`]).
 fn output_path(output: &Path, format: ExportFormat, comp: &str) -> Result<PathBuf, RenderError> {
+    output_path_if(output, format, comp, Path::is_dir)
+}
+
+/// [`output_path`] with what the disk says of a path: whether it is a folder.
+fn output_path_if(
+    output: &Path,
+    format: ExportFormat,
+    comp: &str,
+    is_folder_there: impl Fn(&Path) -> bool,
+) -> Result<PathBuf, RenderError> {
     let text = output.as_os_str().to_string_lossy();
     if text.trim().is_empty() {
         return Err(RenderError::Other(
             tr("Choose where to render: Output To is empty.").to_owned(),
         ));
     }
-    if text.ends_with(['/', '\\']) || output.is_dir() || output.file_name().is_none() {
+    let is_folder = text.ends_with(['/', '\\']);
+    let whole;
+    let output = if output.is_absolute() || output.has_root() {
+        output
+    } else {
+        whole = default_output_dir().join(output);
+        &whole
+    };
+    if is_folder || output.file_name().is_none() || is_folder_there(output) {
         return Ok(output.join(default_file_name(comp, format)));
     }
-    let known = output
-        .extension()
-        .and_then(|e| ExportFormat::parse(&e.to_string_lossy().to_ascii_lowercase()));
+    let known = output.extension().and_then(known_extension);
     Ok(match known {
-        Some(f) if f == format => output.to_owned(),
+        Some(f)
+            if f == format
+                || (matches!(format, ExportFormat::Installed(_))
+                    && f.extension() == format.extension()) =>
+        {
+            output.to_owned()
+        }
         Some(_) => output.with_extension(format.extension()),
         None => {
             let mut name = output.file_name().unwrap_or_default().to_os_string();
@@ -2354,11 +2659,103 @@ fn output_path(output: &Path, format: ExportFormat, comp: &str) -> Result<PathBu
     })
 }
 
+/// Asks the disk whether a path is a folder (in tests: something that counts).
+#[derive(Clone)]
+struct Disk(Arc<dyn Fn(&Path) -> bool + Send + Sync>);
+
+impl Default for Disk {
+    fn default() -> Self {
+        Self(Arc::new(Path::is_dir))
+    }
+}
+
+impl std::fmt::Debug for Disk {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Disk")
+    }
+}
+
+/// Where an output will go, for the panel. That is drawn many times a second and must not wait
+/// for a disk: a share that is gone takes seconds to answer. It is asked once for each output,
+/// format, comp and state, on a thread of its own; until it has answered the path counts as
+/// that of a file.
+#[derive(Debug, Default)]
+struct Place {
+    of: Option<(
+        String,
+        ExportFormat,
+        String,
+        std::mem::Discriminant<ItemStatus>,
+    )>,
+    answer: Arc<OnceLock<bool>>,
+    answered: bool,
+    /// The whole path; `None` without an output.
+    path: Option<PathBuf>,
+}
+
+impl Place {
+    fn follow(
+        &mut self,
+        module: &QueueOutput,
+        comp: &str,
+        state: std::mem::Discriminant<ItemStatus>,
+        disk: &Disk,
+        ctx: &egui::Context,
+    ) {
+        let same = self.of.as_ref().is_some_and(|(output, format, name, of)| {
+            *output == module.output && *format == module.format && name == comp && *of == state
+        });
+        let given = Path::new(&module.output);
+        let find = |folder: bool, asked: &mut Option<PathBuf>| {
+            let there = std::cell::RefCell::new(None);
+            let path = output_path_if(given, module.format, comp, |path| {
+                *there.borrow_mut() = Some(path.to_owned());
+                folder
+            });
+            *asked = there.into_inner();
+            path.ok()
+        };
+        if !same {
+            let mut asked = None;
+            self.path = find(false, &mut asked);
+            self.of = Some((module.output.clone(), module.format, comp.to_owned(), state));
+            self.answer = Arc::default();
+            // (Nothing to ask when the text says it.)
+            self.answered = asked.is_none();
+            if let Some(path) = asked {
+                let (disk, answer, ctx) = (disk.clone(), self.answer.clone(), ctx.clone());
+                let asks = std::thread::Builder::new().name("bae-output-folder".into());
+                let asks = asks.spawn(move || {
+                    let _ = answer.set((disk.0)(&path));
+                    ctx.request_repaint();
+                });
+                if let Err(error) = asks {
+                    tracing::warn!("not asked what an output is: {error}");
+                }
+            }
+        } else if !self.answered
+            && let Some(&folder) = self.answer.get()
+        {
+            self.answered = true;
+            if folder {
+                self.path = find(true, &mut None);
+            }
+        }
+    }
+
+    /// The path when it is not where `output` says: that is a folder, or not a whole path.
+    /// (Another extension is told by itself, [`extension_follows_format`].)
+    fn other_than(&self, output: &str) -> Option<&Path> {
+        let path = self.path.as_deref()?;
+        (path.parent() != Path::new(output).parent()).then_some(path)
+    }
+}
+
 /// The extension the output will get when the typed one does not match the
 /// format (`None` when it matches or there is none yet).
 fn extension_follows_format(output: &str, format: ExportFormat) -> Option<&'static str> {
     let ext = Path::new(output.trim()).extension()?;
-    let typed = ExportFormat::parse(&ext.to_string_lossy().to_ascii_lowercase())?;
+    let typed = known_extension(ext)?;
     (typed.extension() != format.extension()).then(|| format.extension())
 }
 
@@ -2426,8 +2823,29 @@ impl RenderQueue {
     }
 }
 
-/// Render: as AE, asks first when files would be written over.
+/// Render: asks first where layer styles would be missing, and then as [`render_over`].
 pub(crate) fn render(cx: &PanelContext<'_>) {
+    let lacking = {
+        let queue = shared(cx.resources);
+        let mut queue = queue.lock();
+        if queue.running {
+            return;
+        }
+        queue.follow(cx.stage);
+        let waiting = |i: &&QueueItem| i.status == ItemStatus::Queued && i.render;
+        let comps = queue.items.iter().filter(waiting).map(|i| &i.comp);
+        let layers = comps.flat_map(|comp| crate::styles_lacking::layers(cx.stage, comp));
+        layers.collect::<std::collections::HashSet<_>>().len()
+    };
+    if lacking > 0 {
+        crate::dialogs::styles_lacking::ask(cx, lacking);
+    } else {
+        render_over(cx);
+    }
+}
+
+/// Renders: as AE, asks first when files would be written over.
+pub(crate) fn render_over(cx: &PanelContext<'_>) {
     let existing = {
         let queue = shared(cx.resources);
         let mut queue = queue.lock();
@@ -2471,6 +2889,25 @@ pub fn start(
     {
         let mut queue = queue.lock();
         queue.follow(stage);
+        // Check the whole batch before the first item can replace a file.
+        for item in queue
+            .items
+            .iter()
+            .filter(|i| i.status == ItemStatus::Queued && i.render)
+        {
+            for module in &item.outputs {
+                if module.format == ExportFormat::Wav {
+                    continue;
+                }
+                let settings = export_settings(module, PathBuf::new(), None, None);
+                if let Err(name) = settings.validate_output_target(stage) {
+                    return Err(tr(
+                        "Output color space “{name}” is unavailable. Choose another space.",
+                    )
+                    .replace("{name}", name));
+                }
+            }
+        }
         if !queue.begin() {
             return Ok(());
         }
@@ -2497,13 +2934,16 @@ pub fn start(
     let feedback = resources.get::<RenderFeedback>().cloned();
     let project = crate::common::project_place(resources);
     let worker_queue = queue.clone();
+    let actions = resources.get::<bae_ui::Actions>().cloned();
+    let batch = queue.lock().batch.clone();
     let worker = std::thread::Builder::new()
         .name("bae-render-queue".into())
         .spawn(move || {
             // No text goes to a file in another font because the fonts are still looked for.
             bae_text::read_font_names();
             let evaluator = AnimEvaluator::new(None)
-                .with_assets(bae_render::AssetFiles::open(project.as_deref()));
+                .with_assets(bae_render::AssetFiles::open(project.as_deref()))
+                .only_seen();
             run_worker(
                 &worker_queue,
                 &snapshot,
@@ -2512,7 +2952,16 @@ pub fn start(
                 effects.as_deref(),
                 evaluator,
                 feedback.as_ref(),
-            )
+            );
+            let said = {
+                let q = worker_queue.lock();
+                let items = q.items.iter().filter(|item| batch.contains(&item.id));
+                over(&items.collect::<Vec<_>>())
+            };
+            if let (Some(actions), Some(said)) = (actions, said) {
+                let notice = bae_ui::action::ids::NOTICE;
+                actions.send(bae_ui::Invocation::with_params(notice, said));
+            }
         });
     let mut q = queue.lock();
     match worker {
@@ -2555,6 +3004,7 @@ pub(crate) fn run_worker(
     let mut last_percent = 0;
     let mut completed = 0usize;
     let mut succeeded = true;
+    let mut failed = false;
     let count = queue.lock().batch.len().max(1);
     report(RenderEvent::Progress(0));
     let stage = snapshot.restore();
@@ -2645,6 +3095,9 @@ pub(crate) fn run_worker(
                             .filter_map(move |o| Written::of(o, &name, frames))
                     })
                     .collect();
+                if let Some(item) = queue.lock().item_mut(job.id) {
+                    item.written = writes.iter().map(|w| w.path.clone()).collect();
+                }
                 let taken = writes
                     .iter()
                     .filter(|_| !job.skip_existing)
@@ -2678,6 +3131,7 @@ pub(crate) fn run_worker(
         };
         completed += 1;
         succeeded &= matches!(status, ItemStatus::Done { .. });
+        failed |= matches!(status, ItemStatus::Failed(_));
         if let Some(cause) = &cause {
             tracing::warn!("rendering {} failed: {cause}", job.comp);
         }
@@ -2702,14 +3156,20 @@ pub(crate) fn run_worker(
     report(RenderEvent::Finished {
         succeeded: finished,
     });
-    if finished && q.sound_when_done {
-        bae_platform::alert_sound();
-    }
+    let sound = q.sound_when_done;
     q.running = false;
     q.batch.clear();
     q.preview = None;
     if let Some(ctx) = &q.repaint {
         ctx.request_repaint();
+    }
+    drop(q);
+    if sound {
+        if failed {
+            bae_platform::RenderSound::Error.play();
+        } else if finished {
+            bae_platform::RenderSound::Complete.play();
+        }
     }
 }
 
@@ -2798,6 +3258,20 @@ pub(crate) mod keys {
 }
 
 impl RenderQueuePanel {
+    /// Changes the selection of the items `order`.
+    fn pick(
+        &mut self,
+        order: &[u64],
+        change: impl FnOnce(&mut crate::pick::Picks<u64>, &mut Vec<u64>),
+    ) {
+        let is = |id: &&u64| self.views.get(*id).is_some_and(|v| v.selected);
+        let mut selected: Vec<u64> = order.iter().filter(is).copied().collect();
+        change(&mut self.picks, &mut selected);
+        for id in order {
+            self.views.entry(*id).or_default().selected = selected.contains(id);
+        }
+    }
+
     /// (selected, twirled closed) of a render item's row.
     #[cfg(test)]
     pub(crate) fn view_state(&self, id: u64) -> (bool, bool) {
@@ -2820,24 +3294,11 @@ impl RenderQueuePanel {
             }
             keys::SELECT_NEXT | keys::SELECT_PREVIOUS => {
                 let order: Vec<u64> = queue.lock().items.iter().map(|i| i.id).collect();
-                let at = order
-                    .iter()
-                    .rposition(|id| self.views.get(id).is_some_and(|v| v.selected));
-                let next = match (at, inv.id == keys::SELECT_NEXT) {
-                    (Some(i), true) => (i + 1).min(order.len().saturating_sub(1)),
-                    (Some(i), false) => i.saturating_sub(1),
-                    (None, true) => 0,
-                    (None, false) => order.len().saturating_sub(1),
-                };
-                let Some(&target) = order.get(next) else {
-                    return true;
-                };
-                if inv.params["add"].as_bool() != Some(true) {
-                    for v in self.views.values_mut() {
-                        v.selected = false;
-                    }
-                }
-                self.views.entry(target).or_default().selected = true;
+                let add = inv.params["add"].as_bool() == Some(true);
+                let down = inv.id == keys::SELECT_NEXT;
+                self.pick(&order, |picks, selected| {
+                    picks.step(selected, &order, down, add);
+                });
             }
             keys::TWIRL_OPEN | keys::TWIRL_CLOSED => {
                 let open = inv.id == keys::TWIRL_OPEN;
@@ -2856,10 +3317,12 @@ pub struct RenderQueuePanel {
     columns: Columns,
     /// Twirl state of each render item.
     views: std::collections::HashMap<u64, ItemView>,
+    picks: crate::pick::Picks<u64>,
     /// The Current Render twirl / Info.
     details: bool,
     naming: Option<(u64, Option<usize>, NameDialog)>,
     file_editor: Option<filenames::Editor>,
+    disk: Disk,
 }
 
 impl Panel for RenderQueuePanel {
@@ -2942,39 +3405,20 @@ impl Panel for RenderQueuePanel {
             return true;
         };
         let queue = shared(cx.resources);
-        let request = queue
-            .lock()
-            .item_mut(id)
-            .and_then(|i| i.outputs.get(index))
-            .map(|module| {
-                let initial = Path::new(&module.output);
-                bae_ui::files::SaveRequest {
-                    title: tr("Output Movie To").to_owned(),
-                    filters: vec![(
-                        tr(format_label(module.format)).to_owned(),
-                        vec![module.format.extension().to_owned()],
-                    )],
-                    directory: initial
-                        .parent()
-                        .filter(|dir| !dir.as_os_str().is_empty())
-                        .map(Path::to_owned),
-                    file_name: initial
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned(),
-                }
-            });
-        if let Some(request) = request
+        let request = queue.lock().item_mut(id).and_then(|item| {
+            let module = item.outputs.get(index)?;
+            Some(module.output_request(&item.comp_name))
+        });
+        if let Some((request, folder, checked)) = request
             && let Some(picker) = cx.resources.get::<bae_ui::files::SharedFilePicker>()
-            && let Some(path) = picker.0.save(&request)
+            && let Some((path, folder)) = picker.0.save_output(&request, &folder, checked)
             && let Some(module) = queue
                 .lock()
                 .item_mut(id)
                 .and_then(|i| i.outputs.get_mut(index))
+            && !module.pick_output(&path, folder.as_deref())
         {
-            module.set_picked(&path);
-            module.naming = Default::default();
+            cx.notice(tr("Enter a single valid folder name."));
         }
         true
     }
@@ -3054,7 +3498,7 @@ impl RenderQueuePanel {
         let project = cx
             .resources
             .get::<bae_ui::files::ProjectFile>()
-            .and_then(|p| p.get());
+            .and_then(|p| p.named());
         if let Some((id, module, dialog)) = &mut self.naming
             && let Some(store) = store
             && dialog.show(ui, store)
@@ -3112,13 +3556,22 @@ impl RenderQueuePanel {
         }
         let error = queue.lock().error.clone();
         if let Some(error) = error {
-            ui.colored_label(ui.visuals().error_fg_color, error);
+            ui.colored_label(ui.visuals().error_fg_color, &error);
+            if let Some(request) = crate::dialogs::logs::buttons(ui, &error, None) {
+                request.run(ui.ctx(), cx.resources);
+            }
         }
         let mut open = None;
         let mut q = queue.lock();
         let panel_width = ui.available_width();
         let visible: Vec<&Column> = COLUMNS.iter().filter(|c| self.columns.visible(c)).collect();
-        egui::ScrollArea::horizontal()
+        // Current Render and its controls stay outside the item viewport.
+        // Leave the footer its own space so the dock need not scroll the panel.
+        ui.spacing_mut().item_spacing.y = 0.;
+        let room = (ui.available_height() - chrome::FOOTER_H - 1.).max(0.);
+        let items = egui::ScrollArea::both()
+            .min_scrolled_height(0.)
+            .max_height(room)
             .id_salt("queue_columns")
             .auto_shrink([false, true])
             .show(ui, |ui| {
@@ -3135,12 +3588,10 @@ impl RenderQueuePanel {
                     ui.weak(tr(
                         "Add a composition with Composition > Add to Render Queue.",
                     ));
-                    return;
+                    return ui.unique_id();
                 }
                 let mut command = None;
                 let mut select = None;
-                // No scroll area of its own: the dock scrolls a panel that does not fit
-                // (AE opens the Render Queue in the short Timeline frame).
                 for (i, item) in q.items.iter_mut().enumerate() {
                     let comp = bae_motion::query::comp_info(cx.stage, &item.comp);
                     if let Some(comp) = &comp {
@@ -3157,20 +3608,18 @@ impl RenderQueuePanel {
                             library.as_deref(),
                             project.as_deref(),
                             view,
+                            &self.disk,
                             &mut command,
                             &mut open,
                             &mut select,
                         );
                     });
                 }
-                if let Some((id, add)) = select {
-                    for (&other, view) in self.views.iter_mut() {
-                        if other == id {
-                            view.selected = !add || !view.selected;
-                        } else if !add {
-                            view.selected = false;
-                        }
-                    }
+                if let Some((id, mods)) = select {
+                    let order: Vec<u64> = q.items.iter().map(|i| i.id).collect();
+                    self.pick(&order, |picks, selected| {
+                        picks.click(selected, &order, &id, mods);
+                    });
                 }
                 if let Some((id, action)) = command {
                     match action {
@@ -3196,7 +3645,25 @@ impl RenderQueuePanel {
                         ),
                     }
                 }
+                ui.unique_id()
             });
+        ui.ctx().accesskit_node_builder(items.inner, |node| {
+            node.set_role(egui::accesskit::Role::ScrollView);
+            node.set_scroll_x(items.state.offset.x.into());
+            node.set_scroll_x_min(0.);
+            node.set_scroll_x_max(
+                (items.content_size.x - items.inner_rect.width())
+                    .max(0.)
+                    .into(),
+            );
+            node.set_scroll_y(items.state.offset.y.into());
+            node.set_scroll_y_min(0.);
+            node.set_scroll_y_max(
+                (items.content_size.y - items.inner_rect.height())
+                    .max(0.)
+                    .into(),
+            );
+        });
         let live: std::collections::HashSet<u64> = q.items.iter().map(|i| i.id).collect();
         self.views.retain(|id, _| live.contains(id));
         if q.running {
@@ -3222,6 +3689,7 @@ impl RenderQueuePanel {
         drop(q);
         // The item's settings links (the dialogs read the queue themselves).
         match open {
+            Some((_, QueueLink::Logs(request))) => request.run(ui.ctx(), cx.resources),
             Some((id, QueueLink::RenderSettings)) => crate::dialogs::render_settings(cx, id),
             Some((id, QueueLink::Output(module))) => crate::dialogs::output_module(cx, id, module),
             Some((_, QueueLink::NameFile(editor))) => self.file_editor = Some(editor),
@@ -3245,6 +3713,7 @@ impl RenderQueuePanel {
 }
 
 enum QueueLink {
+    Logs(crate::dialogs::logs::LogRequest),
     RenderSettings,
     Output(usize),
     File(usize),
@@ -3269,6 +3738,50 @@ struct ItemView {
     modules: std::collections::HashSet<usize>,
     /// Where the longest template name of its rows ends, from the row's left.
     links_end: f32,
+    /// Where its outputs will go.
+    places: Vec<Place>,
+}
+
+/// What to say when all of a render is over, wherever the user looks, and what to do about it:
+/// nothing once every item was stopped by hand.
+fn over(items: &[&QueueItem]) -> Option<serde_json::Value> {
+    let failed: Vec<_> = (items.iter())
+        .filter_map(|item| match &item.status {
+            ItemStatus::Failed(why) => Some((item, why)),
+            _ => None,
+        })
+        .collect();
+    if let [(item, why), rest @ ..] = failed.as_slice() {
+        let place = item.written.first().map(|p| p.display().to_string());
+        let mut text = tr("“{file}” was not exported: {why}")
+            .replace("{file}", place.as_deref().unwrap_or(&item.comp_name))
+            .replace("{why}", why);
+        if !rest.is_empty() {
+            text += &tr(" ({n} more failed)").replace("{n}", &rest.len().to_string());
+        }
+        return Some(serde_json::json!({ "text": text, "stays": true, "action": {
+            "label": tr("Render Queue"),
+            "id": bae_ui::action::ids::SHOW_PANEL,
+            "params": { "panel": "render_queue" },
+        }}));
+    }
+    let done = items.iter().filter_map(|item| match &item.status {
+        ItemStatus::Done { first, .. } => Some(first),
+        _ => None,
+    });
+    let done: Vec<_> = done.collect();
+    let last = done.last()?;
+    let text = match done.len() {
+        1 => tr("Exported to “{file}”.").to_owned(),
+        n => tr("{n} exports are done. The last one is “{file}”.").replace("{n}", &n.to_string()),
+    };
+    Some(serde_json::json!({
+        "text": text.replace("{file}", &last.display().to_string()), "stays": true, "action": {
+            "label": tr(reveal_label()),
+            "id": bae_ui::action::ids::REVEAL_FILE,
+            "params": { "path": last },
+        },
+    }))
 }
 
 /// The file a finished (or stopped) render wrote first.
@@ -3334,6 +3847,19 @@ fn skip_to(ui: &mut egui::Ui, x: f32, gap: f32) {
     ui.add_space((x - at).max(gap));
 }
 
+/// `path` after `title`, in as many lines as it needs; a click shows it in its folder.
+fn whole_path(ui: &mut egui::Ui, title: &str, path: &Path) {
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(18.0);
+        ui.label(egui::RichText::new(title).color(color::TEXT_DIM));
+        let link = ui.link(path.display().to_string());
+        bae_ui::a11y::value_source(&link, bae_ui::a11y::VERBATIM_VALUE);
+        if link.on_hover_text(tr(reveal_label())).clicked() {
+            bae_platform::reveal_nearest(path.to_owned());
+        }
+    });
+}
+
 /// A twirled-open row's details, dim and indented under the row title.
 fn details(ui: &mut egui::Ui, indent: f32, text: &str) {
     sub_row(ui, |ui, _| {
@@ -3352,9 +3878,10 @@ fn item_ui(
     library: Option<&Library>,
     project: Option<&Path>,
     view: &mut ItemView,
+    disk: &Disk,
     command: &mut Option<(u64, ItemAction)>,
     open: &mut Option<(u64, QueueLink)>,
-    select: &mut Option<(u64, bool)>,
+    select: &mut Option<(u64, egui::Modifiers)>,
 ) {
     let rendering = matches!(item.status, ItemStatus::Rendering { .. });
     let editable = matches!(
@@ -3386,8 +3913,11 @@ fn item_ui(
         ui.allocate_exact_size(egui::vec2(width, chrome::ROW_H), egui::Sense::click());
     let row_resp = row_resp.labeled(egui::WidgetType::Other, &item_ctx);
     if row_resp.clicked() || (row_resp.secondary_clicked() && !view.selected) {
-        let m = ui.input(|i| i.modifiers);
-        *select = Some((item.id, row_resp.clicked() && (m.shift || m.command)));
+        let mods = match row_resp.clicked() {
+            true => ui.input(|i| i.modifiers),
+            false => egui::Modifiers::NONE,
+        };
+        *select = Some((item.id, mods));
     }
     ui.painter().rect_filled(row, 0.0, chrome::ITEM_ROW);
     let mut x = row.left();
@@ -3440,12 +3970,17 @@ fn item_ui(
                     10.0,
                     bae_ui::theme::label_color(item.label),
                 );
-                egui::Popup::menu(&resp).show(|ui| {
+                bae_ui::native_menu::show_popup(egui::Popup::menu(&resp), &mut |ui| {
                     for i in 0..bae_ui::theme::LABELS.len() {
-                        if ui
-                            .selectable_value(&mut item.label, i, bae_ui::theme::label_name(i))
-                            .clicked()
+                        if bae_ui::widgets::label_choice(
+                            ui,
+                            i,
+                            Some(item.label),
+                            &bae_ui::theme::label_name(i),
+                        )
+                        .clicked()
                         {
+                            item.label = i;
                             ui.close();
                         }
                     }
@@ -3550,6 +4085,20 @@ fn item_ui(
     });
     if let ItemStatus::Failed(message) = &item.status {
         ui.colored_label(ui.visuals().error_fg_color, message);
+        if let Some(request) = crate::dialogs::logs::buttons(ui, message, item.log_file.as_deref())
+        {
+            *open = Some((item.id, QueueLink::Logs(request)));
+        }
+        if let Some(path) = item.written.first() {
+            whole_path(ui, tr("Not written:"), path);
+        }
+    }
+    // AE has the name alone, and greys it: where it is, is what people ask.
+    if let Some(path) = rendered_file(item) {
+        whole_path(ui, tr("Saved to:"), path);
+        for path in item.written.iter().skip(1) {
+            whole_path(ui, tr("Saved to:"), path);
+        }
     }
     if let ItemStatus::Done { warnings, .. } = &item.status {
         for w in warnings {
@@ -3657,8 +4206,21 @@ fn item_ui(
     let id = item.id;
     let multiple = item.outputs.len() > 1;
     let count = item.outputs.len();
+    let comp_name = item.comp_name.clone();
     let mut remove_output = None;
+    let state = std::mem::discriminant(&item.status);
+    view.places.resize_with(item.outputs.len(), Place::default);
     for (index, module) in item.outputs.iter_mut().enumerate() {
+        // What was rendered is where it was written; the others are where they will be.
+        let place = match editable {
+            true => {
+                let place = &mut view.places[index];
+                place.follow(module, &comp_name, state, disk, ui.ctx());
+                place.path.clone()
+            }
+            false => item.written.get(index).cloned(),
+        };
+        let place = place.as_deref();
         ui.push_id(("output_module", index), |ui| {
             let module_name =
                 multiple.then(|| tr("Output Module {n}").replace("{n}", &(index + 1).to_string()));
@@ -3697,6 +4259,14 @@ fn item_ui(
                             )
                         }));
                     }
+                    let entries = bae_ui::data::installed();
+                    om.extend(entries.iter().filter_map(|e| {
+                        let p = e.payload.downcast_ref::<templates::Output>()?;
+                        Some((
+                            e.name.as_str(),
+                            p.settings().is_some_and(|(f, ..)| ui_format_available(f)),
+                        ))
+                    }));
                     let selected = templates::output_name(module, library);
                     let format = tr(format_label(module.format));
                     let output_label = match selected {
@@ -3788,7 +4358,8 @@ fn item_ui(
                             open,
                         );
                     }
-                    let target = Path::new(&module.output)
+                    let target_of = Path::new(&module.output);
+                    let target = target_of
                         .file_name()
                         .map(|p| p.to_string_lossy())
                         .unwrap_or_default();
@@ -3812,13 +4383,11 @@ fn item_ui(
                     );
                     // The path is the user's, not UI text to translate.
                     bae_ui::a11y::value_source(&file_link, bae_ui::a11y::FILE_NAME_VALUE);
-                    if let Some(extension) = follows {
-                        file_link.clone().on_hover_text(
-                            Path::new(&module.output)
-                                .with_extension(extension)
-                                .display()
-                                .to_string(),
-                        );
+                    if let Some(path) = place {
+                        // (Its text is made while the pointer is on it.)
+                        file_link.clone().on_hover_ui(|ui| {
+                            ui.label(path.display().to_string());
+                        });
                     }
                     if file_link.clicked() {
                         *open = Some((id, QueueLink::File(index)));
@@ -3839,8 +4408,19 @@ fn item_ui(
                         tr("Target Bitrate:"),
                         module.bit_rate_mbps
                     );
+                    if module.holds_bit_rate() {
+                        text += ", CBR";
+                    }
                 }
                 details(ui, indent, &text);
+            }
+            if editable && let Some(path) = view.places[index].other_than(&module.output) {
+                let text = tr("The file will be “{file}”.");
+                details(
+                    ui,
+                    indent,
+                    &text.replace("{file}", &path.display().to_string()),
+                );
             }
             // AE: the format decides the extension.
             if let Some(extension) = follows {
@@ -3865,19 +4445,32 @@ fn item_ui(
 /// The format's name in AE's output module (translated with `tr`).
 pub(crate) fn format_label(format: ExportFormat) -> &'static str {
     match format {
+        ExportFormat::Installed(key) => key.writer().name(),
         ExportFormat::Png => "PNG Sequence",
         ExportFormat::Tiff => "TIFF Sequence",
         ExportFormat::Jpeg => "JPEG Sequence",
+        ExportFormat::Targa => "Targa Sequence",
+        ExportFormat::Dpx => "DPX/Cineon Sequence",
+        ExportFormat::Cineon => "Cineon Sequence",
+        ExportFormat::Psd => "Photoshop Sequence",
+        ExportFormat::Avi => "AVI",
+        ExportFormat::Aiff => "AIFF",
+        ExportFormat::Mp3 => "MP3",
+        ExportFormat::M4a => "AAC (M4A)",
         ExportFormat::Wav => "Waveform Audio (WAV)",
         ExportFormat::Exr => "OpenEXR Sequence",
         ExportFormat::H264 => "H.264",
         ExportFormat::Hevc => "HEVC",
         ExportFormat::QuickTimeH264 => "QuickTime (H.264)",
         ExportFormat::QuickTimeHevc => "QuickTime (HEVC)",
+        ExportFormat::ProResProxy => "QuickTime (Apple ProRes 422 Proxy)",
+        ExportFormat::ProResLt => "QuickTime (Apple ProRes 422 LT)",
         ExportFormat::ProRes422 => "QuickTime (Apple ProRes 422)",
         ExportFormat::ProRes => "QuickTime (Apple ProRes 422 HQ)",
         ExportFormat::ProRes4444 => "QuickTime (Apple ProRes 4444)",
+        ExportFormat::ProRes4444Xq => "QuickTime (Apple ProRes 4444 XQ)",
         ExportFormat::QuickTimeAnimation => "QuickTime (Animation)",
+        ExportFormat::Gif => "Animated GIF",
     }
 }
 
@@ -3893,6 +4486,7 @@ pub(crate) fn channels_label(channels: Channels) -> &'static str {
 /// Chinese strings of this module (keys are the English text, see
 /// `bae_ui::i18n`).
 pub(crate) const ZH: &[(&str, &str)] = &[
+    bae_render::export::BitRateLimit::WARNING,
     (
         BARS_MISSING,
         "“{file}”的文件丢失，渲染成了彩条（图层 {layers}，第 {frames} 帧）",
@@ -3900,6 +4494,26 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     (
         BARS_UNREADABLE,
         "“{file}”读不出来，渲染成了彩条（图层 {layers}，第 {frames} 帧）：{why}",
+    ),
+    (
+        UNVERIFIED_MOVIE,
+        "无法确认影片的文件头是否有效。文件已保留在“{file}”。",
+    ),
+    (
+        REJECTED_BIT_RATE,
+        "编码器不接受这个码率。请降低码率或换一个编码器。",
+    ),
+    (
+        NO_CONSTANT_BIT_RATE,
+        "这台电脑的编码器没有固定码率，已按 VBR 导出",
+    ),
+    (
+        FONT_MISSING,
+        "这台电脑没有字体“{font}”，用别的字体画的（图层 {layers}）",
+    ),
+    (
+        TEXT_UNDRAWN,
+        "“{characters}”画不出来：字体“{font}”里没有它的轮廓（图层 {layer}）",
     ),
     ("Duplicate (Render Item)", "复制"),
     ("Duplicate With File Name", "与文件名一起复制"),
@@ -3909,8 +4523,16 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Not yet specified", "未指定"),
     ("Output Movie To", "将影片输出到"),
     (
+        "Enter a single valid folder name.",
+        "请输入一个有效的文件夹名。",
+    ),
+    (
         "Output modules must use different files.",
         "每个输出模块需要使用不同的文件。",
+    ),
+    (
+        "Output color space “{name}” is unavailable. Choose another space.",
+        "输出色彩空间“{name}”不可用，请重新选择。",
     ),
     ("Video Codec", "视频编解码器"),
     ("Save Frame As File", "帧另存为文件"),
@@ -3993,8 +4615,24 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Done", "完成"),
     ("Done (with Warnings)", "完成（有警告）"),
     (
+        WITHOUT_OWN_BLUR,
+        "效果“{effect}”没有画它自己的运动模糊（第 {frames} 帧）：插件画那层模糊时出错停了。图层移动的模糊照旧",
+    ),
+    (
         "Effect “{effect}” used {used} of the {asked} pictures its settings ask for (frames {frames}): GPU memory has no room for more",
         "效果“{effect}”需要 {asked} 幅画面，显存放不下，只用了 {used} 幅（第 {frames} 帧）",
+    ),
+    (
+        COARSER,
+        "图层“{layer}”要的图太大，显卡放不下，第 {frames} 帧里它没有那么清楚",
+    ),
+    (
+        LAYER_TOO_LARGE,
+        "渲染停在了第 {frame} 帧：图层“{layer}”要一张 {size} 的图，这块显卡一边最多 {limit}。请把这个图层或它的效果改小，或者用低一档的分辨率渲染。",
+    ),
+    (
+        STYLES_LACK,
+        "没有显卡：图层“{layer}”的部分样式画不出来，第 {frames} 帧里没有",
     ),
     (
         "Layer “{layer}” has too many shapes to be drawn. It is missing in frames {frames}",
@@ -4005,6 +4643,19 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "效果“{effect}”占了 {memory} 内存，为了不拖垮电脑已被结束。第 {frames} 帧没有这个效果，请把参数改小再试",
     ),
     ("Failed", "失败"),
+    ("Saved to:", "已保存到:"),
+    ("Not written:", "没有写出:"),
+    ("The file will be “{file}”.", "文件会写到“{file}”。"),
+    (
+        "“{file}” was not exported: {why}",
+        "“{file}”没有导出：{why}",
+    ),
+    (" ({n} more failed)", "（另外还有 {n} 个失败）"),
+    ("Exported to “{file}”.", "已导出到“{file}”。"),
+    (
+        "{n} exports are done. The last one is “{file}”.",
+        "{n} 个都导出好了，最后一个是“{file}”。",
+    ),
     (
         "Stopped ({done}/{total} frames)",
         "已停止（{done}/{total} 帧）",
@@ -4024,18 +4675,28 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "This format has no alpha channel.",
         "此格式没有 Alpha 通道。",
     ),
-    ("ProRes export requires macOS.", "ProRes 导出需要 macOS。"),
     (
-        "BAE cannot yet decode H.264 4:2:2 10-bit on Windows. Convert the footage to ProRes or H.264 4:2:0 first.",
-        "Windows 版 BAE 暂时无法解码 H.264 4:2:2 10 位素材。可以先转成 ProRes 或 H.264 4:2:0。",
+        "H.264 4:2:2 10-bit requires the optional decoder component on Windows. Download it or convert to ProRes or H.264 4:2:0.",
+        "Windows 系统解码器不支持 H.264 4:2:2 10 位。请下载解码组件，或转成 ProRes 或 H.264 4:2:0。",
     ),
     (
-        "HEVC decoding is unsupported. Check that Windows HEVC Video Extensions are installed.",
-        "系统不支持此 HEVC 视频。请检查是否已安装 Windows「HEVC 视频扩展」。",
+        "This H.265 (HEVC) video needs a decoder that this computer does not have.",
+        "这台电脑没有 H.265（HEVC）的解码器。",
     ),
+    #[cfg(target_os = "linux")]
     (
-        "A hardware HEVC encoder is required.",
-        "导出 HEVC 需要硬件编码器。",
+        "Exporting H.264 and HEVC needs FFmpeg, which is not installed. Install it and render again. Ubuntu, Debian: sudo apt install ffmpeg. Fedora: sudo dnf install ffmpeg. Arch: sudo pacman -S ffmpeg.",
+        "导出 H.264 和 HEVC 要用到 FFmpeg，这台电脑还没装。装好后再渲染。Ubuntu、Debian：sudo apt install ffmpeg；Fedora：sudo dnf install ffmpeg；Arch：sudo pacman -S ffmpeg。",
+    ),
+    #[cfg(target_os = "linux")]
+    (
+        "The installed FFmpeg cannot write this format. Install a complete FFmpeg (on Fedora the one of RPM Fusion) and render again, or choose another format.",
+        "装着的 FFmpeg 写不了这种格式。请换成完整的 FFmpeg（Fedora 用 RPM Fusion 里的）再渲染，或者改用别的格式。",
+    ),
+    #[cfg(target_os = "linux")]
+    (
+        "HEVC movies written on Linux have no alpha channel. Choose ProRes 4444, or no alpha channel.",
+        "在 Linux 上导出的 HEVC 不带 Alpha 通道。请选 ProRes 4444，或者不要 Alpha 通道。",
     ),
     (
         "The system H.264 encoder is unavailable.",
@@ -4055,6 +4716,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "帧范围超出了合成（0–{last}）。",
     ),
     ("The composition no longer exists.", "合成已不存在。"),
+    (
+        "There is not enough graphics memory for frame {frame}, so the render stopped there. Close other programs that use the graphics card, render at a lower resolution, or turn off Enable Multi-Frame Rendering in Preferences > Memory & CPU, then render again.",
+        "第 {frame} 帧显存不够，渲染停在了那里。关掉其他占用显卡的程序，或者降低渲染的分辨率，或者在“首选项 > 内存和 CPU”里关掉“启用多帧渲染”，再渲染一次。",
+    ),
     (
         "The GPU stopped drawing, so the frames would come out black. Save the project and restart BAE, then render again.",
         "GPU 已停止绘制，渲染出来的帧会是全黑的。请保存项目、重新启动 BAE 后再渲染。",
@@ -4134,7 +4799,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
 pub(crate) fn register(app: &mut bae_app::AppBuilder) {
     #[cfg(windows)]
     probe_movie_formats();
-    bae_ui::i18n::register(ZH);
+    bae_ui::i18n::register_table!(ZH);
     templates::register(app);
     crate::register_panel(
         app,
@@ -4192,6 +4857,11 @@ mod tests {
                 .replace("{layer}", "Map")
                 .replace("{frames}", "0–2, 7")
         );
+        let coarser = missing("/comps/main/layers/Map", bae_render::DRAWN_COARSER);
+        let said = tr(COARSER)
+            .replace("{layer}", "Map")
+            .replace("{frames}", "0–2, 7");
+        assert_eq!(failed_effect(&project.stage, &coarser), said);
         let effect = missing("Swarm", "SMART_RENDER failed (515)");
         assert_eq!(failed_effect(&project.stage, &effect), effect.warning());
     }
@@ -4216,6 +4886,102 @@ mod tests {
     }
 
     #[test]
+    fn output_to_edits_one_subfolder_without_changing_the_filename() {
+        use bae_ui::files::{FilePicker, OpenRequest, SaveRequest, SharedFilePicker};
+
+        struct Pick {
+            checked: bool,
+            suggested: String,
+            choice: Option<Option<String>>,
+        }
+        impl FilePicker for Pick {
+            fn open(&self, _: &OpenRequest) -> Vec<PathBuf> {
+                Vec::new()
+            }
+            fn save_output(
+                &self,
+                save: &SaveRequest,
+                name: &str,
+                checked: bool,
+            ) -> Option<(PathBuf, Option<String>)> {
+                assert_eq!(name, self.suggested);
+                assert_eq!(checked, self.checked);
+                assert_eq!(save.directory.as_deref(), Some(Path::new("out")));
+                Some((Path::new("out").join(&save.file_name), self.choice.clone()?))
+            }
+        }
+
+        let comp = comp_info("/comps/a", "Main: Shot");
+        let author = bae_model::AuthorId::new("user:test").unwrap();
+        let stage = Stage::new();
+        let queue = SharedRenderQueue::default();
+        for (format, still) in [
+            (ExportFormat::H264, false),
+            (ExportFormat::Wav, false),
+            (ExportFormat::Png, false),
+            (ExportFormat::Png, true),
+        ] {
+            let id = if still {
+                queue.lock().add_frame(&comp, Path::new("out"), 5)
+            } else {
+                queue
+                    .lock()
+                    .add_with_format(&comp, Path::new("out"), format)
+            };
+            queue.lock().add_output(id);
+            let module = |index: usize| queue.lock().item_mut(id).unwrap().outputs[index].clone();
+            let other = module(1).output;
+            let file = PathBuf::from(module(0).output)
+                .file_name()
+                .unwrap()
+                .to_owned();
+            let choose = |checked, suggested: &str, choice: Option<Option<&str>>| {
+                let mut resources = Resources::new();
+                resources.insert(queue.clone());
+                resources.insert(SharedFilePicker::new(Pick {
+                    checked,
+                    suggested: suggested.to_owned(),
+                    choice: choice.map(|folder| folder.map(str::to_owned)),
+                }));
+                let panel = bae_ui::PanelId::new("render_queue");
+                let mut requests = bae_ui::PanelRequests::default();
+                let mut cx = PanelContext::new(
+                    &panel,
+                    "render_queue",
+                    &stage,
+                    &author,
+                    &resources,
+                    &mut requests,
+                );
+                let inv = bae_ui::Invocation::with_params(
+                    CHOOSE_OUTPUT,
+                    serde_json::json!({"item":id, "module":0}),
+                );
+                assert!(RenderQueuePanel::default().on_action(&inv, &mut cx));
+                module(0)
+            };
+            let sub = choose(!still, "Main_ Shot", Some(Some("Delivery")));
+            assert_eq!(
+                Path::new(&sub.output),
+                Path::new("out").join("Delivery").join(&file)
+            );
+            assert!(sub.replace_agreed.is_none());
+            assert_eq!(choose(true, "Delivery", None).output, sub.output);
+            for name in ["", "..", "a/b", r"a\b", "D:dir"] {
+                assert_eq!(
+                    choose(true, "Delivery", Some(Some(name))).output,
+                    sub.output
+                );
+            }
+            let direct = choose(true, "Delivery", Some(None));
+            assert_eq!(Path::new(&direct.output), Path::new("out").join(&file));
+            assert_eq!(direct.replace_agreed.as_ref(), Some(&direct.output));
+            assert_eq!(choose(false, "Main_ Shot", None).output, direct.output);
+            assert_eq!(module(1).output, other);
+        }
+    }
+
+    #[test]
     fn output_names_expand_in_the_selected_module_and_keep_the_folder_stable() {
         let comp = comp_info("/comps/a", "Main: Shot");
         let mut queue = RenderQueue::default();
@@ -4232,6 +4998,16 @@ mod tests {
             project: None,
         };
         assert!(!ctx.apply(module, "[projectFolder]/[compName].[extension]"));
+        // One of an older After Effects has a name before it has a file.
+        ctx.project = Some(Path::new("Film (converted).aep"));
+        assert!(!ctx.apply(module, "[projectFolder]/[compName].[extension]"));
+        assert!(ctx.apply(module, "[projectName].[extension]"));
+        assert!(
+            module.output.contains("Film (converted)"),
+            "{}",
+            module.output
+        );
+        ctx.project = None;
         assert!(ctx.apply(module, "[compName]/[width]x[height].[extension]"));
         let named = module.output.clone();
         assert_eq!(
@@ -4251,6 +5027,122 @@ mod tests {
             project.with_file_name("Test_3-8_[####].png")
         );
         assert_eq!(item.outputs[0].output, first);
+    }
+
+    #[test]
+    fn output_preserve_rgb_is_per_module_and_old_templates_keep_their_pixels() {
+        let new = || QueueOutput::new(ExportFormat::Tiff, "image.tif".into(), Default::default());
+        let mut module = new();
+        let mut saved = serde_json::to_value(templates::Output::capture(&module)).unwrap();
+        let old: templates::Output = serde_json::from_value(saved.clone()).unwrap();
+        assert!(saved.get("preserve_rgb").is_none());
+        saved["preserve_rgb"] = serde_json::json!(true);
+        let imported: templates::Output = serde_json::from_value(saved).unwrap();
+        imported.apply(&mut module);
+        assert!(!module.plain());
+        assert!(!old.matches(&module));
+        assert_eq!(
+            serde_json::to_value(templates::Output::capture(&module)).unwrap()["preserve_rgb"],
+            true
+        );
+        let legacy = export_settings(&new(), "image.tif".into(), None, None);
+        let selected = export_settings(&module, "image.tif".into(), None, None);
+        assert_ne!(selected, legacy);
+        old.apply(&mut module);
+        assert_eq!(
+            export_settings(&module, "image.tif".into(), None, None),
+            legacy
+        );
+    }
+
+    #[test]
+    fn output_linear_light_template_is_optional_and_resets_to_float_only() {
+        let mut module =
+            QueueOutput::new(ExportFormat::Png, "image.png".into(), Default::default());
+        let baseline = export_settings(&module, "image.png".into(), None, None);
+        let mut old = serde_json::to_value(templates::Output::capture(&module)).unwrap();
+        assert!(old.get("linear_light").is_none());
+        let legacy: templates::Output = serde_json::from_value(old.clone()).unwrap();
+        for linear in [true, false] {
+            old["linear_light"] = serde_json::json!(linear);
+            let custom: templates::Output = serde_json::from_value(old.clone()).unwrap();
+            custom.apply(&mut module);
+            assert!(!legacy.matches(&module));
+            assert_eq!(
+                serde_json::to_value(templates::Output::capture(&module)).unwrap()["linear_light"],
+                linear
+            );
+            assert_ne!(
+                export_settings(&module, "image.png".into(), None, None),
+                baseline
+            );
+        }
+        legacy.apply(&mut module);
+        assert!(module.plain());
+        assert_eq!(
+            export_settings(&module, "image.png".into(), None, None),
+            baseline
+        );
+    }
+
+    #[test]
+    fn output_profile_does_not_replace_the_ocio_target_or_legacy_pixels() {
+        let mut module =
+            QueueOutput::new(ExportFormat::Png, "image.png".into(), Default::default());
+        module.color_space = "ACES/Rec.709".into();
+        let original = export_settings(&module, "image.png".into(), None, None);
+        let mut old = serde_json::to_value(templates::Output::capture(&module)).unwrap();
+        assert!(old.get("output_profile").is_none());
+        let legacy: templates::Output = serde_json::from_value(old.clone()).unwrap();
+        old["output_profile"] = serde_json::json!("image P3");
+        let custom: templates::Output = serde_json::from_value(old).unwrap();
+        custom.apply(&mut module);
+        assert!(!legacy.matches(&module));
+        assert_eq!(module.color_space, "ACES/Rec.709");
+        assert_ne!(
+            export_settings(&module, "image.png".into(), None, None),
+            original
+        );
+        legacy.apply(&mut module);
+        assert_eq!(
+            export_settings(&module, "image.png".into(), None, None),
+            original
+        );
+    }
+
+    #[test]
+    fn output_embedding_is_opt_in_and_old_templates_restore_identical_settings() {
+        let mut module =
+            QueueOutput::new(ExportFormat::Png, "image.png".into(), Default::default());
+        let settings =
+            |module: &QueueOutput| export_settings(module, "image.png".into(), None, None);
+        let original = settings(&module);
+        let mut old = serde_json::to_value(templates::Output::capture(&module)).unwrap();
+        assert!(old.get("embed_profile").is_none());
+        let legacy: templates::Output = serde_json::from_value(old.clone()).unwrap();
+        old["embed_profile"] = serde_json::json!(true);
+        let custom: templates::Output = serde_json::from_value(old).unwrap();
+        custom.apply(&mut module);
+        assert!(!legacy.matches(&module));
+        assert!(custom.matches(&module));
+        assert_ne!(settings(&module), original);
+        legacy.apply(&mut module);
+        assert!(module.plain());
+        assert_eq!(settings(&module), original);
+    }
+
+    #[test]
+    fn old_movie_templates_keep_the_encoder_defaults() {
+        let mut module =
+            QueueOutput::new(ExportFormat::ProRes, "file.mov".into(), Default::default());
+        let mut saved = serde_json::to_value(templates::Output::capture(&module)).unwrap();
+        saved.as_object_mut().unwrap().remove("embed_profile");
+        module.embed_profile = true;
+        let old: templates::Output = serde_json::from_value(saved).unwrap();
+        old.apply(&mut module);
+        let output = export_settings(&module, "file.mov".into(), None, None);
+        assert!(!output.embed_profile);
+        assert!(output.output_profile.is_empty() && output.linear_light.is_none());
     }
 
     /// Templates saved by the previous version are kept, not reset.
@@ -4273,6 +5165,272 @@ mod tests {
         assert_eq!(render.span, Span::Custom(Time(0), Time(352_800_000)));
         assert_eq!(render.resolution, QueueResolution::Full);
         assert!(loaded.value.outputs["Mov"].pcm_audio);
+    }
+
+    /// CBR on an encoder without a constant bit rate: the item says under
+    /// "Done (with Warnings)" that the movie is VBR, in the UI language.
+    #[test]
+    fn an_encoder_without_cbr_is_told_under_the_item() {
+        let stage = Project::new().stage;
+        let report = |no_constant_bit_rate| bae_render::ExportReport {
+            no_constant_bit_rate,
+            ..Default::default()
+        };
+        assert!(report_warnings(&stage, &report(false)).is_empty());
+        let limit = bae_render::export::BitRateLimit {
+            rate: bae_model::FrameRate::FPS_59_94,
+            target: 199_000_000,
+        };
+        let limited = bae_render::ExportReport {
+            bit_rate_limit: Some(limit),
+            ..report(true)
+        };
+        let warnings = report_warnings(&stage, &limited);
+        assert_eq!(warnings.len(), 2);
+        assert!(warnings[0].contains("59.94") && warnings[0].contains("199 Mbps"));
+        assert_eq!(
+            report_warnings(&stage, &report(true)),
+            [tr(NO_CONSTANT_BIT_RATE)]
+        );
+        let chinese = ZH.iter().find(|(en, _)| *en == NO_CONSTANT_BIT_RATE);
+        assert_eq!(
+            chinese.map(|(_, zh)| *zh),
+            Some("这台电脑的编码器没有固定码率，已按 VBR 导出")
+        );
+    }
+
+    /// Characters no picture has are named with their layer and font, in the UI language.
+    #[test]
+    fn missing_characters_are_told_under_the_item() {
+        let stage = Project::new().stage;
+        let report = bae_render::ExportReport {
+            undrawn_text: vec![bae_render::UndrawnText {
+                layer: PrimPath::new("/comps/a/layers/Title").unwrap(),
+                font: "SomeFont".into(),
+                characters: "宋体".into(),
+            }],
+            ..Default::default()
+        };
+        let said = report_warnings(&stage, &report);
+        assert_eq!(said.len(), 1);
+        for part in ["宋体", "SomeFont", "Title"] {
+            assert!(said[0].contains(part), "{said:?}");
+        }
+        let (en, zh) = ZH.iter().find(|(en, _)| *en == TEXT_UNDRAWN).unwrap();
+        for key in ["{characters}", "{font}", "{layer}"] {
+            assert!(en.contains(key) && zh.contains(key));
+        }
+    }
+
+    /// Bitrate Encoding is part of an output module template; templates
+    /// saved before it are VBR, 1 pass.
+    #[test]
+    #[ignore = "owns the one-time startup list of movie modules"]
+    fn installed_movie_module_round_trips_its_id_suffix_and_private_options() {
+        use bae_media::export::MovieWriter;
+        use bae_media::{EncodeSettings, Encoder, EncoderFormat, MediaEncoders, MediaError};
+
+        struct TestWriter(&'static str, &'static str);
+        impl EncoderFormat for TestWriter {
+            fn id(&self) -> &str {
+                self.0
+            }
+            fn supports(&self, _: &EncodeSettings) -> bool {
+                true
+            }
+            fn create(&self, _: &EncodeSettings) -> Result<Box<dyn Encoder>, MediaError> {
+                panic!("choosing a format must not create a file")
+            }
+        }
+
+        impl MovieWriter for TestWriter {
+            fn name(&self) -> &str {
+                "Shared name"
+            }
+            fn extension(&self) -> &str {
+                self.1
+            }
+            fn carries_alpha(&self) -> bool {
+                self.1 == "b3o"
+            }
+        }
+
+        let before = ExportFormat::parse("mov");
+        let mut out = QueueOutput::new(
+            ExportFormat::Png,
+            "clip_[####].png".into(),
+            Default::default(),
+        );
+        MediaEncoders::install_writers(vec![
+            Arc::new(TestWriter("test/2", "b3o")),
+            Arc::new(TestWriter("test/1", "mov")),
+        ]);
+        let a = ExportFormat::writers()
+            .find(|f| f.name() == "test/1")
+            .unwrap();
+        let b = ExportFormat::writers()
+            .find(|f| f.name() == "test/2")
+            .unwrap();
+        assert_eq!(ExportFormat::parse("test/2"), None);
+        assert_eq!(ExportFormat::parse("mov"), before);
+        assert_eq!(ExportFormat::parse("b3o"), None);
+        assert_eq!(format_label(a), format_label(b));
+        assert!(format_available(a) && format_available(b));
+        assert!(!a.is_quicktime() && !a.carries_audio() && !a.carries_alpha());
+        assert!(b.carries_alpha() && !b.carries_audio());
+        out.set_format(b);
+        assert_eq!(out.output, "clip.b3o");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(&out.output);
+        assert_eq!(output_path(&path, b, "comp").unwrap(), path);
+        out.writer_options = vec![255, 0, 7];
+        out.preserve_rgb = true;
+        out.embed_profile = true;
+        out.output_profile = "Test: RGB".into();
+        out.linear_light = Some(false);
+        check_writer_library(&out);
+        let saved = serde_json::to_string(&templates::Output::capture(&out)).unwrap();
+        let template: templates::Output = serde_json::from_str(&saved).unwrap();
+        assert!(template.matches(&out));
+        out.set_format(a);
+        assert_eq!(out.output, "clip.mov");
+        assert!(out.writer_options.is_empty());
+        assert!(!template.matches(&out));
+        template.apply(&mut out);
+        assert_eq!(out.format, b);
+        assert_eq!(out.output, "clip.b3o");
+        let job = export_settings(&out, path, None, None);
+        assert_eq!(job.writer_options, [255, 0, 7]);
+        out.writer_options[2] = 8;
+        assert!(!template.matches(&out));
+        let missing: templates::Output =
+            serde_json::from_str(&saved.replace("test/2", "gone")).unwrap();
+        missing.apply(&mut out);
+        assert_eq!(out.writer_options[2], 8);
+        assert!(!missing.matches(&out));
+        out.set_format(ExportFormat::Png);
+        assert_eq!(out.output, "clip_[####].png");
+        assert!(out.writer_options.is_empty());
+    }
+
+    fn check_writer_library(out: &QueueOutput) {
+        let native = QueueOutput::new(ExportFormat::Png, "frame.png".into(), Default::default());
+        let mut library = Library::default();
+        library
+            .outputs
+            .insert("Probe".into(), templates::Output::capture(out));
+        library
+            .outputs
+            .insert("Still".into(), templates::Output::capture(&native));
+        library
+            .output_defaults
+            .insert(Purpose::Movie, "Probe".into());
+        library
+            .output_defaults
+            .insert(Purpose::Frame, "Still".into());
+        let check = |lib: &Library| {
+            assert_eq!(lib.output_defaults, library.output_defaults);
+            assert_eq!(lib.outputs.len(), 2);
+            assert!(lib.outputs["Still"].matches(&native));
+            let mut restored = native.clone();
+            assert!(templates::apply_output(&mut restored, Some(lib), "Probe"));
+            assert_eq!(restored.format, out.format);
+            assert_eq!(restored.writer_options, out.writer_options);
+            assert!(templates::Output::capture(out).matches(&restored));
+        };
+        let mut legacy = serde_json::to_value(&library).unwrap();
+        let format = legacy["outputs"]["Probe"]["format"].as_str().unwrap();
+        assert!(format.starts_with("aeio:1:"));
+        assert_eq!(legacy["outputs"]["Still"]["format"], "png");
+        let entry = legacy["outputs"]["Probe"].as_object_mut().unwrap();
+        for field in [
+            "preserve_rgb",
+            "embed_profile",
+            "output_profile",
+            "linear_light",
+        ] {
+            entry.remove(field);
+        }
+        check(&serde_json::from_value(legacy.clone()).unwrap());
+        // A damaged or newer format must survive, without hiding other templates.
+        legacy["outputs"]["Probe"]["format"] = "aeio:1:{".into();
+        let unknown: Library = serde_json::from_value(legacy.clone()).unwrap();
+        assert!(unknown.outputs["Probe"].settings().is_none());
+        assert!(unknown.outputs["Still"].matches(&native));
+        assert_eq!(serde_json::to_value(unknown).unwrap(), legacy);
+
+        // Interchange with the actual older releases when run in the compatibility job.
+        if let Some(path) = std::env::var_os("BAE_TEST_WRITE_WRITER_LIBRARY") {
+            library.write(Path::new(&path)).unwrap();
+        }
+        if let Some(files) = std::env::var_os("BAE_TEST_READ_WRITER_LIBRARIES") {
+            for path in std::env::split_paths(&files) {
+                check(&Library::read(&path).unwrap());
+            }
+        }
+    }
+
+    #[test]
+    fn output_templates_keep_the_bitrate_encoding() {
+        let module = |constant| QueueOutput {
+            constant_bit_rate: constant,
+            ..QueueOutput::new(ExportFormat::H264, "/r/x.mp4".into(), Default::default())
+        };
+        let saved = serde_json::to_string(&templates::Output::capture(&module(true))).unwrap();
+        let constant: templates::Output = serde_json::from_str(&saved).unwrap();
+        assert!(constant.matches(&module(true)) && !constant.matches(&module(false)));
+        let mut applied = module(false);
+        constant.apply(&mut applied);
+        assert!(applied.constant_bit_rate);
+        let old: templates::Output =
+            serde_json::from_str(r#"{"format":"h264","alpha":false,"mbps":15.0}"#).unwrap();
+        assert!(old.matches(&module(false)) && !old.matches(&module(true)));
+        old.apply(&mut applied);
+        assert!(!applied.constant_bit_rate);
+    }
+
+    #[test]
+    fn rectangular_templates_keep_the_legacy_library_readable() {
+        #[derive(serde::Deserialize)]
+        enum LegacyResolution {
+            Full,
+            Third,
+        }
+        #[derive(serde::Deserialize)]
+        struct LegacyRender {
+            resolution: LegacyResolution,
+        }
+        #[derive(serde::Deserialize)]
+        struct LegacyLibrary {
+            render: std::collections::BTreeMap<String, LegacyRender>,
+        }
+
+        let comp = comp_info("/comps/a", "A");
+        let mut queue = RenderQueue::default();
+        let id = queue.add(&comp, Path::new("output"));
+        let item = queue.item_mut(id).unwrap();
+        let mut library = Library::default();
+        item.resolution = QueueResolution::Third;
+        library
+            .render
+            .insert("old".into(), templates::Render::capture(item));
+        item.resolution = QueueResolution::Custom([2, 3]);
+        item.depth = Some(32);
+        library
+            .render
+            .insert("new".into(), templates::Render::capture(item));
+        let data = serde_json::to_string(&library).unwrap();
+        let legacy: LegacyLibrary = serde_json::from_str(&data).unwrap();
+        assert!(matches!(
+            legacy.render["old"].resolution,
+            LegacyResolution::Third
+        ));
+        assert!(matches!(
+            legacy.render["new"].resolution,
+            LegacyResolution::Full
+        ));
+        let restored: Library = serde_json::from_str(&data).unwrap();
+        assert_eq!(library.render, restored.render);
     }
 
     #[test]
@@ -4503,7 +5661,7 @@ mod tests {
         let item = &q.items()[0];
         assert_eq!((item.start, item.end, item.frame_count()), (3, 8, 6));
         let first = &item.outputs[0];
-        if cfg!(any(target_os = "macos", windows)) {
+        if DEFAULT_FORMAT == ExportFormat::H264 {
             assert_eq!(first.format, ExportFormat::H264);
             assert_eq!(
                 PathBuf::from(&first.output),
@@ -4688,6 +5846,17 @@ mod tests {
             path: movie.clone(),
         };
         assert!(failure_message(&error, zh).contains(&format!("已经渲染的部分在“{file}”里")));
+        let error = RenderError::UnverifiedMovie {
+            path: movie.clone(),
+        };
+        assert_eq!(
+            failure_message(&error, zh),
+            format!("无法确认影片的文件头是否有效。文件已保留在“{file}”。")
+        );
+        assert_eq!(
+            failure_message(&RenderError::RejectedBitRate, zh),
+            "编码器不接受这个码率。请降低码率或换一个编码器。"
+        );
         let error = RenderError::EncodeSize {
             codec: "H.264",
             size: [9000, 9000],
@@ -4695,6 +5864,16 @@ mod tests {
         assert_eq!(
             failure_message(&error, zh),
             "无法用 H.264 编码 9000 × 9000 的画面。请改用 HEVC 或 ProRes，或者在输出模块里把尺寸改小。"
+        );
+        let error = RenderError::LayerTooLarge {
+            layer: PrimPath::new("/comps/main/layers/转场").unwrap(),
+            frame: Some(385),
+            size: [12290, 21740],
+            limit: 16384,
+        };
+        assert_eq!(
+            failure_message(&error, zh),
+            "渲染停在了第 385 帧：图层“转场”要一张 12290 × 21740 的图，这块显卡一边最多 16384。请把这个图层或它的效果改小，或者用低一档的分辨率渲染。"
         );
         let error = RenderError::UnreadableFootage {
             file: file.clone(),
@@ -4753,6 +5932,173 @@ mod tests {
         );
     }
 
+    /// The end of a render says where the files are, or why there are none, with a way there.
+    #[test]
+    fn the_end_of_a_render_says_where_the_files_are() {
+        let dir = Path::new("/r");
+        let mut q = RenderQueue::default();
+        let ids = ["A", "B", "C"].map(|n| q.add(&comp_info(&format!("/comps/{n}"), n), dir));
+        let done = |file: &str| ItemStatus::Done {
+            files: 1,
+            first: file.into(),
+            seconds: 1.,
+            warnings: Vec::new(),
+        };
+        let said = |q: &RenderQueue, n: usize| over(&q.items().iter().take(n).collect::<Vec<_>>());
+        let stopped = ItemStatus::Stopped {
+            done: 0,
+            total: 6,
+            first: None,
+        };
+        q.item_mut(ids[0]).unwrap().status = stopped;
+        assert_eq!(said(&q, 1), None, "stopped by hand");
+
+        q.item_mut(ids[0]).unwrap().status = done("/r/a.mp4");
+        let one = said(&q, 1).unwrap();
+        assert!(one["text"].as_str().unwrap().contains("/r/a.mp4"), "{one}");
+        assert_eq!(one["action"]["id"], bae_ui::action::ids::REVEAL_FILE);
+        assert_eq!(one["action"]["params"]["path"], "/r/a.mp4");
+
+        q.item_mut(ids[1]).unwrap().status = done("/r/b.mp4");
+        let two = said(&q, 2).unwrap();
+        let text = two["text"].as_str().unwrap();
+        assert!(text.contains('2') && text.contains("/r/b.mp4"), "{two}");
+
+        // One that failed goes first, with the whole path and the reason.
+        let item = q.item_mut(ids[2]).unwrap();
+        item.status = ItemStatus::Failed("the disk is full".to_owned());
+        item.written = vec!["/r/c.mp4".into()];
+        let failed = said(&q, 3).unwrap();
+        let text = failed["text"].as_str().unwrap();
+        assert!(
+            text.contains("/r/c.mp4") && text.contains("the disk is full"),
+            "{failed}"
+        );
+        assert_eq!(failed["action"]["id"], bae_ui::action::ids::SHOW_PANEL);
+        assert_eq!(failed["action"]["params"]["panel"], "render_queue");
+    }
+
+    /// The queue is drawn at once whatever the disk does, also with outputs on a share that is
+    /// gone, and asks it once for each output, not once for each frame.
+    #[test]
+    fn drawing_the_queue_does_not_wait_for_a_disk() {
+        let mut q = RenderQueue::default();
+        let ids: Vec<u64> = (0..10)
+            .map(|n| {
+                let id = q.add(&comp_info("/comps/a", "A"), Path::new("/r"));
+                q.item_mut(id).unwrap().outputs[0].output = format!("/share/{n}.mp4");
+                id
+            })
+            .collect();
+        // It answers once it is let go, and says nothing until then.
+        let gone = Arc::new(Mutex::new(()));
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let disk = Disk(Arc::new({
+            let (gone, asked) = (gone.clone(), asked.clone());
+            move |_| {
+                asked.fetch_add(1, Ordering::SeqCst);
+                drop(gone.lock());
+                false
+            }
+        }));
+        let ctx = egui::Context::default();
+        bae_ui::theme::apply(&ctx);
+        let columns: Vec<&Column> = COLUMNS.iter().collect();
+        let mut views = std::collections::HashMap::<u64, ItemView>::new();
+        let mut draw = |q: &mut RenderQueue| {
+            for _ in 0..100 {
+                let mut drawn = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    for (i, item) in q.items.iter_mut().enumerate() {
+                        let view = views.entry(item.id).or_default();
+                        ui.push_id(item.id, |ui| {
+                            item_ui(
+                                ui,
+                                i + 1,
+                                item,
+                                None,
+                                &columns,
+                                None,
+                                None,
+                                view,
+                                &disk,
+                                &mut None,
+                                &mut None,
+                                &mut None,
+                            );
+                        });
+                    }
+                });
+                drawn.textures_delta.clear();
+            }
+        };
+        let times = |n: usize| {
+            let deadline = crate::tests::hang_deadline();
+            while asked.load(Ordering::SeqCst) < n {
+                assert!(Instant::now() < deadline, "asked {asked:?} times, not {n}");
+                std::thread::yield_now();
+            }
+            assert_eq!(asked.load(Ordering::SeqCst), n);
+        };
+        let held = gone.lock();
+        draw(&mut q);
+        times(10);
+        drop(held);
+        draw(&mut q);
+        times(10);
+        // Another output is another question. What was rendered is none, nor what failed: that is
+        // where the render wrote.
+        q.item_mut(ids[0]).unwrap().outputs[0].output = "/share/other.mp4".to_owned();
+        let item = q.item_mut(ids[1]).unwrap();
+        item.written = vec!["/share/1.mp4".into()];
+        item.status = ItemStatus::Done {
+            files: 1,
+            first: "/share/1.mp4".into(),
+            seconds: 1.,
+            warnings: Vec::new(),
+        };
+        draw(&mut q);
+        times(11);
+        assert!(over(&[&q.items()[1]]).is_some());
+        times(11);
+    }
+
+    /// What was typed is told apart from where the file goes only when they differ. A folder that
+    /// does not look like one is known once the disk has said so.
+    #[test]
+    fn another_place_than_the_one_given_is_told() {
+        let mut q = RenderQueue::default();
+        q.add(&comp_info("/comps/a", "A"), Path::new("/r"));
+        let mut module = q.items()[0].outputs[0].clone();
+        module.format = ExportFormat::H264;
+        let disk = Disk(Arc::new(|path| path == Path::new("/r/films")));
+        let (mut place, ctx) = (Place::default(), egui::Context::default());
+        let state = std::mem::discriminant(&ItemStatus::Queued);
+        let mut told = |output: &str| {
+            module.output = output.to_owned();
+            place.follow(&module, "A", state, &disk, &ctx);
+            let at_once = place.other_than(output).map(Path::to_owned);
+            let deadline = crate::tests::hang_deadline();
+            while !place.answered {
+                assert!(Instant::now() < deadline, "no answer for {output}");
+                std::thread::yield_now();
+                place.follow(&module, "A", state, &disk, &ctx);
+            }
+            (at_once, place.other_than(output).map(Path::to_owned))
+        };
+        let folder = Some(PathBuf::from("/r/out/A.mp4"));
+        let videos = Some(default_output_dir().join("a.mp4"));
+        assert_eq!(told("/r/a.mp4"), (None, None));
+        assert_eq!(
+            told("/r/a.mov"),
+            (None, None),
+            "the extension is told by itself"
+        );
+        assert_eq!(told("/r/out/"), (folder.clone(), folder));
+        assert_eq!(told("a.mp4"), (videos.clone(), videos));
+        assert_eq!(told(""), (None, None));
+        assert_eq!(told("/r/films"), (None, Some("/r/films/A.mp4".into())));
+    }
+
     /// Issue #110: an empty output is refused; a name without the format's
     /// extension gets it; one with an image or movie extension is kept.
     #[test]
@@ -4785,6 +6131,15 @@ mod tests {
         assert_eq!(
             p("/r/out/", ExportFormat::Png),
             Path::new("/r/out/Comp 1_[####].png")
+        );
+        // Not a whole path: where outputs begin, not where the program runs.
+        assert_eq!(
+            p("films/a.mp4", ExportFormat::H264),
+            default_output_dir().join("films/a.mp4")
+        );
+        assert_eq!(
+            p("films/", ExportFormat::H264),
+            default_output_dir().join("films/Comp 1.mp4")
         );
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(
@@ -5145,6 +6500,10 @@ mod tests {
     #[test]
     fn movie_formats_channels_and_names() {
         for &f in FORMATS {
+            if matches!(f, ExportFormat::M4a | ExportFormat::Mp3) {
+                assert_eq!(format_available(f), ui_format_available(f));
+                continue;
+            }
             #[cfg(windows)]
             if let Some(codec) = mf_codec(f) {
                 assert_eq!(
@@ -5156,10 +6515,13 @@ mod tests {
             }
             assert_eq!(
                 format_available(f),
-                f == ExportFormat::Wav
+                f.is_audio()
+                    || f == ExportFormat::Gif
+                    || f == ExportFormat::Avi
                     || f == ExportFormat::QuickTimeAnimation
+                    || f.is_prores()
                     || f.is_image()
-                    || cfg!(target_os = "macos"),
+                    || cfg!(any(target_os = "macos", target_os = "linux")),
                 "{f:?}"
             );
         }
@@ -5234,6 +6596,17 @@ mod tests {
             s(ExportFormat::Png, Channels::Rgb).alpha,
             ExportAlpha::Background
         );
+        // Bitrate Encoding: CBR where the format has the option.
+        let constant = |format| {
+            let mut module = module(format, Channels::Rgb);
+            module.constant_bit_rate = true;
+            (module.plain(), map(&module).constant_bit_rate)
+        };
+        assert!(!s(ExportFormat::H264, Channels::Rgb).constant_bit_rate);
+        assert_eq!(constant(ExportFormat::H264), (false, true));
+        assert_eq!(constant(ExportFormat::Hevc), (false, true));
+        assert_eq!(constant(ExportFormat::QuickTimeH264), (true, false));
+        assert_eq!(constant(ExportFormat::Png), (true, false));
         // H.264 has no alpha: RGB over the background whatever is asked.
         let h264 = s(ExportFormat::H264, Channels::RgbAlpha);
         assert_eq!(
@@ -5250,6 +6623,16 @@ mod tests {
         let mut straight = module(ExportFormat::QuickTimeAnimation, Channels::RgbAlpha);
         straight.straight = true;
         assert_eq!(map(&straight).alpha, ExportAlpha::Straight);
+        // Only ProRes 4444 with premultiplied alpha is told of.
+        for format in FORMATS.iter().copied() {
+            let deep = matches!(
+                format,
+                ExportFormat::ProRes4444 | ExportFormat::ProRes4444Xq
+            );
+            assert_eq!(read_as_straight(format, Channels::RgbAlpha, false), deep);
+            assert!(!read_as_straight(format, Channels::RgbAlpha, true));
+            assert!(!read_as_straight(format, Channels::Rgb, false));
+        }
         let mut exr = module(ExportFormat::Exr, Channels::RgbAlpha);
         exr.straight = true;
         assert_eq!(map(&exr).alpha, ExportAlpha::Premultiplied);
@@ -5313,7 +6696,6 @@ mod tests {
         let formats: Vec<_> = [
             ExportFormat::H264,
             ExportFormat::ProRes4444,
-            #[cfg(target_os = "macos")]
             ExportFormat::ProRes422,
             #[cfg(any(windows, target_os = "macos"))]
             ExportFormat::QuickTimeH264,
@@ -5488,6 +6870,80 @@ mod tests {
         assert_eq!(corner("alpha.png")[3], 0, "RGB + Alpha: transparent");
     }
 
+    /// Bitrate Encoding reaches the encoder: a picture that stands still,
+    /// rendered through the queue, is a small movie as VBR, 1 pass and has
+    /// the whole rate as CBR.
+    #[cfg(target_vendor = "apple")]
+    #[test]
+    fn bitrate_encoding_is_what_gets_written() {
+        let Some(gpu) = gpu() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        // Macs without a constant bit rate in their encoder cap the rate
+        // instead: nothing to tell apart here.
+        let mut probe = bae_media::EncodeSettings::new(
+            dir.path().join("probe.mp4"),
+            bae_media::VideoCodec::H264,
+            640,
+            360,
+            FrameRate::FPS_30,
+        );
+        (probe.bit_rate, probe.constant_bit_rate) = (Some(4_000_000), true);
+        let encoder = bae_media::MediaEncoders::builtin().create(&probe).unwrap();
+        let constant = encoder.settings().constant_bit_rate;
+        encoder.abort();
+        if !constant {
+            eprintln!("SKIP: no constant bit rate in this H.264 encoder");
+            return;
+        }
+        let mut b = bae_render::fixture::SceneBuilder::new();
+        let comp = b
+            .comp("main", 640, 360, FrameRate::FPS_30, Time::from_seconds(3.0))
+            .unwrap();
+        b.solid_layer(
+            &comp,
+            "red",
+            [1.0, 0.0, 0.0, 1.0],
+            [320, 180],
+            [160.0, 90.0],
+        )
+        .unwrap();
+        let stage = Project::from_stage(b.into_stage()).stage;
+        let info = bae_motion::query::comp_info(&stage, &comp).unwrap();
+        let mut q = RenderQueue::default();
+        for (name, constant) in [("vbr.mp4", false), ("cbr.mp4", true)] {
+            let id = q.add_with_format(&info, dir.path(), ExportFormat::H264);
+            let module = &mut q.item_mut(id).unwrap().outputs[0];
+            module.output = dir.path().join(name).to_string_lossy().into_owned();
+            (module.bit_rate_mbps, module.constant_bit_rate) = (4.0, constant);
+        }
+        assert!(q.begin());
+        let mut renderer = Renderer::new(gpu);
+        let mut evaluator = AnimEvaluator::new(None);
+        let frames =
+            |c: &PrimPath| bae_motion::query::comp_info(&stage, c).map(|i| i.frame_count());
+        while let Some(job) = q.take_next(&frames) {
+            let status = render_job(
+                &mut renderer,
+                &mut evaluator,
+                &stage,
+                &job,
+                &mut |_, _| {},
+                None,
+            )
+            .unwrap();
+            assert!(matches!(status, ItemStatus::Done { .. }), "{status:?}");
+        }
+        let bytes = |name: &str| std::fs::metadata(dir.path().join(name)).unwrap().len();
+        let (variable, constant) = (bytes("vbr.mp4"), bytes("cbr.mp4"));
+        // Three seconds at 4 Mbps are 1.5 MB; the encoder starts below it.
+        assert!(
+            variable < 150_000 && (750_000..2_000_000).contains(&constant),
+            "VBR {variable} bytes, CBR {constant} bytes"
+        );
+    }
+
     /// Output Module Channels, Depth, Color, Starting # and the TIFF / EXR
     /// options are what gets written: a half-transparent red solid rendered
     /// through the queue, read back from the files.
@@ -5524,6 +6980,9 @@ mod tests {
         });
         add("unmatted.tif", ExportFormat::Tiff, 0, &|m| {
             (m.straight, m.compression) = (true, Some("lzw".into()));
+        });
+        add("matted.tga", ExportFormat::Targa, 0, &|m| {
+            (m.channels, m.compression) = (Channels::RgbAlpha, Some("rle".into()));
         });
         add("float.tif", ExportFormat::Tiff, 0, &|m| {
             (m.channels, m.bits) = (Channels::RgbAlpha, 32);
@@ -5603,6 +7062,14 @@ mod tests {
             decode("unmatted.tif").pixel_f32(2, 2),
             [1.0, 0.0, 0.0, 1.0],
             "unmatted",
+        );
+        // Targa: 32 bits, run-length coded, the first row at the top.
+        let tga = bytes("matted.tga");
+        assert_eq!((tga[2], tga[16], tga[17]), (10, 32, 0x28));
+        near(
+            decode("matted.tga").pixel_f32(2, 2),
+            [0.5, 0.0, 0.0, 0.5],
+            "targa",
         );
         // Floating Point+, premultiplied (associated) alpha, uncompressed.
         let tif = bytes("float.tif");
@@ -5706,6 +7173,11 @@ mod tests {
                 ..resize(true)
             },
         );
+        add("grid.png", OutputGeometry::default());
+        let last = q.items.last_mut().unwrap();
+        last.resolution = QueueResolution::Custom([3, 2]);
+        last.depth = Some(32);
+        assert_eq!(last.resolution.size([1, 1], &info), [14, 12]);
         assert!(q.begin());
         let mut renderer = Renderer::new(gpu);
         let mut evaluator = AnimEvaluator::new(None);
@@ -5759,6 +7231,10 @@ mod tests {
         let f = decode("both.png");
         assert_eq!((f.width, f.height), (10, 12));
         near(f.pixel_f32(3, 6), BLUE, "resized, then cropped");
+        let f = decode("grid.png");
+        assert_eq!((f.width, f.height), (14, 12));
+        near(f.pixel_f32(1, 4), RED, "rectangular cells");
+        near(f.pixel_f32(10, 4), BLUE, "rectangular cells");
         let f = decode("off.png");
         assert_eq!((f.width, f.height), (40, 24));
     }
@@ -5783,7 +7259,7 @@ mod tests {
         let mut q = RenderQueue::default();
         let id = q.add(&comp_info("/comps/a", "A"), Path::new("/r"));
         let module = &q.items().iter().find(|i| i.id == id).unwrap().outputs[0];
-        if cfg!(any(target_os = "macos", windows)) {
+        if DEFAULT_FORMAT == ExportFormat::H264 {
             assert_eq!(
                 om_template(module),
                 Some("H.264 - Match Render Settings - 15 Mbps")
@@ -6197,29 +7673,54 @@ mod tests {
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
-    /// Export ▸ Play Sound When Render Finishes: the system's alert sound
-    /// once every item of the batch has rendered, none when it is off.
+    /// One system event for the whole render, including a failed item before
+    /// a successful one. Stopping a render and disabling the preference stay silent.
     #[test]
-    fn a_finished_render_plays_the_alert_sound() {
+    fn render_sound_follows_the_batch_outcome() {
         let Some(gpu) = gpu() else {
             return;
         };
+        bae_platform::record_launches();
         let (stage, comp) = project();
         let info = bae_motion::query::comp_info(&stage, &comp).unwrap();
-        for sound in [true, false] {
+        let snapshot = crate::preview_snapshot::PreviewSnapshot::take(&stage);
+        for (fail, stop, sound) in [
+            (true, false, true),
+            (false, false, true),
+            (false, true, true),
+            (true, false, false),
+            (false, false, false),
+        ] {
             let dir = tempfile::tempdir().unwrap();
             let queue = SharedRenderQueue::default();
-            {
+            let first = {
                 let mut q = queue.lock();
-                let id = q.add_with_format(&info, dir.path(), ExportFormat::Png);
-                let item = q.item_mut(id).unwrap();
-                item.outputs[0].output = dir.path().join("f_####.png").to_string_lossy().into();
-                (item.start, item.end) = (0, 1);
+                let mut add = |name: &str| {
+                    let id = q.add_with_format(&info, dir.path(), ExportFormat::Png);
+                    let item = q.item_mut(id).unwrap();
+                    item.outputs[0].output = dir.path().join(name).to_string_lossy().into();
+                    (item.start, item.end) = (0, 1);
+                    id
+                };
+                if fail {
+                    std::fs::write(dir.path().join("blocker"), b"x").unwrap();
+                }
+                let id = add(if fail {
+                    "blocker/f_####.png"
+                } else {
+                    "f_####.png"
+                });
+                if !stop {
+                    add("next_####.png");
+                }
                 q.sound_when_done = sound;
                 assert!(q.begin());
-            }
+                if stop {
+                    q.cancel(id);
+                }
+                id
+            };
             bae_platform::take_launches();
-            let snapshot = crate::preview_snapshot::PreviewSnapshot::take(&stage);
             run_worker(
                 &queue,
                 &snapshot,
@@ -6229,8 +7730,26 @@ mod tests {
                 AnimEvaluator::new(None),
                 None,
             );
-            let played = bae_platform::take_launches().contains(&bae_platform::Launch::Sound);
-            assert_eq!(played, sound);
+            let mut q = queue.lock();
+            assert_eq!(
+                matches!(q.item_mut(first).unwrap().status, ItemStatus::Failed(_)),
+                fail
+            );
+            let launches = bae_platform::take_launches();
+            assert_eq!(
+                launches.len(),
+                usize::from(sound && !stop),
+                "render sound count, fail={fail} stop={stop} sound={sound}"
+            );
+            if sound && !stop {
+                use bae_platform::{Launch, RenderSound};
+                let expected = if fail {
+                    RenderSound::Error
+                } else {
+                    RenderSound::Complete
+                };
+                assert_eq!(launches, [Launch::Sound(expected)]);
+            }
         }
     }
 

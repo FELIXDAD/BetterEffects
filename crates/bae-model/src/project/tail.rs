@@ -35,7 +35,7 @@ use zip::ZipArchive;
 use zip::read::{ArchiveOffset, Config};
 use zip::result::ZipError;
 
-use super::container::{self, ID_MARK, Stamp};
+use super::container::{self, ID_MARK, Out, Stamp};
 use super::{ProjectError, inode_of, team_folder};
 
 /// Smaller files are copied: that takes no time worth the difference.
@@ -160,6 +160,16 @@ impl Seek for Front {
 
 /// The zip of a project file.
 pub type ProjectZip = ZipArchive<BufReader<Front>>;
+
+/// Open an entry as a stream. Share the decoder setup across the project,
+/// package, template and update readers. Each still enforces its own limits.
+#[inline(never)]
+pub fn zip_entry(
+    zip: &mut ProjectZip,
+    index: usize,
+) -> Result<zip::read::ZipFile<'_, BufReader<Front>>, ZipError> {
+    zip.by_index(index)
+}
 
 /// `file`, any zip, read as a project's is: what reads a zip is in the executable once for
 /// each kind of file it reads from.
@@ -929,7 +939,7 @@ impl<'a> AtEnd<'a> {
         self,
         id: &str,
         goes: &dyn Fn(&[u8]) -> bool,
-        put: impl FnOnce(&mut zip::ZipWriter<Tail<'_>>) -> Result<(), ProjectError>,
+        put: impl FnOnce(&mut zip::ZipWriter<Out<'_>>) -> Result<(), ProjectError>,
     ) -> Result<Option<Stamp>, ProjectError> {
         let written = self.write_rest(id, goes, put);
         // (Whoever went on in our place cut off what we left.)
@@ -971,7 +981,7 @@ impl<'a> AtEnd<'a> {
             for i in 0..zip.len() {
                 if zip.by_index_data(i)?.header_start() >= self.before {
                     // To its end: that compares the checksum.
-                    let mut entry = zip.by_index(i)?;
+                    let mut entry = zip_entry(&mut zip, i)?;
                     while entry.read(&mut buffer)? > 0 {}
                 }
             }
@@ -1001,7 +1011,7 @@ impl<'a> AtEnd<'a> {
         &self,
         id: &str,
         goes: &dyn Fn(&[u8]) -> bool,
-        put: impl FnOnce(&mut zip::ZipWriter<Tail<'_>>) -> Result<(), ProjectError>,
+        put: impl FnOnce(&mut zip::ZipWriter<Out<'_>>) -> Result<(), ProjectError>,
     ) -> Result<Option<(u64, Vec<u8>)>, ProjectError> {
         let there = end_record(&self.file, self.before)
             .map_err(ZipError::Io)?
@@ -1023,7 +1033,7 @@ impl<'a> AtEnd<'a> {
         // the file; its directory is only kept in memory.
         let file = self.file.try_clone().map_err(ZipError::Io)?;
         let tail = Tail::new(file, self.before, self.lock);
-        let mut zip = zip::ZipWriter::new(tail.clone());
+        let mut zip = zip::ZipWriter::new(Out::End(tail.clone()));
         let written = put(&mut zip).and_then(|()| {
             // An entry is finished when the next one begins.
             let plain = zip::write::SimpleFileOptions::default();

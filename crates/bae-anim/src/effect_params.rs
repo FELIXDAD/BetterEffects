@@ -5,6 +5,7 @@
 
 use std::sync::{Arc, RwLock};
 
+use bae_model::effect::{curves, lumetri, mesh};
 use bae_model::{AttrSpec, PrimView, Time, Value, layer_styles};
 
 use crate::curve::Curve;
@@ -14,8 +15,20 @@ pub trait EffectParams: Send + Sync {
     /// The id of the parameter of effect `match_name` that `name` names: its
     /// English or localized name, or its own match name.
     fn id(&self, match_name: &str, name: &str) -> Option<u32>;
+    /// The names effect `match_name` has where nobody renamed it: English, then
+    /// Chinese where that is another. Empty for an effect the app does not know.
+    fn default_names(&self, match_name: &str) -> Vec<String> {
+        let _ = match_name;
+        Vec::new()
+    }
     /// The parameter's AE name (English).
     fn name(&self, match_name: &str, id: u32) -> Option<String>;
+    /// The Chinese names of the effect's parameters, by id, where they are not
+    /// the English ones.
+    fn chinese_names(&self, match_name: &str) -> Vec<(u32, String)> {
+        let _ = match_name;
+        Vec::new()
+    }
     /// How many parameters AE lists for the effect (`None`: an effect the
     /// app does not know). BAE's own helper parameters (a layer
     /// parameter's Input Stage menu) are not among them.
@@ -49,12 +62,24 @@ pub trait EffectParams: Send + Sync {
         let _ = match_name;
         Vec::new()
     }
+    /// The parameters of effect `match_name` that are a layer, by id: in an expression they are
+    /// that layer, not a property (AE 26.2.1). With each, whether one an instance does not
+    /// store is the layer the effect is on; else it is none.
+    fn layers(&self, match_name: &str) -> Vec<(u32, bool)> {
+        let _ = match_name;
+        Vec::new()
+    }
     /// The least and the greatest value of a parameter that has them
     /// ([`bae_model::ParamKind::range`]): what lies between its keyframes and
     /// what an expression gives are brought into this range.
     fn range(&self, match_name: &str, id: u32) -> Option<[f64; 2]> {
         let _ = (match_name, id);
         None
+    }
+    /// The app learns pseudo effect `match_name` from the definition an instance of it carries
+    /// ([`bae_model::effect::DEFINITION_ATTR`]), and answers for it from then on.
+    fn define(&self, match_name: &str, definition: &str) {
+        let _ = (match_name, definition);
     }
     /// Whether a plug-in renders the effect: it gets what it keeps besides the
     /// parameters ([`bae_model::effect::STATE_ATTR`]) with them.
@@ -73,6 +98,51 @@ pub fn set_effect_params(params: Arc<dyn EffectParams>) {
 
 pub(crate) fn effect_params() -> Option<Arc<dyn EffectParams>> {
     PARAMS.read().unwrap().clone()
+}
+
+/// The names effect `match_name` has where nobody renamed it, one a language
+/// ([`EffectParams::default_names`]).
+pub fn default_effect_names(match_name: &str) -> Vec<String> {
+    effect_params().map_or_else(Vec::new, |p| p.default_names(match_name))
+}
+
+/// What effect `match_name` can be called whose name is `name`: this first, and
+/// in the other languages while nobody renamed it, each with whether that is
+/// for a Chinese interface.
+pub fn effect_names(match_name: &str, name: &str) -> Vec<(String, bool)> {
+    let defaults = default_effect_names(match_name);
+    let others = bae_model::effect::names_elsewhere(&defaults, name);
+    // (English comes first.)
+    let chinese = |name: &str| {
+        defaults
+            .get(1)
+            .is_some_and(|zh| name.starts_with(zh.as_str()))
+    };
+    let names = std::iter::once(name.to_owned()).chain(others);
+    names
+        .map(|n| (chinese(&n), n))
+        .map(|(zh, n)| (n, zh))
+        .collect()
+}
+
+/// The Chinese names of effect `match_name`'s parameters, by id, where they are
+/// not the English ones ([`EffectParams::chinese_names`]).
+pub fn chinese_param_names(match_name: &str) -> Vec<(u32, String)> {
+    effect_params().map_or_else(Vec::new, |p| p.chinese_names(match_name))
+}
+
+/// Makes the pseudo effect `effect` known to the app, if it is one and new: a project or a preset
+/// brings its definition along. Whoever evaluates it asks here first, with or without a window.
+pub fn meet_effect(effect: &PrimView<'_>) {
+    let word = |attr: &str| effect.value(attr).and_then(Value::as_str);
+    if let Some(name) = word(crate::schema::effect::MATCH_NAME)
+        && bae_model::effect::is_pseudo(name)
+        && let Some(defs) = effect_params()
+        && defs.count(name).is_none()
+        && let Some(definition) = word(bae_model::effect::DEFINITION_ATTR)
+    {
+        defs.define(name, definition);
+    }
 }
 
 /// How expressions see a slider of [`EffectParams::shares`].
@@ -128,6 +198,9 @@ pub fn value_range(view: &PrimView<'_>, attr: &str) -> Option<(f64, f64)> {
         }?;
         return (min <= max).then_some((min, max));
     }
+    if let Some(axis) = bae_model::font_axis::of(view, attr) {
+        return Some((axis.min, axis.max));
+    }
     let range = crate::schema::range(view.prim_type(), attr)?;
     Some(match attr {
         // A range in characters, words or lines instead of percent.
@@ -160,10 +233,8 @@ pub fn curve_of(view: &PrimView<'_>, attr: &str, spec: &AttrSpec) -> Option<Curv
     Some(as_told(view, attr, curve))
 }
 
-fn as_told(view: &PrimView<'_>, attr: &str, mut curve: Curve) -> Curve {
-    if counts(view, attr) {
-        curve = curve.counting();
-    }
+fn as_told(view: &PrimView<'_>, attr: &str, curve: Curve) -> Curve {
+    let curve = going(view, attr, curve);
     match value_range(view, attr) {
         Some((min, max)) => curve.with_clamp(min, max),
         None => curve,
@@ -177,8 +248,29 @@ pub fn keyed_value(view: &PrimView<'_>, attr: &str, spec: &AttrSpec, t: Time) ->
     Some(as_told(view, attr, curve).sample(t))
 }
 
-/// Whether `attr` is a slider of whole numbers of the effect `view`.
-pub(crate) fn counts(view: &PrimView<'_>, attr: &str) -> bool {
-    parameter(view, attr)
-        .is_some_and(|(name, id)| effect_params().is_some_and(|params| params.counts(name, id)))
+/// `curve`, of `attr` of `view`, going from one keyframe to the next as the effect has it.
+pub(crate) fn going(view: &PrimView<'_>, attr: &str, curve: Curve) -> Curve {
+    if crate::schema::integer_slider(view, attr) {
+        return curve.counting();
+    }
+    match parameter(view, attr) {
+        Some(("ADBE CurvesCustom", 1)) => curve.going(|a, b, way| match (a, b) {
+            (Value::FloatList(a), Value::FloatList(b)) => {
+                Some(Value::FloatList(curves::between(a, b, way)))
+            }
+            _ => None,
+        }),
+        Some(("ADBE MESH WARP", 4)) => curve.going(|a, b, way| match (a, b) {
+            (Value::Bytes(a), Value::Bytes(b)) => {
+                Some(Value::Bytes(mesh::between(a, b, way)?.into()))
+            }
+            _ => None,
+        }),
+        Some(("ADBE Lumetri", id)) => match lumetri::between(id) {
+            Some(between) => curve.going(between),
+            None => curve,
+        },
+        Some((name, id)) if effect_params().is_some_and(|p| p.counts(name, id)) => curve.counting(),
+        _ => curve,
+    }
 }

@@ -10,8 +10,10 @@
 //! state, not in the project.
 
 pub(crate) mod cursor;
+pub mod extensions;
 pub mod toolbar;
 
+use crate::args;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -519,7 +521,7 @@ const NUDGES: &[(&str, i32, i32, &str)] = &[
 ];
 
 fn nudge_params(dx: i32, dy: i32) -> serde_json::Value {
-    serde_json::json!({ "dx": dx, "dy": dy })
+    args!({ "dx": dx, "dy": dy })
 }
 
 /// View > Split with New Locked Viewer: a new Composition viewer locked to
@@ -665,7 +667,7 @@ pub fn variants() -> Vec<(String, bae_ui::CommandVariant)> {
         .map(|(slot, title)| {
             (
                 crate::viewer::view3d::ids::SHORTCUT,
-                serde_json::json!({ "slot": slot }),
+                args!({ "slot": slot }),
                 *title,
             )
         });
@@ -683,7 +685,7 @@ pub fn variants() -> Vec<(String, bae_ui::CommandVariant)> {
     // shortcut editor (Ctrl/Cmd+' is the View menu's Show Grid).
     let grid = std::iter::once((
         "motion.view.show_grid",
-        serde_json::json!({ "key": "shift_quote" }),
+        args!({ "key": "shift_quote" }),
         "Show/Hide Grid",
     ));
     nudges
@@ -723,7 +725,7 @@ pub fn bindings() -> Vec<Binding> {
             [("Alt+4", "alpha"), ("Alt+5", "alpha_boundary"), ("Alt+6", "alpha_overlay")].map(
                 |(chord, channel)| {
                     Binding::new(chord, crate::viewer::display::SHOW_CHANNEL)
-                        .params(serde_json::json!({"channel": channel, "colorize": false}))
+                        .params(args!({"channel": channel, "colorize": false}))
                         .when("layer")
                 },
             ),
@@ -768,7 +770,7 @@ pub fn configure_camera_keys(app: &bae_app::App, prefs: &bae_prefs::PrefsStore) 
                     ("Shift+", crate::actions::ids::SET_COMP_MARKER),
                 ] {
                     let marker = Binding::new(&format!("{prefix}{number}"), action)
-                        .params(serde_json::json!({"number":number}));
+                        .params(args!({"number":number}));
                     map.bindings.retain(|b| b.chord != marker.chord);
                     map.bindings.push(marker);
                 }
@@ -819,6 +821,22 @@ pub enum PaintKind {
     RadialGradient,
 }
 
+impl PaintKind {
+    pub fn is_gradient(self) -> bool {
+        matches!(self, PaintKind::LinearGradient | PaintKind::RadialGradient)
+    }
+
+    /// Alt/Option-click on the swatch (AE 26.2.1).
+    pub(crate) fn next(self) -> Self {
+        match self {
+            PaintKind::None => PaintKind::Solid,
+            PaintKind::Solid => PaintKind::LinearGradient,
+            PaintKind::LinearGradient => PaintKind::RadialGradient,
+            PaintKind::RadialGradient => PaintKind::None,
+        }
+    }
+}
+
 /// Fill or stroke settings for new shapes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -826,6 +844,8 @@ pub struct Paint {
     pub kind: PaintKind,
     /// Straight RGBA, 0–1.
     pub color: [f64; 4],
+    /// Of a gradient; kept beside the color, as AE keeps both.
+    pub gradient: bae_motion::shape_paint::Gradient,
     /// Percent.
     pub opacity: f64,
     /// Blend mode id (`normal`, `multiply` …).
@@ -837,9 +857,35 @@ impl Default for Paint {
         Paint {
             kind: PaintKind::Solid,
             color: [1.0, 1.0, 1.0, 1.0],
+            gradient: Default::default(),
             opacity: 100.0,
             blend_mode: "normal".into(),
         }
+    }
+}
+
+impl Paint {
+    /// Takes over what a selected shape has: the next one drawn is like it (AE).
+    pub(crate) fn adopt(&mut self, other: &Paint) {
+        self.kind = other.kind;
+        self.opacity = other.opacity;
+        self.blend_mode.clone_from(&other.blend_mode);
+        if other.kind == PaintKind::Solid {
+            self.color = other.color;
+        } else if other.kind.is_gradient() {
+            self.gradient = other.gradient.clone();
+        }
+    }
+
+    /// The parameters a `shape.add` has for it.
+    pub(crate) fn of_new_shape(&self) -> serde_json::Value {
+        args!({
+            "color": self.color,
+            "opacity": self.opacity,
+            "paint": self.kind,
+            "gradient": self.kind.is_gradient().then_some(&self.gradient),
+            "blend_mode": self.blend_mode,
+        })
     }
 }
 
@@ -1072,6 +1118,7 @@ pub struct ToolOptions {
     pub puppet_show_mesh: bool,
     pub puppet_expansion: f64,
     pub puppet_density: f64,
+    pub puppet_triangles: f64,
     /// A new Overlap pin's In Front (percent) and Extent (pixels).
     pub puppet_in_front: f64,
     pub puppet_overlap_extent: f64,
@@ -1132,11 +1179,22 @@ impl Default for ToolOptions {
             puppet_show_mesh: false,
             puppet_expansion: 3.0,
             puppet_density: 10.0,
+            puppet_triangles: 50.0,
             puppet_in_front: 50.0,
             puppet_overlap_extent: 15.0,
             puppet_starch_amount: 0.3,
             puppet_starch_extent: 15.0,
             puppet_record: PuppetRecord::default(),
+        }
+    }
+}
+
+impl ToolOptions {
+    pub(crate) fn paint_mut(&mut self, stroke: bool) -> &mut Paint {
+        if stroke {
+            &mut self.stroke
+        } else {
+            &mut self.fill
         }
     }
 }
@@ -1167,9 +1225,14 @@ pub struct FillRequest {
 /// The tool state (an app resource through [`SharedTools`]).
 #[derive(Debug)]
 pub struct ToolState {
+    pub(crate) extensions: extensions::Extensions,
     current: Tool,
+    // NONE is a real suite value. Keep the last usable native tool until a
+    // user action or the next explicit plug-in choice replaces it.
+    plugin_none: bool,
     /// Last used member of each group (the button shows it; shortcuts return to it).
     last: HashMap<Group, Tool>,
+    last_camera: Option<Tool>,
     momentary: Option<Momentary>,
     pub options: ToolOptions,
     pub(crate) brushes: crate::paint_panels::BrushLibrary,
@@ -1196,8 +1259,11 @@ pub struct ToolState {
 impl Default for ToolState {
     fn default() -> Self {
         ToolState {
+            extensions: Default::default(),
             current: Tool::Selection,
+            plugin_none: false,
             last: HashMap::new(),
+            last_camera: None,
             momentary: None,
             options: ToolOptions::default(),
             brushes: Default::default(),
@@ -1216,8 +1282,11 @@ impl Default for ToolState {
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Saved {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    replacement: Option<String>,
     tool: Option<Tool>,
     last: Vec<Tool>,
+    last_camera: Option<Tool>,
     options: ToolOptions,
     brushes: crate::paint_panels::BrushLibrary,
 }
@@ -1238,8 +1307,12 @@ impl ToolState {
 
     /// Make `tool` the active tool (toolbar click, flyout, shortcut).
     pub fn set(&mut self, tool: Tool) {
+        self.plugin_none = false;
         self.current = tool;
         self.last.insert(tool.group(), tool);
+        if tool.is_camera() {
+            self.last_camera = Some(tool);
+        }
         self.momentary = None;
     }
 
@@ -1279,12 +1352,7 @@ impl ToolState {
                     Group::Orbit => Group::Pan,
                     Group::Pan => Group::Dolly,
                     Group::Dolly => Group::Orbit,
-                    _ => self
-                        .last
-                        .keys()
-                        .copied()
-                        .find(|g| matches!(g, Group::Orbit | Group::Pan | Group::Dolly))
-                        .unwrap_or(Group::Orbit),
+                    _ => self.last_camera.map_or(Group::Orbit, Tool::group),
                 };
                 self.shown(next)
             }
@@ -1341,8 +1409,10 @@ impl ToolState {
 
     fn save(&self) -> serde_json::Value {
         let saved = Saved {
+            replacement: self.extensions.selected.clone(),
             tool: Some(self.current),
             last: self.last.values().copied().collect(),
+            last_camera: self.last_camera,
             options: self.options.clone(),
             brushes: self.brushes.clone(),
         };
@@ -1353,12 +1423,14 @@ impl ToolState {
         let Ok(saved) = serde_json::from_value::<Saved>(value.clone()) else {
             return;
         };
+        self.last_camera = saved.last_camera.filter(|t| t.is_camera());
         for t in saved.last {
             self.last.insert(t.group(), t);
         }
         if let Some(t) = saved.tool {
             self.set(t);
         }
+        self.restore_pen(saved.replacement);
         self.options = saved.options;
         self.brushes = saved.brushes;
     }
@@ -1369,6 +1441,17 @@ impl ToolState {
 pub struct SharedTools(Arc<Mutex<ToolState>>);
 
 impl SharedTools {
+    pub(crate) fn connect_plugins(&self) {
+        let state = Arc::downgrade(&self.0);
+        bae_aex::windows::install_toolbar(move |id| {
+            let state = state.upgrade()?;
+            // A UI action can itself be waiting on this runner. Never wait
+            // for that action's toolbar lock while answering its question.
+            let mut tools = state.try_lock().ok()?;
+            tools.plugin_tool(id)
+        });
+    }
+
     pub fn lock(&self) -> MutexGuard<'_, ToolState> {
         self.0.lock().unwrap()
     }
@@ -1377,6 +1460,40 @@ impl SharedTools {
     pub fn current(&self) -> Tool {
         self.lock().current
     }
+}
+
+impl ToolState {
+    pub(crate) fn plugin_id(&self) -> u8 {
+        if self.plugin_none {
+            0
+        } else {
+            crate::effects::plugin_ui::tool_id(self.current())
+        }
+    }
+
+    pub(crate) fn plugin_tool(&mut self, id: Option<u8>) -> Option<u8> {
+        match id {
+            Some(0) => self.plugin_none = true,
+            Some(i) => self.set(crate::effects::plugin_ui::toolbar_tool(i)?),
+            None => (),
+        }
+        Some(self.plugin_id())
+    }
+}
+
+#[test]
+fn commands_query_and_change_the_same_tool_as_the_user() {
+    let mut tools = ToolState::default();
+    tools.set(Tool::Zoom);
+    assert_eq!(tools.plugin_tool(None), Some(14));
+    assert_eq!(tools.plugin_tool(Some(13)), Some(13));
+    assert_eq!(tools.current(), Tool::Hand);
+    assert_eq!(tools.plugin_tool(Some(0)), Some(0));
+    assert_eq!(tools.plugin_id(), 0);
+    assert_eq!(tools.plugin_tool(Some(255)), None);
+    assert_eq!(tools.plugin_tool(None), Some(0));
+    tools.set(Tool::Hand);
+    assert_eq!(tools.plugin_id(), 13);
 }
 
 /// The tools of the app (a default state when the module is not loaded, e.g. in
@@ -1488,6 +1605,9 @@ impl ActionHandler for ToolActions {
             t.free_transform_request = true;
             return true;
         }
+        if inv.id.starts_with(ids::CAMERA) && !crate::common::Comp3d::default().active(cx) {
+            return true;
+        }
         let toggle_pen = !matches!(inv.id.as_str(), ids::PEN | ids::PEN_CYCLE)
             || crate::prefs::current(cx.resources)
                 .bool("composition.pen_shortcut_toggles_mask_feather");
@@ -1529,6 +1649,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Dolly to Cursor Tool", "推拉至光标工具"),
     ("Dolly to Camera POI Tool", "推拉至摄像机目标点工具"),
     ("Rounded Rectangle Tool", "圆角矩形工具"),
+    ("Home Screen", "主页"),
     ("Ellipse Tool", "椭圆工具"),
     ("Polygon Tool", "多边形工具"),
     ("Star Tool", "星形工具"),
@@ -1617,6 +1738,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "Expansion of intrinsic shape used for deformation",
         "用于变形的内在形状扩展",
     ),
+    ("Triangles:", "三角形："),
+    ("Target number of mesh triangles", "网格的目标三角形数量"),
     ("Target mesh triangle density", "目标网格三角形密度"),
     (
         "Show the underlying structure used by the Puppet tool",

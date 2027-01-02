@@ -2,11 +2,102 @@
 //! see `bae_ui::i18n`; AE's Simplified Chinese UI terms).
 
 pub(crate) const ZH: &[(&str, &str)] = &[
+    ("Edit Parameter Translation...", "编辑参数翻译…"),
+    ("Edit Parameter Translation", "编辑参数翻译"),
+    ("Import Personal Dictionary...", "导入个人词典…"),
+    ("Import Personal Dictionary", "导入个人词典"),
+    ("Export Personal Dictionary...", "导出个人词典…"),
+    ("Export Personal Dictionary", "导出个人词典"),
+    (
+        "Cannot read the personal dictionary. The file was left untouched.",
+        "无法读取个人词典，已保留原文件。",
+    ),
+    (
+        "This parameter has no unique translation key.",
+        "无法唯一识别这个参数，不能编辑译文。",
+    ),
+    (
+        "Cannot import this file. Check the format, size and matching parameters.",
+        "导入失败。请检查词典格式、大小及是否有匹配的参数。",
+    ),
+    ("Personal dictionary exported.", "个人词典已导出。"),
+    (
+        "Could not export the personal dictionary.",
+        "无法导出个人词典。",
+    ),
+    (
+        "Import matching labels for this effect only",
+        "只导入当前效果匹配的参数和分组名",
+    ),
+    (
+        "Import personal labels for all effects in the file",
+        "导入文件中所有效果的个人译文",
+    ),
+    ("New entries", "新增"),
+    ("Conflicts", "冲突"),
+    ("Unchanged", "未改变"),
+    (
+        "Replace conflicting personal translations",
+        "用导入的译文替换有冲突的个人译文",
+    ),
+    ("Original name", "原名"),
+    ("Default translation", "默认译文"),
+    ("Personal translation", "个人译文"),
+    ("Hover note", "悬停说明"),
+    ("Restore default", "恢复默认"),
+    (
+        "Save to remove this personal translation.",
+        "保存后将移除这一条个人译文。",
+    ),
+    (
+        "Parameter translations are off. Saving will not enable them.",
+        "参数翻译已关闭，保存不会自动开启。",
+    ),
+    ("Saved entries", "已保存词条"),
+    (
+        "Dictionary changed on disk. Reopen the editor.",
+        "词典已被其他窗口修改，请重新打开编辑器。",
+    ),
+    (
+        "Cannot save the personal dictionary. No changes applied.",
+        "无法保存个人词典，修改未生效。",
+    ),
+    (
+        "Enter a translation without blank lines or control characters.",
+        "译文不能为空，译文和说明不能包含换行或控制字符。",
+    ),
+    ("Use effect translations", "使用效果词库译文"),
+    ("Show original effect text", "显示效果原文"),
+    ("Restore effect translations", "恢复效果词库译文"),
+    (
+        "Estimated from the current frame. Results may differ from After Effects.",
+        "按当前帧估算，和 AE 的结果可能不同。",
+    ),
+    ("Could not analyze the current frame.", "无法分析当前帧。"),
     (
         "Click to select, Shift-click to add, Alt-click to remove",
         "单击选择，Shift 加选，Alt 移除",
     ),
-    ("Source channels unavailable", "当前帧没有可用的素材通道"),
+    (
+        "The channels of an EXR do not come through a precomposition, in After Effects neither. Apply the effect to the layer of the EXR inside it.",
+        "EXR 的通道穿不过预合成，AE 里也一样。请把效果加到预合成里面那个 EXR 图层上。",
+    ),
+    (
+        "The channels of this frame are not read yet: show it in the viewer.",
+        "这一帧的通道还没读到：先让查看器显示这一帧。",
+    ),
+    (
+        "This layer's footage is no OpenEXR file: there are no channels to choose from.",
+        "这个图层的素材不是 OpenEXR 文件，没有通道可选。",
+    ),
+    (
+        "This EXR has no Cryptomatte. Renderers often save it as a file of its own: import that, and apply the effect to its layer.",
+        "这个 EXR 里没有 Cryptomatte。渲染器常把它单独存成一个文件：导入那个文件，把效果加到它的图层上。",
+    ),
+    (
+        "“{name}” is not in this EXR. Choose another here, or click an object in the viewer.",
+        "这个 EXR 里没有“{name}”。在这里换一个，或者在查看器里点一个物体。",
+    ),
     ("Layers", "图层"),
     ("Copy source", "复制源通道"),
     ("No object selected", "尚未选择物体"),
@@ -27,9 +118,29 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Pencil.AMP", "铅笔.AMP"),
     ("File version not recognized", "文件版本未被识别"),
     // Effect Controls / Effects & Presets.
+    ("Loading control…", "正在加载控件…"),
+    ("Waiting for plug-in…", "等待插件响应…"),
+    (
+        "Click to focus the open plug-in window.",
+        "点击切换到已打开的插件窗口。",
+    ),
     ("Swap Colors", "交换颜色"),
     ("Missing effect", "缺失效果"),
+    #[cfg(target_os = "linux")]
+    (
+        "Linux cannot run AE plug-ins. The effect and its settings are preserved.",
+        "Linux 无法运行 AE 插件，已保留效果和参数。",
+    ),
+    (
+        "Why: see Preferences > Plug-in & Script Folders",
+        "原因见“首选项 > 插件和脚本文件夹”",
+    ),
     ("BAE does not support {name}", "BAE 不支持 {name}"),
+    ("Legacy selection on the base frame", "基准帧沿用旧版选区"),
+    (
+        "Add a foreground stroke on the base frame to use the new selection method. It gives less weight to colors far from your strokes.",
+        "在基准帧上用对象遮罩补一笔前景，就会按新方法选取，减少误选远处的相似颜色。",
+    ),
     ("BAE built-in effect", "BAE 内置效果"),
     ("Not available in BAE yet", "BAE 暂不支持"),
     // AE 26 zh_CN ($$$/AE/EGG/LStr/1926).
@@ -38,8 +149,14 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "无法将效果应用于灯或摄像机。",
     ),
     ("Effect", "效果"),
+    ("GPU Accelerated", "GPU 加速"),
     ("Effects & Presets", "效果和预设"),
     ("Search", "搜索"),
+    ("Scanning…", "正在扫描…"),
+    (
+        "Scanning plug-ins. More effects may appear.",
+        "正在扫描插件，更多效果会陆续显示。",
+    ),
     (
         "Show Effects for All Color Depths",
         "显示所有颜色深度的效果",
@@ -50,6 +167,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Alphabetical", "按字母顺序"),
     ("Explorer Folders", "资源管理器文件夹"),
     ("Finder Folders", "查找程序文件夹"),
+    #[cfg(not(any(target_os = "macos", windows)))]
+    ("Folders", "文件夹"),
     ("Category", "类别"),
     ("Version", "版本"),
     ("Effect Manager", "效果管理器"),
@@ -100,6 +219,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Reorder Effects", "排列效果"),
     ("Renumber Effect Parameters", "更新效果参数的编号"),
     ("Effect On/Off", "效果开关"),
+    ("Effect Mask References", "效果蒙版引用"),
     ("Cut", "剪切"),
     ("Add Shape", "添加形状"),
     ("New Mask", "新建蒙版"),

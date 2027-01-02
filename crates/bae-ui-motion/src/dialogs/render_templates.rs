@@ -137,12 +137,15 @@ impl RenderTemplates {
     /// The templates there are: the built-in ones, then the user's.
     fn names(&self) -> Vec<String> {
         let library = Some(&self.library);
-        let names = match self.output {
+        let mut names = match self.output {
             true => templates::output_names(library),
-            false => templates::render_names(library),
+            false => templates::render_names(library)
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
         };
-        let shown = names.into_iter().filter(|n| !n.starts_with("_HIDDEN"));
-        shown.map(str::to_owned).collect()
+        names.retain(|name| !name.starts_with("_HIDDEN"));
+        names
     }
 
     fn own(&self, name: &str) -> bool {

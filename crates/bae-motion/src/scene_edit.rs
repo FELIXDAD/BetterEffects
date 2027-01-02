@@ -39,6 +39,14 @@ pub struct ApplySceneEditsParams {
 
 impl Command for ApplySceneEdits {
     type Params = ApplySceneEditsParams;
+    bae_model::read_command_params!(ApplySceneEditsParams {
+        layer,
+        times,
+        markers = default,
+        split = default,
+        precomps = default,
+        folder_name = default,
+    });
     type Output = LayersOutput;
     const ID: &'static str = "layer.apply_scene_edits";
     const TITLE: &'static str = "Apply Detections";
@@ -97,6 +105,7 @@ impl Command for ApplySceneEdits {
                 .run(
                     tx,
                     CreateFolderParams {
+                        items: Vec::new(),
                         name: Some(name),
                         parent: None,
                         label: None,

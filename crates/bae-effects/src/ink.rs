@@ -23,7 +23,6 @@ const FROM_INK: &[&str] = &[
     "ADBE Bilateral",
     "ADBE Reduce Interlace Flicker",
     "ADBE Sharpen",
-    "ADBE Smart Blur",
     // Channel
     "ADBE Arithmetic",
     "ADBE Invert",
@@ -447,6 +446,9 @@ fn transparency(def: &EffectDef, params: &EffectParams<'_>) -> Transparency {
 /// they go through half-size copies, add up along rows, scatter things, or need what only a
 /// frame has (`tests/ink.rs` has the others draw both and compares every bit).
 const NOT_IN_PARTS: &[&str] = &[
+    // Clipping the triangles of a folded patch to a different viewport
+    // changes the interpolated source coordinates, even at 32 bpc.
+    "ADBE BEZMESH",
     "ADBE Basic Text2",
     "ADBE Bilateral",
     "ADBE Block Dissolve",
@@ -579,18 +581,21 @@ const NEARLY: &[&str] = &[
 
 /// Effects that draw beyond the box of a layer's masks
 /// ([`Effect::draws_beyond_masks`]): in AE 26.2.1 each made the same picture of a masked
-/// layer as of a comp with that layer in it. (Others need not: CC Kaleida, CC HexTile, CC
+/// layer as of a comp with that layer in it, those that show another layer (Blend, Set
+/// Channels, …) when they are set to one. (Others need not: CC Kaleida, CC HexTile, CC
 /// Light Rays, CC Griddler, CC Star Burst and Fractal stay within it, as they do here.)
 const BEYOND_MASKS: &[&str] = &[
     "ADBE AutoColor",
     "ADBE AutoContrast",
     "ADBE AutoLevels",
     "ADBE Basic 3D",
+    "ADBE Blend",
     "ADBE Brush Strokes",
     "ADBE Bulge",
     "ADBE Camera Lens Blur",
     "ADBE Checkerboard",
     "ADBE Circle",
+    "ADBE Color Link",
     "ADBE Compound Blur",
     "ADBE Dust & Scratches",
     "ADBE Eyedropper Fill",
@@ -609,17 +614,22 @@ const BEYOND_MASKS: &[&str] = &[
     "ADBE Radial Blur",
     "ADBE Radial Shadow",
     "ADBE Scatter",
+    "ADBE Set Channels",
     "ADBE ShadowHighlight",
     "ADBE Solid Composite",
     "ADBE Turbulent Displace",
     "ADBE Twirl",
     "ADBE Wave Warp",
+    "APC CardWipeCam",
+    "APC Caustics",
     "CC Bend It",
     "CC Blobbylize",
     "CC Cylinder",
     "CC Glass",
+    "CC Glass Wipe",
     "CC Hair",
     "CC Light Burst 2.5",
+    "CC Mr. Smoothie",
     "CC PS Classic",
     "CC PS LE Classic",
     "CC Particle World",
@@ -633,6 +643,7 @@ const BEYOND_MASKS: &[&str] = &[
     "CC Split",
     "CC Split 2",
     "CC Vector Blur",
+    "CC WarpoMatic",
 ];
 
 /// Effects whose bump map is made of the colours of a layer, its transparent pixels'
@@ -669,6 +680,7 @@ pub(crate) fn told(effect: Arc<dyn Effect>, draws_for: Option<&str>) -> Arc<dyn 
     };
     let beyond = BEYOND_MASKS.contains(&draws_for.unwrap_or(name));
     if !ink
+        && name != "CC Scale Wipe"
         && parts == Parts::Others
         && hairs == Hairs::Split
         && !beyond
@@ -725,6 +737,34 @@ impl Told {
     }
 }
 
+// The shader displaces pixels along one axis. Each component of its inverse
+// map is monotone in x and y, so the four corners bound every sample.
+fn scale_wipe_input(p: Params<'_>, output: IRect) -> Option<IRect> {
+    let bounds = p.p.layer_bounds;
+    let size = DVec2::new(f64::from(bounds.width()), f64::from(bounds.height())) * p.p.scale;
+    let k = p.f(1) * 2.0 / size.length().max(1.);
+    if k == 0. || output.is_empty() {
+        return Some(output);
+    }
+    let center = DVec2::from_array(p.render_point(p.def.param(2)?, [0.; 2], size.to_array())?);
+    let (sin, cos) = p.f(3).to_radians().sin_cos();
+    let axis = DVec2::new(sin, -cos) * k.signum();
+    let mut extent = output;
+    for x in [output.x0, output.x1] {
+        for y in [output.y0, output.y1] {
+            let v = DVec2::new(f64::from(x), f64::from(y));
+            let q = (v - center).dot(axis).max(0.);
+            let source = (v - axis * (q - q / (1. + q * k.abs())))
+                .clamp(DVec2::splat(-1e8), DVec2::splat(1e8));
+            let at = source.floor().as_ivec2();
+            extent = extent.union(&IRect::new(at.x - 1, at.y - 1, at.x + 2, at.y + 2));
+        }
+    }
+    Some(extent)
+}
+
+// (Clippy says which method of the trait is missing here; see the test below.)
+#[deny(clippy::missing_trait_methods)]
 impl Effect for Told {
     fn range(&self) -> Range {
         self.range
@@ -756,6 +796,10 @@ impl Effect for Told {
 
     fn takes_hidden_colors(&self) -> bool {
         self.effect.takes_hidden_colors()
+    }
+
+    fn straight_map(&self, instance: &RenderEffect) -> Option<LayerDependency> {
+        self.effect.straight_map(instance)
     }
 
     fn sees_colors_under(&self) -> Option<Arc<dyn Effect>> {
@@ -817,8 +861,16 @@ impl Effect for Told {
         self.effect.repeats_edges(instance)
     }
 
+    fn sees_only_what_it_draws(&self, instance: &RenderEffect) -> bool {
+        self.effect.sees_only_what_it_draws(instance)
+    }
+
     fn scene_lights(&self, p: &EffectParams<'_>) -> bool {
         self.effect.scene_lights(p)
+    }
+
+    fn scene_times(&self, p: &EffectParams<'_>) -> Vec<Time> {
+        self.effect.scene_times(p)
     }
 
     fn def(&self) -> &EffectDef {
@@ -873,6 +925,20 @@ impl Effect for Told {
         self.effect.required_input(params, output, available)
     }
 
+    fn reads_beyond_comp(&self) -> bool {
+        matches!(
+            self.def().match_name.as_str(),
+            "ADBE Geometry2" | "CC Scale Wipe"
+        ) || self.effect.reads_beyond_comp()
+    }
+
+    fn shown_input(&self, params: &EffectParams<'_>, output: IRect) -> Option<IRect> {
+        if self.def().match_name == "CC Scale Wipe" {
+            return scale_wipe_input(Params::new(self.def(), params), output);
+        }
+        self.effect.shown_input(params, output)
+    }
+
     fn uses_scene(&self, p: &EffectParams<'_>) -> bool {
         self.effect.uses_scene(p)
     }
@@ -901,6 +967,14 @@ impl Effect for Told {
 
     fn full_surface(&self) -> bool {
         self.effect.full_surface()
+    }
+
+    fn goes_by_all(&self) -> bool {
+        self.effect.goes_by_all()
+    }
+
+    fn moved(&self, params: &EffectParams<'_>) -> Option<bae_render::effect::Moved> {
+        self.effect.moved(params)
     }
 
     fn varies_with_time(&self, params: &EffectParams<'_>) -> bool {

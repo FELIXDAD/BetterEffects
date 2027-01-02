@@ -23,10 +23,6 @@ use crate::cache::FrameKey;
 use crate::cache::RESTED;
 use crate::compact::Compact;
 
-/// The card's memory is the system's: a copy of what is on the card would only take
-/// more of it.
-const SHARED: bool = cfg!(target_vendor = "apple");
-
 struct Entry {
     picture: Arc<Compact>,
     /// [`FrameKey::variant`]: what was left out of it depends on what was asked for.
@@ -153,13 +149,19 @@ pub(crate) fn get(key: &FrameKey) -> Option<Arc<Compact>> {
 
 /// Keeps the picture of `key` where there is room for it: the last way it was asked for.
 pub(crate) fn keep(key: &FrameKey, picture: &Arc<Compact>) {
+    // On shared memory a copy of what is on the card would only take more of it.
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    let shared =
+        bae_gpu::level::machine().is_none_or(|m| !matches!(m.kind, bae_gpu::level::Kind::Card(_)));
+    #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
+    let shared = cfg!(target_vendor = "apple");
     let source = key.source;
     let mut pictures = PICTURES.lock();
     let pictures = pictures.get_or_insert_default();
     let needed = pictures.needed();
     let is_needed = needed.contains(&source);
     let there = pictures.entries.get(&source).map(|entry| entry.variant);
-    if SHARED && !is_needed || there == Some(key.variant) {
+    if shared && !is_needed || there == Some(key.variant) {
         return;
     }
     pictures.remove(source);

@@ -35,6 +35,43 @@ fn trackpad_pinch_keeps_the_pointer_fixed() {
     assert!(h.screen(200.0, 150.0).distance(at) < 0.5);
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_wheel_and_precise_zoom_in_the_viewer() {
+    let mut h = H::new();
+    h.viewer.zoom = Some(1.);
+    let at = h.screen(320., 180.);
+    let mut expected = 1.;
+    for (event, mods) in crate::zoom_input::pan_then_zoom(Modifiers::COMMAND) {
+        h.move_to(at, mods, vec![event]);
+    }
+    assert_eq!(h.viewer.zoom, Some(1.));
+    for (unit, delta, phase, steps) in crate::zoom_input::gestures() {
+        let modifiers = if unit == egui::MouseWheelUnit::Point {
+            Modifiers::COMMAND
+        } else {
+            Modifiers::NONE
+        };
+        h.move_to(
+            at,
+            modifiers,
+            vec![Event::MouseWheel {
+                unit,
+                delta: vec2(0., delta),
+                phase,
+                modifiers,
+            }],
+        );
+        h.frame(Vec::new(), Modifiers::NONE);
+        expected *= (1. + 0.125 * steps.signum()).powf(steps.abs());
+        let got = h.viewer.last_view.unwrap().scale * h.ctx.pixels_per_point();
+        assert!(
+            (got / expected - 1.).abs() < 0.0001,
+            "{phase:?} {delta}: {got} vs {expected}"
+        );
+    }
+}
+
 #[test]
 fn mouse_wheel_zooms_around_the_pointer_and_trackpads_pan() {
     let mut h = H::new();
@@ -110,6 +147,25 @@ fn zoom_keys_step_by_powers_of_two_and_slash_is_100() {
     assert!(h.action(crate::viewer::ZOOM_100));
     h.frame(Vec::new(), Modifiers::NONE);
     assert!((mag(&h) - 1.0).abs() < 1e-4, "{}", mag(&h));
+}
+
+#[test]
+fn native_magnification_starts_on_a_pixel_in_odd_sized_viewports() {
+    let mut h = H::new();
+    let info = query::comp_info(&h.stage, &h.comp).unwrap();
+    h.viewer.zoom = Some(1.0);
+    for ppp in [1.0, 1.25, 1.25 * 1.1, 1.5, 1.75, 2.0] {
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(1281., 801.) / ppp);
+        for pan in [egui::Vec2::ZERO, vec2(0.25, -0.5)] {
+            h.viewer.pan = pan;
+            let (view, _) = h.viewer.view(area, &info, ppp);
+            let origin = view.origin * ppp;
+            assert!((view.scale * ppp - 1.0).abs() < 1e-5);
+            for px in [origin.x, origin.y] {
+                assert!((px - px.round()).abs() < 0.001, "origin {px} at {ppp}x");
+            }
+        }
+    }
 }
 
 /// Fit (Shift+/) fills the panel past 100 %; Fit up to 100 % (Alt/Option+/,

@@ -24,7 +24,7 @@ use crate::error::PackageError;
 use crate::sequence;
 
 mod nearby;
-pub use nearby::{plan_others, plan_relink, plan_relink_nearby, same_series};
+pub use nearby::{photoshop_layer_file, plan_others, plan_relink, plan_relink_nearby, same_series};
 
 /// How an asset file was found on disk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]

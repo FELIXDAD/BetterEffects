@@ -39,15 +39,14 @@ impl Column {
     ];
     fn spec(self) -> (&'static str, f32, f32) {
         match self {
-            // AE 26's default widths (measured: edges at 68, 100, 133, 266,
-            // 403 and 520 pt with the disclosure cell before Label).
+            // AE 26: the first three edges are at 68, 100 and 133 pt.
             Self::Av => ("A/V Features", 63.0, 63.0),
             Self::Label => ("Label", 17.0, 17.0),
             Self::Index => ("#", 33.0, 22.0),
-            Self::Name => ("Source Name", 133.0, 65.0),
+            Self::Name => ("Source Name", 289.0, 100.0),
             Self::Comment => ("Comment", 120.0, 46.0),
             Self::Switches => ("Switches", 8.0 * SW + 17.0, 8.0 * SW),
-            Self::Modes => ("Modes", modes::MODES_W, modes::MODES_W),
+            Self::Modes => ("Modes", 286.0, modes::MIN_WIDTH),
             Self::Parent => ("Parent & Link", 117.0, 84.0),
             Self::Keys => ("Keys", 55.0, 45.0),
             Self::RenderTime => ("Render Time", 88.0, 55.0),
@@ -62,12 +61,18 @@ impl Column {
     }
 }
 
+/// Of the render times, where the card does not say when it goes from one layer to the next.
+pub(super) const WITHOUT_THE_CARD: &str =
+    "Without the graphics card's time: this one does not tell it layer by layer.";
+
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Columns {
     pub(super) layer_names: bool,
     shown: [bool; Column::ALL.len()],
     widths: [f32; Column::ALL.len()],
+    // Older layouts always stored 286, even when the fields did not fill it.
+    modes_resized: bool,
     split: Option<f32>,
     offset: f32,
 }
@@ -88,6 +93,7 @@ impl Default for Columns {
                 )
             }),
             widths: Column::ALL.map(|c| c.spec().1),
+            modes_resized: false,
             split: None,
             offset: 0.0,
         }
@@ -115,6 +121,10 @@ impl Columns {
     pub(crate) fn visible(&self, c: Column) -> bool {
         c == Column::Name || self.shown[c as usize]
     }
+    fn toggle_names(&mut self) {
+        self.layer_names = !self.layer_names;
+    }
+
     pub(super) fn toggle(&mut self, c: Column) {
         if c != Column::Name {
             self.shown[c as usize] = !self.visible(c);
@@ -136,7 +146,7 @@ impl Columns {
         self.shown[Column::Switches as usize] = !switches || modes;
         self.shown[Column::Modes as usize] = switches && !modes;
     }
-    pub(super) fn layout(&mut self, ui: &Ui, full: Rect) -> Cols {
+    pub(super) fn layout(&mut self, ui: &Ui, full: Rect, stage: &Stage) -> Cols {
         let mut edges = [(0.0, 0.0); 14];
         let mut x = 5.0;
         for c in Column::ALL {
@@ -144,21 +154,39 @@ impl Columns {
                 x += 15.0;
             } // The disclosure triangle always has its own cell.
             let width = if self.visible(c) {
-                self.widths[c as usize].clamp(c.spec().2, 640.0)
+                let saved = self.widths[c as usize];
+                if c == Column::Modes && !self.modes_resized && saved == c.spec().1 {
+                    modes::preferred_width(ui)
+                } else {
+                    saved.clamp(c.spec().2, 640.0)
+                }
             } else {
                 0.0
             };
             edges[c as usize] = (x, width);
             x += width;
         }
-        // AE leaves the outline 15 pt wider than its columns.
-        x += 15.0;
+        // AE 26.2.1: the line to the time graph is 17 pt right of the last column's edge.
+        x += 17.0;
         let bounds = (full.width() - 200.0).max(full.width() * 0.4);
+        // Preserve the time graph minimum before taking room from Source Name.
+        // Never save this temporary reduction as a user drag.
+        let name = Column::Name as usize;
+        let overflow = (self.split.unwrap_or(x).min(x) - bounds).max(0.0);
+        let shrink = overflow.min(edges[name].1 - Column::Name.spec().2);
+        edges[name].1 -= shrink;
+        for edge in &mut edges[name + 1..] {
+            edge.0 -= shrink;
+        }
+        x -= shrink;
         let min = 120.0_f32.min(bounds);
         let mut width = self.split.unwrap_or(x).clamp(min, bounds);
+        // Beside the header and the titles only: over the rows the line takes no press, and right
+        // of it a layer's in point is trimmed (AE 26.2.1).
+        let line = full.left() + width;
         let divider = Rect::from_min_max(
-            pos2(full.left() + width, full.top()),
-            pos2(full.left() + width + 4.0, full.bottom()),
+            pos2(line - 3.0, full.top()),
+            pos2(line + 1.0, full.top() + HEAD_H + COLS_H),
         );
         let handle = ui
             .interact(divider, ui.id().with("outline_split"), Sense::drag())
@@ -181,6 +209,7 @@ impl Columns {
             edge.0 -= self.offset;
         }
         Cols {
+            time_style: common::TimeStyle::read(stage),
             edges,
             end: x - self.offset,
             viewport: width,
@@ -331,7 +360,8 @@ impl Columns {
         self.menu(ui);
     }
 
-    pub(super) fn header_controls(&mut self, ui: &Ui, row: Rect, cols: &Cols) {
+    /// `whole`: the render times have the graphics card's in them.
+    pub(super) fn header_controls(&mut self, ui: &Ui, row: Rect, cols: &Cols, whole: bool) {
         let outline = Rect::from_min_max(row.min, pos2(row.left() + cols.end, row.bottom()));
         let header = ui
             .interact(outline, ui.id().with("timeline_columns"), Sense::click())
@@ -340,10 +370,19 @@ impl Columns {
             .ctx
             .input(|i| i.pointer.interact_pos())
             .map(|p| p.x - row.left());
+        let time = Column::RenderTime;
+        let header = match on {
+            Some(x)
+                if !whole && cols.visible(time) && cols.x(time) <= x && x < cols.right(time) =>
+            {
+                header.on_hover_text(tr(WITHOUT_THE_CARD))
+            }
+            _ => header,
+        };
         if header.clicked()
             && on.is_some_and(|x| cols.x(Column::Name) <= x && x < cols.right(Column::Name))
         {
-            self.layer_names = !self.layer_names;
+            self.toggle_names();
         }
         if header.secondary_clicked() {
             ui.data_mut(|d| {
@@ -391,17 +430,29 @@ impl Columns {
             if resp.dragged_by(egui::PointerButton::Primary) {
                 let width = (cols.width(c) + resp.drag_delta().x).clamp(c.spec().2, 640.0);
                 self.widths[c as usize] = width;
+                self.modes_resized |= c == Column::Modes;
             }
         }
     }
 }
 
-pub(super) struct Cols {
+#[cfg_attr(test, derive(Clone))]
+pub(crate) struct Cols {
+    pub(super) time_style: common::TimeStyle,
     edges: [(f32, f32); 14],
     pub(super) end: f32,
     pub(super) viewport: f32,
     content: f32,
 }
+/// What a click on one of a layer's times asks for.
+pub(super) enum TimeClick {
+    Drag(Column, f32),
+    /// The edge goes to the current time (Alt: moved, Cmd/Ctrl: stretched).
+    ToNow(&'static str),
+    /// The dialog of this column.
+    Asks(Column),
+}
+
 impl Cols {
     pub(super) fn x(&self, c: Column) -> f32 {
         self.edges[c as usize].0
@@ -424,8 +475,8 @@ impl Cols {
             row.y_range(),
         )
     }
-    /// The In / Out / Duration / Stretch cells. Returns the action an Alt-
-    /// (move) or Cmd/Ctrl-click (stretch) on the In or Out number asks for.
+    /// The In / Out / Duration / Stretch cells, numbers to click on (AE). Returns
+    /// what a click asks for.
     pub(super) fn extra_cells(
         &self,
         ui: &Ui,
@@ -433,54 +484,169 @@ impl Cols {
         info: &CompInfo,
         layer: &PrimPath,
         row: Rect,
-    ) -> Option<&'static str> {
+        timeline: &TimelinePanel,
+    ) -> Option<TimeClick> {
         let times = [Column::In, Column::Out, Column::Duration, Column::Stretch];
         if !times.iter().any(|&c| self.visible(c)) {
             return None;
         }
         let mut clicked = None;
-        let timing = query::layer_timing(stage, layer);
+        let timing = timeline.cell_timing(stage, info, layer);
         let first = timing.in_point.min(timing.out_point);
         let end = timing.in_point.max(timing.out_point);
-        for c in times.into_iter().filter(|&c| self.visible(c)) {
+        let style = self.time_style;
+        let start = common::frame_of(info, info.display_start);
+        let format = |time, origin| {
+            style.format(
+                info.frame_rate.as_f64(),
+                common::frame_of(info, time),
+                origin,
+                false,
+            )
+        };
+        let name = query::display_name_of(stage, layer);
+        for c in times.into_iter().filter(|&c| self.on_screen(c)) {
             let text = match c {
-                Column::In => common::timecode(info, first),
-                Column::Out => common::timecode(info, (end - info.frame_duration()).max(first)),
-                Column::Duration => common::duration_code(info, end - first),
+                Column::In => format(first, Some(start)),
+                Column::Out => format((end - info.frame_duration()).max(first), Some(start)),
+                Column::Duration => format(end - first, None),
                 Column::Stretch => format!("{:.1}%", timing.stretch),
                 _ => unreachable!(),
             };
+            let cell = self.cell(c, row);
+            let column = tr(match c {
+                Column::In => "In",
+                Column::Out => "Out",
+                Column::Duration => "Duration",
+                _ => "Stretch",
+            });
+            let resp = ui
+                .interact(
+                    cell,
+                    ui.id().with((layer, c as u8)),
+                    Sense::click_and_drag(),
+                )
+                .on_hover_cursor(CursorIcon::ResizeHorizontal)
+                .labeled_value(
+                    egui::WidgetType::Button,
+                    &bae_ui::a11y::context(&[&name, column]),
+                    &text,
+                );
             widgets::clipped_text(
                 ui.painter(),
                 pos2(row.left() + self.x(c) + 3.0, row.center().y),
                 &text,
                 theme::small(),
-                color::TEXT,
+                match resp.hovered() {
+                    true => color::ACCENT_HOVER,
+                    false => color::ACCENT,
+                },
                 self.width(c) - 6.0,
             );
-            if matches!(c, Column::In | Column::Out) {
-                let cell = self.cell(c, row);
-                let name = query::display_name_of(stage, layer);
-                let column = tr(if c == Column::In { "In" } else { "Out" });
-                let resp = ui
-                    .interact(cell, ui.id().with((layer, c as u8)), Sense::click())
-                    .labeled_value(
-                        egui::WidgetType::Button,
-                        &bae_ui::a11y::context(&[&name, column]),
-                        &text,
-                    );
+            if resp.drag_started_by(egui::PointerButton::Primary)
+                && let Some(p) = ui.input(|i| i.pointer.press_origin())
+            {
+                clicked = Some(TimeClick::Drag(c, p.x));
+            } else if resp.clicked() {
+                use crate::actions::ids;
                 let mods = ui.input(|i| i.modifiers);
-                if resp.clicked() && (mods.alt || mods.command) {
-                    use crate::actions::ids;
-                    clicked = Some(match (c, mods.command) {
-                        (Column::In, false) => ids::MOVE_IN,
-                        (Column::In, true) => ids::STRETCH_IN,
-                        (_, false) => ids::MOVE_OUT,
-                        (_, true) => ids::STRETCH_OUT,
-                    });
-                }
+                clicked = Some(match (c, mods.command, mods.alt) {
+                    (Column::In, true, _) => TimeClick::ToNow(ids::STRETCH_IN),
+                    (Column::Out, true, _) => TimeClick::ToNow(ids::STRETCH_OUT),
+                    (Column::In, _, true) => TimeClick::ToNow(ids::MOVE_IN),
+                    (Column::Out, _, true) => TimeClick::ToNow(ids::MOVE_OUT),
+                    _ => TimeClick::Asks(c),
+                });
             }
         }
         clicked
     }
+}
+
+/// Allocated only once a plug-in has asked for per-composition layout.
+#[derive(Debug, Default)]
+pub(crate) struct PluginColumns {
+    active: Option<PrimPath>,
+    before: Option<[bool; 2]>,
+    saved: std::collections::HashMap<PrimPath, [bool; 2]>,
+    pending: std::collections::HashMap<PrimPath, [Option<bool>; 2]>,
+}
+
+impl PluginColumns {
+    pub(crate) fn read(&self, comp: &PrimPath, slot: usize) -> Option<bool> {
+        self.pending.get(comp).and_then(|v| v[slot]).or_else(|| {
+            self.saved
+                .get(comp)
+                .or(self.before.as_ref())
+                .map(|v| v[slot])
+        })
+    }
+
+    pub(super) fn remember(&mut self, columns: &Columns) {
+        if let Some(comp) = &self.active {
+            let now = [columns.layer_names, columns.visible(Column::Modes)];
+            if self.saved.get(comp) != Some(&now) {
+                self.saved.insert(comp.clone(), now);
+            }
+        }
+    }
+
+    pub(crate) fn request(&mut self, comp: &PrimPath, changes: [Option<bool>; 2]) {
+        let slots = self.pending.entry(comp.clone()).or_default();
+        for (slot, value) in slots.iter_mut().zip(changes) {
+            if value.is_some() {
+                *slot = value;
+            }
+        }
+    }
+
+    pub(super) fn activate(&mut self, comp: Option<&PrimPath>, columns: &mut Columns) {
+        let Some(comp) = comp else { return };
+        let now = [columns.layer_names, columns.visible(Column::Modes)];
+        let mut next = now;
+        if self.active.as_ref() != Some(comp) {
+            if let Some(previous) = self.active.replace(comp.clone()) {
+                self.saved.insert(previous, now);
+            }
+            let default = *self.before.get_or_insert(now);
+            next = self.saved.get(comp).copied().unwrap_or(default);
+        } else if self.pending.is_empty() {
+            return;
+        }
+        if let Some([names, modes]) = self.pending.remove(comp) {
+            next = [names.unwrap_or(next[0]), modes.unwrap_or(next[1])];
+        }
+        if next[0] != columns.layer_names {
+            columns.toggle_names();
+        }
+        if next[1] != columns.visible(Column::Modes) {
+            columns.toggle(Column::Modes);
+        }
+        self.remember(columns);
+    }
+}
+
+#[test]
+fn plugin_column_changes_follow_comp_tabs_and_preserve_manual_edits() {
+    let mut columns = Columns::default();
+    let mut pending = PluginColumns::default();
+    let a = PrimPath::new("/A").unwrap();
+    let b = PrimPath::new("/B").unwrap();
+    let saved = serde_json::to_value(&columns).unwrap();
+    pending.request(&a, [Some(true), None]);
+    pending.request(&a, [None, Some(true)]);
+    assert_eq!(pending.read(&a, 1), Some(true));
+    pending.activate(Some(&a), &mut columns);
+    assert!(columns.layer_names && columns.visible(Column::Modes));
+    columns.toggle(Column::Modes);
+    pending.activate(Some(&b), &mut columns);
+    assert!(!columns.layer_names && !columns.visible(Column::Modes));
+    pending.activate(Some(&a), &mut columns);
+    assert!(columns.layer_names && !columns.visible(Column::Modes));
+    assert!(columns.visible(Column::Switches));
+    columns.toggle_names();
+    pending.remember(&columns);
+    assert_eq!(pending.read(&a, 0), Some(false));
+    assert_eq!(pending.read(&a, 1), Some(false));
+    assert_eq!(serde_json::to_value(&columns).unwrap(), saved);
 }

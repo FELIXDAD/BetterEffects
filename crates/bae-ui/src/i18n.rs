@@ -2,16 +2,49 @@
 
 use std::sync::Once;
 
+#[test]
+fn packed_shell_and_shortcuts_preserve_every_pair() {
+    let shell = bae_i18n::packed!(ZH);
+    let shortcuts = bae_i18n::packed!(crate::workbench::SHORTCUTS_ZH);
+    assert!(
+        shell
+            .iter()
+            .chain(shortcuts.iter())
+            .eq(ZH.iter().chain(crate::workbench::SHORTCUTS_ZH).copied())
+    );
+}
+
+pub use crate::register_table;
+#[doc(hidden)]
+pub use bae_i18n::packed;
 pub use bae_i18n::{
-    Lang, lang, lang_for_setting, set_lang, set_program, set_system_lang, system_lang,
+    Lang, lang, lang_for_setting, language_key, set_lang, set_program, set_system_lang, system_lang,
 };
+
+/// Register a static table. Dynamic entries still go through [`register`].
+#[macro_export]
+macro_rules! register_table {
+    ($pairs:expr) => {{
+        let table = $crate::i18n::packed!($pairs);
+        #[cfg(test)]
+        assert!(table.iter().eq(($pairs).iter().copied()));
+        $crate::i18n::register_packed(table);
+    }};
+}
+
+#[doc(hidden)]
+pub fn register_packed(table: &bae_i18n::packed::Table) {
+    with_shell_strings();
+    table.register();
+}
 
 /// Puts the shell's strings into the table, below everything registered.
 fn with_shell_strings() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
-        let shortcuts = crate::workbench::SHORTCUTS_ZH;
-        bae_i18n::register_base(ZH.iter().chain(shortcuts).copied());
+        let shell = bae_i18n::packed!(ZH);
+        let shortcuts = bae_i18n::packed!(crate::workbench::SHORTCUTS_ZH);
+        bae_i18n::register_base(shell.iter().chain(shortcuts.iter()));
     });
 }
 
@@ -29,7 +62,7 @@ pub fn register_base(pairs: impl IntoIterator<Item = (&'static str, &'static str
 
 /// [`bae_i18n::tr`].
 pub fn tr(en: &str) -> &str {
-    if lang() == Lang::En {
+    if bae_i18n::is_english() {
         return bae_i18n::tr(en);
     }
     with_shell_strings();
@@ -64,6 +97,8 @@ macro_rules! tr {
 
 /// Shell strings. Keep in sync with docs/glossary.md.
 const ZH: &[(&str, &str)] = &[
+    ("Switched to the backup server", "已换到备用下载点"),
+    ("rimlight.studio Downloads", "rimlight.studio 下载页"),
     ("Theme name", "主题名称"),
     (
         crate::read_only::READ_ONLY,
@@ -135,6 +170,13 @@ const ZH: &[(&str, &str)] = &[
     ("Stacked Panel Group", "堆叠的面板组"),
     ("Solo Panels in Stack", "堆栈中的单独面板"),
     ("Small Tabs", "小选项卡"),
+    ("Increase Interface Size", "界面放大"),
+    ("Decrease Interface Size", "界面缩小"),
+    ("Reset Interface Size to Automatic", "界面大小恢复自动"),
+    (
+        "Interface size is already at its maximum.",
+        "界面大小已达到上限。",
+    ),
     // Workspaces
     ("Workspace", "工作区"),
     ("Default", "默认"),
@@ -149,6 +191,7 @@ const ZH: &[(&str, &str)] = &[
     ("Edit Workspaces...", "编辑工作区..."),
     ("Edit Workspaces", "编辑工作区"),
     ("Save as New Workspace...", "另存为新工作区..."),
+    ("Import from After Effects...", "从 After Effects 导入..."),
     ("New Workspace", "新建工作区"),
     (
         "Assign Shortcut to “{name}” Workspace",
@@ -209,6 +252,24 @@ const ZH: &[(&str, &str)] = &[
     ("No agent is connected.", "没有连接 Agent。"),
     ("No agent activity yet.", "还没有 Agent 活动。"),
     ("Only Errors", "只显示错误"),
+    ("Copy Prompt", "复制提示词"),
+    ("Prompt Copied", "已复制"),
+    (
+        "Paste into your agent to connect and inspect the current project. Includes local paths.",
+        "粘贴给 Agent，连接并查看当前工程。提示词包含本机路径。",
+    ),
+    (
+        "Enable MCP to copy the connection prompt.",
+        "开启 MCP 后即可复制连接提示词。",
+    ),
+    (
+        "Could not determine the BAE launch path.",
+        "无法确定 BAE 的启动路径。",
+    ),
+    (
+        crate::agent::CONNECT_PROMPT,
+        "请通过 MCP 连接我在 BAE 中打开的工程。如果还未连接，请使用下方的 stdio 配置。调用 stage_describe 和 selection_get，简要说明当前合成、时间位置和选中的图层。请勿修改或保存工程。如果无法连接，请告诉我如何配置。",
+    ),
     ("Allow Agents to Connect (MCP)", "允许 Agent 连接（MCP）"),
     (crate::panel::SETTINGS_NOT_SAVED, "设置没有保存：{error}"),
     ("MCP On", "MCP 已开启"),
@@ -218,7 +279,7 @@ const ZH: &[(&str, &str)] = &[
     ("Connected", "已连接"),
     ("changes", "处更改"),
     ("No proposals.", "没有提案。"),
-    ("prims", "个节点"),
+    ("items", "项"),
     ("Accept All", "全部接受"),
     ("Taken Over by You", "已由你接手"),
     ("Changed After Proposal", "提议后被改过"),
@@ -241,6 +302,18 @@ const ZH: &[(&str, &str)] = &[
     ("Remote change", "远程更改"),
     ("Layer stack change", "工程层更改"),
     ("Change", "更改"),
+    ("Change...", "更换…"),
+    ("Response Motion", "响应动效"),
+    ("Follow Skin", "跟随皮肤"),
+    ("Default Motion", "默认动效"),
+    // What has no name of its own there (`names`).
+    ("Marker", "标记"),
+    ("Markers", "标记"),
+    ("Masks", "蒙版"),
+    ("Contents", "内容"),
+    ("Layers", "图层"),
+    ("Effects", "效果"),
+    ("Layer Styles", "图层样式"),
     ("Replace", "替换"),
     ("Remove", "移除"),
     ("After Effects", "After Effects"),
@@ -342,6 +415,7 @@ const ZH: &[(&str, &str)] = &[
     ("Hex Color", "十六进制颜色"),
     ("Eyedropper", "吸管"),
     ("Only Web Colors", "仅限 Web 颜色"),
+    ("Palettes", "配色"),
     ("Hue", "色相"),
     ("Saturation", "饱和度"),
     ("Brightness", "亮度"),
@@ -350,7 +424,34 @@ const ZH: &[(&str, &str)] = &[
     ("Blue", "蓝色"),
     ("Value", "值"),
     // Preferences ▸ Appearance ▸ Skin (`settings::skins`, docs/ui/skins.md).
+    (
+        "Opened with Classic for this session.",
+        "这次用经典皮肤打开",
+    ),
+    (
+        "Could not load the resources for “{skin}”. Using Classic.",
+        "无法读取“{skin}”的皮肤资源，已使用经典皮肤。",
+    ),
+    (
+        "Could not load the resources for “{skin}”.",
+        "无法读取“{skin}”的皮肤资源。",
+    ),
+    ("Suggested Layout...", "推荐布局…"),
+    ("Suggested Layout", "推荐布局"),
+    ("Try Layout", "临时使用"),
+    ("Keep Current Layout", "保留当前布局"),
+    (
+        "Try this panel and toolbar layout after clicking OK? Your saved workspace stays unchanged.",
+        "点击“确定”后，临时使用推荐的面板和工具栏布局吗？已保存的工作区会保持原样。",
+    ),
     ("Duplicate as Custom Skin", "复制为自定义皮肤"),
+    ("Skin Details", "细节"),
+    ("Corner Radius", "圆角半径"),
+    ("Spacing", "间距"),
+    ("Compact", "紧凑"),
+    ("Roomy", "宽松"),
+    ("Interface Font Size", "界面字号"),
+    ("Panel Opacity", "面板不透明度"),
     ("Import Skin...", "导入皮肤..."),
     ("Export Skin...", "导出皮肤..."),
     ("Delete Skin", "删除皮肤"),
@@ -361,10 +462,6 @@ const ZH: &[(&str, &str)] = &[
     ("Background Color", "背景颜色"),
     ("Text Color", "文本颜色"),
     ("Current Time Indicator", "当前时间指示器"),
-    (
-        "Color Theme applies to the Adobe skin.",
-        "颜色主题只用于 Adobe 皮肤。",
-    ),
     (
         "Text contrast: body {body}:1, secondary {secondary}:1",
         "文字对比度：正文 {body}:1，次要文字 {secondary}:1",

@@ -63,6 +63,23 @@ pub fn working_gamma(stage: &Stage) -> f64 {
     }
 }
 
+/// The project's XMP packet, where scripts keep things of their own.
+pub const XMP: &str = "ae:xmpPacket";
+
+/// The project's XMP packet; without one, an empty one.
+pub fn xmp_packet(stage: &Stage) -> String {
+    text(stage, XMP).unwrap_or_else(|| {
+        concat!(
+            "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n",
+            "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\" x:xmptk=\"BetterEffects\">\n",
+            " <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n",
+            "  <rdf:Description rdf:about=\"\"/>\n </rdf:RDF>\n</x:xmpmeta>\n",
+            "<?xpacket end=\"w\"?>"
+        )
+        .into()
+    })
+}
+
 /// How the project's colours are managed, in After Effects' JSON ([`Management`]).
 const COLORS: &str = "ae:colorManagement";
 /// What the composition is seen through with OCIO, in After Effects' JSON.
@@ -133,6 +150,7 @@ pub struct MetadataParams {
 
 impl Command for SetMetadata {
     type Params = MetadataParams;
+    bae_model::read_command_params!(MetadataParams { items = default, field, text });
     type Output = ();
     const ID: &'static str = "item.set_metadata";
     const TITLE: &'static str = "Edit Metadata";
@@ -160,6 +178,9 @@ impl Command for SetMetadata {
 #[derive(Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectSettingsParams {
+    /// Mixing rate in Hz for preview and export. The output module has its own rate.
+    #[serde(default)]
+    pub audio_sample_rate: Option<u32>,
     /// Bits per channel: `8`, `16` or `32`.
     #[serde(default)]
     pub bit_depth: Option<String>,
@@ -193,6 +214,11 @@ pub struct ProjectSettingsParams {
     /// `timecode` or `frames`.
     #[serde(default)]
     pub time_display: Option<String>,
+    pub footage_start: Option<String>,
+    pub default_base: Option<u16>,
+    pub frame_count: Option<String>,
+    pub feet_frames: Option<bool>,
+    pub film_type: Option<String>,
     /// `javascript` or `extendscript`.
     #[serde(default)]
     pub expression_engine: Option<String>,
@@ -200,6 +226,9 @@ pub struct ProjectSettingsParams {
     /// bpc every effect's result is clamped and rounded, as in After Effects.
     #[serde(default)]
     pub gpu_acceleration: Option<bool>,
+    /// The project's XMP packet (`app.project.xmpPacket` in scripts); empty = none.
+    #[serde(default)]
+    pub xmp_packet: Option<String>,
 }
 
 impl Command for SetProjectSettings {
@@ -207,7 +236,7 @@ impl Command for SetProjectSettings {
     type Output = ();
     const ID: &'static str = "project.set_settings";
     const TITLE: &'static str = "Project Settings";
-    const DESCRIPTION: &'static str = "Change the project settings (AE File > Project Settings): color depth (8/16/32), color engine (Adobe or OCIO, its configuration and display), working space, working gamma (2.2/2.4), linearize, blend colors using 1.0 gamma, time display style (timecode/frames), expression engine, GPU acceleration or Mercury Software Only.";
+    const DESCRIPTION: &'static str = "Change the project settings (AE File > Project Settings): audio sample rate, color depth (8/16/32), color engine (Adobe or OCIO, its configuration and display), working space, working gamma (2.2/2.4), linearize, blend colors using 1.0 gamma, time display style (timecode/frames), expression engine, GPU acceleration or Mercury Software Only.";
 
     fn run(&self, tx: &mut Transaction<'_>, mut p: Self::Params) -> Result<(), CommandError> {
         let path = PrimPath::new(PROJECT).map_err(|e| fail(e.to_string()))?;
@@ -220,6 +249,20 @@ impl Command for SetProjectSettings {
         };
         choice(&p.bit_depth, &["8", "16", "32"], "bit_depth")?;
         choice(&p.time_display, &["timecode", "frames"], "time_display")?;
+        choice(
+            &p.footage_start,
+            &["use_source_media", "start_0"],
+            "footage_start",
+        )?;
+        choice(
+            &p.frame_count,
+            &["timecode_conversion", "start_0", "start_1"],
+            "frame_count",
+        )?;
+        choice(&p.film_type, &["mm16", "mm35"], "film_type")?;
+        if p.default_base.is_some_and(|n| !(1..=999).contains(&n)) {
+            return Err(fail("default_base must be between 1 and 999"));
+        }
         choice(
             &p.expression_engine,
             &["javascript", "extendscript"],
@@ -236,10 +279,32 @@ impl Command for SetProjectSettings {
         if let Some(g) = p.working_gamma.filter(|g| ![2.2, 2.4].contains(g)) {
             return Err(fail(format!("working_gamma must be 2.2 or 2.4, not {g}")));
         }
+        if let Some(rate) = p.audio_sample_rate
+            && !bae_model::project::AUDIO_RATES.contains(&rate)
+        {
+            return Err(fail(format!(
+                "unsupported project audio sample rate: {rate} Hz"
+            )));
+        }
         if !tx.stage().has_prim(&path) {
             create(tx, &path, PrimType::PROJECT, None)?;
         }
-        let edits: [(&str, Option<Value>); 9] = [
+        let edits = [
+            (
+                bae_model::project::AUDIO_RATE,
+                p.audio_sample_rate.map(|r| Value::Float(f64::from(r))),
+            ),
+            (
+                "ae:footageTimecodeDisplayStartType",
+                p.footage_start.map(Value::Enum),
+            ),
+            (
+                "ae:timeDisplayBase",
+                p.default_base.map(|n| Value::Int(i64::from(n))),
+            ),
+            ("ae:framesCountType", p.frame_count.map(Value::Enum)),
+            ("ae:framesUseFeetFrames", p.feet_frames.map(Value::Bool)),
+            ("ae:feetFramesFilmType", p.film_type.map(Value::Enum)),
             (COLORS, colors.json.map(Value::String)),
             (DISPLAY, colors.display.map(Value::String)),
             ("bit_depth", p.bit_depth.map(Value::Enum)),
@@ -252,6 +317,7 @@ impl Command for SetProjectSettings {
             ),
             ("time_display", p.time_display.map(Value::Enum)),
             ("expression_engine", p.expression_engine.map(Value::Enum)),
+            (XMP, p.xmp_packet.map(Value::String)),
         ];
         for (attr, value) in edits {
             if let Some(v) = value {
@@ -403,6 +469,133 @@ mod tests {
     use super::*;
     use bae_model::{AuthorId, CommandRegistry, Stage};
     use serde_json::json;
+
+    #[test]
+    fn time_display_controls_round_trip_and_undo_together() {
+        use bae_interop_ae as ae;
+        fn no_effects(_: &str) -> Option<bae_model::EffectDef> {
+            None
+        }
+        let mut stage = Stage::new();
+        let mut reg = CommandRegistry::with_builtins();
+        crate::register_commands(&mut reg);
+        ae::register_commands(&mut reg, std::sync::Arc::new(no_effects)).unwrap();
+        let author = AuthorId::new("user:test").unwrap();
+        let path = PrimPath::new(PROJECT).unwrap();
+        reg.execute(&mut stage, &author, "comp.create", json!({"fps":25}))
+            .unwrap();
+        let options = json!({"time_display":"frames","footage_start":"start_0",
+            "default_base":300,"feet_frames":true,"film_type":"mm16","frame_count":"start_1"});
+        reg.execute(&mut stage, &author, "project.set_settings", options)
+            .unwrap();
+        let verify = |stage: &Stage| {
+            let v = stage.prim(&path).unwrap();
+            assert_eq!(
+                v.value("ae:framesCountType").and_then(Value::as_str),
+                Some("start_1")
+            );
+            assert_eq!(v.value("ae:framesUseFeetFrames"), Some(&Value::Bool(true)));
+            assert_eq!(v.value("ae:timeDisplayBase"), Some(&Value::Int(300)));
+            assert_eq!(
+                v.value("ae:feetFramesFilmType").and_then(Value::as_str),
+                Some("mm16")
+            );
+            assert_eq!(
+                v.value("ae:footageTimecodeDisplayStartType")
+                    .and_then(Value::as_str),
+                Some("start_0")
+            );
+        };
+        verify(&stage);
+        stage.undo(&author).unwrap();
+        assert!(
+            !stage
+                .prim(&path)
+                .is_some_and(|v| v.value("ae:framesUseFeetFrames").is_some())
+        );
+        stage.redo(&author).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("time.aep");
+        let doc = ae::export::export(&stage, &Default::default());
+        std::fs::write(&file, ae::aep::encode(&doc, &no_effects).unwrap()).unwrap();
+        let mut reopened = Stage::new();
+        reg.execute(&mut reopened, &author, "ae.import", json!({"file":file}))
+            .unwrap();
+        verify(&reopened);
+        assert!(
+            reg.execute(
+                &mut stage,
+                &author,
+                "project.set_settings",
+                json!({"default_base":1000})
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn project_audio_rate_uses_the_ae_field_and_undo() {
+        let mut stage = Stage::new();
+        let mut reg = CommandRegistry::with_builtins();
+        crate::register_commands(&mut reg);
+        let author = AuthorId::new("user:test").unwrap();
+        let path = PrimPath::new(PROJECT).unwrap();
+        let set = |stage: &mut Stage, rate: u32| {
+            reg.execute(
+                stage,
+                &author,
+                "project.set_settings",
+                json!({"audio_sample_rate":rate}),
+            )
+        };
+        assert!(set(&mut stage, 12345).is_err());
+        assert!(!stage.has_prim(&path));
+        for rate in [22050, 32000, 44100, 48000, 96000] {
+            set(&mut stage, rate).unwrap();
+            assert_eq!(
+                stage.prim(&path).unwrap().value("ae:audioSampleRate"),
+                Some(&Value::Float(f64::from(rate)))
+            );
+            stage.undo(&author).unwrap();
+            assert!(!stage.has_prim(&path));
+        }
+    }
+
+    #[test]
+    fn project_audio_rate_round_trips_through_ae_and_defaults_in_old_projects() {
+        use bae_interop_ae as ae;
+        use bae_model::{Project, project::audio_rate};
+        fn no_effects(_: &str) -> Option<bae_model::EffectDef> {
+            None
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("old.bae");
+        Project::new().save_as(&old).unwrap();
+        assert_eq!(audio_rate(&Project::open(old).unwrap().stage), 48_000);
+        let mut reg = CommandRegistry::with_builtins();
+        crate::register_commands(&mut reg);
+        ae::register_commands(&mut reg, std::sync::Arc::new(no_effects)).unwrap();
+        let author = AuthorId::new("user:test").unwrap();
+        let mut stage = Stage::new();
+        reg.execute(&mut stage, &author, "comp.create", json!({}))
+            .unwrap();
+        let file = dir.path().join("audio.aep");
+        for rate in [44_100, 96_000] {
+            reg.execute(
+                &mut stage,
+                &author,
+                "project.set_settings",
+                json!({"audio_sample_rate":rate}),
+            )
+            .unwrap();
+            let doc = ae::export::export(&stage, &Default::default());
+            std::fs::write(&file, ae::aep::encode(&doc, &no_effects).unwrap()).unwrap();
+            stage = Stage::new();
+            reg.execute(&mut stage, &author, "ae.import", json!({"file":file}))
+                .unwrap();
+            assert_eq!(audio_rate(&stage), rate);
+        }
+    }
 
     #[test]
     fn settings_go_to_the_project_prim_in_one_step() {

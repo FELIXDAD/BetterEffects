@@ -119,7 +119,7 @@ const WELL_BORDER: Color32 = Color32::from_rgb(0x30, 0x30, 0x30);
 /// A dropdown's border while its menu is open (the well turns black).
 const WELL_OPEN_BORDER: Color32 = Color32::from_rgb(0x6a, 0x6a, 0x6a);
 const WELL_DISABLED: Color32 = Color32::from_rgb(0x30, 0x30, 0x30);
-const WELL_RADIUS: f32 = 4.0;
+pub(crate) const WELL_RADIUS: f32 = 4.0;
 const GROUP_BORDER: Color32 = Color32::from_rgb(0x30, 0x30, 0x30);
 const GROUP_RADIUS: f32 = 4.0;
 const MENU_BORDER: Color32 = Color32::from_rgb(0x4b, 0x4b, 0x4b);
@@ -134,8 +134,8 @@ const MENU_PAD: f32 = 3.0;
 pub(crate) const OK_FILL: Color32 = Color32::from_rgb(0x06, 0x6c, 0xe7);
 pub(crate) const OK_HOVER: Color32 = Color32::from_rgb(0x1a, 0x7c, 0xf0);
 /// Alerts' icons: warning, error, information.
-pub(crate) const ALERT_WARNING: Color32 = Color32::from_rgb(0xf2, 0x8c, 0x1a);
-pub(crate) const ALERT_ERROR: Color32 = Color32::from_rgb(0xe3, 0x4a, 0x3c);
+pub const ALERT_WARNING: Color32 = Color32::from_rgb(0xf2, 0x8c, 0x1a);
+pub const ALERT_ERROR: Color32 = Color32::from_rgb(0xe3, 0x4a, 0x3c);
 const BUTTON_BORDER: Color32 = Color32::from_rgb(0x4b, 0x4b, 0x4b);
 const BUTTON_BORDER_HOVER: Color32 = Color32::from_rgb(0x6a, 0x6a, 0x6a);
 
@@ -209,6 +209,33 @@ fn show_window<R>(
     out.filter(|_| keep)
 }
 
+/// The dialog `id` is in the middle of the app's window again, wherever it was moved.
+pub fn center_again(ctx: &egui::Context, id: Id) {
+    ctx.data_mut(|d| d.remove::<Pos2>(id.with("center")));
+}
+
+type WorkArea = std::sync::Arc<dyn Fn() -> Option<Rect> + Send + Sync>;
+
+/// Supply the current monitor work area in client-relative logical points.
+/// Query it only while a dialog is open, including while moving between displays.
+pub fn set_work_area(ctx: &egui::Context, read: impl Fn() -> Option<Rect> + Send + Sync + 'static) {
+    ctx.data_mut(|d| {
+        d.insert_temp(
+            Id::new("dialog_work"),
+            std::sync::Arc::new(read) as WorkArea,
+        )
+    });
+}
+
+pub(crate) fn work_area(ctx: &egui::Context) -> Rect {
+    let client = ctx.content_rect();
+    ctx.data(|d| d.get_temp::<WorkArea>(Id::new("dialog_work")))
+        .and_then(|read| read())
+        .map(|r| client.intersect(r / ctx.zoom_factor()))
+        .filter(Rect::is_positive)
+        .unwrap_or(client)
+}
+
 /// [`show_window`]'s body, compiled once for every dialog (not once per
 /// contents closure). Whether the contents' result counts: not when the title
 /// bar closed the window or the window was not shown.
@@ -228,17 +255,23 @@ fn show_window_dyn(
     ctx.data_mut(|d| d.insert_temp(id.with("pass"), pass));
     block_background(ctx, id);
     // Where the window's center is: dragging the title bar moves it.
+    let work = work_area(ctx);
     let center_id = id.with("center");
+    let placed = ctx.data_mut(|d| d.remove_temp::<Pos2>(id.with("place")));
     let mut center = ctx
         .data(|d| d.get_temp::<Pos2>(center_id))
         .filter(|_| !opened)
-        .unwrap_or_else(|| ctx.content_rect().center());
+        .or(placed)
+        .unwrap_or_else(|| work.center());
     let frame = egui::Frame::window(&ctx.global_style())
         .fill(DIALOG_BG)
         .stroke(Stroke::new(1.0, color::DIVIDER))
         .corner_radius(CORNER)
         .inner_margin(0);
     let w = egui::Window::new(title)
+        .fade_in(false)
+        .fade_out(false)
+        .constrain_to(work)
         .id(id)
         .order(Order::Foreground)
         .frame(frame)
@@ -256,16 +289,74 @@ fn show_window_dyn(
     }
     let mut closed = false;
     let shown = w.show(ctx, |ui| {
+        crate::motion::dialog(ui);
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         let top = ui.cursor().min;
         ui.add_space(TITLE_BAR_H);
         egui::Frame::new().inner_margin(inset).show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
-            add_contents(ui);
+            // The first sizing pass measures the unmodified form. Keep that
+            // layout (including widget ids) whenever it fits.
+            let measure = id.with("form_size");
+            let footer = ui.layer_id().id.with("button_row");
+            type Measurement = (Vec2, bool, Option<(Vec2, Vec2)>);
+            let (size, buttons, previous) = ctx
+                .data(|d| d.get_temp::<Measurement>(measure))
+                .unwrap_or_default();
+            let limit =
+                (work.size() - frame.total_margin().sum() - inset.sum() - vec2(0., TITLE_BAR_H))
+                    .max(Vec2::ZERO);
+            let visible = size.min(limit);
+            let scrolling = visible != size;
+            let row = (scrolling && buttons).then(|| {
+                let mut row = Rect::from_min_size(ui.cursor().min, visible);
+                row.min.y = row.max.y - BUTTONS.get().height;
+                row
+            });
+            ctx.data_mut(|d| d.insert_temp(footer, row));
+            let measured = if scrolling {
+                let bottom = if buttons {
+                    BUTTONS.get().height + 6.
+                } else {
+                    0.
+                };
+                ui.set_min_size(visible);
+                ui.set_max_size(visible);
+                let body = egui::ScrollArea::both()
+                    .max_height((visible.y - bottom).max(0.))
+                    .min_scrolled_height(0.)
+                    .min_scrolled_width(0.)
+                    .show(ui, add_contents);
+                body.content_size + vec2(0., if buttons { BUTTONS.get().height } else { 0. })
+            } else {
+                add_contents(ui);
+                ui.min_size()
+            };
+            // A nested list can shrink to the offered height only inside the
+            // scroll area. Retry plain layout only when that measurement or
+            // the work area changes, not on every frame after a failed retry.
+            let inside = scrolling.then_some((limit, measured));
+            let next = if scrolling
+                && measured.min(limit) == measured
+                && previous.is_none_or(|old| Some(old) == inside)
+            {
+                size
+            } else {
+                measured
+            };
+            ctx.data_mut(|d| {
+                let has_buttons = d.remove_temp::<Option<Rect>>(footer).is_none();
+                d.insert_temp(measure, (next, has_buttons, inside));
+            });
+            if scrolling != (next.min(limit) != next) {
+                ctx.request_discard("fit dialog to work area");
+            }
         });
         let bar = Rect::from_min_size(top, vec2(ui.min_rect().width(), TITLE_BAR_H));
         let (moved, close) = title_bar(ui, id, bar, title, close_button);
-        center += moved;
+        let bounds =
+            work.shrink2((ui.min_size() + frame.total_margin().sum()).min(work.size()) * 0.5);
+        center = bounds.clamp(center + moved);
         closed = close;
     });
     ctx.data_mut(|d| d.insert_temp(center_id, center));
@@ -281,6 +372,15 @@ fn show_window_dyn(
     !closed && shown.is_some()
 }
 
+pub(crate) fn title_colors(appearance: theme::Appearance) -> (Color32, Color32) {
+    let ink = if appearance == theme::Appearance::Light {
+        color::TEXT_STRONG
+    } else {
+        TITLE_INK
+    };
+    (theme::title_gray(TITLE_BG, appearance), ink)
+}
+
 /// Paints the title bar in `bar` (the window's top) and lets it drag the
 /// window. Returns how far it was dragged and whether its close button (AE's
 /// dialogs have one on Windows, none on macOS) was clicked.
@@ -290,6 +390,7 @@ fn title_bar(ui: &Ui, id: Id, bar: Rect, title: &str, close_button: bool) -> (Ve
         .labeled(egui::WidgetType::Label, title);
     let p = ui.painter();
     let r = CORNER as u8;
+    let (background, ink) = title_colors(theme::appearance());
     p.rect_filled(
         bar,
         CornerRadius {
@@ -298,15 +399,15 @@ fn title_bar(ui: &Ui, id: Id, bar: Rect, title: &str, close_button: bool) -> (Ve
             sw: 0,
             se: 0,
         },
-        TITLE_BG,
+        background,
     );
-    let font = theme::bold(ui.ctx(), TITLE_SIZE).unwrap_or(FontId::proportional(TITLE_SIZE));
+    let font = theme::dialog_title_font(ui.ctx(), TITLE_SIZE);
     p.with_clip_rect(bar.shrink2(vec2(MARGIN, 0.0))).text(
         pos2(bar.left() + MARGIN + 1.0, bar.center().y),
         Align2::LEFT_CENTER,
         title,
         font,
-        TITLE_INK,
+        ink,
     );
     let mut close = false;
     if close_button {
@@ -323,9 +424,9 @@ fn title_bar(ui: &Ui, id: Id, bar: Rect, title: &str, close_button: bool) -> (Ve
                 },
                 Color32::from_rgb(0xc4, 0x2b, 0x1c),
             );
-            Color32::WHITE
+            color::ON_ACCENT
         } else {
-            TITLE_INK
+            ink
         };
         widgets::paint_cross(
             p,
@@ -343,8 +444,21 @@ pub fn closed_by_title_bar(ctx: &egui::Context, id: Id) -> bool {
         .unwrap_or(false)
 }
 
+/// The dialog `id` opens with its middle at `center`, not in the middle of the main window: call
+/// it before the dialog is drawn for the first time.
+pub fn place(ctx: &egui::Context, id: Id, center: Pos2) {
+    ctx.data_mut(|d| d.insert_temp(id.with("place"), center));
+}
+
+/// Where the middle of the dialog `id` is, or was when it closed.
+pub fn center(ctx: &egui::Context, id: Id) -> Option<Pos2> {
+    ctx.data(|d| d.get_temp(id.with("center")))
+}
+
 /// The layer of [`block_background`] for the dialog `id`.
-fn blocker_layer(id: Id) -> egui::LayerId {
+/// For custom dialogs, make the foreground area a sublayer of this
+/// layer each pass to keep it clickable after the background is raised.
+pub fn blocker_layer(id: Id) -> egui::LayerId {
     egui::LayerId::new(Order::Foreground, id.with("blocker"))
 }
 
@@ -354,6 +468,7 @@ fn blocker_layer(id: Id) -> egui::LayerId {
 /// work, and nothing says so.
 pub fn block_background(ctx: &egui::Context, id: Id) {
     let rect = ctx.content_rect();
+    crate::panel::set_see_through(ctx, blocker_layer(id).id);
     egui::Area::new(blocker_layer(id).id)
         .order(Order::Foreground)
         .fixed_pos(rect.min)
@@ -375,13 +490,47 @@ pub fn buttons_labeled(ui: &mut Ui, ok_enabled: bool, ok: &str, cancel: &str) ->
     button_row(ui, ok_enabled, ok, cancel)
 }
 
+/// Reserve the same non-scrolling footer for forms with a single action.
+/// On a form that fits, draw directly on the original UI.
+pub fn fixed_footer(ui: &mut Ui) -> Option<Ui> {
+    let id = ui.layer_id().id.with("button_row");
+    let rect = ui
+        .data_mut(|d| d.remove_temp::<Option<Rect>>(id))
+        .flatten()?;
+    let mut fixed = ui.new_child(
+        UiBuilder::new()
+            .max_rect(rect)
+            .layout(Layout::top_down(Align::Min)),
+    );
+    fixed.set_clip_rect(rect);
+    Some(fixed)
+}
+
 /// [`buttons_labeled`] without the space above, for a row that has something
 /// at its left.
 pub fn button_row(ui: &mut Ui, ok_enabled: bool, ok: &str, cancel: &str) -> Outcome {
+    button_row_impl(ui, ok_enabled, ok, cancel, false)
+}
+
+/// The standard action row for a decision that requires a primary click.
+/// A key press queued for the previous window cannot confirm this one.
+pub fn confirm_by_click(ui: &mut Ui, ok: &str, cancel: &str) -> Outcome {
+    button_row_impl(ui, true, ok, cancel, true)
+}
+
+fn button_row_impl(
+    ui: &mut Ui,
+    ok_enabled: bool,
+    ok: &str,
+    cancel: &str,
+    click_only: bool,
+) -> Outcome {
+    let mut fixed = fixed_footer(ui);
+    let ui = fixed.as_mut().unwrap_or(ui);
     let mut out = Outcome::None;
     // One row high: a right-to-left layout straight in a vertical one would
     // take all the height the window offers and leave a gap above the row.
-    let row = vec2(ui.available_width(), CONTROL_H);
+    let row = vec2(ui.available_width(), BUTTONS.get().height);
     ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         // Right to left: the first button drawn is the rightmost.
@@ -389,7 +538,13 @@ pub fn button_row(ui: &mut Ui, ok_enabled: bool, ok: &str, cancel: &str) -> Outc
         let order: [bool; 2] = if mac { [true, false] } else { [false, true] };
         for is_ok in order {
             if is_ok {
-                if pill(ui, ok, true, ok_enabled).clicked() {
+                let button = pill(ui, ok, true, ok_enabled);
+                let confirmed = if click_only {
+                    button.clicked_by(egui::PointerButton::Primary)
+                } else {
+                    button.clicked()
+                };
+                if confirmed {
                     out = Outcome::Ok;
                 }
             } else if pill(ui, cancel, false, true).clicked() {
@@ -398,9 +553,111 @@ pub fn button_row(ui: &mut Ui, ok_enabled: bool, ok: &str, cancel: &str) -> Outc
         }
     });
     if out == Outcome::None {
-        out = keys(ui.ctx(), ok_enabled);
+        out = keys(ui.ctx(), ok_enabled && !click_only);
     }
     out
+}
+
+type PaintButton = fn(&egui::Painter, Rect, &egui::Response, bool, bool) -> Color32;
+
+#[derive(Clone, Copy)]
+pub(crate) struct ButtonStyle {
+    pub height: f32,
+    pub form_height: f32,
+    pub form: PaintButton,
+    pill: PaintButton,
+    square: PaintButton,
+    radius: f32,
+    border: f32,
+}
+
+thread_local! {
+    pub(crate) static BUTTONS: std::cell::Cell<ButtonStyle> = const { std::cell::Cell::new(ButtonStyle {
+        height: CONTROL_H,
+        form_height: crate::form::ROW_H,
+        form: crate::form::classic_button::<false>,
+        pill: classic_pill,
+        square: classic_square,
+        radius: CONTROL_H / 2.0,
+        border: 1.0,
+    }) };
+}
+
+pub(crate) fn bind_buttons(style: crate::skin::SkinStyle) {
+    use crate::skin::Button;
+    let requested = style.parts.control_height.unwrap_or(0.0);
+    // Keep each context's original target as its minimum.
+    let height = requested.max(CONTROL_H);
+    let form_height = requested.max(crate::form::ROW_H);
+    let mut buttons = ButtonStyle {
+        height,
+        form_height,
+        form: if style.custom || style.shape.radius.is_some() {
+            crate::form::classic_button::<true>
+        } else {
+            crate::form::classic_button::<false>
+        },
+        pill: classic_pill,
+        square: classic_square,
+        radius: style.shape.radius.map_or(height / 2.0, f32::from),
+        border: style.shape.border,
+    };
+    if style.parts.button != Button::Classic {
+        let paint: PaintButton = match style.parts.button {
+            Button::Outline => skin_button::<true>,
+            _ => skin_button::<false>,
+        };
+        buttons.form = paint;
+        buttons.pill = paint;
+        buttons.square = paint;
+        buttons.radius = f32::from(style.shape.radius.unwrap_or(3));
+    }
+    BUTTONS.set(buttons);
+}
+
+fn skin_button<const OUTLINE: bool>(
+    p: &egui::Painter,
+    rect: Rect,
+    resp: &egui::Response,
+    enabled: bool,
+    primary: bool,
+) -> Color32 {
+    let style = BUTTONS.get();
+    let hot = resp.hovered() || resp.is_pointer_button_down_on();
+    let (fill, ink) = match (enabled, primary, hot) {
+        (false, _, _) => (WELL_DISABLED, TEXT_DISABLED),
+        (true, true, true) => (OK_HOVER, color::ON_ACCENT),
+        (true, true, false) => (OK_FILL, color::ON_ACCENT),
+        (true, false, true) => (color::ROW_SELECTED, color::TEXT_STRONG),
+        (true, false, false) => (color::BUTTON_ON, color::TEXT),
+    };
+    if OUTLINE {
+        let line = if primary && enabled {
+            color::ACCENT
+        } else {
+            ink
+        };
+        let bg = if enabled && hot {
+            color::HOVER
+        } else {
+            Color32::TRANSPARENT
+        };
+        p.rect(
+            rect,
+            style.radius,
+            bg,
+            Stroke::new(style.border, line),
+            egui::StrokeKind::Inside,
+        );
+        if enabled {
+            color::TEXT_STRONG
+        } else {
+            TEXT_DISABLED
+        }
+    } else {
+        p.rect_filled(rect, style.radius, fill);
+        ink
+    }
 }
 
 /// AE 26's round dialog button: the default one (OK) solid blue with white
@@ -427,7 +684,7 @@ pub fn pill_width(
     } else {
         Sense::hover()
     };
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, CONTROL_H), sense);
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, BUTTONS.get().height), sense);
     let resp = resp.labeled(egui::WidgetType::Button, label);
     if !enabled {
         let button = egui::WidgetType::Button;
@@ -437,39 +694,49 @@ pub fn pill_width(
         return resp;
     }
     let p = widgets::unfaded(ui);
-    let hovered = enabled && resp.hovered();
-    let ink = if default {
-        let fill = match (enabled, hovered) {
-            (false, _) => WELL_DISABLED,
-            (true, true) => OK_HOVER,
-            (true, false) => OK_FILL,
+    let ink = (BUTTONS.get().pill)(&p, rect, &resp, enabled, default);
+    p.galley_with_override_text_color(rect.center() - galley.size() / 2.0, galley, ink);
+    resp
+}
+
+fn classic_pill(
+    p: &egui::Painter,
+    rect: Rect,
+    resp: &egui::Response,
+    enabled: bool,
+    default: bool,
+) -> Color32 {
+    let t = if enabled {
+        crate::motion::hover(resp)
+    } else {
+        0.
+    };
+    if default {
+        let fill = if enabled {
+            blend(OK_FILL, OK_HOVER, t)
+        } else {
+            WELL_DISABLED
         };
-        p.rect_filled(rect, CONTROL_H / 2.0, fill);
+        p.rect_filled(rect, BUTTONS.get().radius, fill);
         if enabled {
-            crate::theme::color::ON_ACCENT
+            color::ON_ACCENT
         } else {
             TEXT_DISABLED
         }
     } else {
-        let border = if hovered {
-            BUTTON_BORDER_HOVER
-        } else {
-            BUTTON_BORDER
-        };
+        let border = blend(BUTTON_BORDER, BUTTON_BORDER_HOVER, t);
         p.rect_stroke(
             rect,
-            CONTROL_H / 2.0,
+            BUTTONS.get().radius,
             Stroke::new(2.0, border),
             egui::StrokeKind::Inside,
         );
-        match (enabled, hovered) {
-            (false, _) => TEXT_DISABLED,
-            (true, true) => color::TEXT_STRONG,
-            (true, false) => color::TEXT,
+        if enabled {
+            blend(color::TEXT, color::TEXT_STRONG, t)
+        } else {
+            TEXT_DISABLED
         }
-    };
-    p.galley_with_override_text_color(rect.center() - galley.size() / 2.0, galley, ink);
-    resp
+    }
 }
 
 /// AE 26's square-cornered dialog button ("Format Options...", "Edit..."):
@@ -483,54 +750,92 @@ pub fn button(ui: &mut Ui, label: &str, width: f32) -> egui::Response {
     } else {
         (galley.size().x + 24.0).round()
     };
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, CONTROL_H), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, BUTTONS.get().height), Sense::click());
     let resp = resp.labeled(egui::WidgetType::Button, label);
     if ui.is_rect_visible(rect) {
         let p = widgets::unfaded(ui);
-        let ink = if ui.is_enabled() {
-            well(&p, rect, true, resp.hovered(), false)
-        } else {
-            // AE: only its outline.
-            let line = Stroke::new(1.0, WELL_BORDER);
-            p.rect_stroke(rect, WELL_RADIUS, line, egui::StrokeKind::Inside);
-            TEXT_DISABLED
-        };
+        let ink = (BUTTONS.get().square)(&p, rect, &resp, ui.is_enabled(), false);
         p.galley_with_override_text_color(rect.center() - galley.size() / 2.0, galley, ink);
     }
     resp
 }
 
+fn classic_square(
+    p: &egui::Painter,
+    rect: Rect,
+    resp: &egui::Response,
+    enabled: bool,
+    _: bool,
+) -> Color32 {
+    if enabled {
+        well(p, rect, true, crate::motion::hover(resp), false)
+    } else {
+        // AE: only its outline.
+        p.rect_stroke(
+            rect,
+            WELL_RADIUS,
+            Stroke::new(1.0, WELL_BORDER),
+            egui::StrokeKind::Inside,
+        );
+        TEXT_DISABLED
+    }
+}
+
 /// Paints AE's dark well (dropdowns, square buttons) in `rect`; returns the
 /// color for its text.
-fn well(p: &egui::Painter, rect: Rect, enabled: bool, hovered: bool, open: bool) -> Color32 {
-    let (fill, border) = match (enabled, open, hovered) {
-        (false, ..) => (WELL_DISABLED, WELL_DISABLED),
-        (true, true, _) => (Color32::BLACK, WELL_OPEN_BORDER),
-        (true, false, true) => (WELL_HOVER, WELL_BORDER),
-        (true, false, false) => (WELL, WELL_BORDER),
+fn well(p: &egui::Painter, rect: Rect, enabled: bool, t: f32, open: bool) -> Color32 {
+    // Keep the original well on square buttons and choice grids.
+    paint_well(p, rect, enabled, t, open, widgets::DropdownStyle::CLASSIC)
+}
+
+fn paint_well(
+    p: &egui::Painter,
+    rect: Rect,
+    enabled: bool,
+    t: f32,
+    open: bool,
+    style: widgets::DropdownStyle,
+) -> Color32 {
+    let (fill, border) = match (enabled, open) {
+        (false, _) => (WELL_DISABLED, WELL_DISABLED),
+        (true, true) => (Color32::BLACK, WELL_OPEN_BORDER),
+        (true, false) => (blend(WELL, WELL_HOVER, t), WELL_BORDER),
     };
-    p.rect_filled(rect, WELL_RADIUS, fill);
-    p.rect_stroke(
-        rect,
-        WELL_RADIUS,
-        Stroke::new(1.0, border),
-        egui::StrokeKind::Inside,
-    );
-    match (enabled, hovered || open) {
+    let line = Stroke::new(style.border, border);
+    (style.paint)(p, rect, style.well_radius, fill, line, open);
+    match (enabled, open) {
         (false, _) => TEXT_DISABLED,
         (true, true) => color::TEXT_STRONG,
-        (true, false) => color::TEXT,
+        (true, false) => blend(color::TEXT, color::TEXT_STRONG, t),
+    }
+}
+
+fn blend(a: Color32, b: Color32, t: f32) -> Color32 {
+    if t == 0. {
+        a
+    } else if t == 1. {
+        b
+    } else {
+        theme::lerp(a, b, t)
     }
 }
 
 /// A square button with a chevron that opens a menu (AE: the frame rate
 /// presets after the Frame Rate field), named `label` for accessibility.
 pub fn chevron_button(ui: &mut Ui, label: &str) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(CONTROL_H), Sense::click());
+    let style = widgets::DROPDOWN.get();
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(style.dialog_height), Sense::click());
     let resp = resp.labeled(egui::WidgetType::Button, label);
     if ui.is_rect_visible(rect) {
         let p = widgets::unfaded(ui);
-        let ink = well(&p, rect, ui.is_enabled(), resp.hovered(), false);
+        let ink = paint_well(
+            &p,
+            rect,
+            ui.is_enabled(),
+            crate::motion::hover(&resp),
+            false,
+            style,
+        );
         chevron(&p, rect.center(), ink);
     }
     resp
@@ -546,7 +851,13 @@ pub fn cell(p: &egui::Painter, rect: Rect, on: bool, enabled: bool, hovered: boo
         p.rect_stroke(rect, WELL_RADIUS, line, egui::StrokeKind::Inside);
         return color::TEXT_STRONG;
     }
-    let ink = well(p, rect, true, enabled && hovered, false);
+    let ink = well(
+        p,
+        rect,
+        true,
+        if enabled && hovered { 1. } else { 0. },
+        false,
+    );
     if enabled { ink } else { TEXT_DISABLED }
 }
 
@@ -656,7 +967,7 @@ fn with_contents<R>(
 /// From here on the `ui`'s rows, dropdowns, numbers and [`name_field`]s are
 /// [`CONTROL_H`] high, as in AE's dialogs (a panel's are lower).
 pub fn tall(ui: &mut Ui) {
-    ui.spacing_mut().interact_size.y = CONTROL_H;
+    ui.spacing_mut().interact_size.y = BUTTONS.get().height;
 }
 
 /// A text field [`CONTROL_H`] high and `width` wide.
@@ -913,7 +1224,7 @@ fn group_box_dyn(ui: &mut Ui, title: GroupTitle<'_>, add: &mut dyn FnMut(&mut Ui
     // Painted after the title and the controls are laid out, below them.
     let border = ui.painter().add(egui::Shape::Noop);
     let row_h = match title {
-        GroupTitle::Dropdown { .. } => CONTROL_H,
+        GroupTitle::Dropdown { .. } => widgets::DROPDOWN.get().dialog_height,
         _ => 18.0,
     };
     let title_rect = Rect::from_min_size(
@@ -1061,14 +1372,13 @@ pub fn tabs(ui: &mut Ui, selected: &mut usize, names: &[&str]) -> bool {
                 let text_top = rect.top() + 11.5 - galley.size().y / 2.0;
                 p.galley_with_override_text_color(pos2(rect.left(), text_top), galley, ink);
                 if on {
-                    p.rect_filled(
-                        Rect::from_min_size(
-                            pos2(rect.left(), rect.top() + 23.0),
-                            vec2(rect.width(), 1.0),
-                        ),
-                        0.0,
-                        color::TAB_ACTIVE,
+                    let line = Rect::from_min_size(
+                        pos2(rect.left(), rect.top() + 23.),
+                        vec2(rect.width(), 1.),
                     );
+                    let line =
+                        crate::motion::underline(ui, ui.id().with("underline"), resp.id, line);
+                    p.rect_filled(line, 0., color::TAB_ACTIVE);
                 }
             }
         },
@@ -1084,6 +1394,8 @@ pub enum Choice<'a> {
     /// A greyed entry that cannot be picked (AE: depths an H.264 output
     /// cannot write).
     Disabled(&'a str),
+    /// A disabled entry with a reason shown on hover.
+    Unavailable(&'a str, &'a str),
     /// A line between groups of entries. Not counted in the index.
     Separator,
 }
@@ -1092,7 +1404,7 @@ impl<'a> Choice<'a> {
     /// The entry's label; `None` for a separator.
     pub fn label(&self) -> Option<&'a str> {
         match *self {
-            Choice::Item(s) | Choice::Disabled(s) => Some(s),
+            Choice::Item(s) | Choice::Disabled(s) | Choice::Unavailable(s, _) => Some(s),
             Choice::Separator => None,
         }
     }
@@ -1110,7 +1422,8 @@ pub fn dropdown(
     choices: &[Choice<'_>],
     width: f32,
 ) -> egui::Response {
-    dropdown_sized(ui, id_salt, selected, choices, vec2(width, CONTROL_H))
+    let height = widgets::DROPDOWN.get().dialog_height;
+    dropdown_sized(ui, id_salt, selected, choices, vec2(width, height))
 }
 
 /// [`dropdown`] of another height (a panel form's rows are lower than a
@@ -1122,23 +1435,71 @@ pub fn dropdown_sized(
     choices: &[Choice<'_>],
     size: Vec2,
 ) -> egui::Response {
-    let width = size.x;
-    let entries: Vec<(&str, bool)> = choices
-        .iter()
-        .filter_map(|c| match *c {
-            Choice::Item(s) => Some((s, true)),
-            Choice::Disabled(s) => Some((s, false)),
-            Choice::Separator => None,
-        })
-        .collect();
     let id = ui.id().with(id_salt);
+    choice_dropdown(ui, id, selected, choices, size, false)
+}
+
+/// Shared search field for dropdowns and submenus. Enter belongs to the field, not the dialog.
+pub(crate) fn menu_filter(ui: &mut Ui, id: egui::Id, open: bool, width: f32) -> (String, bool) {
+    let key = id.with("search");
+    let mut filter = if open {
+        ui.data(|d| d.get_temp::<String>(key)).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let enter = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+    let field = widgets::search_field(ui, &mut filter, width);
+    if !open {
+        field.request_focus();
+    }
+    if !open || field.changed() {
+        ui.data_mut(|d| d.insert_temp(key, filter.clone()));
+    }
+    filter.make_ascii_lowercase();
+    (filter, enter)
+}
+
+/// A dropdown that filters its list without changing the original indices.
+pub fn searchable_dropdown(
+    ui: &mut Ui,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
+    selected: &mut usize,
+    choices: &[Choice<'_>],
+    width: f32,
+) -> egui::Response {
+    let id = ui.id().with(id_salt);
+    let height = widgets::DROPDOWN.get().dialog_height;
+    choice_dropdown(ui, id, selected, choices, vec2(width, height), true)
+}
+
+/// What every [`dropdown_sized`] does: one for them all.
+fn choice_dropdown(
+    ui: &mut Ui,
+    id: egui::Id,
+    selected: &mut usize,
+    choices: &[Choice<'_>],
+    size: Vec2,
+    searchable: bool,
+) -> egui::Response {
+    let width = size.x;
     let (rect, mut resp) = ui.allocate_exact_size(size, Sense::click());
-    let current = entries.get(*selected).map_or("", |e| e.0);
+    let current = choices
+        .iter()
+        .filter_map(Choice::label)
+        .nth(*selected)
+        .unwrap_or_default();
     resp = resp.labeled_value(egui::WidgetType::ComboBox, current, current);
     let open = egui::Popup::is_id_open(ui.ctx(), id);
     if ui.is_rect_visible(rect) {
         let p = widgets::unfaded(ui);
-        let ink = well(&p, rect, ui.is_enabled(), resp.hovered(), open);
+        let ink = paint_well(
+            &p,
+            rect,
+            ui.is_enabled(),
+            crate::motion::hover(&resp),
+            open,
+            widgets::DROPDOWN.get(),
+        );
         p.with_clip_rect(rect.with_max_x(rect.right() - 24.0)).text(
             pos2(rect.left() + 8.0, rect.center().y),
             Align2::LEFT_CENTER,
@@ -1155,14 +1516,20 @@ pub fn dropdown_sized(
         .stroke(Stroke::new(1.0, MENU_BORDER))
         .corner_radius(GROUP_RADIUS)
         .inner_margin(egui::Margin::symmetric(0, MENU_PAD as i8));
-    egui::Popup::menu(&resp)
-        .id(id)
-        .gap(6.0)
-        .frame(frame)
-        .width(width - 2.0)
-        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .show(|ui| {
+    crate::native_menu::show_popup(
+        egui::Popup::menu(&resp)
+            .id(id)
+            .gap(6.0)
+            .frame(frame)
+            .width(width - 2.0)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
+        &mut |ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
+            let (filter, enter) = if searchable {
+                menu_filter(ui, id, open, ui.available_width())
+            } else {
+                (String::new(), false)
+            };
             let mut index = 0;
             for choice in choices {
                 let Some(label) = choice.label() else {
@@ -1184,6 +1551,9 @@ pub fn dropdown_sized(
                 let enabled = matches!(choice, Choice::Item(_));
                 let i = index;
                 index += 1;
+                if !filter.is_empty() && !label.to_ascii_lowercase().contains(&filter) {
+                    continue;
+                }
                 let sense = if enabled {
                     Sense::click()
                 } else {
@@ -1231,11 +1601,15 @@ pub fn dropdown_sized(
                         MENU_DISABLED
                     },
                 );
-                if enabled && row.clicked() {
+                if enabled && (row.clicked() || (enter && !filter.is_empty() && picked.is_none())) {
                     picked = Some(i);
                 }
+                if let Choice::Unavailable(_, reason) = choice {
+                    row.on_hover_text(*reason);
+                }
             }
-        });
+        },
+    );
     if let Some(i) = picked {
         egui::Popup::close_id(ui.ctx(), id);
         if i != *selected {
@@ -1277,6 +1651,44 @@ fn menu_check(p: &egui::Painter, b: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skin_button_layout_reserves_the_painted_height_for_forms_and_dialogs() {
+        let ctx = crate::testing::ctx_with_fonts();
+        for kind in [crate::skin::Button::Flat, crate::skin::Button::Outline] {
+            let mut style = crate::skin::SkinStyle::default();
+            style.parts.button = kind;
+            style.parts.control_height = Some(32.0);
+            style.shape.radius = Some(3);
+            style.shape.border = 2.0;
+            theme::with_skin_style(style, || {
+                let mut rects = Vec::new();
+                let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    rects.clear();
+                    rects.push(pill(ui, "OK", true, true).rect);
+                    rects.push(pill(ui, "Cancel", false, true).rect);
+                    rects.push(button(ui, "Edit", 80.0).rect);
+                    rects.push(crate::form::button(ui, "Apply", 80.0).rect);
+                });
+                out.textures_delta.clear();
+                assert!(
+                    rects
+                        .windows(2)
+                        .all(|pair| pair[0].bottom() <= pair[1].top())
+                );
+                for rect in rects {
+                    assert_eq!(rect.height(), 32.0);
+                    assert!(
+                        out.shapes
+                            .iter()
+                            .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+                        if r.rect == rect && r.corner_radius.nw == 3 &&
+                        (r.stroke.width == 2.0) == (kind == crate::skin::Button::Outline)))
+                    );
+                }
+            });
+        }
+    }
 
     /// One dialog with a swatch-like button, a dropdown, a number, a
     /// single-line and a multi-line text field.
@@ -1344,6 +1756,111 @@ mod tests {
         }
     }
 
+    #[test]
+    fn tall_list_keeps_one_pass_and_clickable_rows() {
+        use egui_kittest::kittest::Queryable as _;
+        #[derive(Default)]
+        struct List {
+            passes: usize,
+            selected: bool,
+            accepted: bool,
+        }
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(vec2(740., 410.))
+            .build_ui_state(
+                |ui, list: &mut List| {
+                    if crate::testing::first_pass_installs_fonts(ui.ctx()) {
+                        return;
+                    }
+                    list.passes += 1;
+                    window(ui.ctx(), Id::new("list"), "Choose", |ui| {
+                        ui.set_width(360.);
+                        ui.label("Title");
+                        egui::ScrollArea::vertical()
+                            .max_height(400.)
+                            .show(ui, |ui| {
+                                for i in 0..40 {
+                                    if ui.button(format!("Item {i}")).clicked() {
+                                        list.selected = true;
+                                    }
+                                }
+                            });
+                        list.accepted |= button_row(ui, true, "OK", "Cancel") == Outcome::Ok;
+                    });
+                },
+                List::default(),
+            );
+        h.run_steps(5);
+        let before = h.state().passes;
+        h.run_steps(10);
+        assert_eq!(h.state().passes - before, 10, "unstable dialog layout");
+        h.get_by_label("Item 1").click();
+        h.run_steps(3);
+        assert!(h.state().selected);
+        h.get_by_label("OK").click();
+        h.run_steps(3);
+        assert!(h.state().accepted);
+    }
+
+    #[test]
+    fn oversized_dialog_keeps_both_buttons_in_the_work_area() {
+        use egui_kittest::kittest::Queryable as _;
+        for size in [
+            vec2(1024., 670.),
+            vec2(1366., 670.),
+            vec2(1280., 620.),
+            vec2(500., 410.),
+        ] {
+            let work = Rect::from_min_size(Pos2::ZERO, size);
+            let mut h = egui_kittest::Harness::builder()
+                .with_size(size + vec2(0., 64.))
+                .with_pixels_per_point(if size.x == 1280. { 1.5 } else { 1. })
+                .build_ui_state(
+                    move |ui, clicked: &mut Vec<Outcome>| {
+                        set_work_area(ui.ctx(), move || Some(work));
+                        if crate::testing::first_pass_installs_fonts(ui.ctx()) {
+                            return;
+                        }
+                        window(
+                            ui.ctx(),
+                            Id::new("module"),
+                            "Output Module Settings",
+                            |ui| {
+                                ui.set_width(585.);
+                                ui.allocate_space(vec2(585., 640.));
+                                let outcome = buttons(ui, true);
+                                if outcome != Outcome::None {
+                                    clicked.push(outcome);
+                                }
+                            },
+                        );
+                    },
+                    Vec::new(),
+                );
+            h.run_steps(5);
+            let ok = h.get_by_label("OK").rect();
+            h.hover_at(work.center());
+            h.event(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0., -240.),
+                modifiers: egui::Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+            });
+            h.run_steps(5);
+            assert_eq!(h.get_by_label("OK").rect(), ok);
+            for name in ["OK", "Cancel"] {
+                let rect = h.get_by_label(name).rect();
+                assert!(
+                    work.contains_rect(rect),
+                    "{name} outside work area: {rect:?} in {work:?}"
+                );
+                h.get_by_label(name).click();
+                h.run_steps(4);
+            }
+            assert_eq!(h.state(), &[Outcome::Ok, Outcome::Cancel]);
+        }
+    }
+
     /// A click outside an open dialog (on the panels or the workspace bar
     /// behind it) does nothing, and the dialog's buttons still work after it:
     /// the blocker that took the click must not end up above the dialog.
@@ -1405,6 +1922,40 @@ mod tests {
             Outcome::Ok,
             "OK at {target:?} did not get the click"
         );
+    }
+
+    #[test]
+    fn skin_dropdown_flat_fields_keep_their_full_hit_rect_without_idle_borders() {
+        let ctx = crate::testing::ctx_with_fonts();
+        let mut style = crate::skin::SkinStyle::default();
+        style.parts.dropdown = crate::skin::Dropdown::Flat;
+        style.parts.control_height = Some(32.0);
+        style.shape.radius = Some(6);
+        theme::with_skin_style(style, || {
+            let mut rects = Vec::new();
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                rects.clear();
+                rects.push(dropdown(ui, "dialog", &mut 0, &[Choice::Item("A")], 112.0).rect);
+                rects.push(widgets::dropdown(ui, "field", &mut 0, &["B"], 112.0).rect);
+                rects.push(chevron_button(ui, "More").rect);
+            });
+            out.textures_delta.clear();
+            for rect in rects {
+                assert_eq!(rect.height(), 32.0);
+                assert!(
+                    out.shapes
+                        .iter()
+                        .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+                    if r.rect == rect && r.corner_radius.nw == 6))
+                );
+                assert!(
+                    !out.shapes
+                        .iter()
+                        .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+                    if r.rect == rect && r.stroke.width > 0.0))
+                );
+            }
+        });
     }
 
     /// A dropdown's menu opens above its dialog, after a click outside too,
@@ -1637,6 +2188,8 @@ pub struct Alert {
     pub title: String,
     pub message: String,
     pub buttons: Vec<AlertButton>,
+    /// Let the save question cycle its focus ring without changing the default on macOS.
+    pub cycle_buttons: bool,
 }
 
 impl Alert {
@@ -1647,6 +2200,7 @@ impl Alert {
             title: tr("BAE").to_owned(),
             message: message.into(),
             buttons,
+            cycle_buttons: false,
         }
     }
 
@@ -1668,12 +2222,49 @@ impl Alert {
         order
     }
 
-    /// The button a key presses: Enter the default, Esc the cancel button, a
-    /// letter (alone, with Alt or with Cmd/Ctrl) its mnemonic.
-    fn pressed(&self, ctx: &egui::Context) -> Option<usize> {
+    /// Arrows and Tab follow the visible button order, wrapping at either end.
+    fn focus(&self, ctx: &egui::Context, id: Id) -> Option<usize> {
+        let default = self.buttons.iter().position(|b| b.default)?;
+        if !self.cycle_buttons {
+            return Some(default);
+        }
+        let current = ctx.data(|d| d.get_temp::<usize>(id)).unwrap_or(default);
+        let step = ctx.input_mut(|i| {
+            use egui::{Key, Modifiers};
+            if i.consume_key(Modifiers::NONE, Key::ArrowLeft)
+                || i.consume_key(Modifiers::SHIFT, Key::Tab)
+            {
+                -1
+            } else if i.consume_key(Modifiers::NONE, Key::ArrowRight)
+                || i.consume_key(Modifiers::NONE, Key::Tab)
+            {
+                1
+            } else {
+                0
+            }
+        });
+        if step == 0 {
+            return Some(current);
+        }
+        let order = self.order();
+        let at = order.iter().position(|&n| n == current)?;
+        let next = order[(at as isize + step).rem_euclid(order.len() as isize) as usize];
+        ctx.data_mut(|d| d.insert_temp(id, next));
+        Some(next)
+    }
+
+    fn pressed(&self, ctx: &egui::Context, focus: Option<usize>) -> Option<usize> {
         ctx.input_mut(|i| {
+            if self.cycle_buttons && i.consume_key(egui::Modifiers::NONE, egui::Key::Space) {
+                return focus;
+            }
             if i.consume_key(egui::Modifiers::NONE, egui::Key::Enter) {
-                return self.buttons.iter().position(|b| b.default);
+                // In AE on Mac, Return still saves even when the ring is on Don't Save.
+                return if cfg!(target_os = "macos") {
+                    self.buttons.iter().position(|b| b.default)
+                } else {
+                    focus
+                };
             }
             if i.consume_key(egui::Modifiers::NONE, egui::Key::Escape) {
                 return self.buttons.iter().position(|b| b.cancel);
@@ -1716,14 +2307,30 @@ fn alert_label(b: &AlertButton) -> String {
 /// Draws `alert` (modal, centred over the window); the index of the button
 /// chosen, by click or key, when one was.
 pub fn alert(ctx: &egui::Context, id: Id, alert: &Alert) -> Option<usize> {
+    alert_with_details(ctx, id, alert, |_| {})
+}
+
+/// As [`alert`], with extra controls that leave the alert and its answer buttons intact.
+pub fn alert_with_details(
+    ctx: &egui::Context,
+    id: Id,
+    alert: &Alert,
+    details: impl FnOnce(&mut Ui),
+) -> Option<usize> {
     block_background(ctx, id);
-    let mut chosen = alert.pressed(ctx);
+    let focus_id = id.with("alert-focus");
+    let focus = alert.focus(ctx, focus_id);
+    let mut chosen = alert.pressed(ctx, focus);
     let frame = egui::Frame::window(&ctx.global_style())
         .fill(DIALOG_BG)
         .stroke(Stroke::new(1.0, color::DIVIDER))
         .corner_radius(CORNER)
         .inner_margin(egui::Margin::symmetric(ALERT_PAD as i8, 28));
+    let work = work_area(ctx);
     let shown = egui::Window::new(&alert.title)
+        .fade_in(false)
+        .fade_out(false)
+        .constrain_to(work)
         .id(id)
         .order(Order::Foreground)
         .frame(frame)
@@ -1732,8 +2339,9 @@ pub fn alert(ctx: &egui::Context, id: Id, alert: &Alert) -> Option<usize> {
         .resizable(false)
         .movable(false)
         .pivot(Align2::CENTER_CENTER)
-        .fixed_pos(ctx.content_rect().center())
+        .fixed_pos(work.center())
         .show(ctx, |ui| {
+            crate::motion::dialog(ui);
             let body = egui::TextStyle::Body.resolve(ui.style());
             let longest = alert
                 .message
@@ -1751,7 +2359,14 @@ pub fn alert(ctx: &egui::Context, id: Id, alert: &Alert) -> Option<usize> {
                 .map(|b| alert_button_galley(ui, &alert_label(b)).1)
                 .sum::<f32>()
                 + ALERT_BUTTON_GAP * alert.buttons.len().saturating_sub(1) as f32;
-            ui.set_width(longest.clamp(ALERT_MIN, ALERT_MAX).max(buttons).ceil());
+            let room = work.size() - frame.total_margin().sum();
+            ui.set_width(
+                longest
+                    .clamp(ALERT_MIN, ALERT_MAX)
+                    .min(room.x)
+                    .max(buttons)
+                    .ceil(),
+            );
             ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
             // The title and the icon on one line, the rule under them.
             let title_font = theme::bold(ui.ctx(), 17.0).unwrap_or(FontId::proportional(17.0));
@@ -1780,7 +2395,7 @@ pub fn alert(ctx: &egui::Context, id: Id, alert: &Alert) -> Option<usize> {
                         Align2::CENTER_CENTER,
                         "i",
                         FontId::proportional(13.0),
-                        crate::theme::color::ON_ACCENT,
+                        color::ON_ACCENT,
                     );
                 }
             }
@@ -1788,20 +2403,31 @@ pub fn alert(ctx: &egui::Context, id: Id, alert: &Alert) -> Option<usize> {
             let (rule, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
             ui.painter().rect_filled(rule, 0.0, ALERT_RULE);
             ui.add_space(14.0);
-            ui.add(
-                egui::Label::new(egui::RichText::new(&alert.message).color(color::TEXT_STRONG))
-                    .wrap(),
-            );
-            ui.add_space(34.0);
+            // Keep the title, rule and buttons outside long alert messages.
+            let height = (room.y - 26. - 10. - 1. - 14. - 22. - BUTTONS.get().height).max(0.);
+            egui::ScrollArea::vertical()
+                .min_scrolled_height(height)
+                .max_height(height)
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(&alert.message).color(color::TEXT_STRONG),
+                        )
+                        .wrap(),
+                    );
+                    ui.add_space(12.0);
+                    details(ui);
+                });
+            ui.add_space(22.0);
             ui.allocate_ui_with_layout(
-                vec2(ui.available_width(), CONTROL_H),
+                vec2(ui.available_width(), BUTTONS.get().height),
                 Layout::right_to_left(Align::Center),
                 |ui| {
                     ui.spacing_mut().item_spacing = vec2(ALERT_BUTTON_GAP, 0.0);
                     // Right to left: the last button of the platform order first.
                     for n in alert.order().into_iter().rev() {
                         let b = &alert.buttons[n];
-                        if alert_button(ui, &alert_label(b), b.default).clicked() {
+                        if alert_button(ui, &alert_label(b), focus == Some(n)).clicked() {
                             chosen = Some(n);
                         }
                     }
@@ -1809,9 +2435,15 @@ pub fn alert(ctx: &egui::Context, id: Id, alert: &Alert) -> Option<usize> {
             );
         });
     if let Some(shown) = shown {
+        // The alert is right above its blocker wherever that is, so that goes to the
+        // top too: a page opened in the same frame (Home at the start) would cover both.
         let layer = shown.response.layer_id;
+        ctx.move_to_top(blocker_layer(id));
         ctx.move_to_top(layer);
         ctx.set_sublayer(blocker_layer(id), layer);
+    }
+    if chosen.is_some() && alert.cycle_buttons {
+        ctx.data_mut(|d| d.remove::<usize>(focus_id));
     }
     chosen
 }
@@ -1820,41 +2452,41 @@ pub fn alert(ctx: &egui::Context, id: Id, alert: &Alert) -> Option<usize> {
 /// ring around it.
 fn alert_button(ui: &mut Ui, label: &str, default: bool) -> egui::Response {
     let (galley, width) = alert_button_galley(ui, label);
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, CONTROL_H), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, BUTTONS.get().height), Sense::click());
     let resp = resp.labeled(egui::WidgetType::Button, label);
     let p = ui.painter();
-    let hovered = resp.hovered();
-    let border = if hovered {
-        BUTTON_BORDER_HOVER
-    } else {
-        BUTTON_BORDER
-    };
+    let t = crate::motion::hover(&resp);
+    let border = blend(BUTTON_BORDER, BUTTON_BORDER_HOVER, t);
     if default {
-        p.rect_filled(rect, CONTROL_H / 2.0, Color32::from_rgb(0x3a, 0x3a, 0x3a));
+        p.rect_filled(
+            rect,
+            BUTTONS.get().radius,
+            Color32::from_rgb(0x3a, 0x3a, 0x3a),
+        );
         p.rect_stroke(
             rect.expand(2.0),
-            CONTROL_H / 2.0 + 2.0,
+            BUTTONS.get().radius + 2.0,
             Stroke::new(2.0, ALERT_RING),
             egui::StrokeKind::Inside,
         );
         p.rect_stroke(
             rect,
-            CONTROL_H / 2.0,
+            BUTTONS.get().radius,
             Stroke::new(1.5, Color32::WHITE),
             egui::StrokeKind::Inside,
         );
     } else {
         p.rect_stroke(
             rect,
-            CONTROL_H / 2.0,
+            BUTTONS.get().radius,
             Stroke::new(2.0, border),
             egui::StrokeKind::Inside,
         );
     }
-    let ink = if hovered || default {
+    let ink = if default {
         color::TEXT_STRONG
     } else {
-        color::TEXT
+        blend(color::TEXT, color::TEXT_STRONG, t)
     };
     p.galley_with_override_text_color(rect.center() - galley.size() / 2.0, galley, ink);
     resp
@@ -1875,7 +2507,7 @@ mod alert_tests {
     use super::*;
 
     fn save_alert() -> Alert {
-        Alert::new(
+        let mut alert = Alert::new(
             AlertKind::Warning,
             "Save changes to “Untitled” before closing?",
             vec![
@@ -1883,7 +2515,9 @@ mod alert_tests {
                 AlertButton::new("Don't Save").key('D'),
                 AlertButton::new("Cancel").cancel(),
             ],
-        )
+        );
+        alert.cycle_buttons = true;
+        alert
     }
 
     fn run(events: Vec<egui::Event>, alert: &Alert) -> Option<usize> {
@@ -1937,6 +2571,55 @@ mod alert_tests {
             None
         );
         assert_eq!(run(Vec::new(), &a), None);
+    }
+
+    #[test]
+    fn arrows_move_the_save_question_ring_across_frames() {
+        use egui::Key::{ArrowLeft, ArrowRight, Enter, Escape};
+        let ctx = crate::testing::ctx_with_fonts();
+        let a = save_alert();
+        let frame = |k: Option<egui::Key>| {
+            let input = egui::RawInput {
+                events: k
+                    .map(|k| key(k, egui::Modifiers::NONE))
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            };
+            let mut answer = None;
+            let mut out = ctx.run_ui(input, |ui| {
+                answer = answer.or(super::alert(ui.ctx(), Id::new("save-test"), &a));
+            });
+            out.textures_delta.clear();
+            answer
+        };
+        let (next, back) = if cfg!(target_os = "macos") {
+            (ArrowLeft, ArrowRight)
+        } else {
+            (ArrowRight, ArrowLeft)
+        };
+        assert_eq!(frame(None), None);
+        assert_eq!(frame(Some(next)), None);
+        assert_eq!(frame(None), None);
+        assert_eq!(frame(Some(egui::Key::Space)), Some(1));
+        assert_eq!(frame(Some(next)), None);
+        assert_eq!(
+            frame(Some(Enter)),
+            Some(usize::from(!cfg!(target_os = "macos")))
+        );
+        assert_eq!(frame(Some(back)), None);
+        assert_eq!(frame(Some(egui::Key::Space)), Some(2));
+        assert_eq!(frame(Some(egui::Key::Tab)), None);
+        assert_eq!(
+            frame(Some(egui::Key::Space)),
+            Some(if cfg!(target_os = "macos") { 2 } else { 1 })
+        );
+        assert_eq!(frame(Some(Enter)), Some(0));
+        assert_eq!(frame(Some(next)), None);
+        assert_eq!(frame(Some(back)), None);
+        assert_eq!(frame(Some(Enter)), Some(0));
+        assert_eq!(frame(Some(next)), None);
+        assert_eq!(frame(Some(Escape)), Some(2));
     }
 
     /// macOS: Cancel, Don't Save, Save left to right; Windows the other way.

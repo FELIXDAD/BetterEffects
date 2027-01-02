@@ -337,3 +337,166 @@ fn graph_editor_marquee_shift_toggles_and_cmd_adds() {
         vec![k[1].clone(), k[2].clone()]
     );
 }
+
+#[test]
+fn key_marquee_scrolls_horizontally_and_keeps_keys_that_leave_the_screen() {
+    let mut h = H::new();
+    h.keys(
+        POS,
+        &[(1., vec3(1., 0.)), (5., vec3(2., 0.)), (9., vec3(3., 0.))],
+    );
+    let mut tl = h.bars();
+    tl.zoom = 0.35;
+    for (time, right) in [(1., true), (9., false)] {
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        let key = bar_key(&tl, &h.key(POS, time));
+        let axis = tl.last_axis.unwrap();
+        let a = key + vec2(if right { -20. } else { 20. }, -4.);
+        let b = pos2(
+            if right {
+                axis.left + axis.width - 1.
+            } else {
+                axis.left + 1.
+            },
+            key.y + 4.,
+        );
+        press_and_move(&mut h, &mut tl, a, b, Modifiers::NONE);
+        for _ in 0..130 {
+            h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        }
+        release(&mut h, &mut tl, b, Modifiers::NONE);
+        assert_eq!(keys_sel(&h).len(), 3, "from {time}");
+        let at = tl.last_axis.unwrap().start;
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        assert_eq!(tl.last_axis.unwrap().start, at);
+    }
+}
+
+#[test]
+fn key_marquee_scrolls_down_and_up_without_losing_hidden_rows() {
+    let mut h = H::new();
+    let mut tl = h.bars();
+    for _ in 0..49 {
+        h.keys(POS, &[(1., vec3(1., 0.))]);
+        h.layer = path(&h.run("layer.create", json!({"comp":h.comp,"kind":"solid"}))["path"]);
+        h.session()
+            .lock()
+            .reveal
+            .insert(h.layer.clone(), crate::session::Reveal::Animated);
+    }
+    h.keys(POS, &[(1., vec3(1., 0.))]);
+    clear_selection(&h);
+    for down in [true, false] {
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        let mut points: Vec<_> = tl.last_keys.iter().map(|(_, p)| *p).collect();
+        points.sort_by(|a, b| a.y.total_cmp(&b.y));
+        assert!(points.len() < 50);
+        let key = if down {
+            points[0]
+        } else {
+            *points.last().unwrap()
+        };
+        let a = key + vec2(-20., 0.);
+        let b = pos2(key.x + 20., if down { 799. } else { 0. });
+        press_and_move(&mut h, &mut tl, a, b, Modifiers::NONE);
+        for _ in 0..140 {
+            h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        }
+        release(&mut h, &mut tl, b, Modifiers::NONE);
+        assert_eq!(keys_sel(&h).len(), 50, "down={down}");
+        let offset = tl.rows_offset;
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        assert_eq!(tl.rows_offset, offset);
+    }
+}
+
+#[test]
+fn layer_marquee_scrolls_in_both_directions_and_keeps_offscreen_rows() {
+    let mut h = H::new();
+    let mut tl = h.bars();
+    for _ in 0..49 {
+        h.run("layer.create", json!({"comp":h.comp,"kind":"solid"}));
+    }
+    h.session().lock().reveal.clear();
+    for down in [true, false] {
+        clear_selection(&h);
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        let mut centers: Vec<_> = tl.last_bars.iter().map(|(_, r)| r.center().y).collect();
+        centers.sort_by(f32::total_cmp);
+        assert!(centers.len() < 50);
+        let y = if down {
+            centers[0]
+        } else {
+            *centers.last().unwrap()
+        };
+        let (cols, at) = tl.last_cols.as_ref().unwrap();
+        let x = at.x + cols.right(crate::timeline::Column::Parent) + 8.;
+        let a = pos2(x, y);
+        let b = pos2(x - 10., if down { 799. } else { 0. });
+        press_and_move(&mut h, &mut tl, a, b, Modifiers::NONE);
+        for _ in 0..80 {
+            h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        }
+        release(&mut h, &mut tl, b, Modifiers::NONE);
+        assert_eq!(layers_sel(&h).len(), 50, "down={down}");
+        let offset = tl.rows_offset;
+        assert_eq!(offset > 0., down);
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        assert_eq!(tl.rows_offset, offset);
+    }
+}
+
+#[test]
+fn interrupted_marquee_restores_the_original_selection() {
+    let mut h = H::new();
+    let (mut tl, layers) = four_layers(&mut h);
+    let from = below_rows(&tl, 3.0);
+    let to = pos2(x_of(&tl, 1.0), row_y(&tl, &layers[0]));
+    let m = Modifiers::NONE;
+    h.session().lock().selected_layers = vec![layers[1].clone()];
+    press_and_move(&mut h, &mut tl, from, to, m);
+    assert!(layers_sel(&h).len() > 1);
+    let r = h.frame(&mut tl, vec![Event::WindowFocused(false)], m);
+    assert!(r.invocations.is_empty());
+    assert_eq!(layers_sel(&h), [layers[1].clone()]);
+    assert!(tl.drag.is_none());
+}
+
+#[test]
+fn interrupted_timeline_drag_does_not_commit_on_return() {
+    for kind in ["whip", "bar", "key"] {
+        let mut h = H::new();
+        h.keys(ROT, &[(0.0, float(0.0)), (1.0, float(90.0))]);
+        h.keys(
+            POS,
+            &[(0.0, json!({"type":"vec3","value":[10.0,10.0,0.0]}))],
+        );
+        let mut tl = h.bars();
+        let link = |name| tl.last_links.iter().find(|e| e.1 == name).unwrap().2;
+        let a = match kind {
+            "whip" => link(POS),
+            "bar" => bar_rect(&tl, &h.layer).center(),
+            _ => bar_key(&tl, &h.key(ROT, 1.0)),
+        };
+        let b = if kind == "whip" {
+            link(ROT) - vec2(80., 0.)
+        } else {
+            a + vec2(50., 0.)
+        };
+        let m = Modifiers::NONE;
+        press_and_move(&mut h, &mut tl, a, b, m);
+        assert!(tl.drag.is_some(), "{kind}");
+        let r = h.frame(&mut tl, vec![Event::WindowFocused(false)], m);
+        assert!(r.invocations.is_empty());
+        assert!(tl.drag.is_none(), "{kind}");
+        assert!(!egui::DragAndDrop::has_any_payload(&h.ctx));
+        assert!(h.session().lock().key_preview.is_none());
+        let r = h.frame(
+            &mut tl,
+            vec![Event::WindowFocused(true), button(b, false, m)],
+            m,
+        );
+        assert!(r.invocations.is_empty(), "{kind}");
+    }
+}

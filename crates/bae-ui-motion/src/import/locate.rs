@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
+use bae_media::SequenceMode;
 use bae_model::{AssetFile, PrimPath, UNDO_GROUP, UndoGroup};
 use bae_package::{AssetLocator, RelinkPlan};
 use bae_ui::{PanelContext, files::ProjectFile, tr};
@@ -16,6 +17,7 @@ pub(crate) struct Pending {
     project: Option<PathBuf>,
     item: PrimPath,
     chosen: PathBuf,
+    mode: SequenceMode,
 }
 
 impl Drop for Pending {
@@ -28,7 +30,12 @@ fn project(cx: &PanelContext<'_>) -> Option<PathBuf> {
     cx.resources.get::<ProjectFile>().and_then(ProjectFile::get)
 }
 
-pub(super) fn start(cx: &PanelContext<'_>, item: &PrimPath, chosen: &Path) -> bool {
+pub(super) fn start(
+    cx: &PanelContext<'_>,
+    item: &PrimPath,
+    chosen: &Path,
+    mode: SequenceMode,
+) -> bool {
     let Some(view) = cx.stage.prim(item) else {
         return false;
     };
@@ -39,10 +46,11 @@ pub(super) fn start(cx: &PanelContext<'_>, item: &PrimPath, chosen: &Path) -> bo
     let sequence = view.value("kind").and_then(|v| v.as_str()) == Some("sequence");
     // Only the same file (a frame of the same series) relinks. Another one
     // replaces the footage, and where that is missing, the rest that moved
-    // along with it is still looked for.
+    // along with it is still looked for. (One frame of the series, wanted
+    // alone, is another file.)
     let same = if sequence {
         let pattern = view.value("sequence:pattern").and_then(|v| v.as_str());
-        bae_package::resolve::same_series(name, chosen, pattern)
+        mode != SequenceMode::Single && bae_package::resolve::same_series(name, chosen, pattern)
     } else {
         chosen
             .file_name()
@@ -51,6 +59,8 @@ pub(super) fn start(cx: &PanelContext<'_>, item: &PrimPath, chosen: &Path) -> bo
     if !same && !crate::footage_status::found(cx.resources).is_missing(item) {
         return false;
     }
+    let renamed_layer =
+        !same && !sequence && bae_package::resolve::photoshop_layer_file(&view, chosen);
     let session = crate::common::session(cx.resources);
     let project_dir = session.lock().footage_project_dir.clone();
     let saved = project(cx);
@@ -64,6 +74,7 @@ pub(super) fn start(cx: &PanelContext<'_>, item: &PrimPath, chosen: &Path) -> bo
         project: saved.clone(),
         item: item.clone(),
         chosen: chosen.to_owned(),
+        mode,
     };
     let item = item.clone();
     let chosen = chosen.to_owned();
@@ -92,7 +103,7 @@ pub(super) fn start(cx: &PanelContext<'_>, item: &PrimPath, chosen: &Path) -> bo
         let project_dir = project_dir.as_deref();
         let cancelled = || cancel.load(Ordering::Relaxed);
         use bae_package::resolve::{plan_others, plan_relink_nearby};
-        let plan = if same {
+        let plan = if same || renamed_layer {
             plan_relink_nearby(
                 &stage,
                 &locator,
@@ -106,6 +117,26 @@ pub(super) fn start(cx: &PanelContext<'_>, item: &PrimPath, chosen: &Path) -> bo
             plan_others(&stage, &locator, &item, &chosen, project_dir, cancelled)
         };
         let mut plan = plan.map_err(|e| e.to_string())?;
+        if renamed_layer && !plan.replaced {
+            // A different PSD may have unrelated layers. Leave it to the
+            // ordinary replacement picker if the old layer keys do not fit.
+            let (_, document) = super::auto_reload::read_photoshop(&chosen)?;
+            let paths: Vec<_> = plan
+                .relinks
+                .iter()
+                .filter(|r| r.file.original == plan.relinks[0].file.original)
+                .map(|r| r.path.clone())
+                .collect();
+            let in_place = bae_motion::photoshop::in_place(&document, &stage, &paths);
+            for path in paths {
+                if let Some(view) = stage.prim(&path)
+                    && let Some(layer) = bae_model::psd::LayerImage::from_asset(&view)
+                    && bae_motion::photoshop::shown(&document, &view, in_place) != Some(Some(layer))
+                {
+                    return Ok(None);
+                }
+            }
+        }
         // Another file is read as one: its size, its length, its rate.
         plan.replaced &= !(same && sequence);
         if plan.replaced {
@@ -121,9 +152,13 @@ pub(super) fn start(cx: &PanelContext<'_>, item: &PrimPath, chosen: &Path) -> bo
             bae_gpu::warm_up::request_redraw();
         }) {
         Ok(_) => session.lock().locating = Some(pending),
-        Err(e) => crate::dialogs::alert(cx, tr("Replace Footage File"), e.to_string()),
+        Err(e) => crate::dialogs::file_error(cx, tr("Replace Footage File"), e.to_string()),
     }
     true
+}
+
+fn replace(cx: &mut PanelContext<'_>, job: &Pending, group: Option<UndoGroup>) {
+    super::replace_individual(cx, job.item.clone(), job.chosen.clone(), job.mode, group);
 }
 
 pub(crate) fn poll(ctx: &egui::Context, cx: &mut PanelContext<'_>) -> bool {
@@ -154,7 +189,7 @@ pub(crate) fn poll(ctx: &egui::Context, cx: &mut PanelContext<'_>) -> bool {
     let job = state.locating.take().unwrap();
     drop(state);
     match result {
-        Ok(None) => super::replace_individual(cx, job.item.clone(), job.chosen.clone(), None),
+        Ok(None) => replace(cx, &job, None),
         Ok(Some(plan)) => {
             for relink in &plan.relinks {
                 super::auto_reload::invalidate(cx.resources, &relink.file.original);
@@ -170,12 +205,12 @@ pub(crate) fn poll(ctx: &egui::Context, cx: &mut PanelContext<'_>) -> bool {
                 cx.invoke_with("asset.set_files", params);
             }
             if plan.replaced {
-                super::replace_individual(cx, job.item.clone(), job.chosen.clone(), group);
+                replace(cx, &job, group);
             }
             // (Another file chosen for the only one there was, or for one of
             // several that have nothing to do with each other.)
             if others != 0 || !plan.replaced && !plan.still_missing.is_empty() {
-                crate::dialogs::alert(
+                crate::dialogs::file_error(
                     cx,
                     tr("Replace Footage File"),
                     format!(
@@ -189,7 +224,7 @@ pub(crate) fn poll(ctx: &egui::Context, cx: &mut PanelContext<'_>) -> bool {
             }
         }
         Err(message) => {
-            crate::dialogs::alert(cx, tr("Replace Footage File"), tr(&message).to_owned())
+            crate::dialogs::file_error(cx, tr("Replace Footage File"), tr(&message).to_owned())
         }
     }
     true

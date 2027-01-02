@@ -143,6 +143,7 @@ pub struct ReplaceMediaOutput {
 
 impl Command for ReplaceMedia {
     type Params = ReplaceMediaParams;
+    bae_model::read_command_params!(ReplaceMediaParams { layer, attr, item });
     type Output = ReplaceMediaOutput;
     const ID: &'static str = "essential.replace_media";
     const TITLE: &'static str = "Replace Media";

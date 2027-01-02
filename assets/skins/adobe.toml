@@ -1,8 +1,8 @@
-# Adobe: BAE's default skin, the After Effects 26 look (Darkest), measured on
+# Classic: BAE's default skin, the After Effects 26 look (Darkest), measured on
 # screen. The UI is drawn in these colors as they are; Color Theme (Darkest,
 # Dark, Light) applies to this skin only. See docs/ui/skins.md.
-name = "Adobe"
-name_zh = "Adobe"
+name = "Classic"
+name_zh = "经典"
 light = false
 
 [colors]

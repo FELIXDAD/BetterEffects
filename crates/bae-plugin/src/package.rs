@@ -15,6 +15,7 @@ use bae_model::EffectDef;
 
 use crate::diag::{Diagnostic, has_errors};
 use crate::effect_def::effect_def;
+use crate::locale::{Locale, ZH};
 use crate::manifest::{EffectDecl, EffectImplementation, MANIFEST_FILE, PluginManifest};
 use crate::wgsl::{self, SourceFile, WorkingFormat};
 
@@ -25,6 +26,9 @@ pub trait PackageSource {
 
     /// `true` if the package-relative file exists.
     fn exists(&self, path: &str) -> bool;
+
+    /// The names of the files in a folder of the package. (Only translations are looked for.)
+    fn names(&self, folder: &str) -> Vec<String>;
 
     /// Human-readable location for logs (`/path/to/pkg`, `builtin:bae.effects`).
     fn describe(&self) -> String;
@@ -66,6 +70,15 @@ impl PackageSource for DirSource {
 
     fn exists(&self, path: &str) -> bool {
         self.resolve(path).is_ok_and(|p| p.is_file())
+    }
+
+    fn names(&self, folder: &str) -> Vec<String> {
+        let entries = self.resolve(folder).and_then(std::fs::read_dir);
+        let entries = entries.into_iter().flatten().flatten();
+        let names = entries.filter_map(|entry| entry.file_name().into_string().ok());
+        let mut names: Vec<String> = names.filter(|name| !name.starts_with('.')).collect();
+        names.sort_unstable();
+        names
     }
 
     fn describe(&self) -> String {
@@ -112,6 +125,14 @@ impl PackageSource for MemorySource {
         self.files.contains_key(path)
     }
 
+    fn names(&self, folder: &str) -> Vec<String> {
+        let inside = self.files.keys().filter_map(|path| {
+            let name = path.strip_prefix(folder)?.strip_prefix('/')?;
+            (!name.contains('/')).then(|| name.to_owned())
+        });
+        inside.collect()
+    }
+
     fn describe(&self) -> String {
         self.name.clone()
     }
@@ -134,10 +155,18 @@ pub struct EffectPackage {
 pub struct Package {
     /// The manifest.
     pub manifest: PluginManifest,
+    /// Typed data in manifest order, shared with the host without reparsing it.
+    pub data: Vec<crate::data::Payload>,
+    /// Eligibility for the skin and motion pickers in manifest order.
+    pub skin_pickers: Vec<[bool; 2]>,
     /// Effects, in manifest order.
     pub effects: Vec<EffectPackage>,
     /// Script module and the manifest entries it implements.
     pub scripts: Option<crate::scripts::ScriptPackage>,
+    /// One verified module per tool, in manifest order.
+    pub tools: Vec<std::sync::Arc<bae_script::CompiledModule>>,
+    /// Its Chinese.
+    pub locale: Locale,
     /// Warnings (errors make [`Package::load`] fail).
     pub warnings: Vec<Diagnostic>,
     /// Where it was loaded from.
@@ -150,19 +179,20 @@ impl Package {
     /// Loads and checks a package. On failure every diagnostic found is returned
     /// (manifest problems first, then shader problems).
     pub fn load(source: &dyn PackageSource) -> Result<Package, Vec<Diagnostic>> {
-        Self::load_with(source, true)
+        Self::load_with(source, true, true)
     }
 
-    /// [`Self::load`] of a package that is part of BAE: a release does not compile its
+    /// [`Self::load`] of a package that is part of BAE, in the program or beside it: a release does not compile its
     /// shaders only to see whether they can be. That took most of the time every start
     /// spent before the window; debug builds, and with them the tests, still do it.
     pub fn load_builtin(source: &dyn PackageSource) -> Result<Package, Vec<Diagnostic>> {
-        Self::load_with(source, cfg!(debug_assertions))
+        Self::load_with(source, cfg!(debug_assertions), true)
     }
 
-    fn load_with(
+    pub(crate) fn load_with(
         source: &dyn PackageSource,
         check_shaders: bool,
+        inspect_files: bool,
     ) -> Result<Package, Vec<Diagnostic>> {
         let text = source.read_text(MANIFEST_FILE).map_err(|e| {
             vec![Diagnostic::error(
@@ -232,19 +262,88 @@ impl Package {
                 shader_files,
             });
         }
+        let mut data = Vec::new();
+        for item in &manifest.data {
+            match crate::data::check(item, source, inspect_files) {
+                Ok(value) => data.push(value),
+                Err(problem) => diags.push(problem),
+            }
+        }
+        let skin_pickers = crate::skins::check(&manifest, source, &mut diags);
+        diags.extend(crate::extension::check(&manifest, source));
         if has_errors(&diags) {
             return Err(diags);
         }
         let scripts =
             crate::scripts::ScriptPackage::read(&manifest, source).map_err(|e| vec![e])?;
+        let mut tools = Vec::new();
+        for tool in &manifest.tools {
+            let code = source
+                .read_text(&tool.entry)
+                .map_err(|e| e.to_string())
+                .and_then(|js| bae_script::tool::prepare(&js))
+                .map_err(|why| vec![Diagnostic::error(&tool.entry, why)])?;
+            tools.push(std::sync::Arc::new(code));
+        }
+        let locale = Locale::read(source).map_err(|e| vec![e])?;
         Ok(Package {
+            data,
+            skin_pickers,
             manifest,
             effects,
             scripts,
+            tools,
+            locale,
             warnings: diags,
             location: source.describe(),
             root: source.root().map(Path::to_owned),
         })
+    }
+
+    /// The loops in its shaders that may not end, or not soon enough. For whoever installs what
+    /// somebody else wrote: loading does not look for them, every start would take longer.
+    pub fn check_loops(&self) -> Vec<Diagnostic> {
+        let mut out = Vec::new();
+        for effect in &self.effects {
+            if effect.decl.implementation != EffectImplementation::Wgsl {
+                continue;
+            }
+            // (Loading said what is wrong with one that does not compile.)
+            let modules =
+                wgsl::compile_effect(&effect.decl, &effect.shader_files, WorkingFormat::default());
+            let faults = modules.map(|m| wgsl::check_loops(&effect.decl, &m));
+            let context = format!("effect \"{}\"", effect.decl.id);
+            out.extend(
+                (faults.unwrap_or_default().into_iter()).map(|d| d.in_context(context.clone())),
+            );
+        }
+        out
+    }
+
+    /// The project templates in it, for a package on the disk.
+    pub(crate) fn template_entries(&self) -> Vec<crate::scripts::TemplateEntry> {
+        let Some(root) = &self.root else {
+            return Vec::new();
+        };
+        let entry = |t: &crate::manifest::FileDecl| crate::scripts::TemplateEntry {
+            id: t.id.clone(),
+            name: t.name.clone(),
+            name_zh: (self.locale.of(ZH, &["template", &t.id, "name"])).map(str::to_owned),
+            path: t.file.split('/').fold(root.clone(), |p, s| p.join(s)),
+        };
+        let mut entries: Vec<_> = self.manifest.templates.iter().map(entry).collect();
+        for d in self.manifest.data.iter().filter(|d| d.kind == "tutorial") {
+            entries.push(crate::scripts::TemplateEntry {
+                id: format!("data.{}", d.id),
+                name: d.name.clone(),
+                name_zh: self
+                    .locale
+                    .of(ZH, &["data", &d.id, "name"])
+                    .map(str::to_owned),
+                path: root.join(&d.file),
+            });
+        }
+        entries
     }
 
     /// The plugin id.

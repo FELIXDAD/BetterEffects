@@ -68,7 +68,7 @@ pub(super) fn register(app: &mut bae_app::AppBuilder) {
     let jobs = Jobs::default();
     app.insert_resource(jobs.clone());
     let _ = app.register_arc::<dyn bae_ui::DialogHost>("vision.jobs", Arc::new(jobs));
-    bae_ui::i18n::register(&[
+    bae_ui::i18n::register_table!(&[
         ("Freezing @0 of @1", "正在冻结第 @0 帧，共 @1 帧"),
         ("Cancel Freeze", "取消冻结"),
         (
@@ -474,6 +474,7 @@ pub(super) fn start(
     std::thread::Builder::new()
         .name("vision-bake".into())
         .spawn(move || {
+            let _working = bae_platform::background::Working::begin();
             // A freeze blocks the window behind its progress box, so it gets
             // the fast cores; a fill runs while the user works on.
             if !matches!(mode, Mode::Freeze(_)) {

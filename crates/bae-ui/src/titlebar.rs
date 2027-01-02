@@ -14,6 +14,89 @@ use egui::{
 use crate::a11y::Accessible as _;
 use crate::theme::{self, color, metrics};
 
+/// The panel frames and their headers share one set of resolved edges.
+#[derive(Clone, Copy)]
+pub(crate) struct HeaderStyle {
+    pub radius: u8,
+    pub shadow: egui::Shadow,
+    pub border: f32,
+    fill: Color32,
+    paint: fn(&egui::Painter, Rect, Color32),
+}
+
+const FLOATING_SHADOW: egui::Shadow = egui::Shadow {
+    offset: [0, 6],
+    blur: metrics::FLOATING_SHADOW,
+    spread: 0,
+    color: color::FLOATING_SHADOW,
+};
+
+thread_local! {
+    static HEADER: std::cell::Cell<HeaderStyle> = const { std::cell::Cell::new(HeaderStyle {
+        radius: 0,
+        shadow: FLOATING_SHADOW,
+        border: 1.0,
+        fill: color::PANEL,
+        paint: theme::bar_fill,
+    }) };
+}
+
+#[inline]
+pub(crate) fn header() -> HeaderStyle {
+    HEADER.get()
+}
+
+pub(crate) fn bind_header(style: crate::skin::SkinStyle) {
+    let parts = style.parts;
+    let tinted = parts.header == crate::skin::Header::Tinted || parts.header_fill.is_some();
+    HEADER.set(HeaderStyle {
+        radius: style.shape.radius.unwrap_or(0),
+        shadow: match style.shape.shadow {
+            None => FLOATING_SHADOW,
+            Some(0) => egui::Shadow::NONE,
+            Some(blur) => egui::Shadow {
+                blur,
+                ..FLOATING_SHADOW
+            },
+        },
+        border: style.shape.border,
+        fill: if parts.header_fill.is_some() {
+            color::SKIN_HEADER_FILL
+        } else {
+            color::PANEL
+        },
+        paint: if tinted {
+            tinted_header
+        } else {
+            theme::bar_fill
+        },
+    });
+}
+
+/// Use the dedicated token even for near grays: the palette maps it once,
+/// after tessellation, independently of the classic brightness setting.
+fn tinted_header(p: &egui::Painter, rect: Rect, base: Color32) {
+    let h = header();
+    let corners = egui::CornerRadius {
+        nw: h.radius,
+        ne: h.radius,
+        ..Default::default()
+    };
+    p.rect_filled(rect, corners, h.fill);
+    if base == color::PANEL {
+        p.rect_filled(
+            rect.with_min_y(rect.bottom() - h.border),
+            0.0,
+            color::SEPARATOR,
+        );
+    }
+}
+
+#[inline]
+pub(crate) fn paint_header(p: &egui::Painter, rect: Rect, base: Color32) {
+    (header().paint)(p, rect, base);
+}
+
 /// Measured from AE 26.2 on macOS 26 at 1x (points).
 mod geom {
     pub const LIGHT_RADIUS: f32 = 5.0;
@@ -91,7 +174,7 @@ pub fn show(ui: &mut Ui, title: &str, dirty: bool) -> Response {
         .labeled(egui::WidgetType::Other, title);
     let p = ui.painter();
     let (text, highlight) = ink(theme::appearance());
-    crate::theme::bar_fill(p, rect, color::TITLE_BAR);
+    paint_header(p, rect, color::TITLE_BAR);
     p.hline(
         rect.x_range(),
         rect.top() + 0.25,
@@ -122,7 +205,7 @@ pub(crate) fn show_floating(ui: &Ui, rect: Rect, title: &str) -> Rect {
         let bar = ui
             .interact(strip, id, Sense::click_and_drag())
             .labeled(egui::WidgetType::Other, title);
-        crate::theme::bar_fill(ui.painter(), strip, color::FLOATING_BAR);
+        paint_header(ui.painter(), strip, color::FLOATING_BAR);
         window_actions(ui, &bar, false);
     }
     rest

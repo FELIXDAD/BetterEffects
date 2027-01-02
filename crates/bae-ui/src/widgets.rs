@@ -17,6 +17,20 @@ use crate::i18n::tr;
 use crate::icons::{self, Icon};
 use crate::theme::{self, color};
 
+/// Speed after the amount downloaded. The rate is in decimal bytes per second.
+pub fn download_speed(rate: u64, switched: bool) -> String {
+    let mut text = if rate >= 1_000_000 {
+        format!("{:.1} MB/s", rate as f64 / 1_000_000.0)
+    } else {
+        format!("{} KB/s", rate / 1000)
+    };
+    if switched {
+        text.push_str(" · ");
+        text.push_str(tr("Switched to the backup server"));
+    }
+    text
+}
+
 /// Reads typed text as a value ([`HotNumber::text`]).
 type ParseText<'a> = &'a dyn Fn(&str) -> Option<f64>;
 
@@ -102,6 +116,10 @@ pub struct HotNumber<'a> {
     keys: NumberKeys,
     live: bool,
     round: Option<(Id, u8)>,
+    text_inset: f32,
+    in_strip: bool,
+    /// [`HotNumber::typed_from`].
+    own: Option<f64>,
 }
 
 impl<'a> HotNumber<'a> {
@@ -121,6 +139,9 @@ impl<'a> HotNumber<'a> {
             display: None,
             parse: None,
             edit_now: false,
+            text_inset: 1.5,
+            in_strip: false,
+            own: None,
             keys: NumberKeys::default(),
             live: false,
             round: None,
@@ -142,6 +163,19 @@ impl<'a> HotNumber<'a> {
     /// Each character that is typed changes the value at once; [`is_typed`] says until when.
     pub fn live(mut self, live: bool) -> Self {
         self.live = live;
+        self
+    }
+
+    /// Align the painted number with the icons in a control strip.
+    pub fn in_strip(mut self) -> Self {
+        self.in_strip = true;
+        self
+    }
+
+    /// The number the text field opens with and typing changes, where that is
+    /// not the one that is shown (AE: a value under an expression).
+    pub fn typed_from(mut self, own: Option<f64>) -> Self {
+        self.own = own;
         self
     }
 
@@ -201,6 +235,12 @@ impl<'a> HotNumber<'a> {
 
     pub fn range(mut self, range: RangeInclusive<f64>) -> Self {
         self.range = range;
+        self
+    }
+
+    /// Start the number at the column edge without shrinking the hit target.
+    pub(crate) fn flush_left(mut self) -> Self {
+        self.text_inset = 0.0;
         self
     }
 
@@ -339,20 +379,27 @@ impl Widget for HotNumber<'_> {
             } else {
                 self.format(*self.value)
             };
+            let typed = match self.own {
+                Some(own) if !self.mixed => self.format(own),
+                _ => text.clone(),
+            };
             let height = ui.spacing().interact_size.y;
             register_hot(ui, id, self.round);
             if self.edit_now && state.editing.is_none() {
-                state.editing = Some(text.clone());
+                state.editing = Some(typed.clone());
                 state.focus = true;
             }
             // Tabbed into from the previous (or next) value.
             if ui.data(|d| d.get_temp::<Id>(Id::new(HOT_NEXT))) == Some(id) {
                 ui.data_mut(|d| d.remove::<Id>(Id::new(HOT_NEXT)));
-                state.editing = Some(text.clone());
+                state.editing = Some(typed.clone());
                 state.focus = true;
             }
 
             if let Some(mut buf) = state.editing.take() {
+                if let Some(own) = self.own {
+                    *self.value = own;
+                }
                 let edit_id = id.with("edit");
                 let entering = std::mem::take(&mut state.focus);
                 if entering {
@@ -365,8 +412,14 @@ impl Widget for HotNumber<'_> {
                         for e in &i.events {
                             match e {
                                 // (Pasting what has no text leaves the value.)
-                                egui::Event::Text(s) | egui::Event::Paste(s) => {
-                                    replace |= !s.is_empty();
+                                egui::Event::Text(s)
+                                | egui::Event::Paste(s)
+                                | egui::Event::Ime(
+                                    egui::ImeEvent::Commit(s)
+                                    | egui::ImeEvent::Preedit { text: s, .. },
+                                ) => {
+                                    // A committed sign can arrive before ordinary digit events.
+                                    replace |= !matches!(s.as_str(), "" | "\n" | "\r");
                                 }
                                 egui::Event::Key {
                                     key, pressed: true, ..
@@ -593,7 +646,8 @@ impl Widget for HotNumber<'_> {
                 };
                 let step = 10f64.powi(-(self.decimals as i32));
                 let raw = state.carry + dx * self.speed * factor;
-                let applied = (raw / step).trunc() * step;
+                // (Ten steps of 0.1 are a little less than 1 in binary.)
+                let applied = (raw / step + raw.signum() * 1e-6).trunc() * step;
                 state.carry = raw - applied;
                 if applied != 0.0 {
                     let v = without_float_noise(*self.value + applied)
@@ -609,7 +663,7 @@ impl Widget for HotNumber<'_> {
             }
             // A click or an accessibility focus opens it for typing.
             if resp.clicked() || crate::a11y::focus_requested(&resp) {
-                state.editing = Some(text.clone());
+                state.editing = Some(typed.clone());
                 state.focus = true;
                 ui.ctx().request_repaint();
             }
@@ -629,7 +683,14 @@ impl Widget for HotNumber<'_> {
                 if !enabled {
                     p.set_opacity(1.0);
                 }
-                let galley_pos = pos2(rect.left() + 1.5, rect.center().y - galley.size().y / 2.0);
+                let galley_pos = pos2(
+                    rect.left() + self.text_inset,
+                    if self.in_strip {
+                        theme::strip_top(&galley, rect.center().y)
+                    } else {
+                        rect.center().y - galley.size().y / 2.0
+                    },
+                );
                 p.galley(galley_pos, galley, color::ACCENT);
                 if self.width.is_some() {
                     let y = rect.bottom() - 0.5;
@@ -643,6 +704,16 @@ impl Widget for HotNumber<'_> {
 
 /// Evaluate a typed value. Accepts a number or a left-to-right chain such as `950+10*2`.
 pub fn eval(s: &str) -> Option<f64> {
+    eval_number(s, false)
+}
+
+/// AE edits turns and degrees independently and ignores the x inside
+/// either part (e.g. 1x-45 is the expression 1-45, not a combined angle).
+pub fn eval_angle(s: &str) -> Option<f64> {
+    eval_number(s, true)
+}
+
+fn eval_number(s: &str, angle: bool) -> Option<f64> {
     let s = s.trim();
     if let Ok(v) = s.parse::<f64>() {
         // "nan", "inf" and numbers past the end of the range are no values.
@@ -651,10 +722,15 @@ pub fn eval(s: &str) -> Option<f64> {
     let mut acc: Option<f64> = None;
     let mut op = '+';
     let mut num = String::new();
-    let chars: Vec<char> = s.chars().filter(|c| !c.is_whitespace()).collect();
-    let mut i = 0;
-    while i <= chars.len() {
-        let c = chars.get(i).copied();
+    let mut chars = s.chars().filter_map(|c| match c {
+        'x' | 'X' | 'ｘ' | 'Ｘ' if angle => None,
+        '０'..='９' | '＋' | '－' | '．' => char::from_u32(c as u32 - 0xfee0),
+        '−' => Some('-'),
+        _ if c.is_whitespace() => None,
+        _ => Some(c),
+    });
+    loop {
+        let c = chars.next();
         let is_op = matches!(c, Some('+' | '-' | '*' | '/')) && !num.is_empty();
         if c.is_none() || is_op {
             let n: f64 = num.parse().ok()?;
@@ -667,13 +743,11 @@ pub fn eval(s: &str) -> Option<f64> {
                 _ => return None,
             });
             num.clear();
-            if let Some(c) = c {
-                op = c;
-            }
+            let Some(c) = c else { break };
+            op = c;
         } else {
             num.push(c?);
         }
-        i += 1;
     }
     acc.filter(|v| v.is_finite())
 }
@@ -829,8 +903,11 @@ fn open_menu_button(
     add_contents: &mut dyn FnMut(&mut Ui),
 ) -> Response {
     use egui::containers::menu;
-    // In a small floating panel window it scrolls there (`native_menu`).
-    let add_contents = |ui: &mut Ui| crate::native_menu::scroll_within_window(ui, add_contents);
+    let parent = ui.layer_id().id;
+    let add_contents = |ui: &mut Ui| {
+        crate::native_menu::inherit_press(ui, parent);
+        crate::native_menu::scroll_within_window(ui, add_contents)
+    };
     if menu::is_in_menu(ui) {
         menu::SubMenuButton::from_button(egui::Button::new(title).right_text(SUBMENU_ARROW))
             .ui(ui, add_contents)
@@ -875,15 +952,43 @@ pub fn checkbox_width(ui: &Ui, label: &str) -> f32 {
 /// [`checkbox`] with its label `gap` pt after the box (AE's Effect Controls
 /// puts a checkbox parameter's name 4 pt after it).
 pub fn checkbox_spaced(ui: &mut Ui, checked: &mut bool, label: &str, gap: f32) -> Response {
+    checkbox_named(ui, checked, label, label, gap)
+}
+
+/// [`checkbox_spaced`] with `label` after the box and `name` for assistive
+/// technology: a box with its name before it has nothing after it.
+pub fn checkbox_named(
+    ui: &mut Ui,
+    checked: &mut bool,
+    label: &str,
+    name: &str,
+    gap: f32,
+) -> Response {
+    checkbox_layout(ui, checked, label, name, gap, false)
+}
+
+/// A toolbar checkbox with its label centered on the surrounding icons.
+pub fn strip_checkbox(ui: &mut Ui, checked: &mut bool, label: &str) -> Response {
+    checkbox_layout(ui, checked, label, label, Toggle::GAP, true)
+}
+
+fn checkbox_layout(
+    ui: &mut Ui,
+    checked: &mut bool,
+    label: &str,
+    name: &str,
+    gap: f32,
+    in_strip: bool,
+) -> Response {
     crate::read_only::lockable(ui, |ui| {
         let (layout, mut resp) = Toggle::allocate(ui, label, gap);
         if resp.clicked() {
             *checked = !*checked;
             resp.mark_changed();
         }
-        let resp = resp.labeled_toggle(egui::WidgetType::Checkbox, label, *checked);
+        let resp = resp.labeled_toggle(egui::WidgetType::Checkbox, name, *checked);
         let on = *checked;
-        layout.paint(ui, &resp, |p, b, ink| {
+        layout.paint(ui, &resp, in_strip, |p, b, ink| {
             if on {
                 p.rect_filled(b, Toggle::RADIUS, ink);
                 icons::paint(
@@ -912,7 +1017,7 @@ pub fn radio(ui: &mut Ui, selected: bool, label: &str) -> Response {
     crate::read_only::lockable(ui, |ui| {
         let (layout, resp) = Toggle::allocate(ui, label, Toggle::GAP);
         let resp = resp.labeled_toggle(egui::WidgetType::RadioButton, label, selected);
-        layout.paint(ui, &resp, |p, b, ink| {
+        layout.paint(ui, &resp, false, |p, b, ink| {
             // Two discs rather than a stroked circle: egui strokes a circle
             // outside its radius, which would grow the control past 12 pt.
             let ring = if selected { 3.5 } else { 2.0 };
@@ -961,7 +1066,13 @@ impl Toggle {
     }
 
     /// Paints the control with `paint(painter, box, ink)` and the label.
-    fn paint(self, ui: &Ui, resp: &Response, paint: impl FnOnce(&egui::Painter, Rect, Color32)) {
+    fn paint(
+        self,
+        ui: &Ui,
+        resp: &Response,
+        in_strip: bool,
+        paint: impl FnOnce(&egui::Painter, Rect, Color32),
+    ) {
         if !ui.is_rect_visible(self.rect) {
             return;
         }
@@ -990,7 +1101,11 @@ impl Toggle {
         p.galley_with_override_text_color(
             pos2(
                 b.right() + self.gap,
-                self.rect.center().y - self.galley.size().y / 2.0,
+                if in_strip {
+                    theme::strip_top(&self.galley, self.rect.center().y)
+                } else {
+                    self.rect.center().y - self.galley.size().y / 2.0
+                },
             ),
             self.galley,
             if enabled {
@@ -1023,6 +1138,48 @@ pub fn unfaded(ui: &Ui) -> egui::Painter {
 const TOGGLE_DISABLED: Color32 = DISABLED_INK;
 const TOGGLE_HOVER: Color32 = Color32::from_rgb(0xd0, 0xd0, 0xd0);
 
+#[derive(Clone, Copy)]
+struct SwitchStyle {
+    height: fn(f32, f32) -> f32,
+    minimum: f32,
+    track_radius: f32,
+    knob: fn(&egui::Painter, Pos2, f32, Color32),
+}
+
+impl SwitchStyle {
+    const CLASSIC: Self = Self {
+        height: |row, _| row,
+        minimum: 0.0,
+        track_radius: 6.0,
+        knob: |p, center, r, ink| {
+            p.circle_filled(center, r, ink);
+        },
+    };
+}
+
+thread_local! {
+    static SWITCH: std::cell::Cell<SwitchStyle> = const { std::cell::Cell::new(SwitchStyle::CLASSIC) };
+}
+
+pub(crate) fn bind_switch(style: crate::skin::SkinStyle) {
+    let mut switch = SwitchStyle::CLASSIC;
+    if let Some(height) = style.parts.control_height {
+        switch.height = f32::max;
+        switch.minimum = height;
+    }
+    if style.parts.switch == crate::skin::Switch::Square {
+        switch.track_radius = 0.0;
+        switch.knob = |p, center, r, ink| {
+            p.rect_filled(
+                Rect::from_center_size(center, Vec2::splat(2.0 * r)),
+                0.0,
+                ink,
+            );
+        };
+    }
+    SWITCH.set(switch);
+}
+
 /// On/off switch with a label (AE 26's Preferences > Appearance >
 /// Accessibility Color Contrast): a gray track with the knob on the left when
 /// off, a blue track with the knob on the right when on.
@@ -1031,11 +1188,12 @@ pub fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
         let galley = ui
             .painter()
             .layout_no_wrap(label.to_owned(), theme::body(), color::TEXT);
+        let style = SWITCH.get();
         let track = vec2(22.0, 12.0);
         let gap = 10.0;
         let size = vec2(
             track.x + gap + galley.size().x,
-            ui.spacing().interact_size.y,
+            (style.height)(ui.spacing().interact_size.y, style.minimum),
         );
         let (rect, mut resp) = ui.allocate_exact_size(size, Sense::click());
         if resp.clicked() {
@@ -1044,20 +1202,21 @@ pub fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
         }
         let resp = resp.labeled_toggle(egui::WidgetType::Checkbox, label, *on);
         if ui.is_rect_visible(rect) {
-            let t = ui.ctx().animate_bool_responsive(resp.id, *on);
+            let travel = track.x - track.y;
+            let x = crate::motion::thumb(ui, resp.id, *on, resp.changed(), travel);
             let p = ui.painter();
             let track =
                 Rect::from_min_size(pos2(rect.left(), rect.center().y - track.y / 2.0), track);
-            let fill = theme::lerp(color::BUTTON_ON, color::TOOL_SELECTED, t);
-            p.rect_filled(track, track.height() / 2.0, fill);
-            let r = track.height() / 2.0 - 2.0;
-            let x = egui::lerp(track.left() + r + 2.0..=track.right() - r - 2.0, t);
-            let fg = if resp.hovered() {
-                color::TEXT_STRONG
+            let fill = if *on {
+                color::TOOL_SELECTED
             } else {
-                color::TEXT
+                color::BUTTON_ON
             };
-            p.circle_filled(pos2(x, track.center().y), r, fg);
+            p.rect_filled(track, style.track_radius, fill);
+            let r = track.height() / 2.0 - 2.0;
+            let x = track.left() + r + 2.0 + x;
+            let fg = theme::lerp(color::TEXT, color::TEXT_STRONG, crate::motion::hover(&resp));
+            (style.knob)(p, pos2(x, track.center().y), r, fg);
             p.galley_with_override_text_color(
                 pos2(track.right() + gap, rect.center().y - galley.size().y / 2.0),
                 galley,
@@ -1066,6 +1225,140 @@ pub fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
         }
         resp
     })
+}
+
+type AllocateField = fn(&mut Ui, Rect, f32) -> (Rect, Response);
+
+#[derive(Clone, Copy)]
+struct FieldSlot {
+    bounds: Rect,
+    allocate: AllocateField,
+}
+
+impl FieldSlot {
+    fn normal(width: f32) -> Self {
+        Self {
+            bounds: Rect::from_min_size(Pos2::ZERO, vec2(width, 0.0)),
+            allocate: DROPDOWN.get().allocate,
+        }
+    }
+
+    fn in_row(bounds: Rect) -> Self {
+        Self {
+            bounds,
+            allocate: DROPDOWN.get().in_row,
+        }
+    }
+}
+
+fn regular_field<const CUSTOM: bool>(ui: &mut Ui, bounds: Rect, minimum: f32) -> (Rect, Response) {
+    let height = ui.spacing().interact_size.y.clamp(18.0, 24.0);
+    let height = if CUSTOM { height.max(minimum) } else { height };
+    ui.allocate_exact_size(vec2(bounds.width(), height), Sense::click())
+}
+
+fn inline_field(ui: &mut Ui, bounds: Rect, minimum: f32) -> (Rect, Response) {
+    let height = ui
+        .spacing()
+        .interact_size
+        .y
+        .clamp(18.0, 24.0)
+        .max(minimum)
+        .min(bounds.height().max(0.0));
+    // Two fields may share the same horizontal child and row bounds.
+    let x = bounds.left().max(ui.cursor().left());
+    let at = pos2(x, bounds.center().y - height * 0.5);
+    let rect = Rect::from_min_size(at, vec2(bounds.width(), height));
+    let resp = ui.allocate_rect(rect, Sense::click());
+    (resp.rect, resp)
+}
+
+/// One painter for panel fields, dialog choices and their chevrons.
+#[derive(Clone, Copy)]
+pub(crate) struct DropdownStyle {
+    min_height: f32,
+    allocate: AllocateField,
+    in_row: AllocateField,
+    pub dialog_height: f32,
+    field_radius: f32,
+    pub well_radius: f32,
+    pub border: f32,
+    pub paint: fn(&egui::Painter, Rect, f32, Color32, Stroke, bool),
+}
+
+impl DropdownStyle {
+    pub const CLASSIC: Self = Self {
+        min_height: 18.0,
+        allocate: regular_field::<false>,
+        in_row: regular_field::<false>,
+        dialog_height: crate::dialog::CONTROL_H,
+        field_radius: 3.0,
+        well_radius: crate::dialog::WELL_RADIUS,
+        border: 1.0,
+        paint: classic_field,
+    };
+}
+
+thread_local! {
+    pub(crate) static DROPDOWN: std::cell::Cell<DropdownStyle> =
+        const { std::cell::Cell::new(DropdownStyle::CLASSIC) };
+}
+
+pub(crate) fn bind_dropdown(style: crate::skin::SkinStyle) {
+    let min_height = style.parts.control_height.unwrap_or(18.0);
+    DROPDOWN.set(DropdownStyle {
+        min_height,
+        allocate: if style.parts.control_height.is_some() {
+            regular_field::<true>
+        } else {
+            DropdownStyle::CLASSIC.allocate
+        },
+        in_row: if style.parts.control_height.is_some()
+            || style.parts.dropdown != crate::skin::Dropdown::Classic
+            || style.timeline.row_height != crate::skin::SkinStyle::CLASSIC.timeline.row_height
+        {
+            inline_field
+        } else {
+            DropdownStyle::CLASSIC.in_row
+        },
+        dialog_height: min_height.max(crate::dialog::CONTROL_H),
+        field_radius: style.shape.radius.map_or(3.0, f32::from),
+        well_radius: style
+            .shape
+            .radius
+            .map_or(crate::dialog::WELL_RADIUS, f32::from),
+        border: style.shape.border,
+        paint: match style.parts.dropdown {
+            crate::skin::Dropdown::Classic => classic_field,
+            crate::skin::Dropdown::Flat => flat_field,
+        },
+    });
+}
+
+fn classic_field(
+    p: &egui::Painter,
+    rect: Rect,
+    radius: f32,
+    fill: Color32,
+    stroke: Stroke,
+    _: bool,
+) {
+    p.rect_filled(rect, radius, fill);
+    p.rect_stroke(rect, radius, stroke, egui::StrokeKind::Inside);
+}
+
+fn flat_field(
+    p: &egui::Painter,
+    rect: Rect,
+    radius: f32,
+    fill: Color32,
+    stroke: Stroke,
+    open: bool,
+) {
+    p.rect_filled(rect, radius, fill);
+    if open {
+        p.rect_stroke(rect, radius, stroke, egui::StrokeKind::Inside);
+    }
 }
 
 /// AE 26's dropdown well (Accessibility Color Contrast off): #0e0e0e with a
@@ -1080,13 +1373,9 @@ pub fn field_frame(p: &egui::Painter, rect: Rect, hovered: bool, enabled: bool) 
     } else {
         color::FIELD
     };
-    p.rect_filled(rect, 3.0, fill);
-    p.rect_stroke(
-        rect,
-        3.0,
-        Stroke::new(1.0, theme::field_border()),
-        egui::StrokeKind::Inside,
-    );
+    let style = DROPDOWN.get();
+    let line = Stroke::new(style.border, theme::field_border());
+    (style.paint)(p, rect, style.field_radius, fill, line, false);
     match (enabled, hovered) {
         (false, _) => DISABLED_INK,
         (true, true) => color::TEXT_STRONG,
@@ -1104,6 +1393,26 @@ pub fn dropdown(
     width: f32,
 ) -> Response {
     dropdown_with_source(ui, id_salt, selected, items, width, |_| None)
+}
+
+/// Like [`dropdown`] in a row's field bounds (one point inside each edge
+/// vertically). The classic skin keeps the original child layout.
+pub fn dropdown_in_row(
+    ui: &mut Ui,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
+    selected: &mut usize,
+    items: &[&str],
+    bounds: Rect,
+) -> Response {
+    choice_dropdown(
+        ui,
+        &|ui| ui.id().with(&id_salt),
+        selected,
+        items,
+        FieldSlot::in_row(bounds),
+        &|_| None,
+        Choices::Plain,
+    )
 }
 
 /// The width of a [`dropdown`] that just fits its longest item and the
@@ -1130,19 +1439,135 @@ pub(crate) fn dropdown_with_source(
     width: f32,
     source: impl Fn(usize) -> Option<&'static str>,
 ) -> Response {
+    let id = |ui: &Ui| ui.id().with(&id_salt);
+    choice_dropdown(
+        ui,
+        &id,
+        selected,
+        items,
+        FieldSlot::normal(width),
+        &source,
+        Choices::Plain,
+    )
+}
+
+/// Like [`dropdown`], but a menu taller than the window breaks at a divider
+/// into two columns. Indexes still count the dividers.
+pub fn grouped_dropdown(
+    ui: &mut Ui,
+    id: Id,
+    selected: &mut usize,
+    items: &[&str],
+    width: f32,
+) -> Response {
+    choice_dropdown(
+        ui,
+        &|ui| ui.id().with(id),
+        selected,
+        items,
+        FieldSlot::normal(width),
+        &|_| None,
+        Choices::Grouped,
+    )
+}
+
+/// [`grouped_dropdown`] with the same field bounds as [`dropdown_in_row`].
+pub fn grouped_dropdown_in_row(
+    ui: &mut Ui,
+    id: Id,
+    selected: &mut usize,
+    items: &[&str],
+    bounds: Rect,
+) -> Response {
+    choice_dropdown(
+        ui,
+        &|ui| ui.id().with(id),
+        selected,
+        items,
+        FieldSlot::in_row(bounds),
+        &|_| None,
+        Choices::Grouped,
+    )
+}
+
+enum Choices {
+    Plain,
+    Grouped,
+    Labels,
+}
+
+/// The dot and the color are part of the button, so either can be clicked.
+pub fn label_choice(ui: &mut Ui, index: usize, current: Option<usize>, text: &str) -> Response {
+    let id = ui.next_auto_id();
+    let space = egui::Atom::custom(id, vec2(if index == 0 { 10. } else { 31. }, 14.));
+    let line = egui::Button::new((space, text))
+        .gap(7.)
+        .min_size(vec2(0., 24.))
+        .atom_ui(ui);
+    if let Some(r) = line.rect(id) {
+        if index != 0 {
+            icons::swatch(
+                ui.painter(),
+                r.right_center() - vec2(7., 0.),
+                14.,
+                theme::label_color(index),
+            );
+        }
+        if current == Some(index) {
+            ui.painter()
+                .circle_filled(r.left_center() + vec2(7., 0.), 3., color::TEXT);
+        }
+    }
+    match current {
+        Some(i) => line
+            .response
+            .labeled_toggle(egui::WidgetType::RadioButton, text, i == index),
+        None => line.response,
+    }
+}
+
+/// A label field with the same swatches as the layer menu.
+pub fn label_dropdown(
+    ui: &mut Ui,
+    salt: &str,
+    selected: &mut usize,
+    names: &[&str],
+    width: f32,
+) -> Response {
+    choice_dropdown(
+        ui,
+        &|ui| ui.id().with(salt),
+        selected,
+        names,
+        FieldSlot::normal(width),
+        &|_| None,
+        Choices::Labels,
+    )
+}
+
+/// What every [`dropdown`] does: one for them all.
+fn choice_dropdown(
+    ui: &mut Ui,
+    id: &dyn Fn(&Ui) -> Id,
+    selected: &mut usize,
+    items: &[&str],
+    field: FieldSlot,
+    source: &dyn Fn(usize) -> Option<&'static str>,
+    style: Choices,
+) -> Response {
     crate::read_only::lockable(ui, |ui| {
         let current = items.get(*selected).copied().unwrap_or("");
-        let mut resp = dropdown_field(ui, width, current, current);
+        let mut resp = dropdown_slot(ui, field, current, current);
         if let Some(class) = source(*selected) {
             crate::a11y::value_source(&resp, class);
         }
-        let id = ui.id().with(id_salt);
+        let id = id(ui);
         let mut picked = None;
         let below = resp.rect.left_bottom();
-        egui::Popup::menu(&resp)
-            .id(id)
-            .width(width.max(DROPDOWN_MENU_WIDTH))
-            .show(|ui| {
+        crate::motion::show_menu(
+            crate::native_menu::on_press(&resp, egui::Popup::menu(&resp).id(id))
+                .width(field.bounds.width().max(DROPDOWN_MENU_WIDTH)),
+            |ui| {
                 let lines = || {
                     let lines: Vec<Option<&str>> = items
                         .iter()
@@ -1157,20 +1582,54 @@ pub(crate) fn dropdown_with_source(
                         return;
                     }
                 }
-                for (i, item) in items.iter().enumerate() {
-                    if item.starts_with("(-") {
-                        ui.separator();
-                        continue;
-                    }
-                    let response = ui.selectable_label(i == *selected, *item);
-                    if let Some(class) = source(i) {
-                        crate::a11y::value_source(&response, class);
-                    }
-                    if response.clicked() {
-                        picked = Some(i);
-                    }
+                let split = matches!(style, Choices::Grouped)
+                    .then(|| column_break(ui, items))
+                    .flatten();
+                // The scroll area's clip is fixed when it opens. Give it both columns.
+                if split.is_some() {
+                    ui.set_width(
+                        2.0 * dropdown_fit_width(ui, items).max(DROPDOWN_MENU_WIDTH)
+                            + ui.spacing().item_spacing.x,
+                    );
                 }
-            });
+                crate::native_menu::scroll_within_window(ui, |ui| {
+                    let mut draw = |ui: &mut Ui, range: std::ops::Range<usize>| {
+                        for i in range {
+                            let item = items[i];
+                            if item.starts_with("(-") {
+                                ui.separator();
+                                continue;
+                            }
+                            let response = if matches!(style, Choices::Labels) {
+                                label_choice(ui, i, Some(*selected), item)
+                            } else {
+                                ui.selectable_label(i == *selected, item)
+                            };
+                            if let Some(class) = source(i) {
+                                crate::a11y::value_source(&response, class);
+                            }
+                            if crate::native_menu::picked(&response) {
+                                ui.close();
+                                picked = Some(i);
+                            }
+                        }
+                    };
+                    if let Some(at) = split {
+                        ui.columns(2, |cols| {
+                            draw(&mut cols[0], 0..at);
+                            draw(&mut cols[1], at + 1..items.len());
+                        });
+                        ui.painter().vline(
+                            ui.min_rect().center().x,
+                            ui.min_rect().y_range(),
+                            ui.visuals().widgets.noninteractive.bg_stroke,
+                        );
+                    } else {
+                        draw(ui, 0..items.len());
+                    }
+                });
+            },
+        );
         if let Some(i) = picked
             && i != *selected
         {
@@ -1179,6 +1638,32 @@ pub(crate) fn dropdown_with_source(
         }
         resp
     })
+}
+
+fn column_break(ui: &Ui, items: &[&str]) -> Option<usize> {
+    let style = ui.spacing();
+    let row = style
+        .interact_size
+        .y
+        .max(ui.text_style_height(&egui::TextStyle::Button))
+        + style.item_spacing.y;
+    let mut height = style.menu_margin.sum().y;
+    let mut breaks = Vec::new();
+    for (i, item) in items.iter().enumerate() {
+        if item.starts_with("(-") {
+            breaks.push((i, height));
+            height += style.item_spacing.y * 2.0 + 1.0;
+        } else {
+            height += row;
+        }
+    }
+    if height <= ui.ctx().content_rect().height() {
+        return None;
+    }
+    breaks
+        .into_iter()
+        .min_by_key(|(_, y)| (height - 2.0 * y).abs() as u32)
+        .map(|(i, _)| i)
 }
 
 /// Narrowest open dropdown menu.
@@ -1201,6 +1686,77 @@ pub fn list_choice(ui: &Ui, outcome: crate::native_menu::Outcome) -> Option<usiz
     }
 }
 
+#[derive(Clone, Copy)]
+struct SliderStyle {
+    radius: f32,
+    paint: fn(&Ui, Rect, Pos2, f32, bool),
+}
+
+thread_local! {
+    static SLIDER: std::cell::Cell<SliderStyle> = const { std::cell::Cell::new(SliderStyle {
+        radius: 6.5,
+        paint: classic_slider,
+    }) };
+}
+
+pub(crate) fn bind_slider(style: crate::skin::SkinStyle) {
+    SLIDER.set(SliderStyle {
+        radius: style.parts.knob / 2.0,
+        paint: match style.parts.slider {
+            crate::skin::Slider::Classic => classic_slider,
+            crate::skin::Slider::Filled => filled_slider,
+        },
+    });
+}
+
+fn filled_slider(ui: &Ui, rect: Rect, knob: Pos2, radius: f32, locked: bool) {
+    let p = ui.painter();
+    let (active, dot) = if ui.is_enabled() && !locked {
+        (color::ACCENT, color::TEXT_STRONG)
+    } else {
+        (color::BUTTON_ON, DISABLED_INK)
+    };
+    p.hline(rect.left()..=knob.x, knob.y, Stroke::new(2.0, active));
+    p.hline(
+        knob.x..=rect.right(),
+        knob.y,
+        Stroke::new(2.0, color::BUTTON_ON),
+    );
+    p.circle_filled(knob, radius, dot);
+}
+
+fn classic_slider(ui: &Ui, rect: Rect, knob: Pos2, radius: f32, locked: bool) {
+    // Measured in AE 26 at 100 %.
+    const GAP: f32 = 3.5;
+    const LINE: Color32 = Color32::from_rgb(0x5f, 0x5f, 0x5f);
+    const KNOB: Color32 = Color32::from_rgb(0xc8, 0xc8, 0xc8);
+    let y = knob.y;
+    let line = egui::Stroke::new(
+        1.5,
+        if ui.is_enabled() {
+            LINE
+        } else {
+            LINE.gamma_multiply(0.6)
+        },
+    );
+    let p = ui.painter();
+    if knob.x - radius - GAP > rect.left() {
+        p.line_segment([pos2(rect.left(), y), pos2(knob.x - radius - GAP, y)], line);
+    }
+    if knob.x + radius + GAP < rect.right() {
+        p.line_segment(
+            [pos2(knob.x + radius + GAP, y), pos2(rect.right(), y)],
+            line,
+        );
+    }
+    let ring = if ui.is_enabled() && !locked {
+        KNOB
+    } else {
+        LINE
+    };
+    p.circle_stroke(knob, radius - 1.0, egui::Stroke::new(2.0, ring));
+}
+
 /// AE's value slider (Effect Controls' twirled-open sliders, Edit Value…): a
 /// thin line across `rect` broken around a ring knob at `value` within
 /// `range`. Dragging or clicking moves the value along the line (within the
@@ -1213,14 +1769,10 @@ pub fn ae_slider(
     range: RangeInclusive<f64>,
     label: &str,
 ) -> Response {
-    // Measured in AE 26 at 100 %.
-    const RADIUS: f32 = 6.5;
-    const GAP: f32 = 3.5;
-    const LINE: Color32 = Color32::from_rgb(0x5f, 0x5f, 0x5f);
-    const KNOB: Color32 = Color32::from_rgb(0xc8, 0xc8, 0xc8);
+    let style = SLIDER.get();
     let (min, max) = (*range.start(), *range.end());
-    let left = rect.left() + RADIUS;
-    let width = (rect.width() - 2.0 * RADIUS).max(1.0);
+    let left = rect.left() + style.radius;
+    let width = (rect.width() - 2.0 * style.radius).max(1.0);
     let id = ui
         .id()
         .with(("ae_slider", rect.min.x.to_bits(), rect.min.y.to_bits()));
@@ -1239,7 +1791,7 @@ pub fn ae_slider(
     if let Some(p) = resp.interact_pointer_pos()
         && resp.is_pointer_button_down_on()
         && ui.input(|i| i.pointer.primary_down())
-        && max > min
+        && max != min
     {
         let t = f64::from(((p.x - left) / width).clamp(0.0, 1.0));
         let v = min + t * (max - min);
@@ -1248,37 +1800,15 @@ pub fn ae_slider(
             resp.mark_changed();
         }
     }
-    let t = if max > min {
+    // (The largest value may be at the left: AE's PF_ValueDisplayFlag_REVERSE.)
+    let t = if max != min {
         ((*value - min) / (max - min)).clamp(0.0, 1.0) as f32
     } else {
         0.0
     };
     let y = rect.center().y;
     let knob = pos2(left + t * width, y);
-    let line = egui::Stroke::new(
-        1.5,
-        if ui.is_enabled() {
-            LINE
-        } else {
-            LINE.gamma_multiply(0.6)
-        },
-    );
-    let p = ui.painter();
-    if knob.x - RADIUS - GAP > rect.left() {
-        p.line_segment([pos2(rect.left(), y), pos2(knob.x - RADIUS - GAP, y)], line);
-    }
-    if knob.x + RADIUS + GAP < rect.right() {
-        p.line_segment(
-            [pos2(knob.x + RADIUS + GAP, y), pos2(rect.right(), y)],
-            line,
-        );
-    }
-    let ring = if ui.is_enabled() && !locked {
-        KNOB
-    } else {
-        LINE
-    };
-    p.circle_stroke(knob, RADIUS - 1.0, egui::Stroke::new(2.0, ring));
+    (style.paint)(ui, rect, knob, style.radius, locked);
     resp.labeled_value(egui::WidgetType::Slider, label, &format!("{value}"))
 }
 
@@ -1296,6 +1826,44 @@ pub fn menu_dropdown<S: AsRef<str>>(
     list_dropdown(ui, id, current, None, items, width, label)
 }
 
+/// [`menu_dropdown`] with the same field bounds as [`dropdown_in_row`].
+pub fn menu_dropdown_in_row<S: AsRef<str>>(
+    ui: &mut Ui,
+    id: Id,
+    current: &str,
+    items: &[Option<S>],
+    bounds: Rect,
+    label: &str,
+) -> Option<usize> {
+    list_dropdown_in_row(ui, id, current, None, items, bounds, label)
+}
+
+/// [`list_dropdown`] with the same field bounds as [`dropdown_in_row`].
+pub fn list_dropdown_in_row<S: AsRef<str>>(
+    ui: &mut Ui,
+    id: Id,
+    current: &str,
+    selected: Option<usize>,
+    items: &[Option<S>],
+    bounds: Rect,
+    label: &str,
+) -> Option<usize> {
+    let lines = Lines {
+        count: items.len(),
+        text: &|i| items[i].as_ref().map(AsRef::as_ref),
+        enabled: &|_| true,
+    };
+    line_dropdown(
+        ui,
+        id,
+        current,
+        selected,
+        lines,
+        FieldSlot::in_row(bounds),
+        label,
+    )
+}
+
 /// [`menu_dropdown`] with the item it shows, `selected`, marked in its menu.
 pub fn list_dropdown<S: AsRef<str>>(
     ui: &mut Ui,
@@ -1309,9 +1877,6 @@ pub fn list_dropdown<S: AsRef<str>>(
     long_dropdown(ui, id, current, selected, items, |_| true, width, label)
 }
 
-/// More items than this scroll.
-const LONG_MENU: usize = 24;
-
 /// [`list_dropdown`] of any length (it scrolls), its items greyed where not `enabled`.
 #[allow(clippy::too_many_arguments)]
 pub fn long_dropdown<S: AsRef<str>>(
@@ -1324,58 +1889,121 @@ pub fn long_dropdown<S: AsRef<str>>(
     width: f32,
     label: &str,
 ) -> Option<usize> {
+    let lines = Lines {
+        count: items.len(),
+        text: &|i| items[i].as_ref().map(AsRef::as_ref),
+        enabled: &enabled,
+    };
+    line_dropdown(
+        ui,
+        id,
+        current,
+        selected,
+        lines,
+        FieldSlot::normal(width),
+        label,
+    )
+}
+
+/// What every [`long_dropdown`] does: one for them all.
+fn line_dropdown(
+    ui: &mut Ui,
+    id: Id,
+    current: &str,
+    selected: Option<usize>,
+    items: Lines<'_>,
+    field: FieldSlot,
+    label: &str,
+) -> Option<usize> {
     crate::read_only::lockable(ui, |ui| {
-        let resp = dropdown_field(ui, width, current, label);
+        let resp = dropdown_slot(ui, field, current, label);
         let mut picked = None;
         let below = resp.rect.left_bottom();
-        egui::Popup::menu(&resp)
-            .id(id)
-            .width(width.max(DROPDOWN_MENU_WIDTH))
-            .show(|ui| {
-                let lines = || crate::native_menu::list(items, selected, &enabled);
-                match crate::native_menu::instead_of_popup(ui, id, below, lines) {
-                    crate::native_menu::Outcome::Draw => {}
-                    outcome => {
-                        picked = list_choice(ui, outcome);
-                        return;
-                    }
-                }
-                let mut lines = |ui: &mut Ui| {
-                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                    for (i, item) in items.iter().enumerate() {
-                        let Some(text) = item else {
-                            ui.separator();
-                            continue;
-                        };
-                        let line = |ui: &mut Ui| match selected {
-                            Some(at) => ui.selectable_label(at == i, text.as_ref()),
-                            None => ui.button(text.as_ref()),
-                        };
-                        if ui.add_enabled_ui(enabled(i), line).inner.clicked() {
-                            picked = Some(i);
-                        }
-                    }
-                };
-                match items.len() > LONG_MENU {
-                    true => {
-                        let room = ui.ctx().content_rect().height() * 0.6;
-                        let area = egui::ScrollArea::vertical().max_height(room);
-                        area.show(ui, lines);
-                    }
-                    false => lines(ui),
-                }
-            });
+        crate::motion::show_menu(
+            crate::native_menu::on_press(&resp, egui::Popup::menu(&resp).id(id))
+                .width(field.bounds.width().max(DROPDOWN_MENU_WIDTH)),
+            |ui| {
+                picked = line_menu(ui, id, below, items, selected);
+            },
+        );
         picked
     })
+}
+
+/// The lines of a menu, of whatever texts; one without text is a separator.
+struct Lines<'a> {
+    count: usize,
+    text: &'a dyn Fn(usize) -> Option<&'a str>,
+    enabled: &'a dyn Fn(usize) -> bool,
+}
+
+/// What an open popup shows of a list, `popup` its name and `below` where it opens: a name on
+/// each line, however long, scrolling where there are many (or as a system menu,
+/// [`crate::native_menu::instead_of_popup`]). The one picked.
+pub fn list_menu<S: AsRef<str>>(
+    ui: &mut Ui,
+    popup: Id,
+    below: Pos2,
+    items: &[Option<S>],
+    selected: Option<usize>,
+    enabled: impl Fn(usize) -> bool,
+) -> Option<usize> {
+    let lines = Lines {
+        count: items.len(),
+        text: &|i| items[i].as_ref().map(AsRef::as_ref),
+        enabled: &enabled,
+    };
+    line_menu(ui, popup, below, lines, selected)
+}
+
+/// What every [`list_menu`] does: one for them all.
+fn line_menu(
+    ui: &mut Ui,
+    popup: Id,
+    below: Pos2,
+    items: Lines<'_>,
+    selected: Option<usize>,
+) -> Option<usize> {
+    let lines = || {
+        let texts: Vec<_> = (0..items.count).map(items.text).collect();
+        crate::native_menu::list(&texts, selected, items.enabled)
+    };
+    match crate::native_menu::instead_of_popup(ui, popup, below, lines) {
+        crate::native_menu::Outcome::Draw => {}
+        outcome => return list_choice(ui, outcome),
+    }
+    let mut picked = None;
+    crate::native_menu::scroll_within_window(ui, |ui| {
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        for i in 0..items.count {
+            let Some(text) = (items.text)(i) else {
+                ui.separator();
+                continue;
+            };
+            let line = |ui: &mut Ui| match selected {
+                Some(at) => ui.selectable_label(at == i, text),
+                None => ui.button(text),
+            };
+            if crate::native_menu::picked(&ui.add_enabled_ui((items.enabled)(i), line).inner) {
+                ui.close();
+                picked = Some(i);
+            }
+        }
+    });
+    picked
 }
 
 /// AE's closed dropdown: the field box with `text` and a chevron, 18 points
 /// tall, or as tall as the other controls where `ui` makes them taller (a
 /// form's rows).
 pub fn dropdown_field(ui: &mut Ui, width: f32, text: &str, label: &str) -> Response {
-    let height = ui.spacing().interact_size.y.clamp(18.0, 24.0);
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
-    let resp = resp.labeled_value(egui::WidgetType::ComboBox, label, text);
+    dropdown_slot(ui, FieldSlot::normal(width), text, label)
+}
+
+fn dropdown_slot(ui: &mut Ui, field: FieldSlot, text: &str, label: &str) -> Response {
+    let (rect, resp) = (field.allocate)(ui, field.bounds, DROPDOWN.get().min_height);
+    let height = rect.height();
+    let mut resp = resp.labeled_value(egui::WidgetType::ComboBox, label, text);
     if ui.is_rect_visible(rect) {
         let p = &unfaded(ui);
         let ink = field_frame(p, rect, resp.hovered(), ui.is_enabled());
@@ -1385,14 +2013,16 @@ pub fn dropdown_field(ui: &mut Ui, width: f32, text: &str, label: &str) -> Respo
         } else {
             (7.0, 10.0)
         };
-        clipped_text(
+        if paint_clipped_text(
             p,
             pos2(rect.left() + text_x, rect.center().y),
             text,
             theme::body(),
             ink,
             rect.width() - text_x - arrow_x - 7.0,
-        );
+        ) {
+            resp = resp.on_hover_text(text).on_disabled_hover_text(text);
+        }
         let at = pos2(rect.right() - arrow_x, rect.center().y);
         if height > 18.0 {
             crate::dialog::chevron(p, at, ink);
@@ -1404,9 +2034,21 @@ pub fn dropdown_field(ui: &mut Ui, width: f32, text: &str, label: &str) -> Respo
     resp
 }
 
+/// Height reserved for a search field, including its frame.
+pub const SEARCH_HEIGHT: f32 = 20.0;
+
 /// Search field with the magnifier-and-chevron glyph on the left.
 pub fn search_field(ui: &mut Ui, text: &mut String, width: f32) -> Response {
-    let height = 20.0;
+    search(ui, text, width, false)
+}
+
+/// Search field aligned with the other icons in a control strip.
+pub fn strip_search(ui: &mut Ui, text: &mut String, width: f32) -> Response {
+    search(ui, text, width, true)
+}
+
+fn search(ui: &mut Ui, text: &mut String, width: f32, in_strip: bool) -> Response {
+    let height = SEARCH_HEIGHT;
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let p = ui.painter();
     // Accessibility Color Contrast: a black well with a bright border (AE 26).
@@ -1426,7 +2068,14 @@ pub fn search_field(ui: &mut Ui, text: &mut String, width: f32) -> Response {
         Rect::from_center_size(pos2(rect.left() + 11.0, rect.center().y), Vec2::splat(13.0));
     icons::paint(p, glass, Icon::Search, color::ICON);
     let chev = Rect::from_center_size(
-        pos2(rect.left() + 20.0, rect.center().y + 1.0),
+        pos2(
+            rect.left() + 20.0,
+            if in_strip {
+                rect.center().y
+            } else {
+                rect.center().y + 1.0
+            },
+        ),
         Vec2::splat(9.0),
     );
     icons::paint(p, chev, Icon::ChevronDown, color::ICON);
@@ -1523,7 +2172,7 @@ pub enum WorkspaceEvent {
 }
 
 /// The workspace switcher at the right of the toolbar ("Default ☰  Review  …").
-/// Names are translated with [`crate::i18n::tr`]. Items that do not fit go
+/// Names are display strings, including user names. Items that do not fit go
 /// into the » menu.
 pub fn workspace_bar(
     ui: &mut Ui,
@@ -1535,14 +2184,14 @@ pub fn workspace_bar(
     const GAP: f32 = 13.0;
     const MENU_W: f32 = 8.0;
     const SPACING: f32 = 24.0;
-    const BASELINE: f32 = 25.0;
+    let mid = rect.center().y;
     let mut event = None;
     let font = theme::body();
     let overflow_w = 30.0;
     let mut x = rect.left() + LEFT;
     let mut hidden = Vec::new();
     for (i, name) in names.iter().enumerate() {
-        let text = crate::i18n::tr(name);
+        let text = *name;
         let galley = ui
             .painter()
             .layout_no_wrap(text.to_owned(), font.clone(), color::TEXT);
@@ -1562,18 +2211,18 @@ pub fn workspace_bar(
         } else {
             color::TAB_INACTIVE
         };
-        let top = rect.top() + BASELINE - theme::baseline_offset(&galley);
+        let top = theme::strip_top(&galley, mid);
         let text_w = galley.size().x;
         ui.painter()
             .galley_with_override_text_color(pos2(x, top), galley, tc);
         if is_active {
             let mr = Rect::from_center_size(
-                pos2(x + text_w + GAP + MENU_W / 2.0, rect.top() + BASELINE - 4.0),
+                pos2(x + text_w + GAP + MENU_W / 2.0, mid),
                 Vec2::splat(16.0),
             );
             // AE's thin menu glyph: three 8 × 1 pt lines 3 pt apart.
             let lx = (mr.center().x - MENU_W / 2.0).round();
-            let ly = (mr.center().y - 0.5).round();
+            let ly = mid - 0.5;
             for dy in [-3.0, 0.0, 3.0] {
                 ui.painter().rect_filled(
                     Rect::from_min_size(pos2(lx, ly + dy), Vec2::new(MENU_W, 1.0)),
@@ -1586,34 +2235,36 @@ pub fn workspace_bar(
                 pos2(x + text_w + GAP + MENU_W, rect.top() + 32.5),
             );
             ui.painter().rect_filled(ul, 1.0, color::TAB_ACTIVE);
-            egui::Popup::menu(&resp).show(|ui| {
-                ui.set_min_width(220.0);
-                if ui
-                    .button(crate::i18n::tr("Reset to Saved Layout"))
-                    .clicked()
-                {
-                    event = Some(WorkspaceEvent::Reset);
-                }
-                if ui
-                    .button(crate::i18n::tr("Save Changes to this Workspace"))
-                    .clicked()
-                {
-                    event = Some(WorkspaceEvent::Save);
-                }
-                ui.separator();
-                if ui.button(crate::i18n::tr("Edit Workspaces...")).clicked() {
-                    event = Some(WorkspaceEvent::Edit);
-                }
-            });
+            crate::native_menu::show_popup(
+                crate::native_menu::on_press(&resp, egui::Popup::menu(&resp)),
+                &mut |ui| {
+                    ui.set_min_width(220.0);
+                    if crate::native_menu::picked(
+                        &ui.button(crate::i18n::tr("Reset to Saved Layout")),
+                    ) {
+                        ui.close();
+                        event = Some(WorkspaceEvent::Reset);
+                    }
+                    if crate::native_menu::picked(
+                        &ui.button(crate::i18n::tr("Save Changes to this Workspace")),
+                    ) {
+                        ui.close();
+                        event = Some(WorkspaceEvent::Save);
+                    }
+                    ui.separator();
+                    if crate::native_menu::picked(&ui.button(crate::i18n::tr("Edit Workspaces...")))
+                    {
+                        ui.close();
+                        event = Some(WorkspaceEvent::Edit);
+                    }
+                },
+            );
         } else if resp.clicked() {
             event = Some(WorkspaceEvent::Switch(i));
         }
         x += w + SPACING;
     }
-    let r = Rect::from_center_size(
-        pos2(rect.right() - 27.0, rect.top() + BASELINE - 4.5),
-        Vec2::splat(14.0),
-    );
+    let r = Rect::from_center_size(pos2(rect.right() - 27.0, mid), Vec2::splat(14.0));
     let resp = ui
         .interact(r, ui.id().with("bae-workspace-more"), Sense::click())
         .labeled(egui::WidgetType::Button, tr("Workspace Menu"));
@@ -1623,13 +2274,17 @@ pub fn workspace_bar(
         color::TAB_INACTIVE
     };
     icons::paint(ui.painter(), r, Icon::ChevronDoubleRight, c);
-    egui::Popup::menu(&resp).show(|ui| {
-        for i in hidden {
-            if ui.button(crate::i18n::tr(names[i])).clicked() {
-                event = Some(WorkspaceEvent::Switch(i));
+    crate::native_menu::show_popup(
+        crate::native_menu::on_press(&resp, egui::Popup::menu(&resp)),
+        &mut |ui| {
+            for &i in &hidden {
+                if crate::native_menu::picked(&ui.button(names[i])) {
+                    ui.close();
+                    event = Some(WorkspaceEvent::Switch(i));
+                }
             }
-        }
-    });
+        },
+    );
     event
 }
 
@@ -1792,6 +2447,12 @@ pub fn timecode(frame: i64, fps: f64) -> String {
     TimeFormat::timecode(fps).format(frame)
 }
 
+/// A painter for the part `column` of a row: what is longer, or further in, ends at the column's
+/// edge and is not over the next one.
+pub fn in_column(p: &egui::Painter, column: Rect) -> egui::Painter {
+    p.with_clip_rect(p.clip_rect().intersect(column))
+}
+
 /// Paint text whose width is clipped with an ellipsis, e.g. column headers.
 pub fn clipped_text(
     p: &egui::Painter,
@@ -1801,18 +2462,168 @@ pub fn clipped_text(
     color: Color32,
     max_w: f32,
 ) {
+    paint_clipped_text(p, pos, text, font, color, max_w);
+}
+
+fn paint_clipped_text(
+    p: &egui::Painter,
+    pos: Pos2,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    max_w: f32,
+) -> bool {
     let mut job = LayoutJob::single_section(text.to_owned(), TextFormat::simple(font, color));
     job.wrap.max_width = max_w;
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
     job.wrap.overflow_character = Some('…');
     let galley = p.layout_job(job);
+    let elided = galley.elided;
     p.galley(pos - vec2(0.0, galley.size().y / 2.0), galley, color);
+    elided
+}
+
+/// Paint a name beside its value in no more than `max_w`: what does not fit goes for an
+/// ellipsis, before the number it ends in, if any (AE: "Rectangle Path 1", "Rect…1", "…1").
+/// Where it is.
+pub fn clipped_name(
+    p: &egui::Painter,
+    pos: Pos2,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    max_w: f32,
+) -> Rect {
+    let layout = |text: &str| p.layout_no_wrap(text.to_owned(), font.clone(), color);
+    let mut galley = layout(text);
+    if galley.size().x > max_w {
+        galley = layout(&shortened(text, |text| layout(text).size().x <= max_w));
+    }
+    let at = pos - vec2(0.0, galley.size().y / 2.0);
+    let rect = Rect::from_min_size(at, galley.size());
+    p.galley(at, galley, color);
+    rect
+}
+
+/// `text`, which does not fit, as [`clipped_name`] has it.
+fn shortened(text: &str, fits: impl Fn(&str) -> bool) -> String {
+    let words = text.trim_end_matches(|c: char| c.is_ascii_digit());
+    let (head, number) = match words.len() {
+        0 => (text, ""),
+        n => (words.trim_end(), &text[n..]),
+    };
+    let ends = head.char_indices().rev().map(|(end, _)| end);
+    ends.map(|end| format!("{}…{number}", head[..end].trim_end()))
+        .chain(["…".to_owned()])
+        .find(|text| fits(text))
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skin_slider_uses_the_same_radius_for_the_end_stop_and_drag_mapping() {
+        let mut style = crate::skin::SkinStyle::default();
+        style.parts.slider = crate::skin::Slider::Filled;
+        style.parts.knob = 16.0;
+        theme::with_skin_style(style, || {
+            let ctx = egui::Context::default();
+            let rect = Rect::from_min_size(pos2(20.0, 20.0), vec2(116.0, 18.0));
+            let at = pos2(rect.left() + 8.0 + 25.0, rect.center().y);
+            let mut value = 100.0;
+            let mut draw = |events| {
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        ae_slider(
+                            ui,
+                            rect,
+                            &mut value,
+                            RangeInclusive::new(100.0, 0.0),
+                            "Amount",
+                        );
+                    },
+                );
+                out.textures_delta.clear();
+                out
+            };
+            let first = draw(vec![egui::Event::PointerMoved(at)]);
+            assert!(first.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c)
+                if c.radius == 8.0 && c.center.x == rect.left() + 8.0 && c.fill != Color32::TRANSPARENT)));
+            draw(vec![egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            }]);
+            assert_eq!(value, 75.0);
+        });
+    }
+
+    /// A name gives way to its value from its middle: the number at its end stays longest.
+    #[test]
+    fn names_are_shortened_before_their_number() {
+        let at_most = |n: usize| move |text: &str| text.chars().count() <= n;
+        for (name, room, shown) in [
+            ("Rectangle Path 1", 8, "Rectan…1"),
+            ("Rectangle Path 12", 4, "R…12"),
+            ("矩形路径 1", 2, "…1"),
+            ("矩形路径 1", 1, "…"),
+            ("Opacity", 4, "Opa…"),
+            ("Gradient Fill", 10, "Gradient…"),
+            ("2024", 2, "2…"),
+            ("Size", 0, ""),
+        ] {
+            assert_eq!(shortened(name, at_most(room)), shown, "{name} in {room}");
+        }
+    }
+
+    #[test]
+    fn skin_switch_square_knob_and_label_share_the_taller_keyboard_target() {
+        let ctx = crate::testing::ctx_with_fonts();
+        let mut style = crate::skin::SkinStyle::default();
+        style.parts.switch = crate::skin::Switch::Square;
+        style.parts.control_height = Some(32.0);
+        theme::with_skin_style(style, || {
+            let mut on = false;
+            let mut draw = |events| {
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        let resp = switch(ui, &mut on, "Contrast");
+                        assert_eq!(resp.rect.height(), 32.0);
+                        resp.request_focus();
+                    },
+                );
+                out.textures_delta.clear();
+                out
+            };
+            let out = draw(vec![]);
+            assert!(
+                out.shapes
+                    .iter()
+                    .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+                if r.rect.size() == Vec2::splat(8.0) && r.corner_radius.nw == 0))
+            );
+            draw(vec![egui::Event::Key {
+                key: Key::Space,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }]);
+            assert!(on);
+        });
+    }
 
     /// AE counts the dividers of its popups: the choice after one keeps its
     /// number, and the divider itself is no choice.
@@ -1833,6 +2644,83 @@ mod tests {
         h.get_by_label("Multiply").click();
         h.run();
         assert_eq!(*h.state(), 2);
+    }
+
+    #[test]
+    fn inline_dropdowns_fit_the_row_keep_the_cursor_and_leave_forms_alone() {
+        let ctx = crate::testing::ctx_with_fonts();
+        let mut style = crate::skin::SkinStyle::CLASSIC;
+        style.parts.control_height = Some(25.0);
+        style.parts.dropdown = crate::skin::Dropdown::Flat;
+        theme::with_skin_style(style, || {
+            for h in [17.0, 25.0, 32.0] {
+                let slot = Rect::from_min_size(pos2(20.0, 31.0), vec2(80.0, h - 2.0));
+                let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    let mut cell = ui.new_child(egui::UiBuilder::new().max_rect(slot));
+                    let parent = dropdown_in_row(&mut cell, "parent", &mut 0, &["None"], slot);
+                    assert_eq!(parent.rect.height(), slot.height().min(25.0));
+                    assert_eq!(parent.rect.center(), slot.center());
+                    assert_eq!(parent.interact_rect, parent.rect);
+                    let row = slot.translate(vec2(0.0, 50.0));
+                    let mut child = ui.new_child(
+                        egui::UiBuilder::new()
+                            .max_rect(row.with_max_x(480.0))
+                            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                    );
+                    let gaps = child.spacing().item_spacing.x;
+                    let first =
+                        grouped_dropdown_in_row(&mut child, Id::new("group"), &mut 0, &["A"], row);
+                    assert_eq!(first.rect, parent.rect.translate(vec2(0.0, 50.0)));
+                    let items = [Some("B")];
+                    let _ = menu_dropdown_in_row(
+                        &mut child,
+                        Id::new("menu"),
+                        "B",
+                        &items,
+                        row,
+                        "Entry",
+                    );
+                    let _ = list_dropdown_in_row(
+                        &mut child,
+                        Id::new("one"),
+                        "B",
+                        Some(0),
+                        &items,
+                        row,
+                        "First",
+                    );
+                    let _ = list_dropdown_in_row(
+                        &mut child,
+                        Id::new("two"),
+                        "B",
+                        Some(0),
+                        &items,
+                        row,
+                        "Second",
+                    );
+                    assert_eq!(
+                        child.cursor().left(),
+                        row.left() + 4.0 * (row.width() + gaps)
+                    );
+                    let ordinary = dropdown(ui, "form", &mut 0, &["A"], 80.0);
+                    assert_eq!(ordinary.rect.height(), 25.0);
+                });
+                out.textures_delta.clear();
+                assert_eq!(out.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Rect(r)
+                    if r.rect.center().y == slot.center().y + 50.0 && r.rect.height() == slot.height().min(25.0)
+                    && r.rect.width() == slot.width())).count(), 4);
+            }
+        });
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let slot = Rect::from_min_size(pos2(20.0, 31.0), vec2(80.0, 15.0));
+            let mut first = ui.new_child(egui::UiBuilder::new().max_rect(slot));
+            let mut second = ui.new_child(egui::UiBuilder::new().max_rect(slot));
+            let old = dropdown(&mut first, "classic", &mut 0, &["A"], slot.width());
+            let row = dropdown_in_row(&mut second, "row", &mut 0, &["A"], slot);
+            assert_eq!(row.rect, old.rect);
+            assert_eq!(row.interact_rect, old.interact_rect);
+        });
+        out.textures_delta.clear();
     }
 
     /// Typing and pasting replace an opened value; a paste of something without text (artwork)
@@ -1934,6 +2822,36 @@ mod tests {
         h.key_press(Key::Enter);
         h.run();
         assert_eq!(h.state().0, [6.0, 3.0, 2.0, 4.0, 0.0]);
+    }
+
+    #[test]
+    fn a_committed_sign_is_not_replaced_by_the_next_digit() {
+        for (prefix, rest, expected) in [
+            ("-", "45", -45.),
+            ("－", "４５．５", -45.5),
+            ("＋", "４０", 40.),
+        ] {
+            let mut h = egui_kittest::Harness::new_ui_state(
+                |ui, (value, edit): &mut (f64, bool)| {
+                    // A second event needs a real glyph position after the sign.
+                    if crate::testing::first_pass_installs_fonts(ui.ctx()) {
+                        return;
+                    }
+                    ui.add(HotNumber::new(value).edit_now(std::mem::take(edit)));
+                },
+                (30., true),
+            );
+            h.run();
+            h.event(egui::Event::Ime(egui::ImeEvent::Commit(prefix.into())));
+            h.run();
+            h.event(egui::Event::Text(rest.into()));
+            h.run();
+            h.key_press(Key::Enter);
+            h.run();
+            assert_eq!(h.state().0, expected, "{prefix}{rest}");
+        }
+        assert_eq!(eval("－１２．５＋３"), Some(-9.5));
+        assert_eq!(eval("1x4"), None);
     }
 
     #[test]

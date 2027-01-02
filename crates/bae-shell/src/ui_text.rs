@@ -112,6 +112,7 @@ pub(crate) const SAME_IN_CHINESE: &[&str] = &[
     "Photoshop",
     // Layers follow the document they are from: 按 Illustrator 更新.
     "Illustrator",
+    "Mercury Transmit",
     "Agent",
     // BAE's collaboration server (`bae-hub`), named like Agent in both.
     "Hub",
@@ -214,6 +215,37 @@ fn row_name(row: &crate::ui::ShortcutRow, zh: bool) -> String {
         Some(arg) => format!("{}: {}", t(&row.title), t(arg)),
         None => t(&row.title),
     }
+}
+
+/// Include every built-in keymap and its extensions, even bindings shadowed in
+/// the current workspace. The editor and its conflict prompt share these titles.
+#[test]
+fn every_default_shortcut_has_a_localized_action_name() {
+    let mut a = assemble();
+    let maps = a.app.get_registry::<Keymap>().unwrap().snapshot();
+    let workbench = a.workspace.workbench();
+    let mut missing = Vec::new();
+    let mut checked = 0;
+    for map in maps.iter() {
+        for binding in workbench.extended_keymap(map.id()).bindings {
+            checked += 1;
+            let (title, _) = workbench.command_title_parts(&binding.action, &binding.params);
+            if title.trim().is_empty()
+                || title == binding.action
+                || i18n::translation(&title)
+                    .is_none_or(|zh| zh.trim().is_empty() || zh == binding.action)
+            {
+                missing.push(format!(
+                    "{} {} {}: {title}",
+                    map.id(),
+                    binding.action,
+                    binding.params
+                ));
+            }
+        }
+    }
+    assert!(checked > 50, "only {checked} default shortcuts");
+    assert!(missing.is_empty(), "unnamed shortcuts: {missing:#?}");
 }
 
 /// #140: every row of the Keyboard Shortcuts window (every bindable command and
@@ -336,9 +368,14 @@ fn ui_source_lines() -> Vec<(String, String)> {
 }
 
 /// String literals of the UI crates' non-test code, with their location.
-fn ui_source_literals() -> Vec<(String, String)> {
+fn ui_source_literals(lines: impl IntoIterator<Item = (String, String)>) -> Vec<(String, String)> {
     let mut out = Vec::new();
-    for (at, line) in ui_source_lines() {
+    for (at, line) in lines {
+        // Like tests.rs, split test modules contain document text that the
+        // editor must handle, not labels drawn in the UI fonts.
+        if at.contains("/tests/") {
+            continue;
+        }
         let mut rest = line.as_str();
         while let Some(start) = rest.find('"') {
             let after = &rest[start + 1..];
@@ -348,6 +385,20 @@ fn ui_source_literals() -> Vec<(String, String)> {
         }
     }
     out
+}
+
+#[test]
+fn glyph_scan_keeps_the_type_tool_but_excludes_its_editing_samples() {
+    let source = ("viewer/type_tool.rs:1".to_owned(), "\"Label\"".to_owned());
+    let fixture = (
+        "viewer/tests/type_tool/deletion.rs:1".to_owned(),
+        "\"Sample\"".to_owned(),
+    );
+    let literals = ui_source_literals([source, fixture]);
+    assert_eq!(
+        literals,
+        [("viewer/type_tool.rs:1".to_owned(), "Label".to_owned())]
+    );
 }
 
 #[test]
@@ -369,7 +420,7 @@ fn ui_text_glyphs_are_in_the_ui_fonts() {
             }
         }
     }
-    texts.extend(ui_source_literals());
+    texts.extend(ui_source_literals(ui_source_lines()));
     texts.push(("egui's own glyphs".into(), EGUI_GLYPHS.into()));
     texts.push(("Japanese".into(), japanese_sample()));
     // Korean: every Hangul syllable (the Korean system font has them all).
@@ -380,7 +431,14 @@ fn ui_text_glyphs_are_in_the_ui_fonts() {
         .iter()
         .map(|f| format!("{} = {}", f.name, f.family))
         .collect();
-    for name in ["ui-text", "ui-cjk", "ui-symbols"] {
+    // On Linux the symbol fallback can already be the primary face.
+    // Always check the actual characters below, including both small triangles.
+    for name in [
+        "ui-text",
+        "ui-cjk",
+        #[cfg(not(target_os = "linux"))]
+        "ui-symbols",
+    ] {
         assert!(
             fonts.iter().any(|f| f.name == name),
             "no system font for {name}: {names:?}"

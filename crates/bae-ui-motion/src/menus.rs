@@ -23,6 +23,15 @@ use crate::common;
 /// Workspace id of the motion workspace (priority for conflicts).
 pub const WORKSPACE: &str = "motion";
 
+/// A hidden Timeline can retain a draft. Only defer Duplicate for a
+/// field that actually received keyboard input in the last UI pass.
+pub fn clicked(mut inv: Invocation, ctx: Option<&egui::Context>) -> Invocation {
+    if inv.id == actions::ids::DUPLICATE && ctx.is_some_and(bae_ui::keymap::repeats_lines) {
+        inv.params["finish_expression"] = serde_json::Value::Bool(true);
+    }
+    inv
+}
+
 /// What an item needs to be enabled (AE greys the item otherwise).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Need {
@@ -96,7 +105,7 @@ impl Facts {
             // Keyframes, layers, layer contents (effects, masks, shapes) or
             // expressions, or another program's artwork: Edit ▸ Paste is enabled
             // (and so is its Cmd+V).
-            clip: s.has_copied() || s.artwork.is_last(),
+            clip: s.has_copied() || s.artwork.external() || s.artwork.other_styles().is_some(),
             switches,
             quality,
         }
@@ -140,8 +149,8 @@ pub fn need(path: &[&str], item: &Item) -> Need {
     match item.action {
         "edit.copy" | "edit.cut" | "motion.delete" => return LayersOrKeys,
         "edit.paste" => return Paste,
-        "motion.select_all" | "motion.deselect_all" => return Comp,
-        "motion.duplicate" | "motion.split" | "motion.order" => return Layers,
+        "motion.select_all" | "motion.deselect_all" | "motion.duplicate" => return Comp,
+        "motion.split" | "motion.order" => return Layers,
         "motion.ease"
         | "motion.toggle_hold"
         | "motion.reverse_keys"
@@ -302,7 +311,7 @@ fn snake(title: &str) -> String {
 }
 
 /// Registry id of a menu item: its legacy id, or `menu.<path>.<title>`.
-fn item_id(path: &[&str], title: &str) -> String {
+pub(crate) fn item_id(path: &[&str], title: &str) -> String {
     let key = format!("{}/{title}", path.join("/"));
     if let Some((_, id)) = LEGACY_IDS.iter().find(|(k, _)| *k == key) {
         return (*id).to_owned();
@@ -407,6 +416,23 @@ pub(crate) fn within_reach(spec: MenuItemSpec) -> MenuItemSpec {
     spec.and_when(move |cx| !crate::item_keys::is_out_of_reach(cx.focused, &action))
 }
 
+/// Whether the menu bar marks `item` now: a switch that is on. `None`: it is none.
+pub(crate) fn is_checked(
+    stage: &bae_model::Stage,
+    resources: &bae_app::Resources,
+    item: &'static Item,
+) -> Option<bool> {
+    // (Which panels and what workspace are open only the shell knows.)
+    use bae_ui::action::ids::{OPEN_PANEL, SWITCH_WORKSPACE};
+    if [OPEN_PANEL, SWITCH_WORKSPACE].contains(&item.action) {
+        return None;
+    }
+    // (Where it is says when it can be chosen, not whether it is marked.)
+    let spec = spec(&[""], item, Vec::new());
+    let cx = MenuContext::new(stage, resources, WORKSPACE);
+    spec.is_checkable().then(|| spec.is_checked(&cx))
+}
+
 /// The menu item of a catalog entry.
 fn spec(path: &[&str], item: &'static Item, levels: Vec<MenuPos>) -> MenuItemSpec {
     let mut spec = MenuItemSpec::new(path, catalog::shown_title(item.title), item.action)
@@ -454,12 +480,9 @@ fn spec(path: &[&str], item: &'static Item, levels: Vec<MenuPos>) -> MenuItemSpe
     // Layer Settings needs a layer that has settings (solid, adjustment,
     // camera, light) or a solid item in the Project panel.
     if item.action == actions::ids::LAYER_SETTINGS {
-        spec = spec.enabled_when(|cx| {
-            crate::item_keys::enabled(cx, actions::ids::LAYER_SETTINGS).unwrap_or_else(|| {
-                let session = common::session(cx.resources);
-                actions::layer_settings_target(cx.stage, &session, true).is_some()
-            })
-        });
+        spec = spec
+            .enabled_when(|cx| settings_title(cx).is_some())
+            .label_when(|cx| settings_title(cx).map(str::to_owned));
     }
     let id_param = || {
         spec_param(item.params, "id")
@@ -611,7 +634,7 @@ fn spec(path: &[&str], item: &'static Item, levels: Vec<MenuPos>) -> MenuItemSpe
         }),
         crate::effects::LAST_EFFECT => spec.enabled_when(crate::effects::last_effect_enabled),
         actions::ids::SAVE_PRESET => spec.enabled_when(|cx| {
-            !crate::presets::effects_to_save(&common::session(cx.resources)).is_empty()
+            crate::presets::save::can_save(cx.stage, &common::session(cx.resources))
         }),
         crate::effects::REMOVE_ALL => spec.enabled_when(crate::effects::remove_all_enabled),
         actions::ids::LAYER_SWITCH => {
@@ -748,6 +771,9 @@ fn spec(path: &[&str], item: &'static Item, levels: Vec<MenuPos>) -> MenuItemSpe
         crate::tools::ids::FREE_TRANSFORM => {
             spec.enabled_when(|cx| crate::path_menu::can_free_transform(cx.stage, cx.resources))
         }
+        actions::ids::UNPRECOMPOSE => {
+            spec.enabled_when(|cx| crate::unprecompose::enabled(cx.stage, cx.resources))
+        }
         crate::path_menu::GROUP => spec.enabled_when(crate::path_menu::can_group),
         crate::path_menu::UNGROUP => spec.enabled_when(crate::path_menu::can_ungroup),
         crate::viewer::view3d::ids::SHARE => {
@@ -849,19 +875,85 @@ fn spec(path: &[&str], item: &'static Item, levels: Vec<MenuPos>) -> MenuItemSpe
         // axis for All Font Axes).
         actions::ids::ANIMATE_TEXT if spec_param(item.params, "property") == Some("font_axes") => {
             let axis = spec_param(item.params, "axis");
-            spec.enabled_when(move |cx| {
-                let session = common::session(cx.resources);
-                let layers = session.lock().selected_layers.clone();
-                layers.iter().any(|l| {
-                    bae_motion::query::layer_kind(cx.stage, l).as_deref() == Some("text")
-                        && actions::text_font_axes(cx.stage, l)
-                            .iter()
-                            .any(|a| axis.is_none_or(|t| t == a.tag))
-                })
-            })
+            spec.enabled_when(move |cx| has_axis(cx, axis))
         }
         _ => spec,
     }
+}
+
+fn settings_title(cx: &MenuContext<'_>) -> Option<&'static str> {
+    if crate::item_keys::enabled(cx, actions::ids::LAYER_SETTINGS) == Some(false) {
+        return None;
+    }
+    let session = common::session(cx.resources);
+    let target = actions::layer_settings_target(cx.stage, &session, cx.focused == Some("project"))?;
+    Some(bae_ui::tr(
+        match bae_motion::query::layer_kind(cx.stage, &target).as_deref() {
+            Some("camera") => "Camera Settings...",
+            Some("light") => "Light Settings...",
+            _ => "Solid Settings...",
+        },
+    ))
+}
+
+fn has_axis(cx: &MenuContext<'_>, axis: Option<&str>) -> bool {
+    let session = common::session(cx.resources);
+    let layers = session.lock().selected_layers.clone();
+    layers.iter().any(|l| {
+        bae_motion::query::layer_kind(cx.stage, l).as_deref() == Some("text")
+            && actions::text_font_axes(cx.stage, l)
+                .iter()
+                .any(|a| axis.is_none_or(|t| t == a.tag))
+    })
+}
+
+/// Extra Animation menu entries supplied by the selected fonts. The five
+/// standard axes already have localized entries in the catalog.
+pub fn sync_font_axes(menu: &bae_app::Registry<MenuItemSpec>, cx: &MenuContext<'_>) -> bool {
+    let layers = common::session(cx.resources).lock().selected_layers.clone();
+    let mut axes = actions::selected_font_axes(cx.stage, &layers);
+    axes.retain(|a| !matches!(a.tag.as_str(), "wght" | "wdth" | "slnt" | "ital" | "opsz"));
+    let id = |i: usize| format!("motion.anim.custom_font_axis.{i}");
+    if axes.is_empty() && !menu.contains("motion.anim.custom_font_axis.0") {
+        return false;
+    }
+    // A changed generation causes a native menu rebuild, so keep unchanged entries.
+    let before = menu.generation();
+    menu.batch(|tx| {
+        let count = axes.len();
+        for (i, axis) in axes.into_iter().enumerate() {
+            let key = id(i);
+            if tx
+                .get(&key)
+                .is_some_and(|item| item.title == axis.name && item.params["axis"] == axis.tag)
+            {
+                continue;
+            }
+            let mut at = vec![MenuPos::new(i32::MAX, i32::MAX); 3];
+            at.push(MenuPos::new(1, 8 + i as i32));
+            let spec = MenuItemSpec::new(
+                &["Animation", "Animate Text", "Variable Font Axes"],
+                axis.name,
+                actions::ids::ANIMATE_TEXT,
+            )
+            .workspace(WORKSPACE)
+            .edits_project()
+            .beside_its_namesakes()
+            .at(at)
+            .params(serde_json::json!({"property":"font_axes", "axis":axis.tag}))
+            .enabled_when(move |cx| has_axis(cx, Some(&axis.tag)));
+            let _ = tx.replace(
+                bae_app::Owner::module("bae-ui-motion"),
+                key,
+                std::sync::Arc::new(within_reach(spec)),
+            );
+        }
+        let mut i = count;
+        while tx.unregister(&id(i)).is_some() {
+            i += 1;
+        }
+    });
+    before != menu.generation()
 }
 
 /// Animation ▸ Set Keyframe's title for one selected property.
@@ -943,6 +1035,23 @@ pub fn items() -> Vec<(String, MenuItemSpec)> {
     b.out
 }
 
+/// Where the panel of a script is in the Window menu (AE 26.2.1): below all of the program's own,
+/// in the block of the two that come with AE. Those `with_ae`, in its folder, are among these by
+/// name; the user's own are below, by name.
+pub(crate) fn place_of_script_panel(with_ae: bool) -> MenuPos {
+    let window = catalog::menus().iter().find(|(top, _)| *top == "Window");
+    let blocks = window.map_or(0, |(_, nodes)| {
+        let ends = |n: &&Node| matches!(n, Node::Separator);
+        nodes.iter().filter(ends).count()
+    });
+    let last = MenuPos::new(blocks as i32, 0);
+    match with_ae {
+        true => last.sorted(),
+        // (Behind every name.)
+        false => last.collated(|title| format!("\u{10ffff}{title}")),
+    }
+}
+
 /// Runs the `motion.*` actions whichever panel has focus.
 #[derive(Debug, Default)]
 pub struct MotionActions;
@@ -968,6 +1077,7 @@ impl ActionHandler for MotionActions {
 /// Chinese strings of this module (keys are the English text, see
 /// `bae_ui::i18n`).
 pub(crate) const ZH: &[(&str, &str)] = &[
+    ("File not found.", "找不到文件。"),
     ("Text Orientation", "文字方向"),
     // New layer menu
     ("New", "新建"),
@@ -991,5 +1101,5 @@ pub(crate) const ZH: &[(&str, &str)] = &[
 
 /// Registers this module's Chinese strings (`MotionUiModule::build`).
 pub(crate) fn register(_app: &mut bae_app::AppBuilder) {
-    bae_ui::i18n::register(ZH);
+    bae_ui::i18n::register_table!(ZH);
 }

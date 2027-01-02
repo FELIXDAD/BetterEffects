@@ -17,6 +17,7 @@ isolation = "out-of-process"               # crash isolation (spec §15)
 
 [native.libraries]
 macos-aarch64 = "bin/macos-aarch64/libduotone_rs.dylib"
+macos-x86_64 = "bin/macos-x86_64/libduotone_rs.dylib"
 windows-x86_64 = "bin/windows-x86_64/duotone_rs.dll"
 linux-x86_64 = "bin/linux-x86_64/libduotone_rs.so"
 

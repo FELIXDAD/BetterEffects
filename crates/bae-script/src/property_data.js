@@ -9,7 +9,7 @@
   // The numbers BAE keeps in a range have it from there (`ranged`).
   var TABLE = {
     "||%|11": "Ambient Coefficient,Camera Blur Level,Diffuse Coefficient,Hole Bevel Depth,Iris Roundness," +
-      "Layer Fill Opacity2,Light Intensity,Light Shadow Darkness,Light Transmission,Mask Opacity," +
+      "Layer Fill Opacity2,Light Intensity,Light Shadow Darkness,Light Transmission,Mask Opacity,Effect Mask Opacity," +
       "Metal Coefficient,Opacity,Scale,Shininess Coefficient,Specular Coefficient,Text Anchor Point Align," +
       "Text Character Correlation,Text Expressible Amount,Text Levels Max Ease,Text Levels Min Ease," +
       "Text Selector Max Amount,Text Selector Smoothness,Text Wiggly Max Amount,Text Wiggly Min Amount," +
@@ -73,9 +73,9 @@
     "||deg|10": "Light Cone Angle,Text Fill Hue,Text Rotation,Text Rotation X,Text Rotation Y,Text Skew Axis," +
       "Text Stroke Hue,Vector Grad HiLite Angle",
     "||px|10": "Light Shadow Diffusion,Position_0,Position_1,Position_2,Text Anchor Point 3D,Text Position 3D",
-    "1|3||00": "Text Render Order,Text Variable Font Spacing,Vector Shape Direction,Vector Stroke Line Cap," +
+    "1|3||00": "Force CPU GPU,Text Render Order,Text Variable Font Spacing,Vector Shape Direction,Vector Stroke Line Cap," +
       "Vector Stroke Line Join",
-    "1|4||00": "Text Anchor Point Option,Text Character Change Type,Text Range Type2",
+    "1|4||00": "Text Anchor Point Option,Text Character Change Type,Text Range Type2,FreePin3 PosPin Type",
     "-100|100|%|11": "Text Percent End,Text Percent Offset,Text Percent Start",
     "-C|C||10": "Shadow Color,Text Fill Color,Text Stroke Color",
     "-99999|99999||10": "Text Index End,Text Index Offset,Text Index Start",
@@ -88,7 +88,13 @@
     "1|6||11": "Text Selector Mode",
     "1|3||10": "Text Track Type",
     "||s|10": "Time Remapping",
-    "1|5||00": "Vector Merge Type"
+    "1|5||00": "Vector Merge Type",
+    // The Puppet effect's own.
+    "2|1500||00": "FreePin3 Mesh Tri Count",
+    "0|12||00": "FreePin3 Mesh Tri Density",
+    "-2000|2000||00": "FreePin3 Mesh Expansion",
+    "-1|||00": "FreePin3 PosPin Vtx Index",
+    "-10000|10000||11": "FreePin3 PosPin Scale"
   };
   var COLOR = 3921568.62745098;
   var UNITS = {
@@ -140,6 +146,24 @@
     if (Math.abs(v) >= 1e18) return v.toExponential(6);
     return v.toFixed(2).replace(/\.?0+$/, "");
   }
+  var SPATIAL = /^transform:(position|anchor_point|scale)$/;
+  // Why `p` takes no value of the kind of `v`, in AE's words; nothing where the kind is right.
+  function wrongKind(p, v) {
+    var was = p.value, list = Array.isArray(v), what = list ? "Array" : v !== null && typeof v === "object" ? "Object" : v;
+    if (!Array.isArray(was)) return what + (typeof was === "number" ? " is not a number." : " is not of the correct type.");
+    if (!list) return "Value is not an array.";
+    var least = was.length === 4 ? 3 : 2, most = was.length;
+    if (v.length < least || v.length > most)
+      return "Value array does not have " + (least === most ? least : "between " + least + " and " + most) + " elements.";
+  }
+  // The error of a write that did not take `v`; one with another reason is as it is.
+  g.__misfit = function (p, call, parameter, v, e) {
+    if (!/^expected /.test(e.message)) return e;
+    var why = wrongKind(p, v);
+    if (/ index$/.test(e.message)) why = why.replace("a number", "an unsigned integer");
+    try { if (why) refuse(call, parameter, why); } catch (told) { return told; }
+    return e;
+  };
   // `v`, parameter `parameter` of `call`, as `p` takes it. One number past a
   // limit is refused, those of a list (a feather, a color) are brought back
   // to it; a property without limits takes any. (Expressions and keyframes
@@ -150,21 +174,29 @@
     if (v !== v) refuse(call, parameter, "NaN is not a number.");
     // (A script's own array: no `map`, no `forEach`.)
     for (var i = 0; Array.isArray(v) && i < v.length; i++)
-      if (v[i] !== v[i] || typeof v[i] === "boolean" || typeof v[i] === "string" && Number(v[i]) !== Number(v[i]))
-        refuse(call, parameter, "Value \u201c" + v[i] + "\u201d of element " + i + " in the array is not a valid float.");
+      if (v[i] !== v[i] || v[i] === undefined || typeof v[i] === "boolean" || typeof v[i] === "string" && Number(v[i]) !== Number(v[i]))
+        refuse(call, parameter, wrongKind(p, v) || "Value \u201c" + v[i] + "\u201d of element " + i + " in the array is not a valid float.");
+    if (i && (i < 2 || i > 3) && SPATIAL.test(p._a))
+      refuse(call, parameter, "Value array does not have between 2 and 3 elements.");
+    if (p._a === "text:source") {
+      if (v !== null && typeof v === "object" && !(v instanceof g.TextDocument)) refuse(call, parameter, wrongKind(p, v));
+      return v instanceof g.TextDocument ? v : String(v);
+    }
     if (min === undefined && max === undefined) return v;
     var least = min === undefined ? -Infinity : min, most = max === undefined ? Infinity : max;
     var into = function (n) { return typeof n === "number" ? Math.min(Math.max(n, least), most) : n; };
-    if (Array.isArray(v) && (v.length !== 1 || Array.isArray(p.value))) {
+    if (Array.isArray(v) && (v.length > 1 || Array.isArray(p.value))) {
       if (!Array.isArray(p.value)) refuse(call, parameter, "Array is not a number.");
       for (var list = [], j = 0; j < v.length; j++) list.push(into(v[j]));
       return list;
     }
     if (v !== null && typeof v === "object" && !Array.isArray(v)) return v;
     // Text that is a number, true and false, a list of one.
-    var text = Array.isArray(v) ? v[0] : v, n = text === "" ? NaN : Number(text);
-    if (n !== n) refuse(call, parameter, text + " is not a number.");
-    if (single(n) < single(least) || single(n) > single(most)) {
+    var text = Array.isArray(v) ? (v.length ? v[0] : 0) : v, n = text === "" ? NaN : Number(text);
+    if (n !== n) refuse(call, parameter, Array.isArray(p.value) ? wrongKind(p, v) : text + " is not a number.");
+    // (A font axis goes to its end without a word: AE 26.2.1.)
+    if (!/^ADBE Text VF Axis /.test(p._m) && (single(n) < single(least) || single(n) > single(most))) {
+      if (Array.isArray(p.value)) refuse(call, parameter, wrongKind(p, v));
       if (call === "setValue" && p.numKeys)
         throw new Error("After Effects error: Can not call setValue() on a property with keyframes. " +
           "Use setValueAtTime() or setValueAtKey() instead.");
@@ -192,7 +224,10 @@
     maxValue: function () { return limit(this, "max", "maximum"); },
     unitsText: function () { return UNITS[g.app.isoLanguage === "zh_CN" ? "zh" : "en"][known(this).unit] || ""; },
     canVaryOverTime: function () { return known(this).varies; },
-    canSetExpression: function () { return known(this).expression; },
+    canSetExpression: function () {
+      if (__lib.isHidden(this)) return false;
+      return known(this).expression || this.isSeparationFollower;
+    },
     active: yes, elided: no, isEffect: no, isMask: no, canSetEnabled: no
   });
   // A name and the eye switch: what AE says of a property that has neither.

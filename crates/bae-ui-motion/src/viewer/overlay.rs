@@ -8,6 +8,20 @@ use egui::{Color32, Painter, Pos2, Shape, Stroke};
 
 use crate::render::View;
 
+/// Keep the edge dark over footage, even when Light inverts workbench grays.
+pub(super) fn handle_edge() -> Stroke {
+    Stroke::new(1.25, Color32::from_rgb(16, 16, 25))
+}
+
+pub(super) fn handle_dot(painter: &Painter, centre: Pos2, radius: f32, ink: Color32) {
+    let edge = handle_edge();
+    painter.circle(centre, radius + edge.width * 0.5, ink, edge);
+}
+
+pub(super) fn handle_square(painter: &Painter, rect: egui::Rect, ink: Color32) {
+    painter.rect(rect, 0.0, ink, handle_edge(), egui::StrokeKind::Outside);
+}
+
 /// Draw the wireframes of visible component layers in a collapsed composition:
 /// where the pre-comps around them (`outer`) place 3D layers, and where they
 /// place 2D ones (`flat`, also under a 3D pre-comp layer).
@@ -342,7 +356,7 @@ pub(crate) enum PathHit {
 }
 
 /// Pick radius of vertices and segments, points.
-const VERTEX_PICK: f32 = 5.0;
+pub(super) const VERTEX_PICK: f32 = 5.0;
 const SEGMENT_PICK: f32 = 4.0;
 
 /// The vertex (first) or segment of `paths` under `pos`.

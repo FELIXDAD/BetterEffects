@@ -258,7 +258,7 @@ fn retention_keeps_recent_hourly_and_daily_snapshots_and_never_named_ones() {
         .unwrap();
     tick(&mut auto, &mut history, &stage, &alice, &c);
     let mut kept = None;
-    let steps = 32 * 24 * 6;
+    let steps = 39 * 24 * 6;
     for step in 1..=steps {
         touch(&mut stage, &alice, step);
         c.advance(10 * MIN);
@@ -310,8 +310,9 @@ fn retention_keeps_recent_hourly_and_daily_snapshots_and_never_named_ones() {
     assert_eq!(one_per(&within(HOUR, DAY), HOUR).len(), 23, "one per hour");
     let days = one_per(&within(DAY, 30 * DAY), DAY);
     assert!(days.len() >= 29, "one per day: {}", days.len());
-    assert!(within(30 * DAY, 100 * DAY).is_empty(), "expired");
-    assert!(autos.len() <= 6 + 24 + 30, "{}", autos.len());
+    let weeks = one_per(&within(30 * DAY, 180 * DAY), 7 * DAY);
+    assert!(!weeks.is_empty(), "keep the last snapshot of a whole week");
+    assert!(autos.len() <= 6 + 24 + 30 + 2, "{}", autos.len());
     assert!(auto.stats().pruned > 4000);
 }
 
@@ -1148,7 +1149,7 @@ fn a_snapshot_that_only_looks_newer_does_not_replace_a_later_one() {
             },
         ],
     };
-    for (retention, until) in [(short, DAY), (Retention::default(), 30 * DAY)] {
+    for (retention, until) in [(short, DAY), (Retention::default(), 180 * DAY)] {
         let start = Clock::new();
         let at = |t: Duration, skew: Duration| Clock {
             wall: start.wall + t + skew,
@@ -1232,7 +1233,7 @@ fn a_snapshot_that_only_looks_newer_does_not_replace_a_later_one() {
 /// Bob works alone for two days, then leaves. Alice opens the project for an
 /// hour once a week, each time with a new `AutoSnapshots`. Bob's snapshots
 /// age with hers, which were made after them: they stay while they are
-/// younger than 30 days and then go, instead of staying forever because each
+/// younger than 180 days and then go, instead of staying forever because each
 /// session first sees them as new.
 #[test]
 fn a_departed_collaborators_snapshots_still_expire() {
@@ -1252,7 +1253,7 @@ fn a_departed_collaborators_snapshots_still_expire() {
     assert!(bobs(&history).len() > 20);
     let left = c.wall_ms();
 
-    for week in 1..=12 {
+    for week in 1..=30 {
         c.advance(7 * DAY - HOUR);
         let mut auto = AutoSnapshots::new(10 * MIN);
         tick(&mut auto, &mut history, &stage, &alice, &c);
@@ -1264,10 +1265,10 @@ fn a_departed_collaborators_snapshots_still_expire() {
         auto.prune(&mut history, &alice, c.wall, c.mono).unwrap();
         let bob_left = bobs(&history);
         let age = Duration::from_millis((c.wall_ms() - left) as u64);
-        if age < 30 * DAY {
+        if age < 180 * DAY {
             assert!(!bob_left.is_empty(), "week {week}: deleted early");
         }
-        if week >= 6 {
+        if week >= 28 {
             assert!(
                 bob_left.is_empty(),
                 "week {week}: {} of Bob's snapshots, his last {age:?} old",
@@ -1275,7 +1276,7 @@ fn a_departed_collaborators_snapshots_still_expire() {
             );
         }
     }
-    assert!(history.auto_snapshots(&Line::Main).len() <= 6 + 24 + 30);
+    assert!(history.auto_snapshots(&Line::Main).len() <= 6 + 24 + 30 + 23);
 }
 
 /// Ten snapshots that differ only in the layer stack; the stack is put back to

@@ -48,15 +48,22 @@
 pub mod apple;
 pub mod audio;
 mod audio_fx;
+#[cfg(any(windows, test))]
+mod avi;
+#[cfg(all(test, any(windows, target_vendor = "apple", feature = "movie-tests")))]
+mod bitrate_encoding_tests;
 mod cache;
 mod compact;
 pub mod component;
 pub mod conform;
 pub mod export;
 mod frame;
+mod gif;
 mod gpu;
 mod item_sound;
 mod library;
+#[cfg(target_os = "linux")]
+mod linux_ffmpeg;
 #[cfg(windows)]
 pub mod media_foundation;
 pub mod memory;
@@ -75,9 +82,11 @@ pub mod psd;
 pub mod quicktime;
 pub mod sequence;
 mod share;
+pub mod small;
 mod source;
 mod staging;
 pub mod still;
+mod system_sound;
 pub mod time;
 pub mod timing;
 pub mod trim;
@@ -94,7 +103,7 @@ pub use cache::{CacheStats, FrameCache, FrameKey, source_id_for};
 pub use compact::Part;
 pub use frame::{AlphaOutput, CpuFrame, FrameRequest, GpuFrame, PixelFormat, WORKING_FORMAT};
 pub use gpu::{MediaGpu, SourceTexture, YuvTextures};
-pub use item_sound::ItemSound;
+pub use item_sound::{ItemSound, Samples as AudioWindow};
 pub use library::{
     DEFAULT_OPEN_LIMIT, DecoderLimits, MediaLibrary, MediaLocation, Soon, SourceInfo,
 };
@@ -104,14 +113,19 @@ pub use meta::{
     MatrixCoefficients, MediaInfo, MediaKind, PixelAspect, SampleType, SequenceInfo,
     TransferFunction, VideoInfo,
 };
-pub use mp4::picture_size;
+pub use mp4::{picture_size, portable_movie};
 pub use orientation::Orientation;
 pub use sequence::{ImageSequence, ImageSequenceSource, detect_sequence};
 pub use source::{MediaError, MediaFormat, MediaFormats, MediaSource, OpenOptions, SequenceMode};
 pub use time::{FrameRate, Time, Timecode};
 
-pub use audio::{AudioBuffer, AudioSource, FileAudio, MemoryAudio, Waveform};
+pub use audio::{
+    AudioBuffer, AudioSource, FileAudio, MemoryAudio, UnreadSound, Waveform, unread_sound,
+};
 pub use audio_fx::eq_band_response_db;
+pub use audio_fx::outside::{
+    Before, Found, SoundBlock, SoundEffect, SoundEffects, set_sound_effects,
+};
 pub use export::{
     EncodeOutput, EncodeSettings, EncodeStats, Encoder, EncoderFormat, ExrCompression,
     MediaEncoders, PngCompression, ProResProfile, TiffCompression, VideoCodec,
@@ -125,6 +139,7 @@ pub fn builtin_formats() -> Vec<Arc<dyn MediaFormat>> {
     #[allow(unused_mut)]
     let mut formats = still::formats();
     formats.push(Arc::new(psd::Photoshop));
+    formats.push(Arc::new(gif::GifFormat));
     formats.push(Arc::new(mov_animation::AnimationFormat));
     #[cfg(target_vendor = "apple")]
     formats.push(Arc::new(apple::AvFoundationFormat));
@@ -140,12 +155,26 @@ pub fn builtin_encoders() -> Vec<Arc<dyn EncoderFormat>> {
     let mut encoders: Vec<Arc<dyn EncoderFormat>> = vec![
         Arc::new(export::ImageSequenceFormat),
         Arc::new(mov_animation::AnimationFormat),
+        Arc::new(gif::write::Format),
     ];
     #[cfg(target_vendor = "apple")]
     encoders.push(Arc::new(apple::AvWriterFormat));
     #[cfg(windows)]
     encoders.push(Arc::new(media_foundation::MfWriterFormat));
+    #[cfg(any(windows, test))]
+    encoders.push(Arc::new(avi::Avi));
+    #[cfg(target_os = "linux")]
+    encoders.push(Arc::new(linux_ffmpeg::FfmpegWriterFormat));
     encoders
+}
+
+/// What is missing on this computer to write `codec`, in English: only Linux
+/// writes movies with a program that may not be installed. Cheap enough to ask
+/// in every frame. The first call schedules detection and returns no warning.
+/// The worker calls `redraw` when its answer is ready.
+#[cfg(target_os = "linux")]
+pub fn missing_encoder(codec: VideoCodec, redraw: fn()) -> Option<&'static str> {
+    linux_ffmpeg::missing(codec, redraw)
 }
 
 /// The trimmers compiled into this crate for the current platform.
@@ -158,5 +187,7 @@ pub fn builtin_trimmers() -> Vec<Arc<dyn Trimmer>> {
     trimmers.push(Arc::new(apple::AvTrimmer));
     #[cfg(windows)]
     trimmers.push(Arc::new(media_foundation::MfTrimmer));
+    #[cfg(target_os = "linux")]
+    trimmers.push(Arc::new(linux_ffmpeg::FfmpegTrimmer));
     trimmers
 }

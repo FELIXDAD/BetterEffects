@@ -61,6 +61,12 @@ pub(super) const PAINT_ANGLE: u8 = 0x84;
 pub(super) const PAINT_POINT: u8 = 0x85;
 pub(super) const PAINT_PAIR: u8 = 0x86;
 pub(super) const PAINT_SPAN: u8 = 0x87;
+/// A text animator's font axis (`crate::aep::font_axes`): two numbers of one property.
+const FONT_AXIS_KIND: u8 = 0x88;
+
+/// What the match names of a text animator's font axes begin with (AE 26): two numbers, the axis'
+/// and which axis it is. BAE keeps them.
+pub(in crate::aep) const FONT_AXIS: &str = "ADBE Text VF Axis";
 
 /// An effect parameter's (or a layer style property's) kind, slider range
 /// and its layer's aspect (`Chunks::numeric_as`).
@@ -157,6 +163,17 @@ impl Chunks {
         look: Look,
     ) -> Result<()> {
         self.numeric_as(mn, a, timing, units, 1, look.0 == PAINT_POINT, Some(look))
+    }
+    /// A text animator's font axis, which goes from the first to the second of `range`.
+    pub(super) fn font_axis(
+        &mut self,
+        mn: &str,
+        a: &AttrSpec,
+        timing: Timing,
+        range: (f64, f64),
+    ) -> Result<()> {
+        let look = (FONT_AXIS_KIND, Some(range), 1.);
+        self.numeric_as(mn, a, timing, [1.; 3], 1, false, Some(look))
     }
     pub(super) fn position(&mut self, a: &AttrSpec, timing: Timing) -> Result<()> {
         self.numeric("ADBE Position", a, timing, [1.; 3], 0x801, true)
@@ -263,6 +280,7 @@ impl Chunks {
             }
             Some(PAINT_ANGLE) => put(&mut info, 8, [0, 2, 0xff, 0xff]),
             Some(PAINT_SPAN) => put(&mut info, 8, [0xff, 0xff, 0, 0]),
+            Some(FONT_AXIS_KIND) => put(&mut info, 8, [0, 1, 0, 7]),
             Some(BLEND_SWITCH) => {
                 put(&mut info, 8, [0xff, 0xff, 0, 4]);
                 (info[59], info[60]) = (4, 4);
@@ -346,7 +364,11 @@ impl Chunks {
                 kind,
                 effects::SLIDER | effects::FIX_SLIDER | effects::FLOAT_SLIDER
             );
-            let ranged = slider || matches!(kind, FILL_OPACITY | PAINT_PAIR | PAINT_SPAN);
+            let ranged = slider
+                || matches!(
+                    kind,
+                    FILL_OPACITY | PAINT_PAIR | PAINT_SPAN | FONT_AXIS_KIND
+                );
             let range = range.or_else(|| slider.then(|| range_of(a)));
             if let Some((min, max)) = range.filter(|_| ranged) {
                 prop.leaf(b"tdum", &min.to_be_bytes());
@@ -362,6 +384,8 @@ impl Chunks {
                 (-32000f64, 32000f64)
             } else if mn.ends_with("Opacity") || mn.contains("-000") {
                 (0., 100.)
+            } else if mn.starts_with(FONT_AXIS) {
+                (0., 1000.)
             } else {
                 (0., 0.)
             };
@@ -421,10 +445,19 @@ impl Chunks {
             store(a.value.as_ref())?;
             prop.leaf(b"cdat", &[0; 24]);
         } else {
-            let mut keys = Vec::new();
+            let mut keys: Vec<u8> = Vec::new();
+            let mut before = None;
             for (time, k) in timing.in_layer_order(&a.keyframes) {
                 let mut key = [0; 80];
-                word(&mut key, 0, timing.local(time.as_seconds())?);
+                let at = timing.local(time.as_seconds())?;
+                word(&mut key, 0, at);
+                // The seconds from the one before are in that one.
+                if let Some(before) = before.replace(at) {
+                    let ticks = at.wrapping_sub(before) as i32;
+                    let seconds = f64::from(ticks) / f64::from(timing.base);
+                    let end = keys.len();
+                    double(&mut keys[end - 80..], 16, seconds);
+                }
                 key[4] = interpolation(k.interp_in);
                 key[5] = interpolation(k.interp_out);
                 put(
@@ -436,7 +469,7 @@ impl Chunks {
                         | (u16::from(k.flags.temporal_auto_bezier) << 4))
                         .to_be_bytes(),
                 );
-                for (at, e) in [(16, k.ease_in.first()), (32, k.ease_out.first())] {
+                for (at, e) in [(24, k.ease_in.first()), (40, k.ease_out.first())] {
                     if let Some(e) = e {
                         double(&mut key, at, e.speed);
                         double(&mut key, at + 8, e.influence / 100.);

@@ -10,14 +10,18 @@ struct Cut {
     size: vec2u, other: vec2u,
     // Histogram tiles, cells per tile, render pixels per cell.
     tiles: vec2u, tile: u32, step: f32,
+    // Outside the histogram and mixture passes, axis is the retention policy:
+    // 0 legacy, 1 carry corrections, 2 carry and age by one level.
     origin: vec2f, count: u32, axis: u32,
     // Smoothness, contrast falloff, colour weight, colour limit.
     gain: vec4f,
     // Histogram floor, stroke weight, how far a stroke reaches (render px). In
     // `favor` the box around the strokes (render px), and `gain` is smoothness,
-    // contrast falloff, nothing and how far outside the box
-    // it takes for the subject to be less likely (render px). In `prefer` the second is the pull of the outline that
-    // arrives, the third how far from it (cells) the new one may be; in
+    // contrast falloff, how far the strokes reach (as a part of the longer side)
+    // and how far outside the box it takes for the subject to be less likely
+    // (render px). In `prefer` the second is the pull of the outline that
+    // arrives, the third how far from it (cells) the new one may be; in `vote`
+    // and `judge` the last is how far (cells) the outline may be off; in
     // `enlarge` the last is the sharpness.
     votes: vec4f,
     // Linear light, on top of what is there; region corner in the last two
@@ -51,7 +55,8 @@ struct Seed { ends: vec4f, radius: f32, mode: u32, spare: vec2f }
 @group(0) @binding(19) var<storage, read_write> matte_out: array<u32>;
 @group(0) @binding(20) var output: texture_storage_2d<WORKING_FORMAT, write>;
 // Costs of both motions (2 x 16 float); subject cover by either motion and
-// predicted distance (3 x 8 unorm), refine coverage (3 bits), brush (2).
+// predicted distance (3 x 8 unorm), refine coverage (3 bits), correction
+// strength (3), brush (2). A later stroke replaces both strength and side.
 @group(0) @binding(22) var<storage, read> forecast: array<vec2u>;
 @group(0) @binding(23) var<storage, read_write> forecast_out: array<vec2u>;
 @group(0) @binding(24) var<storage, read> other_state: array<vec2u>;
@@ -78,7 +83,19 @@ const ERASED: u32 = 4u;
 const REFINED: u32 = 5u;
 const SMOOTHED: u32 = 6u;
 const KIND: u32 = 7u;
+// How far the next foreground stroke is, in the last eight bits: this for the longer side
+// of the picture.
+const FAR_OFF: f32 = 1000.0;
 const NEAR: u32 = 8u;
+// Not in the middle of its stroke: the part of the radius that is.
+const RIM: u32 = 16u;
+const CUT_RIM: u32 = 32u;
+// Motion costs are nonnegative. The spare sign bit on the second half
+// tracks manual marks attached to the subject: the painted base (+),
+// or an eraser cutting into it (-). A later stroke replaces either.
+const SUBJECT_FORECAST: u32 = 1u << 31u;
+const SUBJECT_CELL: u32 = 1u << 10u;
+const CORE: f32 = 0.35;
 
 fn wide(v: vec2u) -> vec4f { return vec4f(unpack2x16float(v.x), unpack2x16float(v.y)); }
 fn tight(v: vec4f) -> vec2u { return vec2u(pack2x16float(v.xy), pack2x16float(v.zw)); }
@@ -136,6 +153,8 @@ fn seed_coverage(s: Seed, d: f32, step: f32) -> f32 {
     return 1.0 - smoothstep(-step, step, d - s.radius);
 }
 
+fn longer() -> f32 { return u.step * f32(max(u.size.x, u.size.y)); }
+
 // What the strokes say about each cell; later strokes win. The refine-edge
 // brush bounds the coverage carried from the frame before: a byte each for
 // the lower and the upper bound.
@@ -144,6 +163,8 @@ fn classify(@builtin(global_invocation_id) id: vec3u) {
     if any(id.xy >= u.size) { return; }
     let p = u.origin + (vec2f(id.xy) + 0.5) * u.step;
     var kind = 0u;
+    var rim = false;
+    var cut_rim = false;
     var near = 1e6;
     var cover = vec2f(0.0, 1.0);
     for (var i = 0u; i < u.count; i++) {
@@ -153,11 +174,25 @@ fn classify(@builtin(global_invocation_id) id: vec3u) {
         if s.mode == SMOOTHED { cover = min(cover, vec2f(1.0 - seed_coverage(s, off, u.step))); continue; }
         let d = off - max(s.radius, 0.5 * u.step);
         if s.mode == FOREGROUND { near = min(near, d); }
-        if d <= 0.0 { kind = s.mode; }
+        // A one-pixel dab on a grid corner can miss all four cell centres.
+        // Give the cell containing the point a vote without widening the pen.
+        let dab = u.axis != 0u && s.radius < 0.71 * u.step
+            && all(s.ends.xy == s.ends.zw) && all(floor((s.ends.xy - u.origin) / u.step) == vec2f(id.xy));
+        // A centre exactly on a half-pixel eraser can round just outside
+        // in distance(). The current frame and its saved vote must agree.
+        let eraser = u.axis != 0u && s.mode == ERASED;
+        // Limit motion uncertainty to one cell diagonal. Thin marks
+        // also cap it at a third of their radius.
+        cut_rim |= eraser && d <= min(1.414214 * u.step, s.radius / 3.0);
+        if d <= select(0.0, 1e-4 * u.step, eraser) || dab {
+            kind = s.mode;
+            rim = off > max(CORE * s.radius, 0.5 * u.step);
+        }
     }
     let bounds = vec2u(round(cover * 255.0));
-    marks_out[at(vec2i(id.xy))] = kind | select(0u, NEAR, near <= u.votes.z)
-        | (bounds.x << 8u) | (bounds.y << 16u);
+    marks_out[at(vec2i(id.xy))] = kind | select(0u, NEAR, near <= u.votes.z) | select(0u, RIM, rim)
+        | select(0u, CUT_RIM, cut_rim) | (bounds.x << 8u) | (bounds.y << 16u)
+        | (u32(clamp(near / longer() * FAR_OFF, 0.0, 255.0)) << 24u);
 }
 
 // The first guess: what is close to the foreground strokes; on top of the
@@ -168,8 +203,7 @@ fn begin(@builtin(global_invocation_id) id: vec3u) {
     let i = at(vec2i(id.xy));
     let m = marks[i];
     let kind = m & KIND;
-    let there = u.flags.y != 0u && wide(state_out[i]).w > 0.5;
-    let on = kind == FOREGROUND || (kind != BACKGROUND && ((m & NEAR) != 0u || there));
+    let on = kind == FOREGROUND || (kind != BACKGROUND && (m & NEAR) != 0u);
     let v = select(0.0, 1.0, on);
     state_out[i] = tight(vec4f(v, 0.0, 0.0, v));
 }
@@ -203,7 +237,20 @@ fn bin_of(rgb: vec3f) -> u32 {
     return dot(min(vec3u(rgb * f32(BINS)), vec3u(BINS - 1u)), vec3u(BINS * BINS, BINS, 1u));
 }
 
-// `flags.y`: the strokes are not on this image.
+// Whether the outline is not near: all around has the same label.
+fn settled(p: vec2i) -> bool {
+    let own = wide(state[at(p)]).w > 0.5;
+    for (var k = 0; k < 12; k++) {
+        let r = u.votes.w * select(0.6, 1.0, (k & 1) == 0);
+        let a = f32(k) * 0.5235988;
+        let q = held(p + vec2i(round(r * vec2f(cos(a), sin(a)))));
+        if (wide(state[q]).w > 0.5) != own { return false; }
+    }
+    return true;
+}
+
+// `flags.y`: the strokes are not on this image, `flags.z`: the middle of them counts. With `votes.w` what is near the
+// outline, which may be on the wrong side, has no say.
 @compute @workgroup_size(8, 8)
 fn vote(@builtin(global_invocation_id) id: vec3u) {
     if any(id.xy >= u.size) { return; }
@@ -211,6 +258,10 @@ fn vote(@builtin(global_invocation_id) id: vec3u) {
     let c = unpack4x8unorm(picture[i]);
     if c.a < 0.5 { return; }
     let kind = select(marks[i] & KIND, 0u, u.flags.y != 0u);
+    // Whoever takes away the wall beside a leg goes along the leg with the brush's edge, and
+    // whoever means the leg has the middle of the brush on it.
+    if u.flags.z != 0u && (marks[i] & RIM) != 0u { return; }
+    if kind == 0u && u.votes.w > 0.0 && !settled(vec2i(id.xy)) { return; }
     let on = kind == FOREGROUND || (kind != BACKGROUND && wide(state[i]).w > 0.5);
     let tile = id.xy / u.tile;
     let n = u.tiles.x * u.tiles.y * BIN_COUNT;
@@ -265,7 +316,9 @@ fn edge_weight(p: vec2i) -> f32 {
 // The colours of the subject and of everything else in the whole picture, for a
 // matte from strokes: each a mixture of Gaussians, learnt from the labels. (The
 // histograms above know what is where; a few strokes do not.)
-const PARTS: u32 = 4u;
+// Four by the planes that cut them apart, and one for what is odd (`tally`).
+const PARTS: u32 = 5u;
+const PLANES: u32 = 4u;
 struct Part {
     // Cells, mean colour (0..255).
     mean: vec4f,
@@ -282,10 +335,12 @@ struct Part {
 @group(0) @binding(35) var<storage, read_write> sums_out: array<f32>;
 @group(0) @binding(36) var<storage, read> sums: array<f32>;
 const NOTHING: f32 = -1e9;
+// How much more a cell's colour has to belong to the other side to be odd.
+const ODD: f32 = 8.0;
 // Cells along a block of `tally`, and its sums: cells, colour, its products.
 const BLOCK: u32 = 16u;
 const SUMS: u32 = 10u;
-const ALL_SUMS: u32 = 80u;
+const ALL_SUMS: u32 = 100u;
 
 fn log_density(p: Part, c: vec3f) -> f32 {
     let d = c - p.mean.yzw;
@@ -299,7 +354,7 @@ fn log_density(p: Part, c: vec3f) -> f32 {
 // afterwards the likeliest.
 fn part_of(first: u32, c: vec3f) -> u32 {
     var best = 0u;
-    if u.axis <= PARTS {
+    if u.axis <= PLANES {
         for (var k = 1u; k < u.axis; k++) {
             let p = parts[first + k];
             if u32(p.parent.x) == best && dot(c, p.plane.xyz) > p.plane.w { best = k; }
@@ -329,7 +384,14 @@ fn tally(@builtin(global_invocation_id) id: vec3u) {
             let on = kind == FOREGROUND || (kind != BACKGROUND && wide(state[i]).w > 0.5);
             let first = select(PARTS, 0u, on);
             let rgb = c.rgb * 255.0;
-            let o = (first + part_of(first, rgb)) * SUMS;
+            var part = part_of(first, rgb);
+            // After a correction the last part has the colours that the others give to the
+            // other side: what a stroke took out of the middle of its like has to stay out.
+            if u.flags.w != 0u {
+                let f = color_of_all(vec2i(vec2u(x, y)));
+                if select(-f, f, on) > ODD { part = PARTS - 1u; }
+            }
+            let o = (first + part) * SUMS;
             let w = select(1.0, u.votes.y, kind == FOREGROUND || kind == BACKGROUND);
             all[o] += w;
             all[o + 1u] += w * rgb.x;
@@ -405,6 +467,9 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
     parts_out[first + u.axis].parent = vec4f(f32(widest), 0.0, 0.0, 0.0);
 }
 
+// How much less likely the subject is for every reach of the strokes further from them.
+const AWAY: f32 = 4.0;
+
 fn log_mixture(first: u32, c: vec3f) -> f32 {
     var each: array<f32, PARTS>;
     var most = 2.0 * NOTHING;
@@ -440,19 +505,50 @@ fn favor(@builtin(global_invocation_id) id: vec3u) {
     let off = max(u.votes.xy - q, q - u.votes.zw);
     let far = max(off.x, off.y) / u.gain.w;
     if far > 0.0 { f += 1.0 + 2.0 * far; }
+    f += AWAY * max(0.0, f32(marks[i] >> 24u) / FAR_OFF / u.gain.z - 1.0);
     f = clamp(f / u.gain.x, -3.0, 3.0);
     if kind == FOREGROUND { f = -3.0; }
     if kind == BACKGROUND { f = 3.0; }
     cells_out[i] = vec2f(f, edge_weight(p));
 }
 
+// Strength zero belongs to the legacy exact brush. The remaining levels decay
+// towards a firm vote, even when both colour models disagree on this cell.
+fn constrained(v: f32, f: u32) -> f32 {
+    let brush = f >> 30u;
+    if brush != 1u && brush != 2u { return v; }
+    let level = (f >> 27u) & 7u;
+    let weight = select(3.0, 2.8 + 0.35 * f32(level), level != 0u);
+    return select(weight, -weight, brush == 1u);
+}
+
+// A correction: a cell changes sides where its strokes say so of its colour, compared with
+// what the labels before them said (`hold`). (By the colours as such a face went that has
+// those of a wall behind it, on and on from the stroke.)
 @compute @workgroup_size(8, 8)
 fn weigh(@builtin(global_invocation_id) id: vec3u) {
     if any(id.xy >= u.size) { return; }
     let p = vec2i(id.xy);
     let i = at(p);
     let kind = marks[i] & KIND;
-    var f = clamp(u.gain.z * color_preference(p) / (1.02 * u.gain.x), -3.0, 3.0);
+    var f = clamp(bitcast<f32>(other_picture[i]) + color_preference(p), -3.0, 3.0);
+    if u.axis != 0u && kind == 0u { f = constrained(f, forecast[i].y); }
+    if kind == FOREGROUND { f = -3.0; }
+    if kind == BACKGROUND { f = 3.0; }
+    cells_out[i] = vec2f(f, edge_weight(p));
+}
+
+// The colours of the whole picture tell the subject from most, but not where they
+// are behind it as well: hair before a dark coat somewhere. Along the outline the
+// colours next to it on both sides say where it ends; the rest stays as it is.
+@compute @workgroup_size(8, 8)
+fn judge(@builtin(global_invocation_id) id: vec3u) {
+    if any(id.xy >= u.size) { return; }
+    let p = vec2i(id.xy);
+    let i = at(p);
+    let kind = marks[i] & KIND;
+    var f = select(3.0, -3.0, wide(state[i]).w > 0.5);
+    if !settled(p) { f = clamp(color_preference(p) + color_of_all(p) / 6.0, -3.0, 3.0); }
     if kind == FOREGROUND { f = -3.0; }
     if kind == BACKGROUND { f = 3.0; }
     cells_out[i] = vec2f(f, edge_weight(p));
@@ -540,8 +636,24 @@ fn iterate(@builtin(global_invocation_id) id: vec3u) {
 // came along with, or that are large. A union-find over the labelled cells,
 // each linked to a lower one.
 const NONE: u32 = 0xffffffffu;
-// Cells from the outline a part reaches in without a stroke.
-const LARGE: f32 = 10.0;
+// Only the one-cell rim of background needs a link. A hole of at
+// most eight cells has no interior cell with eight background neighbours.
+// Larger regions either reach the unlinked exterior or exceed the area cap.
+const HOLE: u32 = 1u << 31u;
+const TOUCHED: u32 = 1u << 30u;
+const ESTABLISHED: u32 = 1u << 29u;
+fn cleanup() -> bool { return u.axis != 0u && u.flags.z == 0u; }
+fn area_limit() -> u32 {
+    let scale = f32(max(u.size.x, u.size.y)) / 960.0;
+    return u32(clamp(round(8.0 * scale * scale), 1.0, 8.0));
+}
+fn on(i: u32) -> bool { return wide(state[i]).w > 0.5; }
+fn rim_cell(p: vec2i) -> bool {
+    for (var k = 0; k < 9; k++) {
+        if on(held(p + vec2i(k % 3, k / 3) - 1)) { return true; }
+    }
+    return false;
+}
 fn root(start: u32) -> u32 {
     var i = start;
     for (var k = 0; k < 4096; k++) {
@@ -557,15 +669,18 @@ fn link(@builtin(global_invocation_id) id: vec3u) {
     let i = at(vec2i(id.xy));
     // Along the row at once: most links are there.
     var first = NONE;
-    if wide(state[i]).w > 0.5 {
+    let hole = !on(i);
+    if !hole {
         first = i;
         for (var k = 1u; k <= (id.x & 7u); k++) {
-            if wide(state[i - k]).w <= 0.5 { break; }
+            if !on(i - k) { break; }
             first = i - k;
         }
+    } else if cleanup() && rim_cell(vec2i(id.xy)) {
+        first = i;
     }
     atomicStore(&links[i], first);
-    atomicStore(&ballots[i], 0u);
+    atomicStore(&ballots[i], select(0u, HOLE, hole && cleanup()));
 }
 fn unite(a: u32, b: u32) {
     var x = root(a);
@@ -585,8 +700,11 @@ fn join(@builtin(global_invocation_id) id: vec3u) {
     if any(id.xy >= u.size) { return; }
     let i = at(vec2i(id.xy));
     if atomicLoad(&links[i]) == NONE { return; }
-    if (id.x & 7u) == 0u && id.x > 0u && atomicLoad(&links[i - 1u]) != NONE { unite(i, i - 1u); }
-    if id.y > 0u && atomicLoad(&links[i - u.size.x]) != NONE { unite(i, i - u.size.x); }
+    let hole = atomicLoad(&ballots[i]) & HOLE;
+    if (hole != 0u || (id.x & 7u) == 0u) && id.x > 0u && atomicLoad(&links[i - 1u]) != NONE
+        && (atomicLoad(&ballots[i - 1u]) & HOLE) == hole { unite(i, i - 1u); }
+    if id.y > 0u && atomicLoad(&links[i - u.size.x]) != NONE
+        && (atomicLoad(&ballots[i - u.size.x]) & HOLE) == hole { unite(i, i - u.size.x); }
 }
 @compute @workgroup_size(8, 8)
 fn claim(@builtin(global_invocation_id) id: vec3u) {
@@ -594,11 +712,42 @@ fn claim(@builtin(global_invocation_id) id: vec3u) {
     let i = at(vec2i(id.xy));
     if atomicLoad(&links[i]) == NONE { return; }
     let kind = marks[i] & KIND;
+    if cleanup() {
+        let hole = (atomicLoad(&ballots[i]) & HOLE) != 0u;
+        let r = root(i);
+        // Once the component is known to survive, avoid serializing
+        // thousands of further increments on the same address.
+        let decided = atomicLoad(&ballots[r]);
+        if (decided & TOUCHED) != 0u || ((decided & (HOLE | ESTABLISHED)) != 0u
+            && (decided & (ESTABLISHED - 1u)) > 4u * area_limit()) { return; }
+        var keep = kind != 0u;
+        if hole {
+            // An opening to the image boundary or to unlinked background
+            // belongs to the exterior, even if it is only a single cell wide.
+            keep |= any(id.xy == vec2u(0)) || any(id.xy + 1u == u.size);
+            if !keep {
+                keep = atomicLoad(&links[i - 1u]) == NONE || atomicLoad(&links[i + 1u]) == NONE
+                    || atomicLoad(&links[i - u.size.x]) == NONE || atomicLoad(&links[i + u.size.x]) == NONE;
+            }
+        }
+        var flags_here = 0u;
+        if u.flags.y != 0u {
+            let f = forecast[i].y;
+            let brush = f >> 30u;
+            keep |= brush != 0u && (brush == 2u) == hole;
+            let depth = f32(max(u.size.x, u.size.y)) / 96.0;
+            if arrived(f) > depth { flags_here = ESTABLISHED; }
+        }
+        if keep { flags_here |= TOUCHED; }
+        if flags_here != 0u { atomicOr(&ballots[r], flags_here); }
+        atomicAdd(&ballots[r], 1u);
+        return;
+    }
     // (`flags.z`: any stroke, `differ`.)
     var sure = kind == FOREGROUND || kind == PAINTED || (u.flags.z != 0u && kind != 0u);
     if u.flags.y != 0u {
         let f = forecast[i].y;
-        sure |= ((f >> 30u) & 1u) != 0u || arrived(f) > LARGE;
+        sure |= ((f >> 30u) & 1u) != 0u || arrived(f) > 10.0;
     }
     if sure { atomicStore(&ballots[root(i)], 1u); }
 }
@@ -606,30 +755,48 @@ fn claim(@builtin(global_invocation_id) id: vec3u) {
 fn prune(@builtin(global_invocation_id) id: vec3u) {
     if any(id.xy >= u.size) { return; }
     let i = at(vec2i(id.xy));
-    if atomicLoad(&links[i]) != NONE && atomicLoad(&ballots[root(i)]) == 0u {
+    if atomicLoad(&links[i]) == NONE { return; }
+    let value = atomicLoad(&ballots[root(i)]);
+    if !cleanup() {
+        if value == 0u { state_out[i] = vec2u(0u); }
+        return;
+    }
+    if (value & TOUCHED) != 0u { return; }
+    let area = value & (ESTABLISHED - 1u);
+    if (value & HOLE) != 0u {
+        if area <= area_limit() { state_out[i] = tight(vec4f(1.0, 0.0, 0.0, 1.0)); }
+    } else if area <= 4u * area_limit() || (value & ESTABLISHED) == 0u {
         state_out[i] = vec2u(0u);
     }
 }
 
-// A correction changes what its strokes touch. The labels without it are held;
-// then the strokes and what has other labels, thin parts left out, is linked
-// (`link`, `join` and `claim`), and where no stroke is part of it the labels
-// held come back.
+// A correction changes what its strokes touch. The labels without it are held, in the last
+// bit of what keeps a cell on its side: STANDS, less what the colours say already. Then the
+// strokes and what has other labels, thin parts left out, is linked (`link`, `join` and
+// `claim`), and where no stroke is part of it the labels held come back.
+const STANDS: f32 = 1.5;
 @compute @workgroup_size(8, 8)
 fn hold(@builtin(global_invocation_id) id: vec3u) {
     if any(id.xy >= u.size) { return; }
     let i = at(vec2i(id.xy));
-    picture_out[i] = u32(wide(state[i]).w > 0.5);
+    let on = wide(state[i]).w > 0.5;
+    let f = select(STANDS, -STANDS, on) - color_preference(vec2i(id.xy));
+    picture_out[i] = (bitcast<u32>(f) & 0xfffffffeu) | u32(on);
 }
-fn changed(i: u32) -> bool { return (wide(state[i]).w > 0.5) != (other_picture[i] != 0u); }
+fn held_label(i: u32) -> bool { return (other_picture[i] & 1u) != 0u; }
+fn changed(i: u32) -> bool { return (wide(state[i]).w > 0.5) != held_label(i); }
 @compute @workgroup_size(8, 8)
 fn differ(@builtin(global_invocation_id) id: vec3u) {
     if any(id.xy >= u.size) { return; }
     let p = vec2i(id.xy);
-    var whole = true;
-    for (var k = 0; k < 9; k++) { whole &= changed(held(p + vec2i(k % 3, k / 3) - 1)); }
+    // (Counted: out of Windows' shader compiler `whole &= changed(..)` came true for every
+    // cell, all of the picture was one piece with the stroke, and nothing was put back.)
+    var others = 0u;
+    for (var k = 0; k < 9; k++) {
+        others += select(0u, 1u, changed(held(p + vec2i(k % 3, k / 3) - 1)));
+    }
     let i = at(p);
-    let on = whole || (marks[i] & KIND) != 0u;
+    let on = others == 9u || (marks[i] & KIND) != 0u;
     state_out[i] = tight(vec4f(0.0, 0.0, 0.0, select(0.0, 1.0, on)));
 }
 @compute @workgroup_size(8, 8)
@@ -637,11 +804,20 @@ fn mend(@builtin(global_invocation_id) id: vec3u) {
     if any(id.xy >= u.size) { return; }
     let p = vec2i(id.xy);
     let i = at(p);
-    let old = f32(other_picture[i]);
-    if (wide(state_out[i]).w > 0.5) == (old > 0.5) { return; }
+    let old = select(0.0, 1.0, held_label(i));
+    if (wide(state_out[i]).w > 0.5) == held_label(i) { return; }
     for (var k = 0; k < 25; k++) {
         let j = held(p + vec2i(k % 5, k / 5) - 2);
-        if atomicLoad(&links[j]) != NONE && atomicLoad(&ballots[root(j)]) != 0u { return; }
+        if atomicLoad(&links[j]) != NONE && atomicLoad(&ballots[root(j)]) != 0u {
+            // Remember only changes that survived the connectivity check.
+            // Direct hits are stronger and take precedence in keep().
+            if u.axis != 0u {
+                let side = select(1u, 2u, held_label(i));
+                forecast_out[i].x &= ~SUBJECT_FORECAST;
+                forecast_out[i].y = (forecast_out[i].y & 0x07ffffffu) | (5u << 27u) | (side << 30u);
+            }
+            return;
+        }
     }
     state_out[i] = tight(vec4f(old, 0.0, 0.0, old));
 }
@@ -719,25 +895,55 @@ fn signed_distance(p: vec2i) -> f32 {
 
 // A kept cell has 16 bits: signed distance (7), the distance predicted from
 // the frame before (4), refine coverage (3), stroke (2: painted 1, erased 2,
-// foreground 3).
+// foreground 3). In a corrected cell the old prediction should no longer
+// pull the matte back. Reuse its nibble for strength and predict the new
+// distance instead. The cache and frozen RGB formats keep their sizes.
 fn keep(i: u32) -> u32 {
     if i >= u.size.x * u.size.y { return 0u; }
     let d = signed_distance(vec2i(vec2u(i % u.size.x, i / u.size.x)));
     var expected = d;
     var cover = 0.0;
     var brush = 0u;
+    var level = 0u;
+    var attached = false;
     if u.flags.y != 0u {
         let f = forecast[i].y;
+        attached = (forecast[i].x & SUBJECT_FORECAST) != 0u;
         expected = arrived(f);
         cover = f32((f >> 24u) & 7u) / 7.0;
         brush = f >> 30u;
+        level = (f >> 27u) & 7u;
     }
     let m = marks[i];
     cover = clamp(cover, f32((m >> 8u) & 255u) / 255.0, f32((m >> 16u) & 255u) / 255.0);
     let kind = m & KIND;
-    if kind != 0u { brush = select(select(0u, 3u, kind == FOREGROUND), kind - 2u, kind >= PAINTED); }
+    if kind == 0u && (m & CUT_RIM) != 0u && u.flags.y != 0u
+        && d > 0.0 && expected > 0.0 && !attached {
+        // A single motion estimate at a newly cut edge can be off by
+        // a cell on either side. Reserve a one-step vote, never changing
+        // this frame's distance or adding to the rim on subsequent frames.
+        brush = 2u;
+        attached = true;
+        level = 0u;
+    }
+    if kind != 0u {
+        if u.axis != 0u {
+            // The sign and the motion owner are independent. A hole cut
+            // into the moving subject travels with it, not the backdrop.
+            attached = (kind == PAINTED && u.flags.y == 0u)
+                || (kind == ERASED && u.flags.y != 0u && expected > 0.0);
+            brush = select(kind, kind - 2u, kind >= PAINTED);
+            level = 7u;
+        } else {
+            brush = select(select(0u, 3u, kind == FOREGROUND), kind - 2u, kind >= PAINTED);
+            level = 0u;
+        }
+    }
     let near = u32(round(clamp(d / f32(2 * FAR) + 0.5, 0.0, 1.0) * 126.0));
-    let then = u32(round(clamp(expected / 8.0 + 0.5, 0.0, 1.0) * 14.0));
+    var then = u32(round(clamp(expected / 8.0 + 0.5, 0.0, 1.0) * 14.0));
+    if u.axis != 0u && (brush == 1u || brush == 2u) {
+        then = level | select(0u, SUBJECT_CELL >> 7u, attached);
+    }
     return near | (then << 7u) | (u32(round(cover * 7.0)) << 11u) | (brush << 14u);
 }
 @compute @workgroup_size(64)
@@ -752,8 +958,11 @@ fn kept_distance(i: u32) -> f32 {
 // Distance (cells), refine coverage, predicted distance (cells).
 fn kept(i: u32) -> vec3f {
     let v = kept_bits(i);
-    return vec3f(kept_distance(i), f32((v >> 11u) & 7u) / 7.0,
-        (f32((v >> 7u) & 15u) / 14.0 - 0.5) * 8.0);
+    let d = kept_distance(i);
+    let brush = (v >> 14u) & 3u;
+    let expected = (f32((v >> 7u) & 15u) / 14.0 - 0.5) * 8.0;
+    return vec3f(d, f32((v >> 11u) & 7u) / 7.0,
+        select(expected, d, u.axis != 0u && (brush == 1u || brush == 2u)));
 }
 
 // The square of 8 x 8 cells one is in.
@@ -766,13 +975,33 @@ fn vary(@builtin(global_invocation_id) id: vec3u) {
     let corner = 8 * vec2i(id.xy);
     if any(corner >= vec2i(u.size)) { return; }
     let own = kept_bits(at(corner)) & 0xffffu;
-    var differ = 0u;
+    let index = square(8u * id.xy);
+    // In the aligned interior, compare six packed words per row rather
+    // than unpacking and clamping twelve cells. Keep the clamped path
+    // for the border and for rows starting on alternate half-words.
+    if (u.size.x & 1u) == 0u && all(corner >= vec2i(2)) && all(corner + 9 < vec2i(u.size)) {
+        let start = at(corner - 2) >> 1u;
+        let pair = own | (own << 16u);
+        for (var j = 0u; j < 12u; j++) {
+            let k = start + j * (u.size.x >> 1u);
+            if any(vec3u(matte[k], matte[k + 1u], matte[k + 2u]) != vec3u(pair))
+                || any(vec3u(matte[k + 3u], matte[k + 4u], matte[k + 5u]) != vec3u(pair)) {
+                spans_out[index] = 1u;
+                return;
+            }
+        }
+        spans_out[index] = 0u;
+        return;
+    }
     for (var j = -2; j < 10; j++) {
         for (var i = -2; i < 10; i++) {
-            differ |= (kept_bits(held(corner + vec2i(i, j))) & 0xffffu) ^ own;
+            if (kept_bits(held(corner + vec2i(i, j))) & 0xffffu) != own {
+                spans_out[index] = 1u;
+                return;
+            }
         }
     }
-    spans_out[square(8u * id.xy)] = differ;
+    spans_out[index] = 0u;
 }
 
 // The matte on the render grid: the cells' distance to the outline, averaged
@@ -786,7 +1015,17 @@ fn enlarge(@builtin(global_invocation_id) id: vec3u) {
     let q = (p - u.origin) / u.step - 0.5;
     let c = vec2i(round(q));
     var v = kept(held(c));
-    if flags[square(vec2u(clamp(c, vec2i(0), vec2i(u.size) - 1)))] != 0u {
+    let fine = u.axis != 0u && u.step > 1.0;
+    let varies = flags[square(vec2u(clamp(c, vec2i(0), vec2i(u.size) - 1)))] != 0u;
+    if varies && fine && abs(v.x) > 3.5 && abs(v.z) > 3.5 && v.y == 0.0 {
+        // None of the 5 x 5 neighbours can be across the contour.
+        // Interpolate the distance for feathering without sampling RGB.
+        let a = vec2i(floor(q));
+        let f = fract(q);
+        v = mix(
+            mix(kept(held(a)), kept(held(a + vec2i(1, 0))), f.x),
+            mix(kept(held(a + vec2i(0, 1))), kept(held(a + vec2i(1, 1))), f.x), f.y);
+    } else if varies {
         var rgb = clamp(fx_sample(source, u.image, p, true).rgb, vec3f(0.0), vec3f(1.0));
         if u.flags.x != 0u { rgb = pow(rgb, vec3f(1.0 / 2.2)); }
         var sum = vec3f(0.0);
@@ -796,7 +1035,18 @@ fn enlarge(@builtin(global_invocation_id) id: vec3u) {
                 let cell = held(c + vec2i(i, j));
                 let away = vec2f(c + vec2i(i, j)) - q;
                 let delta = unpack4x8unorm(picture[cell]).rgb - rgb;
-                let w = exp(-0.5 * dot(away, away) * u.votes.w - dot(delta, delta) * u.gain.x) + 1e-6;
+                let spatial = dot(away, away) * u.votes.w;
+                let colour = dot(delta, delta) * u.gain.x;
+                var w: f32;
+                if fine {
+                    // A cell straddling a thin feature can be unlike the
+                    // pixel on either side. Give matching colours further
+                    // along the edge a say, without a uniform fallback.
+                    let range = 1.0 + colour;
+                    w = exp(-0.25 * spatial) / (range * range);
+                } else {
+                    w = exp(-0.5 * spatial - colour) + 1e-6;
+                }
                 sum += w * kept(cell);
                 weight += w;
             }
@@ -851,6 +1101,7 @@ fn recall(@builtin(global_invocation_id) id: vec3u) {
     if any(id.xy >= u.size) { return; }
     let i = at(vec2i(id.xy));
     let v = recalled(i);
+    if u.count == 0u { marks_out[i] = 0xffff0000u; }
     state_out[i] = tight(vec4f(v, 0.0, 0.0, v));
 }
 
@@ -936,6 +1187,11 @@ fn around(q: vec2f) -> Mix {
         array<f32, 4>((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y));
 }
 
+fn next_strength(support: f32) -> u32 {
+    let level = max(1u, u32(round(support)));
+    return select(level, level - 1u, u.axis == 2u && level > 3u);
+}
+
 // Where a cell was: its layer's motion, followed back from here.
 @compute @workgroup_size(8, 8)
 fn predict(@builtin(global_invocation_id) id: vec3u) {
@@ -948,6 +1204,9 @@ fn predict(@builtin(global_invocation_id) id: vec3u) {
     var arrives = 0.0;
     var refined = 0.0;
     var brush = 0u;
+    var level = 0u;
+    var best = 1e6;
+    var attached = false;
     for (var side = 0; side < 2; side++) {
         let start = around(q - select(wide(state[i]).xy, wide(other_state[i]).xy, side == 1));
         var v = vec2f(0.0);
@@ -957,26 +1216,91 @@ fn predict(@builtin(global_invocation_id) id: vec3u) {
         let there = around(q - v);
         var rgb = vec3f(0.0);
         var part = 0.0;
+        var support = 0.0;
+        var base_weight = 0.0;
+        var cut = 0.0;
+        var rim = 0.0;
+        var edited = false;
         for (var k = 0; k < 4; k++) {
             let w = there.weight[k];
             let j = there.at[k];
             let m = kept(j);
+            // Transport coverage at sub-cell precision. Rounding the motion
+            // every frame pins a small dab to the grid during a slow pan.
+            let bits = kept_bits(j);
+            let mark = (bits >> 14u) & 3u;
+            let strength = (bits >> 7u) & 7u;
+            if mark == 2u && (bits & SUBJECT_CELL) != 0u {
+                if side == 0 {
+                    cut += w * f32(strength);
+                    if strength == 0u { rim += w; }
+                }
+            } else if u.axis != 0u && mark == u32(side + 1) {
+                support += w * f32(strength);
+                if (bits & SUBJECT_CELL) != 0u { base_weight += w; }
+                else if w > 0.0 { edited = true; }
+            }
             rgb += w * unpack4x8unorm(other_picture[j]).rgb;
             part += w * clamp(m.x + 0.5, 0.0, 1.0);
             if side == 0 { arrives += w * m.x; refined += w * m.y; }
         }
         // A stroke goes with its side, as long as it looks the same.
-        let nearest = (kept_bits(held(vec2i(round(q - v)))) >> 14u) & 3u;
+        let previous = vec2i(round(q - v));
+        let sample = kept_bits(held(previous));
+        let nearest = (sample >> 14u) & 3u;
         let off = abs(rgb - here) * 85.0;
         let cost = off.x + off.y + off.z;
         if side == 0 { costs.x = cost; cover.x = part; }
         else { costs.y = cost; cover.y = part; }
-        if nearest != 0u && (nearest == 2u) == (side == 1) && cost < 24.0 { brush = nearest; }
+        let matches = nearest != 0u && (nearest == 2u) == (side == 1);
+        if u.axis == 0u {
+            if matches && cost < 24.0 { brush = nearest; }
+        } else if inside(previous) && (picture[i] >> 24u) != 0u {
+            // Only spend the rim where the two motions disagree. Uniform
+            // translation and stills retain the actual stroke width.
+            if rim > 0.0 {
+                let disagreement = length(v - wide(other_state[i]).xy);
+                cut += 5.0 * rim * clamp(disagreement - 0.125, 0.0, 1.0);
+            }
+            if cut >= 0.5 && cost < 64.0 {
+                brush = 2u;
+                attached = true;
+                best = cost;
+                level = next_strength(cut);
+                continue;
+            }
+            // Where both fields have the same motion, even a small fraction
+            // of a painted base could win over the eraser at every step.
+            // Transport that base by majority. Prefer the correction when
+            // both arrive, subject to the same colour and occlusion checks.
+            let base = !edited && base_weight > 0.0;
+            if base && base_weight < 0.5 { continue; }
+            if select(cost >= best, base, brush != 0u && base != attached) { continue; }
+            // Out-of-picture samples must not smear a brush along the
+            // border. At an occlusion prefer the motion that fits here.
+            let exact = matches && (nearest == 3u || ((sample >> 7u) & 15u) == 0u);
+            if exact && cost < 24.0 {
+                best = cost;
+                brush = nearest;
+                attached = false;
+                level = 0u;
+            } else if support >= 0.5 && cost < 64.0 {
+                best = cost;
+                brush = u32(side + 1);
+                attached = base;
+                level = next_strength(support);
+            }
+        }
     }
+    if u.axis != 0u && best > min(costs.x, costs.y) + 36.0 {
+        brush = 0u;
+        level = 0u;
+    }
+    let origin = select(0u, SUBJECT_FORECAST, attached && brush != 0u);
     let far = u32(round(clamp(arrives / f32(2 * FAR) + 0.5, 0.0, 1.0) * 254.0));
     let bits = vec2u(round(cover * 255.0));
-    forecast_out[i] = vec2u(pack2x16float(costs), bits.x | (bits.y << 8u) | (far << 16u)
-        | (u32(round(refined * 7.0)) << 24u) | (brush << 30u));
+    forecast_out[i] = vec2u(pack2x16float(costs) | origin, bits.x | (bits.y << 8u) | (far << 16u)
+        | (u32(round(refined * 7.0)) << 24u) | (level << 27u) | (brush << 30u));
 }
 
 const BELL = array<f32, 5>(0.2682, 0.2148, 0.1103, 0.0363, 0.0077);
@@ -988,7 +1312,7 @@ fn soften(@builtin(global_invocation_id) id: vec3u) {
     var bell = BELL;
     var sum = vec2f(0.0);
     for (var k = -4; k <= 4; k++) {
-        sum += bell[abs(k)] * unpack2x16float(forecast[held(p + vec2i(k, 0))].x);
+        sum += bell[abs(k)] * abs(unpack2x16float(forecast[held(p + vec2i(k, 0))].x));
     }
     spans_out[at(p)] = pack2x16float(sum);
 }
@@ -1019,8 +1343,9 @@ fn prefer(@builtin(global_invocation_id) id: vec3u) {
         v = clamp(v / (1.02 * u.gain.x), -3.0, 3.0);
     }
     let kind = marks[i] & KIND;
-    if kind == FOREGROUND || (kind == 0u && (f >> 30u) == 1u) { v = -3.0; }
-    if kind == BACKGROUND || (kind == 0u && (f >> 30u) == 2u) { v = 3.0; }
+    if kind == 0u { v = constrained(v, f); }
+    if kind == FOREGROUND { v = -3.0; }
+    if kind == BACKGROUND { v = 3.0; }
     cells_out[i] = vec2f(v, edge_weight(p));
     let on = select(0.0, 1.0, d > 0.0);
     state_out[i] = tight(vec4f(on, 0.0, 0.0, on));

@@ -61,6 +61,7 @@ pub struct ConvertToEditableTextOutput {
 
 impl Command for ConvertToEditableText {
     type Params = ConvertToEditableTextParams;
+    bae_model::read_command_params!(ConvertToEditableTextParams { layers });
     type Output = ConvertToEditableTextOutput;
     const ID: &'static str = "layer.convert_to_editable_text";
     const TITLE: &'static str = "Convert to Text Layer";

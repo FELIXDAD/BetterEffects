@@ -406,6 +406,68 @@ fn quitting_after_stop_sharing_with_unsent_edits_asks() {
     assert!(has(&doc, "/Offline"));
 }
 
+/// Losing membership cannot discard an edit still in the open document.
+#[test]
+fn removal_keeps_unsent_edits_and_warns_before_quitting() {
+    use serde_json::{Value, json};
+    use std::io::{Read, Write};
+
+    let data = tempfile::tempdir().unwrap();
+    let mut config = bae_hub::HubConfig::new(data.path());
+    config.listen = ([127, 0, 0, 1], 0).into();
+    let owner = bae_hub::config::generate_token();
+    config.tokens.push(bae_hub::TokenConfig {
+        name: "owner".into(),
+        token: owner.clone(),
+        access: bae_hub::Access::Write,
+        projects: None,
+    });
+    let hub = bae_hub::start(config).unwrap();
+    let request = |body: Value| {
+        let mut stream = std::net::TcpStream::connect(hub.local_addr()).unwrap();
+        stream.set_read_timeout(Some(LONG)).unwrap();
+        let body = body.to_string();
+        write!(stream, "POST /v1/team HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {owner}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).unwrap();
+        let (head, data) = reply.split_once("\r\n\r\n").unwrap();
+        assert!(head.starts_with("HTTP/1.1 200"));
+        serde_json::from_str::<Value>(data).unwrap()
+    };
+    let pass = request(json!({"op":"invite","project":"film","hours":1,"access":"write","uses":2}));
+    let guest =
+        request(json!({"op":"redeem","project":"film","ticket":pass["ticket"],"name":"Guest"}));
+    let mut doc = Document::new(None);
+    doc.share_hub(
+        &hub.local_addr().to_string(),
+        "film",
+        Some(guest["key"].as_str().unwrap().into()),
+        ClientId::new("guest").unwrap(),
+        Arc::new(|| {}),
+    );
+    pump_until(&mut [&mut doc], |d| online(d[0]));
+    create(&mut doc, "/Local");
+    request(json!({"op":"remove","project":"film","id":guest["id"]}));
+    pump_until(&mut [&mut doc], |d| {
+        matches!(
+            d[0].sharing().unwrap().connection().unwrap().status().state,
+            bae_sync::ConnectionState::Failed {
+                failure: bae_sync::Failure::BadToken,
+                ..
+            }
+        )
+    });
+    let status = doc.sharing().unwrap().connection().unwrap().status();
+    assert!(doc.is_dirty() && status.unsynced && has(&doc, "/Local"));
+    assert_eq!(
+        crate::collab::status_line(&status, true).0,
+        "Project access ended. Use Save As to keep your changes."
+    );
+    let (go, alerts) = quit(&mut doc);
+    assert!(!go && !alerts.is_empty());
+    assert!(has(&doc, "/Local"));
+}
+
 /// Quit right after an edit went to the hub, which went away before it
 /// said it has it (a crash, a dropped connection): the edit may not have
 /// arrived, so Quit asks first (spec 7.7).
@@ -432,7 +494,9 @@ fn quitting_with_edits_the_hub_did_not_confirm_asks() {
     pump_until(&mut [&mut doc], |d| online(d[0]) && !d[0].is_dirty());
 
     create(&mut doc, "/Late");
-    doc.pump_sync();
+    // Encoding can finish on a worker. Stop pumping as soon as the link
+    // takes the edit, before a later pump could collect its acknowledgement.
+    pump_until(&mut [&mut doc], |d| online(d[0]) && !d[0].is_dirty());
     assert!(!doc.is_dirty(), "handed to the link");
     let before = woken.load(Ordering::SeqCst);
     hub.shutdown();

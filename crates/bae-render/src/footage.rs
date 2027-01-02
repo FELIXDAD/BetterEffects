@@ -41,20 +41,18 @@ pub struct Reading {
 }
 
 thread_local! {
-    static READING: std::cell::Cell<Reading> = const {
-        std::cell::Cell::new(Reading { decoded_only: false, plays: false })
-    };
+    static READING: std::cell::Cell<Option<Reading>> = const { std::cell::Cell::new(None) };
 }
 
 /// Renders with the footage read as `reading` says.
 pub fn with_reading<T>(reading: Reading, render: impl FnOnce() -> T) -> T {
-    struct Restore(Reading);
+    struct Restore(Option<Reading>);
     impl Drop for Restore {
         fn drop(&mut self) {
             READING.set(self.0);
         }
     }
-    let _restore = Restore(READING.replace(reading));
+    let _restore = Restore(READING.replace(Some(reading)));
     render()
 }
 
@@ -268,6 +266,9 @@ mod imp {
         kept: std::sync::atomic::AtomicBool,
         /// The conversion for the last frame tags seen (`None`: identity).
         prepared: Mutex<Option<(ColorInfo, Option<Arc<Prepared>>)>>,
+        // Last windows in layer coordinates only. The media cache owns
+        // their textures and charges them against its normal budget.
+        windows: Mutex<Vec<IRect>>,
     }
 
     impl std::fmt::Debug for FootageSource {
@@ -351,6 +352,7 @@ mod imp {
                 color,
                 kept: false.into(),
                 prepared: Mutex::new(None),
+                windows: Mutex::new(Vec::new()),
             })
         }
 
@@ -380,12 +382,16 @@ mod imp {
             {
                 return prepared.clone();
             }
-            let transform = bae_color::interpret::input_transform(
+            let transform = bae_color::interpret::image_transform(
                 &self.source_tags(tags),
+                if self.image {
+                    tags.icc_profile.as_ref()
+                } else {
+                    None
+                },
                 &self.color.interpretation,
                 &self.color.working,
                 bae_color::interpret::Samples::of(&self.format, self.float),
-                bae_color::ae_working_space,
             )
             .map_err(|e| tracing::warn!("{}: {e}", self.path.display()))
             .unwrap_or_default();
@@ -414,13 +420,17 @@ mod imp {
             let part = match (ctx.reader, &conversion) {
                 _ if as_it_is => return Ok(image),
                 // What is drawn of it, with what the filters read around that.
-                (Reader::Composites, Some(_)) if half_floats => image.kept.map(|kept| {
-                    let shows = request.roi.inflate(2).intersect(&kept);
-                    match shows.is_empty() {
-                        true => IRect::from_size(1, 1).offset(kept.x0, kept.y0),
-                        false => shows,
-                    }
-                }),
+                (Reader::Composites, Some(_))
+                    if half_floats || self.large_still_limit().is_some() =>
+                {
+                    image.kept.map(|kept| {
+                        let shows = request.roi.inflate(2).intersect(&kept);
+                        match shows.is_empty() {
+                            true => IRect::from_size(1, 1).offset(kept.x0, kept.y0),
+                            false => shows,
+                        }
+                    })
+                }
                 _ => None,
             };
             let passes = &crate::gpu::Shared::get(ctx.gpu).input_color;
@@ -474,7 +484,12 @@ mod imp {
         /// planned otherwise once it is decoded, and drawn a second time for that.)
         fn ink(&self, _: &SourceRequest) -> Ink {
             let hides = self.request.alpha_output == bae_media::AlphaOutput::Straight;
-            if self.opaque || hides || !self.still || self.bars.get().is_some() {
+            if self.opaque
+                || hides
+                || !self.still
+                || self.bars.get().is_some()
+                || self.large_still_limit().is_some()
+            {
                 return Ink::Unknown;
             }
             match self.library.picture_ink(&self.source, &self.request) {
@@ -498,7 +513,25 @@ mod imp {
             }
         }
 
+        fn large_still_limit(&self) -> Option<u32> {
+            if !self.still {
+                return None;
+            }
+            let limit = self.gpu.context().limits().max_texture_dimension_2d;
+            (self.size[0].max(self.size[1]) > limit).then_some(limit)
+        }
+
         fn whole_texture(&self, request: &SourceRequest) -> Option<[u32; 2]> {
+            if let Some(limit) = self.large_still_limit() {
+                let d = self.size[0].max(self.size[1]).div_ceil(limit);
+                return self.takes_texture().then(|| {
+                    if request.roi == self.bounds() {
+                        self.size.map(|v| v.div_ceil(d))
+                    } else {
+                        request.roi.inflate(2).size()
+                    }
+                });
+            }
             let d = u32::from(self.frame_request(request).downscale);
             (self.takes_texture()).then(|| self.size.map(|v| v.div_ceil(d)))
         }
@@ -506,6 +539,9 @@ mod imp {
         /// (Once it is known: a file that cannot be read is named with each of its layers.)
         fn shared_as(&self, request: &SourceRequest) -> Option<u64> {
             use std::hash::{Hash, Hasher};
+            if self.large_still_limit().is_some() {
+                return None;
+            }
             let known = matches!(&*self.prepared.lock().unwrap(), Some((_, Some(_))));
             known.then(|| {
                 let mut h = rustc_hash::FxHasher::default();
@@ -555,10 +591,11 @@ mod imp {
             request: &SourceRequest,
         ) -> Result<GpuImage, RenderError> {
             let wanted = self.frame_request(request);
+            let reading = super::READING.get();
             let super::Reading {
                 decoded_only,
                 plays,
-            } = super::READING.get();
+            } = reading.unwrap_or_default();
             if decoded_only
                 && !self
                     .library
@@ -573,6 +610,14 @@ mod imp {
             };
             let frame = match frame {
                 Ok(frame) => frame,
+                // The shared and private decoders both gave up this picture.
+                // Leave the viewer's last complete target alone. Exports must
+                // still account for every failed frame.
+                Err(MediaError::Canceled)
+                    if reading.is_some() || super::PLAYBACK.with_borrow(Option::is_some) =>
+                {
+                    return Err(crate::warming_up("an incomplete footage frame"));
+                }
                 // Not a failed frame: colour bars (the library remembers why,
                 // and the Project panel shows the item as unreadable).
                 Err(error) => {
@@ -640,7 +685,28 @@ mod imp {
         /// The frame request for drawing at `request.scale`: moving images come
         /// downscaled when drawn at half density or less.
         fn frame_request(&self, request: &SourceRequest) -> FrameRequest {
+            let large = self.large_still_limit();
+            let region = large.and_then(|limit| {
+                let bounds = self.bounds();
+                let roi = request.roi.intersect(&bounds);
+                if roi.is_empty() || roi == bounds || roi.width().max(roi.height()) > limit {
+                    return None;
+                }
+                let mut windows = self.windows.lock().unwrap();
+                let rect = if let Some(i) = windows.iter().position(|w| w.contains(&roi)) {
+                    windows.remove(i)
+                } else {
+                    let pad = |n: u32| n.min((limit - n) / 2) as i32;
+                    let (x, y) = (pad(roi.width()), pad(roi.height()));
+                    IRect::new(roi.x0 - x, roi.y0 - y, roi.x1 + x, roi.y1 + y).intersect(&bounds)
+                };
+                windows.insert(0, rect);
+                windows.truncate(16);
+                Some([rect.x0, rect.y0, rect.x1, rect.y1].map(|v| v as u32))
+            });
             FrameRequest {
+                region,
+                compact: self.request.compact && (large.is_none() || region.is_some()),
                 downscale: if self.scalable {
                     downscale_for(request.scale)
                 } else {
@@ -833,6 +899,9 @@ mod imp {
         gpu: Arc<MediaGpu>,
         revisions: FxHashMap<bae_model::PrimPath, i64>,
         sources: FxHashMap<SourceKey, Result<Arc<FootageSource>, String>>,
+        checked_readers: bool,
+        /// [`MediaLibrary::generation`] when `sources` were made.
+        generation: u64,
     }
 
     type Shared = (Weak<GpuContext>, Weak<MediaLibrary>, Weak<MediaGpu>);
@@ -903,18 +972,22 @@ mod imp {
     impl FootageCache {
         pub fn new(gpu: Arc<GpuContext>) -> Self {
             let (library, gpu) = shared_library(&gpu);
+            let generation = library.generation();
             Self {
                 background: false,
                 library,
                 gpu,
                 revisions: FxHashMap::default(),
                 sources: FxHashMap::default(),
+                checked_readers: false,
+                generation,
             }
         }
 
         /// Uses a shared library.
         pub fn set_library(&mut self, library: Arc<MediaLibrary>) {
             self.library = library;
+            self.checked_readers = false;
             self.sources.clear();
         }
 
@@ -941,6 +1014,19 @@ mod imp {
         pub fn refresh_preview(&mut self) {
             self.background = true;
             self.sources.clear();
+        }
+
+        /// Whether the library has forgotten files since this was asked last: they changed, or
+        /// can be read now. What is known of them here is, too, then. (A viewer is told of
+        /// it: [`Self::refresh_preview`].)
+        pub fn outdated(&mut self) -> bool {
+            let generation = self.library.generation();
+            let outdated = std::mem::replace(&mut self.generation, generation) != generation;
+            if self.background || !outdated {
+                return false;
+            }
+            self.sources.clear();
+            true
         }
 
         /// The library footage is decoded through.
@@ -971,6 +1057,19 @@ mod imp {
                 self.library.looped(path, &options);
             }
             let key = (path.to_path_buf(), options, footage.color.clone(), depth);
+            if !self.checked_readers
+                && let Some(matches) = self.library.installed_readers()
+            {
+                self.checked_readers = true;
+                self.sources.retain(|(file, open, ..), source| {
+                    source.is_ok()
+                        || !matches(file)
+                        || self
+                            .library
+                            .open_error(file, open.psd_layer.map(|l| l.key))
+                            .is_some()
+                });
+            }
             if let Some(entry) = self.sources.get(&key) {
                 return entry.clone().map(|s| Some(s as Arc<dyn LayerSource>));
             }
@@ -1011,17 +1110,21 @@ mod imp {
             let path = footage.file.as_ref()?;
             let open = options_of(footage);
             let depth = |(clips, full_floats)| super::Depth { clips, full_floats };
-            let source = [(false, false), (true, false), (false, true), (true, true)]
+            [(false, false), (true, false), (false, true), (true, true)]
                 .into_iter()
                 .find_map(|of| {
-                    self.sources
-                        .get(&(path.clone(), open, footage.color.clone(), depth(of)))
-                })?
-                .as_ref()
-                .ok()?;
-            source
-                .library
-                .cached_channels(path, &source.open, &source.request, footage.source_time)
+                    let source = self
+                        .sources
+                        .get(&(path.clone(), open, footage.color.clone(), depth(of)))?
+                        .as_ref()
+                        .ok()?;
+                    source.library.cached_channels(
+                        path,
+                        &source.open,
+                        &source.request,
+                        footage.source_time,
+                    )
+                })
         }
 
         /// Forgets open files (they changed on disk or were relinked).

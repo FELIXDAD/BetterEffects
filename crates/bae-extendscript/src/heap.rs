@@ -332,7 +332,8 @@ impl Class {
             Class::Number => "Number",
             Class::String => "String",
             Class::Math => "Math",
-            Class::Arguments => "Arguments",
+            // (AE 26.2.1.)
+            Class::Arguments => "Object",
             Class::Global => "global",
             Class::Date => "Date",
             Class::RegExp => "RegExp",
@@ -396,6 +397,8 @@ pub enum Kind {
     },
     /// A Map or Set (host code).
     Map(Box<crate::builtins::MapData>),
+    /// ExtendScript's XML ([`crate::builtins::xml`]).
+    Xml(Rc<crate::builtins::xml::Xml>),
     /// `__lib.indexed(base, at)`: `o[i]` is `at(i)`; other names come from
     /// `base`, the prototype (host code's 1-based collections).
     Indexed(Value),
@@ -410,6 +413,11 @@ pub struct Object {
     pub watchers: Option<Box<Vec<(Key, Value)>>>,
     /// Some property of this object is an [`ACCESSOR`].
     pub has_accessors: bool,
+    /// The host library has something for the objects with this prototype: their class, who is
+    /// asked for what they do not have. (All others are passed by with a look at this.)
+    pub registered: bool,
+    /// The host opted this prototype or wrapper into reference equality.
+    pub host_reference: bool,
     marked: bool,
 }
 
@@ -434,6 +442,8 @@ impl Object {
             kind,
             watchers: None,
             has_accessors: false,
+            registered: false,
+            host_reference: false,
             marked: false,
         }
     }
@@ -656,6 +666,7 @@ impl Heap {
                 | Kind::Number(_)
                 | Kind::String(_)
                 | Kind::RegExp(_)
+                | Kind::Xml(_)
                 | Kind::Date(_) => {}
             }
         }

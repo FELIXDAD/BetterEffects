@@ -21,11 +21,14 @@
 //! (`gpu_preview`), and falls back to a simplified vector preview ([`render`])
 //! without one (tests, headless hosts).
 
+mod arguments;
+pub(crate) use arguments::args;
 pub mod actions;
 pub mod ae_panels;
 mod ae_shells;
 pub mod artwork;
 mod assist;
+mod attr_names;
 mod audio_analysis;
 pub mod blend;
 pub mod catalog;
@@ -34,9 +37,11 @@ mod comp_effects;
 mod content_aware_fill;
 mod context_menu;
 mod craft;
+pub mod data;
 mod data_layers;
 pub mod demo;
 pub mod dialogs;
+pub use bae_ui_panels::{disk_frames, disk_marks};
 mod display_color;
 pub mod effects;
 mod effects_in_use;
@@ -44,13 +49,17 @@ mod essential_graphics;
 mod expr;
 mod expr_menu;
 mod flowchart;
+pub mod fonts_used;
+mod footage_data;
 pub mod footage_panel;
 mod frame_cost;
+mod frames;
 mod gpu_preview;
 mod graph;
 mod i18n;
 pub mod import;
 mod interop;
+mod item_icon;
 mod item_keys;
 mod layer_panel;
 mod layer_render;
@@ -64,48 +73,76 @@ pub mod origin;
 mod pace_log;
 mod packed;
 mod paint_panels;
+pub mod panel_preview;
 mod panels;
 mod path_menu;
 mod path_nulls;
+mod path_paste;
+mod pick;
 mod playback;
 mod prefs;
 mod presets;
+mod quick_apply;
 mod scene_link;
+mod styles_lacking;
+mod unprecompose;
 mod vision_bake;
-pub use presets::{RecentPresets, register_preset_index, register_recent_presets};
+pub use bae_catalog::QUICK_APPLY;
+pub use frames::register_frame_gallery;
+pub use presets::{
+    FindPlugged, PluggedPreset, RecentPresets, WritePreset, presets_changed, register_preset_index,
+    register_preset_writer, register_recent_presets,
+};
+pub use quick_apply::console as quick_apply_console;
+pub use quick_apply::{
+    QuickApply, close_quick_apply_console, quick_apply_asks_for_a_key, quick_apply_console_is_open,
+    register_quick_apply,
+};
+pub use unprecompose::notice as unprecompose_notice;
 pub use vision_bake::last_failure as generation_failure;
+pub mod plugin_menus;
 pub mod presence;
 mod preview_snapshot;
 pub mod progress_metadata;
 mod project;
+mod project_order;
 mod props;
 mod remote_drag;
 mod render;
 pub mod render_queue;
+mod reveal;
 pub mod scopes;
 pub mod script_services;
 pub mod scripts;
 mod scriptui;
+pub use scriptui::key as script_panel_id;
 pub mod session;
 mod shell_part;
 pub use remote_drag::DragSample;
 mod source_view_menu;
 mod text_outlines;
+mod thumbnails;
 mod timeline;
 pub mod tools;
 mod tracker;
+#[cfg(windows)]
+pub use tracker::prepare_distribution;
+pub use tracker::{alone as alone_for_tracking, project_opened as end_tracking};
+pub mod transmit;
 mod viewer;
 mod vr_editor;
 pub mod why;
 mod workspaces;
+mod zoom_input;
 
 use bae_app::{AppBuilder, AppModule};
-use bae_ui::{ActionHandler, ActionInfo, KeymapBindings, MenuItemSpec, PanelKind};
+use bae_ui::{ActionHandler, ActionInfo, KeymapBindings, MenuItemSpec, PanelKind, tr};
 
 pub use bae_effects::registries::ae_effect_lookup;
 pub(crate) use bae_ui::drag as drag_feedback;
 pub use bae_ui_panels::dates;
-use bae_ui_panels::{columns as panel_columns, footage_status, media_library};
+mod footage_status;
+use bae_ui_panels::{columns as panel_columns, media_library};
 pub use dialogs::{MotionDialogs, SharedDialogs};
 pub use gpu_preview::{PreviewEffects, PreviewSources};
 pub use panels::{EffectControlsPanel, PreviewPanel, PropertiesPanel};
@@ -124,18 +161,39 @@ pub fn attr_display_name(
     attr: &str,
 ) -> String {
     let view = stage.prim(path);
+    let match_name = (view.as_ref())
+        .and_then(|v| v.value("match_name"))
+        .and_then(|m| m.as_str());
+    attr_name_of(view.as_ref().and_then(|v| v.prim_type()), match_name, attr)
+}
+
+/// [`attr_display_name`] of a prim of type `prim_type` (an effect: with this match name).
+fn attr_name_of(
+    prim_type: Option<&bae_model::PrimType>,
+    match_name: Option<&str>,
+    attr: &str,
+) -> String {
+    let zh = bae_ui::i18n::lang() == bae_ui::Lang::Zh;
     if let Some(id) = attr
         .strip_prefix("param:")
         .and_then(|n| n.parse::<u32>().ok())
-        && let Some(match_name) = view
-            .as_ref()
-            .and_then(|v| v.value("match_name"))
-            .and_then(|m| m.as_str())
-        && let Some(label) = effects::param_label_of(match_name, id)
     {
-        return label;
+        let name = match match_name {
+            Some(effect) => effects::param_label_of(effect, id),
+            None => layer_styles::label_of(id).map(|(en, name)| if zh { name } else { en }.into()),
+        };
+        // (A parameter of an effect that is not here has a number, no name.)
+        return name.unwrap_or_else(|| tr("a parameter").to_owned());
     }
-    common::attr_label(view.as_ref().and_then(|v| v.prim_type()), attr, false)
+    if let Some(name) = attr_names::of(prim_type, attr) {
+        return tr(name).to_owned();
+    }
+    let name = common::attr_label(prim_type, attr, false);
+    // What has no name in the program's windows is not shown as it is stored.
+    if attr.starts_with("ae:") || (zh && name.is_ascii()) {
+        return tr("a setting").to_owned();
+    }
+    name
 }
 
 /// What each module registers itself: its Chinese strings (`ZH`) and panels.
@@ -156,6 +214,7 @@ const MODULES: &[fn(&mut AppBuilder)] = &[
     tracker::register,
     ae_panels::register,
     presets::register,
+    quick_apply::register,
     scopes::register,
     media_browser::register,
     flowchart::register,
@@ -201,30 +260,33 @@ impl AppModule for MotionUiModule {
         app.add_module(bae_motion::MotionModule);
         app.add_module(bae_script::ScriptModule);
         app.add_module(bae_ui::presets::AeWorkspaces);
-        bae_ui::i18n::register(scripts::ZH);
-        bae_ui::i18n::register(scriptui::ZH);
+        bae_ui::i18n::register_table!(scripts::ZH);
+        bae_ui::i18n::register_table!(scriptui::ZH);
         // Every module registers its own Chinese strings and panels.
         for register in MODULES {
             register(app);
         }
-        bae_ui::i18n::register(tools::ZH);
+        bae_ui::i18n::register_table!(tools::ZH);
+        bae_ui::i18n::register_table!(attr_names::ZH);
+        bae_ui::names::set_property_names(attr_name_of);
+        bae_ui::names::set_effect_names(effects::named);
         bae_ui::i18n::register(catalog::menu_zh());
-        catalog::register_mnemonics();
-        bae_ui::i18n::register(ae_panels::ZH);
-        bae_ui::i18n::register(ae_shells::ZH);
+        bae_ui::i18n::register_table!(scene_link::ZH);
+        bae_ui::i18n::register_table!(ae_panels::ZH);
+        bae_ui::i18n::register_table!(ae_shells::ZH);
         // The Character panel's font list, scanned before it is first opened.
         ae_panels::character::prewarm();
         effects::register_i18n();
-        bae_ui::i18n::register(text_outlines::ZH);
-        bae_ui::i18n::register(dialogs::auto_trace::ZH);
-        bae_ui::i18n::register(dialogs::photoshop_layers::ZH);
-        bae_ui::i18n::register(data_layers::ZH);
-        bae_ui::i18n::register(model_layers::ZH);
-        bae_ui::i18n::register(scene_link::ZH);
-        bae_ui::i18n::register(why::ZH);
+        bae_ui::i18n::register_table!(text_outlines::ZH);
+        bae_ui::i18n::register_table!(dialogs::auto_trace::ZH);
+        bae_ui::i18n::register_table!(dialogs::photoshop_layers::ZH);
+        bae_ui::i18n::register_table!(data_layers::ZH);
+        bae_ui::i18n::register_table!(model_layers::ZH);
+        bae_ui::i18n::register_table!(why::ZH);
+        bae_ui::i18n::register_table!(unprecompose::ZH);
         // A shared project's other people: marks in the panels, Window ▸
         // Collaborators.
-        bae_ui::i18n::register(presence::ZH);
+        bae_ui::i18n::register_table!(presence::ZH);
         if app.resource::<bae_ui::presence::Collaborators>().is_none() {
             app.insert_resource(bae_ui::presence::Collaborators::default());
         }
@@ -259,6 +321,7 @@ impl AppModule for MotionUiModule {
             bae_ui::workspace::MOTION,
             session.takes_artwork(),
         );
+        bae_script::read_files_with(script_services::text_of);
         // Weak: `script.run` keeps it, and the session owns the audio output.
         app.insert_resource::<std::sync::Arc<dyn bae_script::ScriptView>>(std::sync::Arc::new(
             session.downgrade(),
@@ -306,6 +369,7 @@ impl AppModule for MotionUiModule {
             }
         });
         let shared_tools = app.resource::<SharedTools>().cloned().unwrap_or_default();
+        shared_tools.connect_plugins();
         // Window ▸ Tools (Cmd/Ctrl+1): the toolbar in a panel, same current tool.
         let panel_tools = shared_tools.clone();
         let tools_panel = PanelKind::new("Tools", move |_| {
@@ -351,14 +415,22 @@ impl AppModule for MotionUiModule {
         let _ = app.register_arc::<dyn ActionHandler>("bae-ui-motion.effects", effect_actions);
         // File ▸ Scripts: Run Script File…, Install Script File…, installed scripts.
         let dirs = app.resource::<bae_platform::AppDirs>();
+        if let Some(dirs) = dirs {
+            effects::dictionary::install(dirs);
+        }
         let scripts_dir = dirs.map(|d| d.data.join("Scripts"));
         // (Those added in the preferences come once these are read.)
         let folders = dirs.map(|d| bae_aex::script_folders(d, &bae_aex::added_folders()));
         let folders = folders.unwrap_or_default();
-        scriptui::install(app, &folders);
+        scriptui::install(app);
         script_services::install(app);
+        // (It draws with the scripts' renderer.)
+        frames::register(app);
         let menu = app.registry::<MenuItemSpec>();
-        scripts::register_menu(&menu, &owner, &folders);
+        let _ = app.register(
+            scripts::REPEAT_SCRIPT,
+            ActionInfo::new(scripts::REPEAT_TITLE),
+        );
         let _ = app.register("script_editor", scripts::editor_panel());
         let editor = MenuItemSpec::new(
             &["File", "Scripts"],
@@ -375,21 +447,29 @@ impl AppModule for MotionUiModule {
             app.resource::<bae_platform::AppDirs>()
                 .map(|d| d.config_file("recent-scripts.json")),
         );
-        recent.publish(&menu, &owner);
-        recent.check_files();
+        let recent = std::sync::Arc::new(std::sync::Mutex::new(recent));
         let windows = app.resource::<bae_script::ScriptWindows>();
         let windows = windows.cloned().unwrap_or_default();
         let panels = app.registry::<PanelKind>();
-        app.insert_resource(scripts::ScriptMenus {
+        let scripts = scripts::ScriptMenus {
+            recent: recent.clone(),
+            discovered: app
+                .resource::<bae_platform::discovered::Discoveries>()
+                .cloned()
+                .unwrap_or_default(),
             menu: menu.clone(),
             panels: panels.clone(),
             owner: owner.clone(),
             windows: windows.clone(),
             turn: Default::default(),
-        });
+            plugged: Default::default(),
+        };
+        scripts.search(|| folders);
+        recent.lock().unwrap().check_files();
+        app.insert_resource(scripts);
         let script_actions: std::sync::Arc<dyn ActionHandler> =
             std::sync::Arc::new(scripts::ScriptActions {
-                recent: std::sync::Mutex::new(recent),
+                recent,
                 dir: scripts_dir,
                 menu,
                 owner: owner.clone(),
@@ -397,6 +477,9 @@ impl AppModule for MotionUiModule {
                 windows,
             });
         let _ = app.register_arc::<dyn ActionHandler>("bae-ui-motion.scripts", script_actions);
+        let commands: std::sync::Arc<dyn ActionHandler> =
+            std::sync::Arc::new(plugin_menus::PluginCommands);
+        let _ = app.register_arc::<dyn ActionHandler>("bae-ui-motion.plugin-menus", commands);
         let menu = app.registry::<MenuItemSpec>();
         menu.batch(|tx| {
             for (id, item) in menus::items() {

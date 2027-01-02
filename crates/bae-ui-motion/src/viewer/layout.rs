@@ -86,12 +86,13 @@ impl CompositionViewer {
                 continue;
             }
             let painter = ui.painter_at(rect);
-            painter.rect_filled(rect, 0.0, Color32::from_gray(35));
+            super::paint_base(&painter, rect, Color32::from_gray(35));
             let (w, h) = (info.width as f32, info.height as f32);
             let scale = ((rect.width() - 24.0) / w)
                 .min((rect.height() - 24.0) / h)
                 .clamp(0.01, 1.0 / ppp);
-            let camera = views.camera_of(pane, size, info.pixel_aspect);
+            let camera =
+                views.camera_of(pane, size, info.pixel_aspect, comp.default_camera.as_ref());
             let view = View {
                 aspect: 1.0,
                 origin: rect.center() - vec2(w, h) * scale / 2.0,
@@ -105,7 +106,11 @@ impl CompositionViewer {
             let frame = render::comp_rect(&view, info.width, info.height);
             let c = info.bg_color;
             let to = |v: f64| (v * 255.0) as u8;
-            painter.rect_filled(frame, 0.0, Color32::from_rgb(to(c[0]), to(c[1]), to(c[2])));
+            super::paint_base(
+                &painter,
+                frame,
+                Color32::from_rgb(to(c[0]), to(c[1]), to(c[2])),
+            );
             // Its grid and safe areas: the shared View menu toggles, or its own.
             let opts = views.options_of(i).unwrap_or(shared);
             if self.gpu.is_some() && self.extra_gpu[i].is_none() {
@@ -118,7 +123,7 @@ impl CompositionViewer {
                     cx.stage,
                     comp,
                     self.render_factor,
-                    camera,
+                    camera.map(crate::live_preview::PreviewCamera::view),
                     false,
                 )
             }) {

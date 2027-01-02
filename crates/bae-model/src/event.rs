@@ -92,6 +92,20 @@ pub enum EditNote {
         attr: String,
         by: SublayerId,
     },
+    /// The step was given a number that cannot be, and the nearest one that
+    /// can was written ([`crate::limits`]).
+    Adjusted {
+        path: PrimPath,
+        /// The attribute or the parameter.
+        what: String,
+        given: f64,
+        used: f64,
+        /// The least and the most it can be, where there is a limit.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        least: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        most: Option<f64>,
+    },
     /// Accepting a proposal kept someone's value of an attribute they changed
     /// after the agent proposed it; the proposed value is set aside in the
     /// proposal (`proposal.use_proposed`).
@@ -99,6 +113,22 @@ pub enum EditNote {
         path: PrimPath,
         attr: String,
         proposal: SublayerId,
+    },
+    /// Rejecting a proposal left comps, layers and footage the agent had made,
+    /// which are the person's now.
+    Stayed {
+        proposal: SublayerId,
+        /// The person has made or changed something in these.
+        holds: Vec<PrimPath>,
+        /// They only use these (as a source, a parent, a matte).
+        used: Vec<PrimPath>,
+    },
+    /// The static value of an attribute was set (`attr.set`), which has
+    /// keyframes: what is shown is still theirs.
+    Animated {
+        path: PrimPath,
+        attr: String,
+        keyframes: usize,
     },
 }
 
@@ -137,5 +167,37 @@ impl StageEvent {
             }
             other => path.is_prefix_of(other.path()),
         })
+    }
+}
+
+impl EditNote {
+    /// What an agent is told in the answer to its call, in words: that something
+    /// did not come out as it may think.
+    pub fn told(&self) -> Option<String> {
+        let list = |paths: &[PrimPath]| {
+            let paths: Vec<&str> = paths.iter().map(PrimPath::as_str).collect();
+            paths.join(", ")
+        };
+        match self {
+            EditNote::Animated {
+                path,
+                attr,
+                keyframes,
+            } => Some(format!(
+                "{attr} of {path} has {keyframes} keyframe(s): what is shown did not change. To \
+                 change it at a time, use key.set; to have it still, remove its keyframes first \
+                 (attr.set_animated with animated false)"
+            )),
+            EditNote::Stayed { holds, used, .. } => {
+                let one = |why: &str, paths: &[PrimPath]| {
+                    (!paths.is_empty()).then(|| format!("{why}: {}", list(paths)))
+                };
+                let holds = one("Kept, somebody made or changed something in them", holds);
+                let used = one("Kept, something of theirs uses them", used);
+                let said: Vec<String> = holds.into_iter().chain(used).collect();
+                (!said.is_empty()).then(|| said.join(". "))
+            }
+            _ => None,
+        }
     }
 }

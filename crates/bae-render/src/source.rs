@@ -77,6 +77,25 @@ pub(crate) fn too_many_shapes(layer: &PrimPath, content: u64) {
     }
 }
 
+static COARSER: std::sync::Mutex<Option<Undrawn>> = std::sync::Mutex::new(None);
+
+/// `layer` is coarser in the frame this thread renders than it would be: a larger picture of
+/// it has no room. The log says so, and the window with [`coarser_layer`]. (An export says it
+/// of each frame: [`GpuImage::coarse`].)
+pub(crate) fn drawn_coarser(layer: &PrimPath) {
+    let mut coarser = COARSER.lock().unwrap_or_else(|e| e.into_inner());
+    let coarser = coarser.get_or_insert_default();
+    if coarser.tell(layer, 0, std::time::Instant::now()) {
+        tracing::warn!("{layer}: {}", crate::error::DRAWN_COARSER);
+    }
+}
+
+/// A layer to tell the user of: it is drawn coarser than it would be ([`drawn_coarser`]).
+pub fn coarser_layer() -> Option<PrimPath> {
+    let mut coarser = COARSER.lock().unwrap_or_else(|e| e.into_inner());
+    coarser.as_mut()?.untold.pop_first()
+}
+
 /// A layer to tell the user of: it could not be drawn, as it has too many shapes.
 pub fn undrawn_layer() -> Option<PrimPath> {
     let mut undrawn = UNDRAWN.lock().unwrap_or_else(|e| e.into_inner());
@@ -130,7 +149,7 @@ pub struct GpuImage {
     /// Its view is made for this frame only ([`GpuImage::for_one_frame`]).
     pub(crate) once: bool,
     /// Pool lease: the pooled texture is reused once every clone is dropped.
-    _lease: Option<Arc<()>>,
+    pub(crate) lease: Option<Arc<u64>>,
     /// A picture as it is kept while its layer shows: with 8 bits per channel, maybe
     /// straight, and no more than this part of it, around which it is transparent
     /// (`rect` is all of it). Only composites read one, and the executor, which
@@ -140,6 +159,9 @@ pub struct GpuImage {
     /// Layers missing in it, as they have too many shapes to be drawn: every frame it is used
     /// for says so, from a cache too.
     pub(crate) missing: Option<Arc<[PrimPath]>>,
+    /// Of a frame: the layers that are coarser in it than they would be, as there is no room
+    /// for a larger picture of them ([`crate::graph::RenderGraph::coarse`]).
+    pub(crate) coarse: Option<Arc<[PrimPath]>>,
 }
 
 /// Who reads what a source renders ([`EncodeContext::reader`]).
@@ -156,22 +178,24 @@ pub(crate) enum Reader {
 }
 
 impl GpuImage {
-    /// [`GpuImage::missing`] as what a frame says of effects it was drawn without.
+    /// [`GpuImage::missing`] and [`GpuImage::coarse`] as what a frame says of effects it was
+    /// drawn without.
     pub(crate) fn failures(&self) -> Vec<crate::effect::EffectFailure> {
-        let failure = |layer: &PrimPath| crate::effect::EffectFailure {
+        let failure = |layer: &PrimPath, message: &str| crate::effect::EffectFailure {
             effect: layer.as_str().to_owned(),
-            message: crate::error::TOO_MANY_SHAPES.to_owned(),
+            message: message.to_owned(),
         };
-        self.missing
-            .iter()
-            .flat_map(|m| m.iter())
-            .map(failure)
+        let missing = self.missing.iter().flat_map(|layers| layers.iter());
+        let coarse = self.coarse.iter().flat_map(|layers| layers.iter());
+        missing
+            .map(|layer| failure(layer, crate::error::TOO_MANY_SHAPES))
+            .chain(coarse.map(|layer| failure(layer, crate::error::DRAWN_COARSER)))
             .collect()
     }
 
     /// Whether nothing but this image (and the pool) has its pooled texture.
     pub(crate) fn is_sole(&self) -> bool {
-        let holders = self._lease.as_ref().map(Arc::strong_count);
+        let holders = self.lease.as_ref().map(Arc::strong_count);
         holders == Some(2)
     }
 
@@ -200,10 +224,11 @@ impl GpuImage {
             origin: [0, 0],
             part: false,
             once: false,
-            _lease: None,
+            lease: None,
             channels: None,
             kept: None,
             missing: None,
+            coarse: None,
         }
     }
 
@@ -240,10 +265,10 @@ impl GpuImage {
         rect: IRect,
         alpha: ImageAlpha,
         pixel_scale: f64,
-        lease: Arc<()>,
+        lease: Arc<u64>,
     ) -> Self {
         Self {
-            _lease: Some(lease),
+            lease: Some(lease),
             ..Self::new(texture, view, rect, alpha, pixel_scale)
         }
     }
@@ -639,12 +664,24 @@ pub trait LayerSource: Send + Sync {
         request: &SourceRequest,
     ) -> Result<GpuImage, RenderError>;
 
+    /// What it draws is as its file was before: the frame is drawn again until the file can be
+    /// read as it is now, and not kept.
+    fn unfinished(&self) -> bool {
+        false
+    }
+
     /// Whether [`render`](Self::render) takes a texture from the frame's pool
     /// for each image, instead of handing out one it keeps or that was drawn
     /// with the frame's batch (what a frame will take is worked out before it
     /// is drawn).
     fn takes_texture(&self) -> bool {
         false
+    }
+
+    /// A still larger than the device limit can supply a native window.
+    /// Other placements need the reduced whole picture.
+    fn large_still_limit(&self) -> Option<u32> {
+        None
     }
 
     /// The size of that texture, if it is of the whole source whatever part is asked for.
@@ -873,6 +910,12 @@ pub trait SourceProvider: Send + Sync {
     /// The source for `content`. Providers may cache by `content.hash`.
     fn source(&self, content: &CustomContent) -> Result<Arc<dyn LayerSource>, RenderError>;
 
+    /// The characters of `content` that are missing in its picture, by font (its name and
+    /// they); `None` when the provider cannot tell.
+    fn undrawn(&self, _content: &CustomContent) -> Option<Vec<(String, String)>> {
+        None
+    }
+
     /// The filled outlines of `content` in layer pixels, for 3D extrusion
     /// (AE's Advanced 3D Geometry Options); `None` when the provider has
     /// none. Read-only: drawing does not depend on it.
@@ -892,6 +935,23 @@ pub trait SourceProvider: Send + Sync {
     fn planes(&self, _content: &CustomContent) -> Option<Arc<[ContentPlane]>> {
         None
     }
+
+    /// What a layer draws at the times of `contents` as pictures that only move, bottom
+    /// first (a text layer's characters): blurred like layers, each drawn once. `None`
+    /// when it changes in another way.
+    fn moving(&self, _contents: &[CustomContent]) -> Option<Vec<MovingContent>> {
+        None
+    }
+}
+
+/// A picture that moves in its layer ([`SourceProvider::moving`]).
+#[derive(Clone, Debug)]
+pub struct MovingContent {
+    /// What it draws, in layer space.
+    pub content: CustomContent,
+    pub opacity: f32,
+    /// Where it is at each of the times: applied before the layer's transform.
+    pub places: Vec<glam::DAffine2>,
 }
 
 /// One of the 3D planes a layer's content is drawn as (Per-character 3D: a

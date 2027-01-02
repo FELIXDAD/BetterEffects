@@ -1,0 +1,172 @@
+{
+  "$schema": "../../schema/dictionary.v1.schema.json",
+  "schemaVersion": 1,
+  "locale": "zh-CN",
+  "revision": 1,
+  "vendor": {
+    "id": "cc",
+    "name": "CC"
+  },
+  "effects": {
+    "CC Light Sweep": {
+      "version": "0.2.11",
+      "paramCount": 9,
+      "name": {
+        "source": "CC Light Sweep",
+        "value": "CC 扫光",
+        "note": "让一条亮带扫过图像，模拟表面反光。"
+      },
+      "params": {
+        "1": {
+          "type": "Point",
+          "label": {
+            "source": "Center",
+            "value": "中心",
+            "note": "移动亮带经过的位置。"
+          }
+        },
+        "2": {
+          "type": "Angle",
+          "label": {
+            "source": "Direction",
+            "value": "方向",
+            "note": "旋转亮带，调整扫光的方向。"
+          }
+        },
+        "3": {
+          "type": "Popup",
+          "label": {
+            "source": "Shape",
+            "value": "形状",
+            "note": "控制亮带从中心到两侧的明暗过渡。"
+          },
+          "options": {
+            "1": {
+              "source": "Linear",
+              "value": "线性",
+              "note": "让亮度沿直线逐渐减弱。"
+            },
+            "2": {
+              "source": "Smooth",
+              "value": "平滑",
+              "note": "柔化亮带两侧的过渡。"
+            },
+            "3": {
+              "source": "Sharp",
+              "value": "锐利",
+              "note": "让高光更集中在亮带中心。"
+            }
+          }
+        },
+        "4": {
+          "type": "FloatSlider",
+          "label": {
+            "source": "Width",
+            "value": "宽度",
+            "note": "调整亮带覆盖的范围。"
+          }
+        },
+        "5": {
+          "type": "FloatSlider",
+          "label": {
+            "source": "Sweep Intensity",
+            "value": "扫光强度",
+            "note": "调整亮带的明亮程度。"
+          }
+        },
+        "6": {
+          "type": "FloatSlider",
+          "label": {
+            "source": "Edge Intensity",
+            "value": "边缘强度",
+            "note": "调整轮廓处高光的亮度。"
+          }
+        },
+        "7": {
+          "type": "FloatSlider",
+          "label": {
+            "source": "Edge Thickness",
+            "value": "边缘厚度",
+            "note": "控制高光在轮廓处的宽度。"
+          }
+        },
+        "8": {
+          "type": "Color",
+          "label": {
+            "source": "Light Color",
+            "value": "光源颜色",
+            "note": "为亮带和边缘高光指定颜色。"
+          }
+        },
+        "9": {
+          "type": "Popup",
+          "label": {
+            "source": "Light Reception",
+            "value": "受光方式",
+            "note": "选择扫光与原图的合成方式。"
+          },
+          "options": {
+            "1": {
+              "source": "Add",
+              "value": "相加",
+              "note": "将光照亮度加到原图上。"
+            },
+            "2": {
+              "source": "Composite",
+              "value": "合成",
+              "note": "把扫光与原图合成。"
+            },
+            "3": {
+              "source": "Cutout",
+              "value": "镂空",
+              "note": "用扫光的范围限定可见区域。"
+            }
+          }
+        }
+      }
+    },
+    "CC Particle World": {
+      "version": "0.2.11",
+      "paramCount": 103,
+      "name": {
+        "source": "CC Particle World",
+        "value": "CC 粒子世界",
+        "note": "在三维空间中发射粒子并控制其运动。"
+      },
+      "params": {
+        "4": {
+          "type": "FloatSlider",
+          "label": {
+            "source": "Birth Rate",
+            "value": "出生速率",
+            "note": "调节单位时间内生成的粒子数量。"
+          }
+        },
+        "5": {
+          "type": "FloatSlider",
+          "label": {
+            "source": "Longevity (sec)",
+            "value": "寿命（秒）",
+            "note": "指定单个粒子存活的时间。"
+          }
+        },
+        "6": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Producer",
+            "value": "发射器",
+            "note": "调整粒子生成的位置与范围。"
+          }
+        },
+        "50": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Grid & Guides",
+            "value": "网格和参考线",
+            "note": "控制用于定位粒子系统的辅助标记。"
+          }
+        }
+      }
+    }
+  }
+}

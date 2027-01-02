@@ -56,6 +56,7 @@ pub struct SetTimeRemapParams {
 
 impl Command for SetTimeRemap {
     type Params = SetTimeRemapParams;
+    bae_model::read_command_params!(SetTimeRemapParams { layers, enabled });
     type Output = ();
     const ID: &'static str = "layer.time_remap";
     const TITLE: &'static str = "Enable Time Remapping";
@@ -100,6 +101,7 @@ pub struct SetModelClipParams {
 
 impl Command for SetModelClip {
     type Params = SetModelClipParams;
+    bae_model::read_command_params!(SetModelClipParams { layers, clip });
     type Output = ();
     const ID: &'static str = "layer.set_model_clip";
     const TITLE: &'static str = "Choose Model Animation";
@@ -161,17 +163,45 @@ pub struct TimeStretchParams {
 }
 
 /// AE's stretch range and coercion (AE-ANI-087).
-fn clamp_stretch(s: f64) -> f64 {
-    let s = s.clamp(-9900.0, 9900.0);
-    if s != 0.0 && s.abs() < 1.0 {
-        s.signum()
+fn clamp_stretch(tx: &mut Transaction<'_>, layer: &PrimPath, given: f64) -> f64 {
+    let s = tx.within(layer, "stretch", given, [-9900.0, 9900.0]);
+    if s == 0.0 || s.abs() >= 1.0 {
+        return s;
+    }
+    let least = match s > 0.0 {
+        true => [1.0, 9900.0],
+        false => [-9900.0, -1.0],
+    };
+    tx.within(layer, "stretch", s, least)
+}
+
+/// Timing shared by the timeline preview and the command. The source instant
+/// shown at `hold` stays in place, including when a drag crosses zero.
+pub fn stretched(t: bae_anim::LayerTiming, new: f64, hold: Time) -> bae_anim::LayerTiming {
+    let old = if t.stretch.abs() < 1.0 {
+        100.0
     } else {
-        s
+        t.stretch
+    };
+    let scale = |c: Time| hold + Time(((c - hold).0 as f64 * (new / old)).round() as i64);
+    let (a, b) = (scale(t.in_point), scale(t.out_point));
+    bae_anim::LayerTiming {
+        start_time: hold - Time((t.layer_time(hold).0 as f64 * new / 100.0).round() as i64),
+        in_point: a.min(b),
+        out_point: a.max(b),
+        stretch: new,
     }
 }
 
 impl Command for TimeStretch {
     type Params = TimeStretchParams;
+    bae_model::read_command_params!(TimeStretchParams {
+        layers,
+        stretch = default,
+        new_duration = default,
+        hold = default,
+        time = default,
+    });
     type Output = ();
     const ID: &'static str = "layer.time_stretch";
     const TITLE: &'static str = "Time Stretch";
@@ -190,14 +220,14 @@ impl Command for TimeStretch {
                 t.stretch
             };
             let new = match (p.stretch, p.new_duration) {
-                (Some(s), _) => clamp_stretch(s),
+                (Some(s), _) => clamp_stretch(tx, l, s),
                 (None, Some(d)) => {
                     // The source span the layer shows now, at 100 %.
                     let span = (t.out_point - t.in_point).0 as f64 * 100.0 / old.abs();
                     if span <= 0.0 || d <= Time::ZERO {
                         return Err(fail(format!("{l}: the new duration must be positive")));
                     }
-                    clamp_stretch(old.signum() * d.0 as f64 / span * 100.0)
+                    clamp_stretch(tx, l, old.signum() * d.0 as f64 / span * 100.0)
                 }
                 (None, None) => unreachable!("checked above"),
             };
@@ -211,17 +241,21 @@ impl Command for TimeStretch {
                     .time
                     .ok_or_else(|| fail("`time` is needed to hold the current frame"))?,
             };
-            // The layer-time instant shown at h stays at h; in and out points scale
-            // about h.
-            let lh = t.layer_time(h);
-            let start = h - Time((lh.0 as f64 * new / 100.0).round() as i64);
+            let timing = stretched(t, new, h);
             let ratio = new / old;
-            let scale = |c: Time| h + Time(((c - h).0 as f64 * ratio).round() as i64);
-            let (a, b) = (scale(t.in_point), scale(t.out_point));
             set(tx, l, "stretch", Value::Float(new))?;
-            set(tx, l, "start_time", Value::Time(start))?;
-            set(tx, l, "in_point", Value::Time(a.min(b)))?;
-            set(tx, l, "out_point", Value::Time(a.max(b)))?;
+            set(tx, l, "start_time", Value::Time(timing.start_time))?;
+            set(tx, l, "in_point", Value::Time(timing.in_point))?;
+            set(tx, l, "out_point", Value::Time(timing.out_point))?;
+            // A marker of the layer stays as long as it is in the comp (AE).
+            for (marker, _) in crate::markers::markers_of(tx.stage(), l) {
+                let view = tx.stage().prim(&marker);
+                let long = view.and_then(|v| v.value("duration")?.as_time());
+                if let Some(long) = long.filter(|d| *d > Time::ZERO) {
+                    let long = Time((long.0 as f64 / ratio.abs()).round() as i64);
+                    set(tx, &marker, "duration", Value::Time(long))?;
+                }
+            }
         }
         Ok(())
     }
@@ -238,6 +272,7 @@ pub struct LayersParams {
 
 impl Command for TimeReverse {
     type Params = LayersParams;
+    bae_model::read_command_params!(LayersParams { layers });
     type Output = ();
     const ID: &'static str = "layer.time_reverse";
     const TITLE: &'static str = "Time-Reverse Layer";
@@ -248,8 +283,10 @@ impl Command for TimeReverse {
         for l in &p.layers {
             let t = query::layer_timing(tx.stage(), l);
             // Frame for frame (AE): the first frame shows what the last one did,
-            // not a time one frame past the source's end (#764).
-            let frame = comp_frame(tx, l);
+            // not a time one frame past the source's end (#764). A layer without a source
+            // that plays only turns its keyframes around.
+            let plays = query::remap_duration(tx.stage(), l).is_some();
+            let frame = if plays { comp_frame(tx, l) } else { Time::ZERO };
             set(tx, l, "stretch", Value::Float(-t.stretch))?;
             set(
                 tx,
@@ -275,6 +312,7 @@ pub struct FreezeFrameParams {
 
 impl Command for FreezeFrame {
     type Params = FreezeFrameParams;
+    bae_model::read_command_params!(FreezeFrameParams { layers, time });
     type Output = ();
     const ID: &'static str = "layer.freeze_frame";
     const TITLE: &'static str = "Freeze Frame";
@@ -322,6 +360,7 @@ pub struct FreezeOnLastFrame;
 
 impl Command for FreezeOnLastFrame {
     type Params = LayersParams;
+    bae_model::read_command_params!(LayersParams { layers });
     type Output = ();
     const ID: &'static str = "layer.freeze_on_last_frame";
     const TITLE: &'static str = "Freeze On Last Frame";
@@ -362,9 +401,13 @@ mod tests {
 
     #[test]
     fn stretch_coercion() {
-        assert_eq!(clamp_stretch(0.5), 1.0);
-        assert_eq!(clamp_stretch(-0.2), -1.0);
-        assert_eq!(clamp_stretch(20000.0), 9900.0);
-        assert_eq!(clamp_stretch(250.0), 250.0);
+        let layer = PrimPath::new("/layer").unwrap();
+        let author = bae_model::AuthorId::system();
+        let made =
+            bae_model::Stage::new().transact(&author, "", |tx| -> Result<Vec<f64>, CommandError> {
+                let given = [0.5, -0.2, 20000.0, 250.0];
+                Ok(given.map(|s| clamp_stretch(tx, &layer, s)).to_vec())
+            });
+        assert_eq!(made.unwrap().0, [1.0, -1.0, 9900.0, 250.0]);
     }
 }

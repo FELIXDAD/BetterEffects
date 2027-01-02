@@ -23,6 +23,10 @@ use egui::{Color32, Painter, Pos2, Shape, Stroke, pos2, vec2};
 
 use crate::theme;
 
+mod actors;
+pub use actors::actors_active;
+pub(crate) use actors::{Atlas, apply_profile, portrait, thumbnail};
+
 /// Where a pointer is.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PointerAt {
@@ -65,6 +69,13 @@ pub struct Pointer {
     pub at: PointerAt,
     /// What its owner does there ("Change Position").
     pub doing: Option<String>,
+}
+
+impl Pointer {
+    /// A named actor can also point to a timeline bar for a hidden property.
+    pub fn has_actor(&self) -> bool {
+        actors::matches(self)
+    }
 }
 
 /// Everyone's pointers (an app resource): each source sets its own.
@@ -124,6 +135,8 @@ pub struct Trail {
 
 #[derive(Clone, Debug)]
 struct Shown {
+    actor: actors::State,
+    anchored: bool,
     pos: Pos2,
     target: Pos2,
     /// When the target last moved, and the time between its last two moves
@@ -139,6 +152,7 @@ struct Shown {
 /// A pointer to draw: where, how opaque.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Drawn {
+    pose: Option<actors::Pose>,
     pub id: String,
     pub pos: Pos2,
     pub alpha: f32,
@@ -154,6 +168,19 @@ impl Trail {
     /// moves glide). Returns them in that space and whether any still moves
     /// or fades (repaint then).
     pub fn update(&mut self, now: Instant, targets: &[(Pos2, &Pointer)]) -> (Vec<Drawn>, bool) {
+        self.update_with(now, targets, 1., false, |_, _| None)
+    }
+
+    /// The caller can supply a grip already painted by the shared motion step.
+    /// Following that sample directly avoids a second delay on moving bars.
+    pub fn update_with(
+        &mut self,
+        now: Instant,
+        targets: &[(Pos2, &Pointer)],
+        ppp: f32,
+        static_only: bool,
+        grip: impl Fn(&Pointer, Pos2) -> Option<Pos2>,
+    ) -> (Vec<Drawn>, bool) {
         let dt = self
             .last
             .map_or(0.0, |l| now.saturating_duration_since(l).as_secs_f32());
@@ -161,11 +188,19 @@ impl Trail {
         for (pos, p) in targets {
             match self.shown.get_mut(&p.id) {
                 Some(s) => {
-                    if s.target != *pos {
+                    s.actor.bind(p, s.name != p.name);
+                    let pinned = if s.actor.matches() {
+                        grip(p, *pos)
+                    } else {
+                        None
+                    };
+                    let target = pinned.unwrap_or(*pos);
+                    s.anchored = pinned.is_some();
+                    if s.target != target || s.doing != p.doing {
                         let since = now.saturating_duration_since(s.moved).as_secs_f32();
                         s.every = since.clamp(0.016, 1.0);
                         s.moved = now;
-                        s.target = *pos;
+                        s.target = target;
                     }
                     if s.gone.take().is_some() {
                         s.pos = *pos;
@@ -175,11 +210,17 @@ impl Trail {
                     s.doing.clone_from(&p.doing);
                 }
                 None => {
+                    let mut actor = actors::State::default();
+                    actor.bind(p, true);
+                    let pinned = if actor.matches() { grip(p, *pos) } else { None };
+                    let target = pinned.unwrap_or(*pos);
                     self.shown.insert(
                         p.id.clone(),
                         Shown {
-                            pos: *pos,
-                            target: *pos,
+                            actor,
+                            anchored: pinned.is_some(),
+                            pos: target,
+                            target,
                             moved: now,
                             every: 0.05,
                             name: p.name.clone(),
@@ -207,9 +248,20 @@ impl Trail {
             .map(|(id, s)| {
                 // Glide over about the time between two updates, so a
                 // pointer seen a few times a second still moves smoothly.
-                let tau = (s.every * 0.5).clamp(0.03, 0.25);
-                let k = 1.0 - (-dt / tau).exp();
-                s.pos += (s.target - s.pos) * k;
+                if s.actor.matches() {
+                    let dt = if s.moved == now && dt > crate::motion::MAX_INTERVAL {
+                        1. / 60.
+                    } else {
+                        dt
+                    };
+                    s.pos = s
+                        .actor
+                        .position(s.pos, s.target, dt, ppp, static_only, s.anchored);
+                } else {
+                    let tau = (s.every * 0.5).clamp(0.03, 0.25);
+                    let k = 1.0 - (-dt / tau).exp();
+                    s.pos += (s.target - s.pos) * k;
+                }
                 if (s.target - s.pos).length() < 0.25 {
                     s.pos = s.target;
                 } else {
@@ -220,6 +272,7 @@ impl Trail {
                     1.0 - now.saturating_duration_since(g).as_secs_f32() / FADE.as_secs_f32()
                 });
                 Drawn {
+                    pose: s.actor.pose(now, s.moved, s.doing.as_deref(), static_only),
                     id: id.clone(),
                     pos: s.pos,
                     alpha: alpha.clamp(0.0, 1.0),
@@ -237,8 +290,20 @@ impl Trail {
 /// Draws a pointer: an arrow with its tip at `d.pos`, the name (and what
 /// its owner does) on a tag in its color below right of it.
 pub fn paint(p: &Painter, d: &Drawn) {
+    paint_in_row(p, d, f32::INFINITY, |_| false);
+}
+
+pub fn paint_in_row(
+    p: &Painter,
+    d: &Drawn,
+    row_height: f32,
+    obstacle: impl Fn(egui::Rect) -> bool,
+) {
     let a = |c: Color32| c.gamma_multiply(d.alpha);
     let tip = d.pos;
+    let body = d
+        .pose
+        .and_then(|pose| actors::paint(p, pose, tip, d.alpha, row_height * 1.5, d.color));
     let arrow = vec![
         tip,
         tip + vec2(0.0, 15.0),
@@ -250,13 +315,49 @@ pub fn paint(p: &Painter, d: &Drawn) {
     ];
     p.add(Shape::convex_polygon(
         arrow,
-        a(d.color),
+        a(body.map_or(d.color, |(_, c)| c)),
         Stroke::new(1.0, a(Color32::WHITE)),
     ));
-    let text = match &d.doing {
-        Some(doing) => format!("{} · {doing}", d.name),
-        None => d.name.clone(),
+    let text = match (&d.doing, body) {
+        (Some(doing), None) => format!("{} · {doing}", d.name),
+        _ => d.name.clone(),
     };
+    if let Some((rect, accent)) = body {
+        let light = theme::is_light();
+        let ink = if light {
+            Color32::from_rgb(35, 35, 39)
+        } else {
+            Color32::WHITE
+        };
+        let bg = if light {
+            Color32::from_rgb(250, 250, 253)
+        } else {
+            Color32::from_rgb(56, 57, 62)
+        };
+        let galley = p.layout_no_wrap(text, egui::FontId::proportional(11.), a(ink));
+        let size = galley.size() + vec2(13., 5.);
+        let at = rect.right_center() + vec2(4., -size.y / 2.);
+        let bounds = p.clip_rect();
+        let tag = [
+            at,
+            at + vec2(0., size.y),
+            at - vec2(0., size.y),
+            rect.left_center() - vec2(size.x + 16., size.y / 2.),
+        ]
+        .into_iter()
+        .map(|pos| egui::Rect::from_min_size(pos, size))
+        .find(|r| bounds.contains_rect(*r) && !obstacle(*r));
+        if let Some(tag) = tag {
+            p.rect_filled(tag, 4., a(bg));
+            p.rect_filled(
+                egui::Rect::from_min_size(tag.min + vec2(3., 3.), vec2(2., size.y - 6.)),
+                1.,
+                a(accent),
+            );
+            p.galley(tag.min + vec2(8., 2.), galley, a(ink));
+        }
+        return;
+    }
     let ink = if d.color.r() as u32 + d.color.g() as u32 + d.color.b() as u32 > 3 * 160 {
         Color32::BLACK
     } else {

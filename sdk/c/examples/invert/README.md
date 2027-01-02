@@ -17,7 +17,7 @@
 
 产物放在 `bin/<平台>/`，与 `bae-plugin.toml` 里 `[native.libraries]` 的路径一致。二进制不要提交。
 
-macOS（Apple Silicon）：
+macOS 上用本机架构编译。Intel Mac 请将下列两处 `macos-aarch64` 改为 `macos-x86_64`。
 
 ```sh
 mkdir -p bin/macos-aarch64

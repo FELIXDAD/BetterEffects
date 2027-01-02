@@ -22,6 +22,7 @@ pub struct AutoOrientParams {
 
 impl Command for AutoOrient {
     type Params = AutoOrientParams;
+    bae_model::read_command_params!(AutoOrientParams { layers, mode });
     type Output = ();
     const ID: &'static str = "layer.auto_orient";
     const TITLE: &'static str = "Auto-Orient";

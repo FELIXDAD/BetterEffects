@@ -46,7 +46,7 @@ pub(super) fn register(app: &mut bae_app::AppBuilder) {
         "content_aware_fill",
         PanelKind::new("Content-Aware Fill", |_| Box::<FillPanel>::default()),
     );
-    bae_ui::i18n::register(&[
+    bae_ui::i18n::register_table!(&[
         ("Fills", "填充"),
         ("Object", "对象"),
         ("Surface", "表面"),
@@ -270,6 +270,8 @@ impl FillPanel {
                 enabled: true,
                 children: Vec::new(),
                 mask: None,
+                additional_masks: None,
+                opacity: 1.0,
                 params: [
                     ("0001", Value::Int(1)),
                     ("0002", Value::Float(f64::from(expansion))),

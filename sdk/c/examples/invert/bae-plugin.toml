@@ -17,6 +17,7 @@ isolation = "in-process"
 
 [native.libraries]                         # one library per platform key (§5.2)
 macos-aarch64 = "bin/macos-aarch64/libinvert.dylib"
+macos-x86_64 = "bin/macos-x86_64/libinvert.dylib"
 windows-x86_64 = "bin/windows-x86_64/invert.dll"
 linux-x86_64 = "bin/linux-x86_64/libinvert.so"
 

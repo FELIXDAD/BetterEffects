@@ -10,19 +10,21 @@
 //!   crash report, the plug-in's own messages) goes to BAE's log, line by
 //!   line ([`log_runner_output`]).
 
+#[cfg(windows)]
+use std::fs::File as RunnerInput;
 use std::io;
 #[cfg(unix)]
 use std::os::unix::net::UnixStream as RunnerInput;
 use std::path::{Path, PathBuf};
-#[cfg(windows)]
-use std::process::ChildStdin as RunnerInput;
-use std::process::{Child, Command, Stdio};
+#[cfg(unix)]
+use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use bae_ipc::shm::{Shm, ShmSpec};
 use bae_ipc::{read_message, write_message};
+use bae_platform::process::Helper;
 use serde::{Deserialize, Serialize};
 
 use crate::answers::{Answers, Question};
@@ -30,8 +32,10 @@ use crate::caps::EffectCaps;
 use crate::definitions::{Definition, Told};
 use crate::general::{Answer, General, Question as Asked};
 use crate::keys::{KeySet, KeysHeld};
+use crate::layers::{CompList, ListTold, ListsHeld};
 use crate::memory::{self, Watch};
 use crate::params::{ParamDescriptor, ParamValue};
+use crate::stay::{FileFormat, MenuCommand, Now, Stays};
 use crate::turns::{Turn, Turns};
 use crate::ui::{Rgba, UiAnswer, UiEvent, UiEventKind};
 
@@ -43,7 +47,73 @@ pub const RENDER_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The CPU time a runner process has used so far, where the platform tells
 /// (`bae_platform::process::cpu_time`): whether it still works on a frame.
-pub type CpuTime = fn(&Child) -> Option<Duration>;
+pub type CpuTime = fn(&Helper) -> Option<Duration>;
+
+/// How many plug-ins are being loaded now and do nothing, as far as their CPU time is known
+/// ([`Runner::watch_cpu`]): they wait for something that does not come, and hold up who waits
+/// for them.
+pub fn doing_nothing() -> usize {
+    IDLE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+static IDLE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Whether a plug-in that is being loaded does something.
+struct Idle {
+    /// The CPU time it had used, and when.
+    last: (Option<Duration>, std::time::Instant),
+    /// When it last did something.
+    worked: std::time::Instant,
+    /// It is one of [`IDLE`].
+    counts: bool,
+}
+
+impl Idle {
+    /// How often it is looked at.
+    const EVERY: Duration = Duration::from_millis(500);
+    /// One that did nothing for so long is not at work. (Most are loaded in a tenth of that.)
+    const AFTER: Duration = Duration::from_secs(3);
+
+    fn new(cpu: Option<Duration>) -> Self {
+        let now = std::time::Instant::now();
+        Idle {
+            last: (cpu, now),
+            worked: now,
+            counts: false,
+        }
+    }
+
+    /// `cpu`: what it has used by `now`; `waits`: for the user, which is something else.
+    fn look(&mut self, cpu: Option<Duration>, waits: bool, now: std::time::Instant) {
+        let took = now.saturating_duration_since(self.last.1).as_secs_f64();
+        let works = match (self.last.0, cpu) {
+            (Some(before), Some(after)) => {
+                after.saturating_sub(before).as_secs_f64() >= Patience::FRAME.idle_cpu * took
+            }
+            _ => true,
+        };
+        if works || waits {
+            self.worked = now;
+        }
+        self.last = (cpu, now);
+        self.count(now.saturating_duration_since(self.worked) >= Self::AFTER);
+    }
+
+    fn count(&mut self, counts: bool) {
+        use std::sync::atomic::Ordering::Relaxed;
+        match (std::mem::replace(&mut self.counts, counts), counts) {
+            (false, true) => IDLE.fetch_add(1, Relaxed),
+            (true, false) => IDLE.fetch_sub(1, Relaxed),
+            _ => 0,
+        };
+    }
+}
+
+impl Drop for Idle {
+    fn drop(&mut self) {
+        self.count(false);
+    }
+}
 
 /// How long a frame's reply is waited for. A slow frame is not cut short
 /// while the plug-in works on it; a runner that waits for something that
@@ -279,6 +349,9 @@ pub enum LayerKind {
     Camera,
     /// A light.
     Light,
+    /// A sound, of which BAE sent no facts (with them it is an AV layer, as in AE): the frame
+    /// is not drawn again when it moves, unless the plug-in asks for the layer.
+    Sound,
 }
 
 /// [`LayerInfo::to_world`] of a layer placed as its comp.
@@ -359,6 +432,10 @@ impl OtherFrame {
 pub struct FrameContext {
     /// The parameters over time.
     pub animation: Animation,
+    /// The layer's own properties and its parents are constant. On a solid
+    /// this includes the source colour. Unknown on a stand-alone call.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fixed_layer: bool,
     /// The effect's comp.
     pub comp: Option<CompInfo>,
     /// The masks of the effect's layer, top first.
@@ -368,6 +445,14 @@ pub struct FrameContext {
     /// counting layer renders, then as [`OtherFrame::param`] and `at`.
     #[serde(default)]
     pub same: Vec<(u32, u32, LayerTime)>,
+    /// Parameters that read a solid's source without masks or effects.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub solid_sources: Vec<u32>,
+    /// The layer parameters on the effect's own layer whose picture is not its input: the
+    /// layer without its masks or the effects before this one. The plug-in that asks for
+    /// one gets it as another layer's.
+    #[serde(default)]
+    pub apart: Vec<u32>,
     /// What the plug-in keeps of the effect besides its parameters.
     #[serde(default)]
     pub kept: Kept,
@@ -390,6 +475,88 @@ pub struct FrameContext {
     /// ([`LayerDetail::Effects`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub beside: Vec<BesideEffect>,
+    /// OCIO manages the project's colours.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ocio: Option<OcioNames>,
+    /// Some of [`Self::masks`] may be otherwise at other times.
+    #[serde(default)]
+    pub masks_move: bool,
+    /// The comp at other times the plug-in asked about before ([`PreRendered::moments_at`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moments: Vec<Moment>,
+    /// All that there is of the input (left, top, right, bottom, in its pixels), where the
+    /// frame has only the part of it that is needed. `None`: the frame has all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub all: Option<[i32; 4]>,
+}
+
+/// The layers of the effect's comp and the masks of its layer at another time.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Moment {
+    /// Comp time, seconds.
+    pub time: f64,
+    /// The comp's layers then.
+    pub layers: Vec<CompLayer>,
+    /// The masks then ([`FrameContext::masks`]).
+    pub masks: Vec<MaskPath>,
+}
+
+/// A comp of the project while nothing of it is drawn, for a plug-in that asks in idle time:
+/// what the script `CompItem.__scene(time, whole, only)` gives, as JSON.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Scene {
+    /// The comp itself.
+    pub comp: CompInfo,
+    /// Comp time, seconds.
+    pub time: f64,
+    /// Its layers, the top one first, or those of them that were asked for: the ones to be
+    /// told whole with all there is of them, the others with what they are.
+    pub layers: Vec<CompLayer>,
+    /// The masks of those that are told whole and have any, by the layer's id.
+    pub masks: Vec<(u32, Vec<SceneMask>)>,
+}
+
+/// The modes of a mask as BAE writes them, in the order of AE's numbers.
+pub const MASK_MODES: [&str; 7] = [
+    "none",
+    "add",
+    "subtract",
+    "intersect",
+    "lighten",
+    "darken",
+    "difference",
+];
+
+/// What a layer's property tree does not say of a mask.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SceneMask {
+    /// Its own name, or the one BAE made up.
+    pub name: String,
+    /// The place in [`MASK_MODES`].
+    pub mode: u8,
+    /// Its other side counts.
+    pub inverted: bool,
+    /// Nobody changes it.
+    pub locked: bool,
+    /// Its tangents are reckoned from its points.
+    pub roto_bezier: bool,
+    /// Of its points for a variable feather.
+    pub linear_falloff: bool,
+    /// Its motion blur: 0 as the layer's, 1 off, 2 on (AEGP_MaskMBlur).
+    pub blur: u8,
+    /// Of its outline in the viewer: red, green, blue.
+    pub color: [f64; 3],
+}
+
+/// What a plug-in is told of a project OCIO manages the colours of.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OcioNames {
+    /// The configuration, as After Effects names it, or its file.
+    pub configuration: String,
+    /// Where that can be read.
+    pub file: Option<PathBuf>,
+    /// The working colour space; empty: none.
+    pub working: String,
 }
 
 /// An effect on the layer of the one that renders, which may call it.
@@ -412,15 +579,22 @@ impl FrameContext {
     pub fn silent(&self) -> Self {
         FrameContext {
             animation: self.animation.clone(),
+            fixed_layer: self.fixed_layer,
             comp: self.comp.clone(),
             masks: self.masks.clone(),
             same: self.same.clone(),
+            solid_sources: self.solid_sources.clone(),
+            apart: self.apart.clone(),
             kept: self.kept.clone(),
             shutter: self.shutter,
             sounds: Vec::new(),
             ahead: self.ahead,
             place: self.place,
             beside: self.beside.clone(),
+            ocio: self.ocio.clone(),
+            masks_move: self.masks_move,
+            moments: self.moments.clone(),
+            all: self.all,
         }
     }
 }
@@ -459,6 +633,23 @@ pub struct Sound {
     /// Left, right, left, right …; silence follows when there are fewer.
     pub pcm: Pcm,
 }
+
+/// A stretch of a layer's sound that a plug-in changes, in stereo samples of the layer's own
+/// time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SoundBlock {
+    /// The first one, from the beginning of what the layer shows.
+    pub start: i64,
+    /// How many.
+    pub count: i64,
+    /// Where the layer ends.
+    pub total: i64,
+    /// Samples a second.
+    pub rate: u32,
+}
+
+/// What a stretch of the sound is before the effect: `(start, count)`.
+pub type SoundBefore<'a> = &'a mut dyn FnMut(i64, i64) -> Vec<f32>;
 
 /// The samples of [`Sound`], sent as bytes.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -546,8 +737,80 @@ pub struct MaskPath {
     pub feathers: Vec<[f64; 7]>,
 }
 
-/// A comp as AEGP's comp queries see it.
+/// A marker of a comp or of a layer, or one a plug-in makes, as AE's marker values have it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Marker {
+    /// In the comp's time or the layer's.
+    pub time: bae_model::Time,
+    /// How long it lasts, as a ratio (seconds).
+    pub duration: [i64; 2],
+    /// Comment, chapter, web link, frame target, cue point name.
+    pub texts: [String; 5],
+    /// The cue point's parameters: name and value.
+    pub parameters: Vec<(String, String)>,
+    /// Label colour, 0 none.
+    pub label: i32,
+    /// The cue point is one to go to, not an event.
+    pub navigation: bool,
+    /// What it lasts for is not stretched in a comp this one is nested in.
+    pub protected: bool,
+}
+
+/// How a project shows time, as far as plug-ins are told.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimeDisplay {
+    /// In frames, not in timecode.
+    pub frames: bool,
+    /// The comp's timecode leaves numbers out, to go with the clock.
+    pub drop_frame: bool,
+}
+
+/// The default camera a comp keeps, when it is not AE's own for the comp's size.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DefaultCamera {
+    /// Where it is, as a layer's ([`LayerInfo::to_world`]).
+    pub to_world: [[f64; 4]; 4],
+    /// Pixels.
+    pub zoom: f64,
+    /// What it looks at.
+    pub point_of_interest: [f64; 3],
+    /// It turns towards that.
+    pub two_node: bool,
+    /// Depth of Field is on.
+    pub depth_of_field: bool,
+    /// Pixels.
+    pub focus_distance: f64,
+    /// Pixels.
+    pub aperture: f64,
+    /// Percent.
+    pub blur_level: f64,
+}
+
+/// The colour space a project works in, as an ICC profile says it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorkingColors {
+    /// Its name, AE's where it has one.
+    pub name: String,
+    /// Red, green and blue as XYZ under a white of D50.
+    pub colorants: [[f64; 3]; 3],
+    /// From its codes to light.
+    pub curve: ToneCurve,
+}
+
+/// From a colour's code to light.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum ToneCurve {
+    /// 1: it is light.
+    Power(f64),
+    /// That of sRGB.
+    Srgb,
+    /// The light of codes from 0 to 1, evenly.
+    Points(Vec<u16>),
+}
+
+/// A comp as AEGP's comp queries see it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CompInfo {
     /// Its item id.
     pub id: u32,
@@ -595,9 +858,21 @@ pub struct CompInfo {
     /// Its comment in the Project panel.
     #[serde(default)]
     pub comment: String,
+    /// Its default camera; none: AE's own for its size.
+    #[serde(default)]
+    pub default_camera: Option<DefaultCamera>,
     /// The file the project is in; none before it is saved.
     #[serde(default)]
     pub project: Option<String>,
+    /// How time is shown in it.
+    #[serde(default)]
+    pub display: TimeDisplay,
+    /// Its markers in the order of their times.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub markers: Vec<Marker>,
+    /// The project's working space, if it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colors: Option<WorkingColors>,
 }
 
 /// What the effect's parameters do over time, for AE's Param Utils suite:
@@ -752,6 +1027,9 @@ pub struct StreamNode {
     pub text: Option<String>,
     /// Keyframed or driven by an expression.
     pub animated: bool,
+    /// The user switched it off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub off: bool,
     /// Of an effect: which it is, one of [`CompLayer::definitions`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub definition: Option<u64>,
@@ -860,6 +1138,9 @@ pub struct LayerFacts {
     pub label: i32,
     /// Its source item.
     pub source: Option<SourceItem>,
+    /// Of a light its kind (`point`, `spot` …), and the layer an environment light shows.
+    #[serde(default)]
+    pub light: Option<(String, Option<u32>)>,
 }
 
 /// A layer's source: a comp, footage or a solid.
@@ -889,6 +1170,30 @@ pub struct SourceItem {
     /// Its comment in the Project panel.
     #[serde(default)]
     pub comment: String,
+    /// What footage and solids are made of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footage: Option<Footage>,
+}
+
+/// What footage is made of, and how it is read (AE's Footage suite).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Footage {
+    /// Its file; empty: a solid or a placeholder.
+    pub file: String,
+    /// A solid's colour.
+    pub color: Option<[f64; 3]>,
+    /// Frames a second in the file, and those assumed instead (0: the file's). A still and
+    /// sound have none.
+    pub rates: [f64; 2],
+    /// `straight`, `premultiplied`, `ignore`; empty: it has no alpha.
+    pub alpha: String,
+    /// What is opaque is transparent.
+    pub inverted: bool,
+    /// The colour it is multiplied with.
+    pub matte: [u8; 3],
+    /// How often it plays.
+    pub loops: i32,
 }
 
 /// A layer stream's value (AEGP_LayerStream `which`), its components in
@@ -947,6 +1252,9 @@ pub struct LayerRender {
     pub layer: u32,
     /// How many of its effects apply.
     pub effects: u32,
+    /// Draw at full resolution when the requested grid cannot be made from preview pixels.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub full: bool,
     /// Comp time.
     pub time: LayerTime,
 }
@@ -970,6 +1278,10 @@ pub struct PreRendered {
     /// expression at, that BAE did not send ([`ParamKeys::samples`]).
     #[serde(default)]
     pub values_at: Vec<f64>,
+    /// The comp times (seconds) it asks what the comp is at, that BAE did not send
+    /// ([`FrameContext::moments`]).
+    #[serde(default)]
+    pub moments_at: Vec<f64>,
     /// Whether its picture goes by the time itself, as the parameters are now
     /// (`NON_PARAM_VARY`, `WIDE_TIME_INPUT` after QUERY_DYNAMIC_FLAGS); `None`: it was
     /// not asked, or does not say.
@@ -1041,7 +1353,8 @@ const KEPT_FRAME_MEMORY: usize = 512 << 20;
 
 /// Where a frame's pixels are in the frame memory: the input, the other
 /// frames in their order, the output; each region aligned, with at least
-/// [`WORLD_SLACK`] bytes after it.
+/// [`WORLD_SLACK`] bytes after it. The last byte of the mapping, past the
+/// output's slack, is reserved for a preview's cancellation signal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FrameLayout {
     /// The input.
@@ -1066,11 +1379,12 @@ impl FrameLayout {
         let input = region(frame.input_len());
         let others = others.iter().map(|o| region(o.len(frame.depth))).collect();
         let output = region(frame.output_len());
+        let len = (output.end + WORLD_SLACK + 1).next_multiple_of(REGION_ALIGN);
         FrameLayout {
             input,
             others,
             output,
-            len: at.max(REGION_ALIGN),
+            len,
         }
     }
 }
@@ -1090,9 +1404,23 @@ pub struct FrameMemory {
     pub mapping: *mut std::ffi::c_void,
 }
 
+/// `shm` as the frame memory `id`.
+pub fn memory_of(shm: &mut Shm, id: u64) -> FrameMemory {
+    FrameMemory {
+        ptr: shm.map.as_mut_ptr(),
+        len: shm.map.len(),
+        id,
+        #[cfg(windows)]
+        mapping: shm.map.section(),
+    }
+}
+
 /// What an effect is, after its global and parameter setup.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EffectInfo {
+    /// Effect version at global setup. Older description caches omitted it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<crate::pipl::EffectVersion>,
     /// Display name.
     pub name: String,
     /// Effects-menu category.
@@ -1109,6 +1437,9 @@ pub struct EffectInfo {
     /// The plug-in asked for idle time (AEGP_RegisterIdleHook).
     #[serde(default)]
     pub idle: bool,
+    /// Commands from this effect's setup, scoped to its index in the file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<MenuCommand>,
 }
 
 /// What a script a plug-in ran gave: its result as text or its error, and
@@ -1128,13 +1459,25 @@ pub enum DialogAction {
     /// Only PF_Cmd_UPDATE_PARAMS_UI: which controls it shows with the values
     /// there are.
     Update,
+    /// [`DialogAction::Update`] of one the user just added, which may ask for its options
+    /// dialog ([`DialogResult::asks_dialog`]).
+    Added,
     /// Nothing but its sequence setup: what the plug-in keeps of a new one is in
     /// [`DialogResult::kept`].
     New,
+    /// PF_Cmd_GET_EXTERNAL_DEPENDENCIES: the files it needs, in [`DialogResult::message`].
+    Files,
     /// PF_Cmd_EVENT on a control the plug-in draws itself.
     Event(UiEvent),
+    /// PF_Cmd_AUDIO_SETUP, PF_Cmd_AUDIO_RENDER and PF_Cmd_AUDIO_SETDOWN of a stretch of the
+    /// layer's sound; the values are those at its beginning.
+    Sound(SoundBlock),
     /// PF_Cmd_DO_DIALOG.
     Options,
+    /// The dialog of a new one that asked for it: its sequence setup and then
+    /// PF_Cmd_DO_DIALOG. AE (26.2.1) does not add the effect when that is cancelled or fails
+    /// ([`DialogResult::refused`]), and leaves out what it sets of the parameters it was given.
+    First,
     /// PF_Cmd_ABOUT.
     About,
 }
@@ -1147,21 +1490,36 @@ impl DialogAction {
             self,
             DialogAction::Changed(_)
                 | DialogAction::Update
+                | DialogAction::Added
                 | DialogAction::New
                 | DialogAction::Event(_)
+                | DialogAction::Files
+                | DialogAction::Sound(_)
         )
     }
 }
 
 impl DialogAction {
     /// The user may do something in a window of the plug-in's until it answers.
-    fn may_take_long(self) -> bool {
+    pub fn may_take_long(self) -> bool {
         match self {
-            DialogAction::Update | DialogAction::New => false,
-            DialogAction::Event(event) => event.kind == UiEventKind::Click,
+            DialogAction::Update
+            | DialogAction::Added
+            | DialogAction::New
+            | DialogAction::Files
+            | DialogAction::Sound(_) => false,
+            // (Some controls open their editor when the button is let go.)
+            DialogAction::Event(event) => {
+                matches!(event.kind, UiEventKind::Click | UiEventKind::Key(_))
+                    || event.over.is_none()
+                        && matches!(event.kind, UiEventKind::Drag { last: true })
+            }
             // (It may say something about the value.)
             DialogAction::Changed(_) => true,
-            DialogAction::Button(_) | DialogAction::Options | DialogAction::About => true,
+            DialogAction::Button(_)
+            | DialogAction::Options
+            | DialogAction::First
+            | DialogAction::About => true,
         }
     }
 }
@@ -1169,6 +1527,9 @@ impl DialogAction {
 /// Per-instance controls. Strings belong to BAE after the callback returns.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ParamUi {
+    /// Dimensions explicitly requested for a custom topic or control.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<[i16; 2]>,
     /// Row label.
     pub name: String,
     /// PF_PUI_DISABLED.
@@ -1185,10 +1546,13 @@ pub struct ParamUi {
 pub type ParamControls = std::collections::BTreeMap<u32, ParamUi>;
 
 /// A user interaction on one effect, at full resolution.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Dialog {
     /// Action at the current layer time.
     pub action: DialogAction,
+    /// The switch of this instance when the user interacted with it.
+    #[serde(default)]
+    pub disabled: bool,
     /// Which use of the effect it is: what the plug-in keeps for a control from
     /// one [`DialogAction::Event`] to the next.
     pub instance: u64,
@@ -1217,23 +1581,152 @@ pub struct DialogResult {
     pub controls: ParamControls,
     /// About text or a message for the user.
     pub message: String,
+    /// `message` is about something that went wrong: the plug-in says so
+    /// (`PF_OutFlag_DISPLAY_ERROR_MESSAGE`), or it failed with it.
+    #[serde(default)]
+    pub is_error: bool,
     /// After a [`DialogAction::Event`].
     pub ui: Option<UiAnswer>,
+    /// What an effect wrote outside a custom control's event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub info: Option<crate::ui::Info>,
     /// What the plug-in keeps besides its parameters, if that changed.
     #[serde(default)]
     pub kept: Option<KeptData>,
+    /// Its frames are to be drawn again, whether anything of it changed or not: something
+    /// else did that they go by (`PF_OutFlag_FORCE_RERENDER`, `PF_ForceRerender`).
+    #[serde(default)]
+    pub again: bool,
+    /// After [`DialogAction::Sound`]: what it sounds like now.
+    #[serde(default)]
+    pub sound: Option<Pcm>,
+    /// Everything the plug-ins draw in the panels is to be drawn again
+    /// (`PF_OutFlag_REFRESH_UI`).
+    #[serde(default)]
+    pub refresh: bool,
+    /// After [`DialogAction::Added`]: it needs its options dialog to work at all
+    /// (`PF_OutFlag_SEND_DO_DIALOG`, which counts only in SEQUENCE_SETUP).
+    #[serde(default)]
+    pub asks_dialog: bool,
+    /// After [`DialogAction::First`]: the user cancelled the dialog, or it failed; `message`
+    /// says why.
+    #[serde(default)]
+    pub refused: bool,
 }
 
 /// Asks the user for a colour, with this title and starting from this one
 /// (PF_AppColorPickerDialog): `None` if they cancel.
 pub type PickColor<'a> = &'a mut dyn FnMut(&str, Rgba) -> Option<Rgba>;
 
+/// A script a plug-in asks for.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PluginScript {
+    /// The script.
+    pub source: String,
+    /// The step of the user's it is a part of, if the plug-in began one.
+    pub step: Option<UndoStep>,
+    /// It takes BAE a moment, and nobody waits for it: the plug-in asks by itself, in idle
+    /// time. While the user drags something or BAE plays, it has to wait.
+    #[serde(default)]
+    pub can_wait: bool,
+}
+
+/// What a plug-in does between AEGP_StartUndoGroup and AEGP_EndUndoGroup.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UndoStep {
+    /// Another one for each in its process.
+    pub number: u64,
+    /// What the user is to read in the Edit menu.
+    pub name: String,
+}
+
 /// Runs a script a plug-in asks for while the user uses it ([`Reply::Script`]).
-pub type RunScript<'a> = &'a mut dyn FnMut(&str) -> ScriptOutcome;
+pub type RunScript<'a> = &'a mut dyn FnMut(&PluginScript) -> ScriptOutcome;
+
+/// File alpha interpretation as given by the reader, including the matte colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileAlpha {
+    /// Version of the reader's alpha label.
+    pub version: i16,
+    /// Label flags, including inversion.
+    pub flags: u32,
+    /// RGB matte in byte order.
+    pub color: [u8; 3],
+    /// Reader's alpha interpretation code.
+    pub kind: u8,
+}
+
+/// Metadata returned by an AEIO file reader. Keep the original time bases.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileInfo {
+    /// Stored width and height in pixels.
+    pub size: [i32; 2],
+    /// Source depth as supplied by the file module.
+    pub depth: i16,
+    /// Frames per second in signed 16.16 fixed point.
+    pub fps: i32,
+    /// Ticks and ticks per second.
+    pub duration: (i32, u32),
+    /// Absent until the reader supplies an alpha label.
+    pub alpha: Option<FileAlpha>,
+    /// A signed 16-bit, 48 kHz stereo track with a sound callback.
+    pub stereo_pcm: bool,
+}
+
+impl FileInfo {
+    /// Full-size 8-bit ARGB output, including row padding. The dimensions
+    /// come from another process. Check them before creating a mapping.
+    pub fn argb_bytes(self) -> Option<usize> {
+        let [w, h] = self.size;
+        if w <= 0 || h <= 0 {
+            return None;
+        }
+        let stride = i32::try_from(Depth::Eight.row_bytes(w as u32)).ok()?;
+        Some(stride.checked_mul(h)? as usize)
+    }
+}
+
+/// A movie frame. AE requests source time and duration on different clocks.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct FileTime {
+    /// Source ticks and ticks per second.
+    pub start: (i32, u32),
+    /// One frame in the composition's finer time units.
+    pub duration: (i32, u32),
+}
+
+/// Stereo pairs per transfer, matching a conformer's read window.
+pub const FILE_SOUND_BLOCK: u32 = 32768;
+
+/// One media read into the shared area. Only the request crosses the pipe.
+#[derive(Debug, Serialize, Deserialize)]
+pub enum FileRead {
+    /// Dimensions expected by the consumer and the frame's two clocks.
+    Picture([i32; 2], FileTime),
+    /// Absolute starting sample and number of stereo pairs to return.
+    Sound(u32, u32),
+}
 
 /// A request to the runner.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Request {
+    /// Start a general plug-in in a dedicated file I/O process.
+    FileFormats(PathBuf),
+    /// Ask one registered reader whether it can open this file.
+    VerifyFile(usize, i32, PathBuf),
+    /// Keep a file open in the registered reader.
+    OpenFile(usize, i32, PathBuf),
+    /// Read into the same shared mapping as effect renders.
+    ReadFile {
+        /// Live input in this runner.
+        id: usize,
+        /// Frame or sound window.
+        read: FileRead,
+        /// Present only on the first use of a mapping.
+        shm: Option<ShmSpec>,
+    },
+    /// Dispose of one of this process's inputs.
+    CloseFile(usize),
     /// Every effect of a plug-in file (a scan: each is set up, then let go).
     Describe {
         /// `.plugin` bundle or `.aex`.
@@ -1277,9 +1770,12 @@ pub enum Request {
         others: Vec<OtherFrame>,
         /// Shared memory to map first (the first frame, or after growing).
         shm: Option<ShmSpec>,
+        /// The last byte is an atomic cancellation flag. Older hosts have none.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        cancellable: bool,
         /// The layers of the effect's comp.
         #[serde(default)]
-        comp: Vec<CompLayer>,
+        comp: ListTold,
         /// What the effect is told besides values and pixels.
         #[serde(default)]
         context: FrameContext,
@@ -1297,7 +1793,7 @@ pub enum Request {
         frame: Frame,
         /// The layers of the effect's comp.
         #[serde(default)]
-        comp: Vec<CompLayer>,
+        comp: ListTold,
         /// What the effect is told besides values and pixels.
         #[serde(default)]
         context: FrameContext,
@@ -1310,6 +1806,23 @@ pub enum Request {
         /// Changes whenever the project changes.
         stamp: u64,
     },
+    /// The general plug-in `plugin` starts and stays: [`Reply::Stays`], then the runner
+    /// goes on by itself ([`crate::stay`]).
+    Stay {
+        /// Its file.
+        plugin: PathBuf,
+        /// A menu command of this effect in the file, or a general plug-in.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effect: Option<u32>,
+        /// BAE's main window, on Windows ([`Dialog::owner`]).
+        owner: usize,
+    },
+    /// What the plug-ins that stay are told as it changes. No reply.
+    Now(Now),
+    /// Ask an idle effect menu process whether it still has a window.
+    CheckMenuWindow,
+    /// The user chose this command ([`MenuCommand::id`]) of a plug-in that stays. No reply.
+    Command(i32),
     /// What the script a plug-in asked to run (a [`Reply::Script`]) gave: its
     /// result as text, or its error.
     ScriptDone {
@@ -1319,8 +1832,10 @@ pub enum Request {
         /// changed the project).
         stamp: u64,
     },
-    /// The answer to [`Reply::PickColor`].
+    /// The answer to [`Reply::PickColor`] or [`Reply::ScreenArea`].
     Picked(Option<Rgba>),
+    /// The answer to [`Reply::SoundBefore`].
+    SoundIs(Pcm),
     /// The answer to [`Reply::Asks`].
     Answer(Answer),
     /// An instance is no longer used.
@@ -1328,17 +1843,44 @@ pub enum Request {
         /// Which.
         instance: u64,
     },
+    /// The frame memory goes: its mapping, without which it would stay
+    /// ([`Runner::give_frame_memory_back`]).
+    Unmap,
+}
+
+/// A checkout other than the effect's input, requested by the active editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ItemView {
+    /// The layer referenced by this parameter index.
+    Layer(u32),
+    /// The active composition with explicit view switches.
+    Composition {
+        /// Request draft quality for this view.
+        draft: bool,
+        /// Include guide layers in the requested image.
+        guides: bool,
+    },
 }
 
 /// The runner's answer.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Reply {
+    /// The formats in this process, in registration order.
+    FileFormats(Vec<FileFormat>),
+    /// The result of file verification, distinct from a failed call.
+    Verified(bool),
+    /// The process-local input number and its description, never any pointers.
+    OpenedFile(usize, FileInfo),
     /// [`Request::Describe`]: each effect, or why it could not be set up.
     Described(Vec<Result<EffectInfo, String>>),
     /// [`Request::Load`].
     Loaded(EffectInfo),
     /// The editor wants its input at this comp time and downsample factor.
     DialogFrame(LayerTime, u32),
+    /// An explicit layer parameter or composition view.
+    DialogItem(LayerTime, u32, ItemView),
+    /// Opaque display pixels from one readback of the originating window.
+    ScreenArea(crate::ui::ScreenArea),
     /// The plug-in wants the user to pick a colour ([`PickColor`]).
     PickColor {
         /// What the picker says it is for.
@@ -1346,23 +1888,39 @@ pub enum Reply {
         /// The colour it starts from.
         color: Rgba,
     },
+    /// The plug-in wants this stretch of the sound it changes ([`SoundBefore`]).
+    SoundBefore {
+        /// The first sample.
+        start: i64,
+        /// How many.
+        count: i64,
+    },
     /// The user closed the dialog.
     Dialog(DialogResult),
+    /// The save's private runner has loaded the effect for a new instance.
+    StateReady,
     /// The output is in the shared memory.
     Rendered,
     /// [`Self::Rendered`], but the plug-in asked for values BAE did not send, and got the
     /// nearest ones: all times it asked at ([`PreRendered::values_at`]). Or it did not
-    /// ask for these of the sounds it was sent ([`FrameContext::sounds`]).
-    RenderedAsking(Vec<f64>, Vec<SoundAsk>),
+    /// ask for these of the sounds it was sent ([`FrameContext::sounds`]). Or it asked what
+    /// the comp is at these times ([`PreRendered::moments_at`]), and was told of the frame's.
+    RenderedAsking(Vec<f64>, Vec<SoundAsk>, Vec<f64>),
     /// [`Request::Bounds`].
     Bounds(PreRendered),
     /// Done.
     Done,
+    /// [`Request::Idle`]: done, and the plug-in wants its next idle time soon, whether
+    /// something changes or not (AEGP_CauseIdleRoutinesToBeCalled).
+    IdleAgain,
     /// The plug-in or the runner failed.
     Failed(String),
     /// The plug-in asked more about the comp's layers than BAE sent (no
     /// [`CompLayer::facts`] or [`CompLayer::tree`]): render again with it.
     NeedsLayers(LayerDetail),
+    /// The runner has not the list of layers it was told the number of ([`ListTold`]), and has
+    /// forgotten all others. Again, with all of it.
+    NeedsList,
     /// The plug-in asked for a layer at another time only when it rendered: from now
     /// on [`Request::Bounds`] says so before. Render again.
     NeedsTimes,
@@ -1374,13 +1932,19 @@ pub enum Reply {
     Cancelled,
     /// While a command runs: run this ExtendScript (AEGP_ExecuteScript) and
     /// answer [`Request::ScriptDone`].
-    Script {
-        /// The script.
-        source: String,
-    },
+    Script(PluginScript),
     /// While a command runs: the plug-in wants to know of others installed with it.
     /// Answered with [`Request::Answer`].
     Asks(Asked),
+    /// [`Request::Stay`].
+    Stays(Stays),
+    /// The commands in the menus of a plug-in that stays, when they are others. No answer.
+    Commands(Vec<MenuCommand>),
+    /// Answer to [`Request::CheckMenuWindow`].
+    MenuWindow(bool),
+    /// On Windows: this window of the plug-in's (an HWND) is to come before BAE's, which
+    /// only the program in front may do. No answer.
+    InFront(usize),
 }
 
 /// What a plug-in may ask about the comp's layers besides where they are:
@@ -1403,6 +1967,8 @@ pub enum LayerDetail {
 pub enum RunnerError {
     /// The runner could not be started.
     Start(String),
+    /// A hidden discovery process would run the startup script twice.
+    NeedsStartupScript,
     /// The runner exited (the plug-in crashed) or did not answer in time;
     /// it has been stopped.
     Crashed(String),
@@ -1418,11 +1984,16 @@ pub enum RunnerError {
     NeedsSounds(Vec<SoundAsk>),
     /// The plug-in cancelled the frame ([`Reply::Cancelled`]).
     Cancelled,
+    /// The plug-in acknowledged a stale preview. Its runner can be reused.
+    Superseded,
     /// NVIDIA's CUDA driver crashed under the plug-in, as it does when the
     /// graphics card has no memory left: the plug-in's runners start without CUDA
     /// from now on ([`Runner::start_for`]), and it renders on the processor. Try
     /// again.
     CudaCrashed,
+    /// The plug-in has a window open where the user does not see it, but is to
+    /// ([`crate::windows`]): the runner was stopped. The next one is where they see it.
+    Unseen,
     /// The frame was no longer wanted past [`Patience::min`]
     /// ([`Runner::set_wanted`]): the runner was stopped. Not the plug-in's
     /// fault.
@@ -1433,7 +2004,7 @@ pub enum RunnerError {
 }
 
 /// How the text of [`RunnerError::TooMuchMemory`] starts.
-const TOO_MUCH_MEMORY: &str = "the plug-in took more memory than there is: ";
+pub const TOO_MUCH_MEMORY: &str = "the plug-in took more memory than there is: ";
 
 impl RunnerError {
     /// How much memory the plug-in held of which `text` says that it was
@@ -1447,7 +2018,7 @@ impl RunnerError {
 impl std::fmt::Display for RunnerError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            RunnerError::Start(m) => write!(f, "cannot start the plug-in runner: {m}"),
+            RunnerError::Start(m) => write!(f, "{NO_RUNNER}: {m}"),
             RunnerError::Crashed(m) | RunnerError::Failed(m) => write!(f, "{m}"),
             RunnerError::NeedsLayers(LayerDetail::Facts) => {
                 write!(f, "the plug-in asks about layers what BAE did not send")
@@ -1475,6 +2046,14 @@ impl std::fmt::Display for RunnerError {
                     "CUDA crashed under the plug-in, which starts again without it"
                 )
             }
+            RunnerError::Unseen => {
+                write!(f, "the plug-in opened a window; it starts again to show it")
+            }
+            RunnerError::NeedsStartupScript => write!(
+                f,
+                "the plug-in needs its regular process to run a startup script"
+            ),
+            RunnerError::Superseded => write!(f, "the preview has moved on"),
             RunnerError::Abandoned => write!(
                 f,
                 "the frame was no longer wanted; the plug-in working on it was stopped"
@@ -1490,9 +2069,19 @@ impl std::fmt::Display for RunnerError {
 
 impl std::error::Error for RunnerError {}
 
+/// How many times a frame is told of its comp at ([`FrameContext::moments`]).
+pub const MOST_MOMENTS: usize = 64;
+
 /// Before the names of the suites a plug-in that did not start asked for and
 /// BAE does not have, in what the runner says of it.
 pub const NOT_PROVIDED: &str = "it asked for suites BAE does not have: ";
+/// Before the names of the DLLs a plug-in needs to be loaded and this computer does not have.
+pub const NOT_HERE: &str = "it needs files that are not on this computer: ";
+/// How [`RunnerError::Start`] begins.
+pub const NO_RUNNER: &str = "cannot start the plug-in runner";
+/// In what is said of a plug-in that cancelled its start (`PF_Interrupt_CANCEL`), as it does
+/// when the user closes the window it asks something in.
+pub const CLOSED: &str = "failed (512)";
 
 /// How the messages of a runner BAE stopped for not answering in time
 /// start ([`Patience::give_up`], a load or describe past its time).
@@ -1591,7 +2180,7 @@ pub fn signal_name(signal: i32) -> Option<&'static str> {
 /// `BAE_AEX_TIMING` lines) as info. Without this it went to BAE's own error
 /// output, which is no log file (none at all for the Windows app).
 /// Whether the runner said it crashed in CUDA's driver.
-fn log_runner_output(output: impl io::Read, pid: u32) -> bool {
+fn log_runner_output(output: impl io::Read, pid: u32, plugin: &Path) -> bool {
     use std::io::BufRead;
     let mut output = io::BufReader::new(output);
     let mut line = Vec::new();
@@ -1609,6 +2198,12 @@ fn log_runner_output(output: impl io::Read, pid: u32) -> bool {
         }
         let said = text.strip_prefix("bae-aex-runner: ").unwrap_or(text);
         cuda |= said.starts_with("crashed") && said.contains(" at nvcuda");
+        if let Some(message) = said.strip_prefix(TELLS_THE_USER)
+            && let Ok(message) = serde_json::from_str::<String>(message)
+            && let Some(show) = ON_MESSAGE.get()
+        {
+            show(plugin, &message);
+        }
         match runner_line_level(text) {
             tracing::Level::WARN => tracing::warn!(target: "bae_aex_runner", pid, "{said}"),
             tracing::Level::DEBUG => tracing::debug!(target: "bae_aex_runner", pid, "{said}"),
@@ -1654,21 +2249,79 @@ const CRASH_WAIT: Duration = Duration::from_secs(1);
 /// How long a runner waits for others to start ([`Runner::starts_alone`]).
 const LONGEST_TURN: Duration = Duration::from_secs(10);
 
+/// Environment variable with which every window a plug-in opens is seen, to find out whether
+/// one does something else where nobody sees it ([`crate::windows`]).
+pub const SEEN_ENV: &str = "BAE_AEX_SEEN";
+
+/// Environment variable with the number of the process a runner ends with
+/// (Windows): one that waits for an answer does not read that its input has ended.
+pub const ENDS_WITH_ENV: &str = "BAE_AEX_ENDS_WITH";
+
+/// What a runner's line begins with that is for the user, the text as JSON after it.
+pub const TELLS_THE_USER: &str = "tells the user: ";
+
+type OnMessage = Box<dyn Fn(&Path, &str) + Send + Sync>;
+static ON_MESSAGE: std::sync::OnceLock<OnMessage> = std::sync::OnceLock::new();
+
+/// What plug-ins tell the user (AEGP_ReportInfo) goes to `show`, with the plug-in's file.
+pub fn on_message(show: impl Fn(&Path, &str) + Send + Sync + 'static) {
+    let _ = ON_MESSAGE.set(Box::new(show));
+}
+
+/// Tells a runner the file that has what plug-ins keep in AE's preferences.
+pub const PREFERENCES_ENV: &str = "BAE_AEX_PREFERENCES";
+
+static PREFERENCES: Mutex<Option<String>> = Mutex::new(None);
+
+/// Runners started from now on keep plug-ins' preferences in `file`.
+pub fn keep_preferences_in(file: &Path) {
+    let file = file.to_string_lossy().into_owned();
+    *PREFERENCES.lock().unwrap_or_else(PoisonError::into_inner) = Some(file);
+}
+
+/// The mapping of an output the GPU may still read. A clone can outlive
+/// the runner. Only the sole owner can take the mapping back for writing.
+#[derive(Clone)]
+pub struct FrameHold {
+    memory: Arc<Mutex<Shm>>,
+    len: usize,
+}
+
+impl FrameHold {
+    fn available(&self) -> bool {
+        Arc::strong_count(&self.memory) == 1
+    }
+
+    fn reclaim(self) -> Shm {
+        Arc::into_inner(self.memory)
+            .expect("no reader left")
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 /// A running `bae-aex-runner`.
 pub struct Runner {
-    child: Child,
+    child: Helper,
     /// Open until the runner is let go.
     stdin: Option<RunnerInput>,
     replies: Receiver<io::Result<Vec<u8>>>,
     shm: Option<Shm>,
+    /// Current mapping while an output borrows it, and at most one spare.
+    output: Option<FrameHold>,
+    spare: Option<FrameHold>,
     /// Counts the frame memories made.
     shm_id: u64,
     /// The runner mapped the current `shm`.
     mapped: bool,
+    /// It was told where that is, and may have mapped it whatever it said then.
+    told_where: bool,
     alive: bool,
     /// Tells whether it works on a frame ([`Runner::watch_cpu`]).
     cpu: Option<CpuTime>,
     patience: Patience,
+    /// Last progress update acknowledged without cancellation.
+    progress_at: Option<std::time::Instant>,
     /// How long a question no window belongs to may take, its plug-in's start
     /// included.
     answer_within: Duration,
@@ -1677,6 +2330,8 @@ pub struct Runner {
     wanted: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>,
     /// [`Runner::take_asked`].
     asked: Vec<f64>,
+    /// [`Runner::take_moments`].
+    moments: Vec<f64>,
     /// [`Runner::take_unheard`].
     unheard: Vec<SoundAsk>,
     /// How long a plug-in may take to load.
@@ -1688,6 +2343,8 @@ pub struct Runner {
     kept: std::collections::HashMap<u64, u64>,
     /// The layers' keyframes it has.
     keys: KeysHeld,
+    /// The lists of layers it has.
+    lists: ListsHeld,
     /// The effects it was told of.
     told: Told,
     /// The plug-in and which of its effects.
@@ -1701,6 +2358,18 @@ pub struct Runner {
     cuda_crashed: Option<(PathBuf, Receiver<bool>)>,
     /// The general plug-in it starts for its own ([`crate::general`]).
     starting: Option<PathBuf>,
+    /// The plug-in file it was started for, if BAE looks for windows of its.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    plugin: Option<PathBuf>,
+    /// Nobody sees its windows.
+    unseen: bool,
+    /// [`Self::wants_idle_again`].
+    idle_again: bool,
+    /// [`Self::is_for_user`].
+    for_user: bool,
+    /// When the user is to see a window it opens.
+    shows: crate::windows::Shows,
+    windows: crate::windows::Open,
 }
 
 /// [`Runner::serves`].
@@ -1711,52 +2380,90 @@ fn serves(plugin: &Path, effect: u32) -> String {
 impl Runner {
     /// Starts `program` (the runner executable).
     pub fn start(program: &Path) -> Result<Runner, RunnerError> {
-        Self::started(program, None)
+        Self::started(program, None, false)
     }
 
     /// [`Runner::start`] for the plug-in file `plugin`: without CUDA when that
-    /// crashed under it before.
+    /// crashed under it before. On Windows nobody sees what windows it opens, unless the
+    /// user wants to ([`crate::windows`]).
     pub fn start_for(program: &Path, plugin: &Path) -> Result<Runner, RunnerError> {
-        Self::started(program, Some(plugin))
+        let unseen = !crate::windows::take_shown(plugin) && std::env::var_os(SEEN_ENV).is_none();
+        Self::started(program, Some(plugin), unseen)
     }
 
-    fn started(program: &Path, plugin: Option<&Path>) -> Result<Runner, RunnerError> {
-        let mut cmd = Command::new(program);
-        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    /// [`Runner::start_for`] for something of the plug-in's that the user clicked on: its
+    /// windows are for them.
+    pub fn start_for_user(program: &Path, plugin: &Path) -> Result<Runner, RunnerError> {
+        let mut runner = Self::started(program, Some(plugin), false)?;
+        runner.for_user = true;
+        Ok(runner)
+    }
+
+    fn started(program: &Path, plugin: Option<&Path>, unseen: bool) -> Result<Runner, RunnerError> {
         let without = WITHOUT_CUDA.lock().unwrap_or_else(PoisonError::into_inner);
         let cuda = plugin.filter(|p| !without.iter().any(|w| w == p));
         drop(without);
+        let mut set = vec![
+            ("BAE_AEX_PROGRESS", "2"),
+            ("BAE_AEX_PANELS", "1"),
+            ("BAE_AEX_RENDER_UI", "1"),
+            ("BAE_AEX_ITEM_VIEW", "1"),
+            ("BAE_AEX_TOOLS", "1"),
+            ("BAE_AEX_AREAS", "1"),
+        ];
         if plugin.is_some() && cuda.is_none() {
-            cmd.env("CUDA_VISIBLE_DEVICES", "-1");
+            set.push(("CUDA_VISIBLE_DEVICES", "-1"));
+        }
+        let preferences = PREFERENCES
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(file) = &preferences {
+            set.push((PREFERENCES_ENV, file));
+        }
+        let temp = bae_platform::plain_temp::plain_temp();
+        if let Some(temp) = temp.as_deref().and_then(Path::to_str) {
+            set.extend([("TEMP", temp), ("TMP", temp)]);
+        }
+        // A plug-in can be waiting in a window or callback when its host closes.
+        let bae = std::process::id().to_string();
+        if cfg!(windows) {
+            set.push((ENDS_WITH_ENV, &bae));
         }
         #[cfg(unix)]
-        let stdin = {
+        let (mut child, stdin, mut stdout, stderr, unseen) = {
             use std::os::fd::OwnedFd;
-            let (host, child) =
+            let _ = unseen;
+            let (stdin, its) =
                 RunnerInput::pair().map_err(|e| RunnerError::Start(e.to_string()))?;
-            cmd.stdin(Stdio::from(OwnedFd::from(child)));
-            host
+            let mut child = Command::new(program)
+                .stdin(Stdio::from(OwnedFd::from(its)))
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .envs(set.iter().copied())
+                .spawn()
+                .map_err(|e| RunnerError::Start(format!("{}: {e}", program.display())))?;
+            let stdout = child.stdout.take().expect("piped stdout");
+            let stderr = child.stderr.take().expect("piped stderr");
+            (child, stdin, stdout, stderr, false)
         };
         #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            cmd.stdin(Stdio::piped()).creation_flags(CREATE_NO_WINDOW);
-        }
-        let mut child = cmd
-            .spawn()
+        let bae_platform::unseen::Started {
+            process: mut child,
+            stdin,
+            mut stdout,
+            stderr,
+            unseen,
+        } = bae_platform::unseen::start(program, &set, unseen)
             .map_err(|e| RunnerError::Start(format!("{}: {e}", program.display())))?;
-        #[cfg(windows)]
-        let stdin = child.stdin.take().expect("piped stdin");
-        let mut stdout = child.stdout.take().expect("piped stdout");
-        let stderr = child.stderr.take().expect("piped stderr");
         let pid = child.id();
         // Read until the runner ends, or it would block once the pipe is
         // full.
         let (said, cuda_crashed) = channel();
+        let whose = plugin.unwrap_or(Path::new("")).to_owned();
         if let Err(e) = std::thread::Builder::new()
             .name("bae-aex-runner-log".into())
-            .spawn(move || said.send(log_runner_output(stderr, pid)))
+            .spawn(move || said.send(log_runner_output(stderr, pid, &whose)))
         {
             let _ = child.kill();
             let _ = child.wait();
@@ -1780,25 +2487,37 @@ impl Runner {
             stdin: Some(stdin),
             replies,
             shm: None,
+            output: None,
+            spare: None,
             shm_id: 0,
             mapped: false,
+            told_where: false,
             alive: true,
             cpu: None,
             patience: Patience::FRAME,
+            progress_at: None,
             answer_within: Duration::from_secs(60),
             wanted: None,
             asked: Vec::new(),
+            moments: Vec::new(),
             unheard: Vec::new(),
             load_timeout: LOAD_TIMEOUT,
             alone: None,
             kept: Default::default(),
             keys: KeysHeld::default(),
+            lists: ListsHeld::default(),
             told: Told::default(),
             serves: String::new(),
             restores: None,
             answers: Answers::default(),
             cuda_crashed: cuda.map(|plugin| (plugin.to_owned(), cuda_crashed)),
             starting: None,
+            plugin: plugin.map(Path::to_owned),
+            unseen,
+            idle_again: false,
+            for_user: false,
+            shows: Default::default(),
+            windows: Default::default(),
         })
     }
 
@@ -1826,17 +2545,35 @@ impl Runner {
     /// For work nobody waits for: `lower` lowers the process's priority, and a
     /// plug-in gets twice the time to load, as others may keep the processor
     /// from it.
-    pub fn stay_in_background(&mut self, lower: impl FnOnce(&Child)) {
+    pub fn stay_in_background(&mut self, lower: impl FnOnce(&Helper)) {
         lower(&self.child);
         self.load_timeout = 2 * LOAD_TIMEOUT;
     }
 
-    /// A frame past [`Patience::min`] that `wanted` says nobody wants any
-    /// more (a preview moved on) is given up: the runner is stopped
-    /// ([`RunnerError::Abandoned`]). `None`: every frame is waited for (an
-    /// export).
+    /// Ask a plug-in to cancel a preview nobody wants any more. If it does
+    /// not respond by [`Patience::min`], stop the runner ([`RunnerError::Abandoned`]).
+    /// With `None` (an export) wait for every frame.
     pub fn set_wanted(&mut self, wanted: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>) {
         self.wanted = wanted;
+    }
+
+    /// It was started for something the user clicked on ([`Runner::start_for_user`]).
+    pub fn is_for_user(&self) -> bool {
+        self.for_user
+    }
+
+    /// Whether nobody sees its windows.
+    pub fn is_unseen(&self) -> bool {
+        self.unseen
+    }
+
+    /// The user `clicked` on something of the plug-in's, which is what it is asked about
+    /// from now on: with a window nobody sees it is stopped ([`RunnerError::Unseen`]).
+    pub fn set_clicked(&mut self, clicked: bool) {
+        self.shows = match clicked {
+            true => crate::windows::Shows::AtOnce,
+            false => crate::windows::Shows::Asked,
+        };
     }
 
     /// The first thing the plug-in does in this runner, a frame or an answer to a
@@ -1857,7 +2594,7 @@ impl Runner {
     }
 
     /// What `measure` finds of its process.
-    pub fn measure<T>(&self, measure: fn(&Child) -> Option<T>) -> Option<T> {
+    pub fn measure<T>(&self, measure: fn(&Helper) -> Option<T>) -> Option<T> {
         measure(&self.child).filter(|_| self.alive)
     }
 
@@ -1867,6 +2604,38 @@ impl Runner {
         self.keys.leave_out(&mut comp);
         self.told.tell(&mut comp);
         comp
+    }
+
+    /// `comp` as it is sent: its number, where the runner has all of it.
+    fn list_told(&mut self, comp: &CompList) -> ListTold {
+        let id = comp.id();
+        if id == 0 {
+            return ListTold::default();
+        }
+        let has = self.lists.has(id) && self.keys.has(comp);
+        self.lists.name(id);
+        let layers = match has {
+            true => {
+                self.keys.name(comp);
+                None
+            }
+            false => Some(self.told_layers(comp)),
+        };
+        ListTold { id, layers }
+    }
+
+    /// Tests: as if it had been told of `comp`.
+    #[doc(hidden)]
+    pub fn assume_told(&mut self, comp: &CompList) {
+        self.lists.name(comp.id());
+    }
+
+    /// It says [`Reply::NeedsList`]: as if it was told of nothing yet.
+    fn tell_all_again(&mut self) {
+        tracing::debug!("{}: the list of layers is sent again", self.serves);
+        self.lists.clear();
+        self.keys = KeysHeld::default();
+        self.kept.clear();
     }
 
     /// Waits for frames with `patience` instead of [`Patience::FRAME`].
@@ -1881,12 +2650,101 @@ impl Runner {
         &mut self,
         plugin: PathBuf,
         effect: u32,
-        mut dialog: Dialog,
+        dialog: Dialog,
         mut input: impl FnMut(LayerTime, u32) -> Option<([u32; 2], Vec<u8>)>,
         pick: PickColor<'_>,
         script: RunScript<'_>,
     ) -> Result<DialogResult, RunnerError> {
+        self.dialog_with_frames(
+            plugin,
+            effect,
+            dialog,
+            |at, scale, view| match view {
+                Some(ItemView::Layer(_)) => None,
+                _ => input(at, scale),
+            },
+            pick,
+            script,
+        )
+    }
+
+    /// Like the layer preview callback, with explicit layer and composition checkouts.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dialog_with_frames(
+        &mut self,
+        plugin: PathBuf,
+        effect: u32,
+        dialog: Dialog,
+        input: impl FnMut(LayerTime, u32, Option<ItemView>) -> Option<([u32; 2], Vec<u8>)>,
+        pick: PickColor<'_>,
+        script: RunScript<'_>,
+    ) -> Result<DialogResult, RunnerError> {
+        self.dialog_with_area(plugin, effect, dialog, input, pick, script, &mut |_| None)
+    }
+
+    /// As [`Self::dialog`], with a sampler for a control's own window.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dialog_with_area(
+        &mut self,
+        plugin: PathBuf,
+        effect: u32,
+        dialog: Dialog,
+        input: impl FnMut(LayerTime, u32, Option<ItemView>) -> Option<([u32; 2], Vec<u8>)>,
+        pick: PickColor<'_>,
+        script: RunScript<'_>,
+        sample: &mut dyn FnMut(crate::ui::ScreenArea) -> Option<Rgba>,
+    ) -> Result<DialogResult, RunnerError> {
+        let silence = &mut |_, count: i64| vec![0.0; count.max(0) as usize * 2];
+        self.dialog_with_sound(plugin, effect, dialog, input, pick, script, silence, sample)
+    }
+
+    /// Has the plug-in change a stretch of sound ([`DialogAction::Sound`]); `before` is asked
+    /// what it is without it.
+    pub fn sound(
+        &mut self,
+        plugin: PathBuf,
+        effect: u32,
+        dialog: Dialog,
+        script: RunScript<'_>,
+        before: SoundBefore<'_>,
+    ) -> Result<Vec<f32>, RunnerError> {
+        let pick = &mut |_: &str, _| None;
+        let nothing = |_, _, _| None;
+        let done = self.dialog_with_sound(
+            plugin,
+            effect,
+            dialog,
+            nothing,
+            pick,
+            script,
+            before,
+            &mut |_| None,
+        )?;
+        done.sound
+            .map(|Pcm(sound)| sound)
+            .ok_or_else(|| RunnerError::Failed("it gave no sound".into()))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn dialog_with_sound(
+        &mut self,
+        plugin: PathBuf,
+        effect: u32,
+        mut dialog: Dialog,
+        mut input: impl FnMut(LayerTime, u32, Option<ItemView>) -> Option<([u32; 2], Vec<u8>)>,
+        pick: PickColor<'_>,
+        script: RunScript<'_>,
+        before: SoundBefore<'_>,
+        sample: &mut dyn FnMut(crate::ui::ScreenArea) -> Option<Rgba>,
+    ) -> Result<DialogResult, RunnerError> {
+        let drawing =
+            matches!(dialog.action, DialogAction::Event(e) if e.kind == UiEventKind::Draw);
         let within = (!dialog.action.may_take_long()).then_some(self.answer_within);
+        // A new instance has its own runner. Allow a normal cold start,
+        // then time only its state request, even across intermediate replies.
+        let mut loading = dialog.action == DialogAction::New;
+        let mut state_timeout = self.load_timeout;
+        let mut state_deadline = loading.then(|| std::time::Instant::now() + state_timeout);
         let _turn = within.map(|_| self.turn());
         let instance = dialog.instance;
         self.serves = serves(&plugin, effect);
@@ -1899,9 +2757,16 @@ impl Runner {
             dialog: Box::new(dialog),
         })?;
         loop {
-            let reply = match within {
-                Some(within) => self.receive(within)?,
-                None => {
+            let reply = match (state_deadline, within) {
+                (Some(deadline), _) => {
+                    let Some(left) = deadline.checked_duration_since(std::time::Instant::now())
+                    else {
+                        return Err(self.not_answering(state_timeout));
+                    };
+                    self.receive(left)?
+                }
+                (_, Some(within)) => self.receive_while(within, crate::windows::Open::any)?,
+                (_, None) => {
                     let mut watch = Watch::default();
                     loop {
                         let look = std::time::Instant::now() + memory::EVERY;
@@ -1912,6 +2777,11 @@ impl Runner {
                 }
             };
             match reply {
+                Reply::StateReady if loading => {
+                    loading = false;
+                    state_timeout = self.answer_within.min(Duration::from_secs(20));
+                    state_deadline = Some(std::time::Instant::now() + state_timeout);
+                }
                 Reply::Dialog(mut result) => {
                     if left_out {
                         // The project keeps what it has.
@@ -1922,16 +2792,36 @@ impl Runner {
                     }
                     return Ok(result);
                 }
+                Reply::ScreenArea(area) => {
+                    let picked = sample(area);
+                    self.send(&Request::Picked(picked))?;
+                }
                 Reply::PickColor { title, color } => {
                     let picked = pick(&title, color);
                     self.send(&Request::Picked(picked))?;
                 }
-                Reply::Script { source } => {
-                    let (result, stamp) = script(&source);
+                Reply::Script(asked) => {
+                    let (result, stamp) = script(&asked);
                     self.send(&Request::ScriptDone { result, stamp })?;
                 }
-                Reply::DialogFrame(at, scale) => {
-                    let (size, shm) = if let Some((size, pixels)) = input(at, scale) {
+                Reply::SoundBefore { start, count } => {
+                    let sound = before(start, count);
+                    self.send(&Request::SoundIs(Pcm(sound)))?;
+                }
+                Reply::NeedsSounds(asks) => return Err(RunnerError::NeedsSounds(asks)),
+                Reply::DialogFrame(at, scale) | Reply::DialogItem(at, scale, _) => {
+                    let item = if let Reply::DialogItem(_, _, view) = reply {
+                        Some(view)
+                    } else {
+                        None
+                    };
+                    let mut read = || input(at, scale, item);
+                    let pixels = if drawing {
+                        crate::windows::control_input(read)
+                    } else {
+                        read()
+                    };
+                    let (size, shm) = if let Some((size, pixels)) = pixels {
                         self.frame_memory(pixels.len())?;
                         let buf = self.shm.as_mut().unwrap();
                         buf.map[..pixels.len()].copy_from_slice(&pixels);
@@ -1952,6 +2842,11 @@ impl Runner {
     /// Process to grant foreground activation for a user-initiated dialog.
     pub fn pid(&self) -> u32 {
         self.child.id()
+    }
+
+    /// Watch the editor this runner opens while handling a click.
+    pub fn editor(&self) -> crate::windows::Editor {
+        self.windows.editor.clone()
     }
 
     /// Whether the runner is still serving (it is stopped after a crash or
@@ -1995,6 +2890,8 @@ impl Runner {
 
     fn stop(&mut self, why: String) -> RunnerError {
         self.alive = false;
+        crate::windows::finished(self.pid());
+        self.windows = Default::default();
         let _ = self.child.kill();
         let _ = self.child.wait();
         if let Some(plugin) = self.starting.take()
@@ -2045,7 +2942,9 @@ impl Runner {
         }
         #[cfg(unix)]
         if let (
-            Request::Render { shm: Some(_), .. } | Request::DialogPixels { shm: Some(_), .. },
+            Request::Render { shm: Some(_), .. }
+            | Request::DialogPixels { shm: Some(_), .. }
+            | Request::ReadFile { shm: Some(_), .. },
             Some(shm),
         ) = (request, &self.shm)
             && let Err(e) = shm.send_fd(self.stdin.as_ref().expect("open until dropped"))
@@ -2057,13 +2956,26 @@ impl Runner {
 
     /// The runner's next message.
     fn receive(&mut self, timeout: Duration) -> Result<Reply, RunnerError> {
-        let until = std::time::Instant::now() + timeout;
-        match self.message(until, &mut Watch::default())? {
-            Some(message) => self.reply(message),
-            None => Err(self.stop(format!(
-                "the plug-in did not answer within {} s and was stopped",
-                timeout.as_secs()
-            ))),
+        self.receive_while(timeout, |_| false)
+    }
+
+    /// [`Self::receive`], but a plug-in with a window open that `waits` for the user is not
+    /// stuck: it has all the time they need.
+    fn receive_while(
+        &mut self,
+        timeout: Duration,
+        waits: fn(&crate::windows::Open) -> bool,
+    ) -> Result<Reply, RunnerError> {
+        let mut watch = Watch::default();
+        loop {
+            let began = std::time::Instant::now();
+            let until = began + timeout;
+            match self.message(until, &mut watch)? {
+                Some(message) => return self.reply(message),
+                None if self.progress_at.is_some_and(|at| at >= began) => {}
+                None if waits(&self.windows) => {}
+                None => return Err(self.not_answering(timeout)),
+            }
         }
     }
 
@@ -2074,10 +2986,13 @@ impl Runner {
         until: std::time::Instant,
         watch: &mut Watch,
     ) -> Result<Option<io::Result<Vec<u8>>>, RunnerError> {
+        let mut check = std::time::Instant::now() + memory::EVERY;
         loop {
             let left = until.saturating_duration_since(std::time::Instant::now());
             match self.replies.recv_timeout(left.min(memory::EVERY)) {
                 Ok(message) => match self.answered(message)? {
+                    // Continuous updates must not starve the memory and preview checks.
+                    None if std::time::Instant::now() >= check.min(until) => {}
                     None => continue,
                     message => return Ok(message),
                 },
@@ -2089,7 +3004,17 @@ impl Runner {
                 self.stop("it took too much memory".into());
                 return Err(RunnerError::TooMuchMemory(bytes));
             }
-            if left <= memory::EVERY {
+            #[cfg(windows)]
+            if let Some(plugin) = &self.plugin
+                && (self.windows).look(self.child.id(), plugin, self.unseen, self.shows)
+            {
+                (self.restores, self.starting) = (None, None);
+                self.stop("it opened a window".into());
+                return Err(RunnerError::Unseen);
+            }
+            let now = std::time::Instant::now();
+            check = now + memory::EVERY;
+            if now >= until {
                 return Ok(None);
             }
         }
@@ -2112,6 +3037,25 @@ impl Runner {
         let Ok(Reply::Asks(question)) = bae_model::read_json::<Reply>(bytes) else {
             return Ok(Some(message));
         };
+        if let Asked::Panel(update) = question {
+            crate::windows::post(update);
+            self.send(&Request::Answer(Answer::Noted))?;
+            return Ok(None);
+        }
+        if matches!(question, Asked::Refresh) {
+            crate::windows::request_refresh();
+            self.send(&Request::Answer(Answer::Noted))?;
+            return Ok(None);
+        }
+        if let Asked::Progress(progress) = question {
+            let tick = matches!(progress, crate::windows::Progress::Tick(..));
+            let reply = crate::windows::update(self.pid(), progress);
+            if tick && reply != Answer::Cancelled {
+                self.progress_at = Some(std::time::Instant::now());
+            }
+            self.send(&Request::Answer(reply))?;
+            return Ok(None);
+        }
         self.starting = None;
         let answer = match General::installed() {
             Some(general) => general.answer(&question),
@@ -2126,17 +3070,39 @@ impl Runner {
 
     /// The runner's reply to a frame, waited for with [`Patience`]: as long
     /// as the runner works on it.
-    fn receive_frame(&mut self) -> Result<Reply, RunnerError> {
+    fn receive_frame(&mut self, cancellable: bool) -> Result<Reply, RunnerError> {
+        let mut signalled = false;
         let p = self.patience;
         let asked = std::time::Instant::now();
         let mut last = (asked, self.cpu.and_then(|f| f(&self.child)));
         let mut working = asked;
         let mut watch = Watch::default();
         loop {
-            if let Some(message) = self.message(last.0 + p.every, &mut watch)? {
-                return self.reply(message);
+            // Reuse the memory watch's wakeups. Keep the CPU sampling interval
+            // and the hard stop for plug-ins which never poll the host.
+            let check = last.0 + p.every;
+            let until = if cancellable && !signalled {
+                check.min(std::time::Instant::now() + memory::EVERY)
+            } else {
+                check
+            };
+            if let Some(message) = self.message(until, &mut watch)? {
+                let reply = self.reply(message);
+                if signalled && matches!(reply, Err(RunnerError::Cancelled)) {
+                    // Only a runner that mapped this frame can have polled its flag.
+                    self.mapped = true;
+                    return Err(RunnerError::Superseded);
+                }
+                return reply;
             }
             let now = std::time::Instant::now();
+            if cancellable && !signalled && self.wanted.as_ref().is_some_and(|wanted| !wanted()) {
+                self.shm.as_mut().unwrap().signal();
+                signalled = true;
+            }
+            if now < check {
+                continue;
+            }
             let cpu = self.cpu.and_then(|f| f(&self.child));
             let quiet = match (last.1, cpu) {
                 (Some(before), Some(after)) => {
@@ -2149,7 +3115,8 @@ impl Runner {
                 _ => None,
             };
             last = (now, cpu);
-            if let Some(why) = p.give_up(now - asked, quiet) {
+            let since = now - self.progress_at.unwrap_or(asked).max(asked);
+            if let Some(why) = p.give_up(since, quiet.map(|q| q.min(since))) {
                 return Err(self.stop(why));
             }
             if now - asked >= p.min && self.wanted.as_ref().is_some_and(|w| !w()) {
@@ -2168,6 +3135,8 @@ impl Runner {
             Err(_) => return Err(self.crashed()),
         };
         (self.restores, self.starting) = (None, None);
+        #[cfg(windows)]
+        self.windows.answered();
         match reply {
             Reply::Failed(m) => Err(RunnerError::Failed(m)),
             Reply::Cancelled => Err(RunnerError::Cancelled),
@@ -2180,8 +3149,145 @@ impl Runner {
     fn exchange_frame(&mut self, request: &Request) -> Result<Reply, RunnerError> {
         let renders = matches!(request, Request::Render { .. });
         let _turn = renders.then(|| self.turn());
+        let cancellable = matches!(
+            request,
+            Request::Render {
+                cancellable: true,
+                ..
+            }
+        );
+        if cancellable {
+            let last = self
+                .shm
+                .as_mut()
+                .and_then(|s| s.map.last_mut())
+                .ok_or_else(|| RunnerError::Failed("no frame memory to render in".into()))?;
+            *last = 0;
+        }
         self.send(request)?;
-        self.receive_frame()
+        self.receive_frame(cancellable)
+    }
+
+    /// [`Self::exchange`] for what loads the plug-in, which may wait for the user. One that
+    /// does nothing meanwhile is among [`doing_nothing`].
+    fn loads(&mut self, request: &Request) -> Result<Reply, RunnerError> {
+        self.send(request)?;
+        let timeout = self.load_timeout;
+        let mut until = std::time::Instant::now() + timeout;
+        let mut watch = Watch::default();
+        let mut idle = Idle::new(self.cpu.and_then(|f| f(&self.child)));
+        loop {
+            let look = std::time::Instant::now() + Idle::EVERY;
+            if let Some(message) = self.message(until.min(look), &mut watch)? {
+                return self.reply(message);
+            }
+            let waits = self.windows.any();
+            if let Some(at) = self.progress_at {
+                until = until.max(at + timeout);
+            }
+            if std::time::Instant::now() >= until {
+                if !waits {
+                    return Err(self.not_answering(timeout));
+                }
+                until += timeout;
+            }
+            // (Of those that wait for the user BAE knows.)
+            let cpu = self.cpu.and_then(|f| f(&self.child));
+            idle.look(cpu, waits, std::time::Instant::now());
+        }
+    }
+
+    /// Stops the runner, whose plug-in did not answer for `timeout`.
+    fn not_answering(&mut self, timeout: Duration) -> RunnerError {
+        self.stop(format!(
+            "the plug-in did not answer within {} s and was stopped",
+            timeout.as_secs()
+        ))
+    }
+
+    /// Start just the file plug-in. Unlike a resident, it keeps serving
+    /// requests on this connection for as long as it is needed.
+    pub fn file_formats(&mut self, plugin: &Path) -> Result<Vec<FileFormat>, RunnerError> {
+        match self.loads(&Request::FileFormats(plugin.to_owned()))? {
+            Reply::FileFormats(formats) => Ok(formats),
+            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        }
+    }
+
+    /// Test a file in the process that owns the callbacks.
+    pub fn verify_file(&mut self, reader: &FileFormat, path: &Path) -> Result<bool, RunnerError> {
+        let ask = Request::VerifyFile(reader.index, reader.signature, path.to_owned());
+        match self.exchange_frame(&ask)? {
+            Reply::Verified(yes) => Ok(yes),
+            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        }
+    }
+
+    /// Start a reader and keep its private options in this process.
+    pub fn open_file(
+        &mut self,
+        reader: &FileFormat,
+        path: &Path,
+    ) -> Result<(usize, FileInfo), RunnerError> {
+        let ask = Request::OpenFile(reader.index, reader.signature, path.to_owned());
+        match self.exchange(&ask, LOAD_TIMEOUT)? {
+            Reply::OpenedFile(id, info) => Ok((id, info)),
+            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        }
+    }
+
+    /// Draw directly into frame memory. Rows are padded as in
+    /// [`Depth::row_bytes`]. The bytes stay borrowed until the next request.
+    pub fn read_file_frame(
+        &mut self,
+        id: usize,
+        info: FileInfo,
+        at: FileTime,
+    ) -> Result<&[u8], RunnerError> {
+        let len = info
+            .argb_bytes()
+            .ok_or_else(|| RunnerError::Failed("invalid AEIO frame dimensions".into()))?;
+        self.frame_memory(len + WORLD_SLACK)?;
+        self.read_file(id, FileRead::Picture(info.size, at), len)
+    }
+
+    /// Borrow interleaved native-endian signed 16-bit stereo samples. Reserve
+    /// a whole block once, even when the first request is a one-sample seek.
+    pub fn read_file_sound(
+        &mut self,
+        id: usize,
+        first: u32,
+        count: u32,
+    ) -> Result<&[u8], RunnerError> {
+        if !(1..=FILE_SOUND_BLOCK).contains(&count) || first.checked_add(count).is_none() {
+            return Err(RunnerError::Failed("invalid AEIO sample range".into()));
+        }
+        self.frame_memory((FILE_SOUND_BLOCK as usize + 1) * 4)?;
+        self.read_file(id, FileRead::Sound(first, count), count as usize * 4)
+    }
+
+    fn read_file(&mut self, id: usize, read: FileRead, len: usize) -> Result<&[u8], RunnerError> {
+        let ask = Request::ReadFile {
+            id,
+            read,
+            shm: (!self.mapped).then(|| self.shm.as_ref().unwrap().spec()),
+        };
+        self.told_where = true;
+        match self.exchange_frame(&ask)? {
+            Reply::Rendered => {
+                self.mapped = true;
+                Ok(&self.shm.as_ref().unwrap().map[..len])
+            }
+            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        }
+    }
+
+    /// Close the input. The reader can open more files without another startup.
+    pub fn close_file(&mut self, id: usize) -> Result<(), RunnerError> {
+        match self.exchange(&Request::CloseFile(id), LOAD_TIMEOUT)? {
+            Reply::Done => Ok(()),
+            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        }
     }
 
     /// Every effect of a plug-in file.
@@ -2192,7 +3298,7 @@ impl Runner {
         let request = Request::Describe {
             plugin: plugin.to_owned(),
         };
-        match self.exchange(&request, self.load_timeout)? {
+        match self.loads(&request)? {
             Reply::Described(e) => Ok(e),
             other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
         }
@@ -2205,7 +3311,7 @@ impl Runner {
             plugin: plugin.to_owned(),
             effect,
         };
-        match self.exchange(&request, self.load_timeout)? {
+        match self.loads(&request)? {
             Reply::Loaded(e) => Ok(e),
             other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
         }
@@ -2218,7 +3324,7 @@ impl Runner {
         at: FrameTime,
         values: &[ParamValue],
         frame: Frame,
-        comp: &[CompLayer],
+        comp: &CompList,
         context: &FrameContext,
     ) -> Result<PreRendered, RunnerError> {
         let question = Question {
@@ -2232,21 +3338,29 @@ impl Runner {
         if let Some(said) = self.answers.to(&question) {
             return Ok(said);
         }
-        let request = Request::Bounds {
-            instance,
-            at,
-            values: values.to_vec(),
-            frame,
-            comp: self.told_layers(comp),
-            context: self.told(instance, context),
-        };
-        match self.exchange_frame(&request)? {
-            Reply::Bounds(said) => {
-                self.answers.keep(&question, &said);
-                Ok(said)
-            }
-            Reply::NeedsLayers(what) => Err(RunnerError::NeedsLayers(what)),
-            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        let mut again = false;
+        loop {
+            let request = Request::Bounds {
+                instance,
+                at,
+                values: values.to_vec(),
+                frame,
+                comp: self.list_told(comp),
+                context: self.told(instance, context),
+            };
+            return match self.exchange_frame(&request)? {
+                Reply::Bounds(said) => {
+                    self.answers.keep(&question, &said);
+                    Ok(said)
+                }
+                Reply::NeedsList if !again => {
+                    self.tell_all_again();
+                    again = true;
+                    continue;
+                }
+                Reply::NeedsLayers(what) => Err(RunnerError::NeedsLayers(what)),
+                other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+            };
         }
     }
 
@@ -2255,33 +3369,103 @@ impl Runner {
     /// pixels into it as [`FrameLayout`] places them, then
     /// [`Self::render_in_place`].
     pub fn frame_memory(&mut self, len: usize) -> Result<FrameMemory, RunnerError> {
+        if let Some(output) = self.output.take() {
+            if output.available() {
+                self.shm = Some(output.reclaim());
+            } else {
+                // Leave this mapping with the reader even if the runner has
+                // to remap, crashes or exits before the commands are submitted.
+                let spare = self.spare.take();
+                self.unmap()?;
+                self.spare = Some(output);
+                if let Some(spare) = spare.filter(|s| s.available() && Self::fits(s.len, len)) {
+                    self.shm = Some(spare.reclaim());
+                    self.shm_id += 1;
+                }
+            }
+        }
         let fits = self.frame_memory_fits(len);
         let len = len.next_multiple_of(REGION_ALIGN).max(REGION_ALIGN);
         if !fits {
+            // (Or there would be both until the runner maps the new one.)
+            if self.shm.is_some() {
+                self.unmap()?;
+            }
             let shm = Shm::create(len)
                 .map_err(|e| RunnerError::Failed(format!("cannot make frame memory: {e}")))?;
             self.shm = Some(shm);
             self.shm_id += 1;
             self.mapped = false;
         }
-        let shm = self.shm.as_mut().unwrap();
-        Ok(FrameMemory {
-            ptr: shm.map.as_mut_ptr(),
+        Ok(memory_of(self.shm.as_mut().unwrap(), self.shm_id))
+    }
+
+    /// `shm` is the frame memory from now on, whose number this is: a frame's pictures are in
+    /// it already. (What BAE has of the one before on the GPU has to be gone.)
+    pub fn set_frame_memory(&mut self, shm: Shm) -> Result<u64, RunnerError> {
+        self.unmap()?;
+        self.shm = Some(shm);
+        self.shm_id += 1;
+        Ok(self.shm_id)
+    }
+
+    /// Reuse the current mapping before considering the spare. The caller
+    /// allows switching only after submitting its own pending reads.
+    pub fn can_write_output(&self, allow_switch: bool) -> bool {
+        self.output.as_ref().is_none_or(FrameHold::available)
+            || (allow_switch && self.spare.as_ref().is_none_or(FrameHold::available))
+    }
+
+    /// Lend the output before releasing the runner. Until the GPU lets go
+    /// of the hold another render must use another mapping and buffer id.
+    pub fn hold_frame(&mut self) -> FrameHold {
+        let shm = self.shm.take().expect("a rendered frame");
+        let hold = FrameHold {
             len: shm.map.len(),
-            id: self.shm_id,
-            #[cfg(windows)]
-            mapping: shm.map.section(),
-        })
+            memory: Arc::new(Mutex::new(shm)),
+        };
+        self.output = Some(hold.clone());
+        hold
+    }
+
+    fn current_len(&self) -> usize {
+        self.output.as_ref().map_or_else(
+            || self.shm.as_ref().map_or(0, |shm| shm.map.len()),
+            |h| h.len,
+        )
+    }
+
+    /// Bytes of frame memory there are.
+    pub fn frame_memory_len(&self) -> usize {
+        self.current_len() + self.spare.as_ref().map_or(0, |s| s.len)
+    }
+
+    /// The frame memory goes, for BAE and for the runner. (What BAE has of it on the GPU
+    /// has to be gone.) The next frame gets a new one.
+    pub fn give_frame_memory_back(&mut self) -> Result<(), RunnerError> {
+        self.unmap()
+    }
+
+    fn unmap(&mut self) -> Result<(), RunnerError> {
+        self.output = None;
+        self.spare = None;
+        (self.shm, self.mapped) = (None, false);
+        if std::mem::take(&mut self.told_where) {
+            self.exchange(&Request::Unmap, LOAD_TIMEOUT)?;
+        }
+        Ok(())
     }
 
     /// Whether the frame memory there is stays for a frame of `len` bytes (0:
     /// any): it is large enough, and not many times that, left from a frame
     /// with many layers.
     pub fn frame_memory_fits(&self, len: usize) -> bool {
-        self.shm.as_ref().is_some_and(|s| {
-            let there = s.map.len();
-            len == 0 || (there >= len && (there <= KEPT_FRAME_MEMORY || there / 4 <= len))
-        })
+        Self::fits(self.current_len(), len)
+    }
+
+    fn fits(there: usize, len: usize) -> bool {
+        there > 0
+            && (len == 0 || (there >= len && (there <= KEPT_FRAME_MEMORY || there / 4 <= len)))
     }
 
     /// Renders the frame in the frame memory ([`Self::frame_memory`], laid
@@ -2295,47 +3479,56 @@ impl Runner {
         values: &[ParamValue],
         frame: Frame,
         others: &[OtherFrame],
-        comp: &[CompLayer],
+        comp: &CompList,
         context: &FrameContext,
     ) -> Result<(), RunnerError> {
-        let context = self.told(instance, context);
-        let shm = self
-            .shm
-            .as_ref()
-            .ok_or_else(|| RunnerError::Failed("no frame memory to render in".into()))?;
-        let request = Request::Render {
-            instance,
-            at,
-            values: values.to_vec(),
-            frame,
-            others: others.to_vec(),
-            shm: (!self.mapped).then(|| shm.spec()),
-            comp: self.told_layers(comp),
-            context,
-        };
-        match self.exchange_frame(&request)? {
-            Reply::Rendered => {
-                self.mapped = true;
-                Ok(())
-            }
-            Reply::RenderedAsking(times, unheard) => {
-                self.mapped = true;
-                (self.asked, self.unheard) = (times, unheard);
-                Ok(())
-            }
-            Reply::NeedsLayers(what) => {
-                self.mapped = true;
-                Err(RunnerError::NeedsLayers(what))
-            }
-            Reply::NeedsTimes => {
-                self.mapped = true;
-                Err(RunnerError::NeedsTimes)
-            }
-            Reply::NeedsSounds(asks) => {
-                self.mapped = true;
-                Err(RunnerError::NeedsSounds(asks))
-            }
-            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        let mut again = false;
+        loop {
+            let context = self.told(instance, context);
+            let comp = self.list_told(comp);
+            let shm = self
+                .shm
+                .as_ref()
+                .ok_or_else(|| RunnerError::Failed("no frame memory to render in".into()))?;
+            let request = Request::Render {
+                instance,
+                at,
+                values: values.to_vec(),
+                frame,
+                others: others.to_vec(),
+                shm: (!self.mapped).then(|| shm.spec()),
+                cancellable: self.wanted.is_some(),
+                comp,
+                context,
+            };
+            self.told_where = true;
+            let reply = self.exchange_frame(&request)?;
+            // (All of these come from a runner that has the frame memory.)
+            self.mapped |= matches!(
+                reply,
+                Reply::Rendered
+                    | Reply::RenderedAsking(..)
+                    | Reply::NeedsLayers(_)
+                    | Reply::NeedsTimes
+                    | Reply::NeedsSounds(_)
+                    | Reply::NeedsList
+            );
+            return match reply {
+                Reply::Rendered => Ok(()),
+                Reply::RenderedAsking(times, unheard, moments) => {
+                    (self.asked, self.unheard, self.moments) = (times, unheard, moments);
+                    Ok(())
+                }
+                Reply::NeedsList if !again => {
+                    self.tell_all_again();
+                    again = true;
+                    continue;
+                }
+                Reply::NeedsLayers(what) => Err(RunnerError::NeedsLayers(what)),
+                Reply::NeedsTimes => Err(RunnerError::NeedsTimes),
+                Reply::NeedsSounds(asks) => Err(RunnerError::NeedsSounds(asks)),
+                other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+            };
         }
     }
 
@@ -2343,6 +3536,12 @@ impl Runner {
     /// ([`Reply::RenderedAsking`]).
     pub fn take_asked(&mut self) -> Vec<f64> {
         std::mem::take(&mut self.asked)
+    }
+
+    /// The comp times the last frame asked about and was not told of
+    /// ([`Reply::RenderedAsking`]).
+    pub fn take_moments(&mut self) -> Vec<f64> {
+        std::mem::take(&mut self.moments)
     }
 
     /// The sounds the last frame was sent and did not ask for
@@ -2363,7 +3562,7 @@ impl Runner {
         frame: Frame,
         input: &[u8],
         others: &[(OtherFrame, &[u8])],
-        comp: &[CompLayer],
+        comp: &CompList,
         context: &FrameContext,
     ) -> Result<&[u8], RunnerError> {
         let meta: Vec<OtherFrame> = others.iter().map(|(o, _)| *o).collect();
@@ -2385,27 +3584,129 @@ impl Runner {
         &mut self,
         active_comp: Option<&CompInfo>,
         stamp: u64,
-        script: &mut dyn FnMut(&str) -> ScriptOutcome,
+        script: RunScript<'_>,
     ) -> Result<u64, RunnerError> {
+        self.idle_again = false;
         let mut stamp = stamp;
         let request = Request::Idle {
             active_comp: active_comp.cloned(),
             stamp,
         };
-        let mut reply = self.exchange(&request, RENDER_TIMEOUT)?;
+        let waits = crate::windows::Open::any;
+        self.send(&request)?;
+        let mut reply = self.receive_while(RENDER_TIMEOUT, waits)?;
         loop {
             match reply {
                 Reply::Done => return Ok(stamp),
-                Reply::Script { source } => {
+                Reply::IdleAgain => {
+                    self.idle_again = true;
+                    return Ok(stamp);
+                }
+                Reply::Script(asked) => {
                     let result;
-                    (result, stamp) = script(&source);
-                    reply =
-                        self.exchange(&Request::ScriptDone { result, stamp }, RENDER_TIMEOUT)?;
+                    (result, stamp) = script(&asked);
+                    self.send(&Request::ScriptDone { result, stamp })?;
+                    reply = self.receive_while(RENDER_TIMEOUT, waits)?;
                 }
                 other => {
                     return Err(RunnerError::Failed(format!("unexpected reply {other:?}")));
                 }
             }
+        }
+    }
+
+    /// Whether the plug-in asked for more in its last idle time.
+    pub fn wants_idle_again(&self) -> bool {
+        self.idle_again
+    }
+
+    /// Starts the general plug-in `plugin` as one that stays, `owner` BAE's main window on
+    /// Windows.
+    pub fn stay(&mut self, plugin: &Path, owner: usize) -> Result<Stays, RunnerError> {
+        self.stay_with_scripts(plugin, owner, |_| {
+            (Err("BAE runs no scripts here".into()), 0)
+        })
+    }
+
+    /// As [`Self::stay`], also answering scripts during the entry point, before
+    /// a [`crate::stay::Resident`] can serve the plug-in. Only time spent waiting
+    /// for the plug-in counts towards its startup timeout.
+    pub fn stay_with_scripts(
+        &mut self,
+        plugin: &Path,
+        owner: usize,
+        script: impl FnMut(&PluginScript) -> ScriptOutcome,
+    ) -> Result<Stays, RunnerError> {
+        self.stay_for_commands(plugin, None, owner, script)
+    }
+
+    /// Host the menus of an effect or of the general plug-ins of this file.
+    pub fn stay_for_commands(
+        &mut self,
+        plugin: &Path,
+        effect: Option<u32>,
+        owner: usize,
+        mut script: impl FnMut(&PluginScript) -> ScriptOutcome,
+    ) -> Result<Stays, RunnerError> {
+        let mut request = Request::Stay {
+            plugin: plugin.to_owned(),
+            effect,
+            owner,
+        };
+        let mut left = self.load_timeout;
+        loop {
+            let start = std::time::Instant::now();
+            match self.exchange(&request, left)? {
+                Reply::Stays(stays) => return Ok(stays),
+                Reply::Script(asked) => {
+                    if self.is_unseen() {
+                        // Discovery may be followed by a second, visible start.
+                        // Run the script only in the latter process. This
+                        // runner is waiting for an answer it will never get.
+                        self.stop("restarting before a startup script".into());
+                        return Err(RunnerError::NeedsStartupScript);
+                    }
+                    left = left.saturating_sub(start.elapsed());
+                    if left.is_zero() {
+                        return Err(self.not_answering(self.load_timeout));
+                    }
+                    let (result, stamp) = script(&asked);
+                    request = Request::ScriptDone { result, stamp };
+                }
+                other => return Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+            }
+        }
+    }
+
+    /// What the runner says from now on, for somebody else to read ([`crate::stay`]).
+    pub(crate) fn take_replies(&mut self) -> Receiver<io::Result<Vec<u8>>> {
+        std::mem::replace(&mut self.replies, channel().1)
+    }
+
+    /// Sends what has no reply ([`crate::stay`]).
+    pub(crate) fn tell(&mut self, request: &Request) -> Result<(), RunnerError> {
+        self.send(request)
+    }
+
+    /// `message` of a runner nobody asked: `None` for a question it was answered.
+    pub(crate) fn unasked(
+        &mut self,
+        message: io::Result<Vec<u8>>,
+    ) -> Result<Option<Reply>, RunnerError> {
+        match self.answered(message)? {
+            Some(message) => self.reply(message).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// Stops it if it takes too much memory ([`crate::memory`]).
+    pub(crate) fn looked_at(&mut self, watch: &mut Watch) -> Result<(), RunnerError> {
+        match watch.look(&self.child) {
+            Some(bytes) => {
+                self.stop("it took too much memory".into());
+                Err(RunnerError::TooMuchMemory(bytes))
+            }
+            None => Ok(()),
         }
     }
 
@@ -2423,6 +3724,7 @@ const SETDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 
 impl Drop for Runner {
     fn drop(&mut self) {
+        crate::windows::finished(self.pid());
         // The end of its input: the runner sets the plug-in down and exits.
         drop(self.stdin.take());
         if self.alive {
@@ -2562,6 +3864,52 @@ pub(crate) fn layer_of(id: u32) -> CompLayer {
     }
 }
 
+#[cfg(all(test, windows))]
+#[test]
+fn user_runner_keeps_the_plugin_for_window_tracking() {
+    let program = Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32/where.exe");
+    let plugin = Path::new("example.aex");
+    let runner = Runner::start_for_user(&program, plugin).unwrap();
+    assert!(runner.is_for_user() && !runner.is_unseen());
+    assert_eq!(runner.plugin.as_deref(), Some(plugin));
+}
+
+#[cfg(test)]
+mod idle_tests {
+    use super::*;
+
+    /// A plug-in counts as doing nothing after three seconds without work, until it works
+    /// again, has a window open for the user, or is done.
+    #[test]
+    fn a_plug_in_that_waits_for_nothing_is_counted() {
+        let mut idle = Idle::new(Some(Duration::ZERO));
+        let begin = idle.worked;
+        let ms = Duration::from_millis;
+        let look = |idle: &mut Idle, at: u64, cpu: Option<u64>, waits| {
+            idle.look(cpu.map(ms), waits, begin + ms(at));
+            idle.counts
+        };
+        // It works, then it stands still.
+        assert!(!look(&mut idle, 500, Some(400), false));
+        assert!(!look(&mut idle, 3000, Some(401), false));
+        assert!(look(&mut idle, 3500, Some(401), false));
+        assert_eq!(doing_nothing(), 1);
+        assert!(look(&mut idle, 9000, Some(402), false));
+        assert!(!look(&mut idle, 9500, Some(700), false));
+        assert_eq!(doing_nothing(), 0);
+        // The user is asked something; then it stands still.
+        assert!(!look(&mut idle, 20_000, Some(700), true));
+        assert!(look(&mut idle, 23_000, Some(700), false));
+        // Of one whose CPU time is not known nothing is said.
+        assert!(!look(&mut idle, 40_000, None, false));
+        assert!(!look(&mut idle, 50_000, None, false));
+        assert!(!look(&mut idle, 50_500, Some(700), false));
+        assert!(look(&mut idle, 60_000, Some(700), false));
+        drop(idle);
+        assert_eq!(doing_nothing(), 0);
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -2616,7 +3964,13 @@ mod tests {
         assert_eq!(layout.input, 0..16384);
         assert!(layout.output.start >= layout.input.end + WORLD_SLACK);
         assert_eq!(layout.output.start % REGION_ALIGN, 0);
-        assert!(layout.len >= layout.output.end + WORLD_SLACK);
+        assert!(layout.len > layout.output.end + WORLD_SLACK);
+        // 64 x 48 x 4 plus exactly one slack region fills a page.
+        let mut exact = frame;
+        exact.output = Rect::sized(64, 48);
+        let layout = FrameLayout::new(&exact, &[]);
+        assert!(layout.len > layout.output.end + WORLD_SLACK);
+        assert_eq!(layout.len % REGION_ALIGN, 0);
     }
 
     /// A crash in CUDA's driver is not the plug-in's: its next runners have no CUDA,
@@ -2670,7 +4024,7 @@ mod tests {
     fn a_hang_is_told_from_a_crash() {
         let mut blind = script("blind-hang", "exec sleep 30");
         blind.set_patience(quick());
-        let e = blind.receive_frame().unwrap_err();
+        let e = blind.receive_frame(false).unwrap_err();
         assert!(e.timed_out(), "{e:?}");
         let mut killed = script("killed-hang", "head -c 1 >/dev/null; kill -KILL $$");
         let e = killed.describe(Path::new("x.plugin")).unwrap_err();
@@ -2690,7 +4044,7 @@ mod tests {
     #[test]
     fn a_plugin_that_hangs_on_a_quiet_question_is_stopped() {
         use crate::ui::{Modifiers, UiEvent};
-        let ask = |action| {
+        let run = |action, name: &str, body: &str| {
             let at = FrameTime {
                 time: 0,
                 step: 1,
@@ -2698,6 +4052,7 @@ mod tests {
             };
             let dialog = Dialog {
                 action,
+                disabled: false,
                 instance: 1,
                 owner: 0,
                 at,
@@ -2707,8 +4062,9 @@ mod tests {
                 comp: Vec::new(),
                 context: FrameContext::default(),
             };
-            let mut slow = script("quiet-hang", "sleep 1; exit 3");
+            let mut slow = script(name, body);
             slow.answer_within = Duration::from_millis(200);
+            slow.load_timeout = Duration::from_millis(800);
             let done = slow.dialog(
                 "x.plugin".into(),
                 0,
@@ -2717,11 +4073,15 @@ mod tests {
                 &mut |_, _| None,
                 &mut |_| (Err("no scripts".into()), 0),
             );
-            assert!(!slow.alive());
+            if done.as_ref().is_err_and(|e| e.timed_out()) {
+                assert!(!slow.alive());
+            }
             done.unwrap_err()
         };
+        let ask = |action| run(action, "quiet-hang", "sleep 1; exit 3");
         let event = |kind| {
             DialogAction::Event(UiEvent {
+                screen_origin: None,
                 param: 1,
                 panel: 1,
                 over: None,
@@ -2735,15 +4095,42 @@ mod tests {
             })
         };
         for action in [
+            DialogAction::New,
             DialogAction::Update,
             event(UiEventKind::Draw),
             event(UiEventKind::Hover),
+            event(UiEventKind::Drag { last: false }),
         ] {
             assert!(ask(action).timed_out(), "{action:?}");
         }
-        for action in [DialogAction::Options, event(UiEventKind::Click)] {
+        for action in [
+            DialogAction::Options,
+            event(UiEventKind::Click),
+            event(UiEventKind::Drag { last: true }),
+        ] {
             assert!(!ask(action).timed_out(), "{action:?}");
         }
+        let cold = run(
+            DialogAction::New,
+            "new-cold",
+            r#"sleep .35
+printf '\x0c\0\0\0"StateReady"'
+printf '\x11\0\0\0{"Failed":"fine"}'
+sleep 1"#,
+        );
+        assert!(
+            matches!(cold, RunnerError::Failed(ref why) if why == "fine"),
+            "{cold:?}"
+        );
+        let hung = run(
+            DialogAction::New,
+            "new-hung",
+            r#"printf '\x0c\0\0\0"StateReady"'
+sleep .45
+printf '\x11\0\0\0{"Failed":"late"}'
+sleep 1"#,
+        );
+        assert!(hung.timed_out(), "{hung:?}");
     }
 
     /// A plug-in that stops when it gets back what it keeps in the project does
@@ -2784,7 +4171,9 @@ done"#;
                 kept: Kept::new(kept.to_vec()),
                 ..FrameContext::default()
             };
-            runner.bounds(1, at, &[], frame, &[], &context).unwrap_err()
+            runner
+                .bounds(1, at, &[], frame, &CompList::default(), &context)
+                .unwrap_err()
         };
         let mut first = start("spoilt");
         assert!(matches!(
@@ -2886,7 +4275,7 @@ done"#;
             "while [ $SECONDS -lt 2 ]; do :; done\nprintf '\\012\\000\\000\\000\"Rendered\"'\nexec sleep 30",
         ));
         let asked = std::time::Instant::now();
-        let reply = slow.receive_frame();
+        let reply = slow.receive_frame(false);
         assert!(matches!(reply, Ok(Reply::Rendered)), "{reply:?}");
         assert!(asked.elapsed() >= Duration::from_millis(1000));
         assert!(slow.alive());
@@ -2908,7 +4297,7 @@ done"#;
             std::thread::sleep(Duration::from_millis(100));
             wanted.store(false, std::sync::atomic::Ordering::Relaxed);
         });
-        let e = busy.receive_frame().unwrap_err();
+        let e = busy.receive_frame(false).unwrap_err();
         flip.join().unwrap();
         let took = asked.elapsed();
         assert!(matches!(e, RunnerError::Abandoned), "{e:?}");
@@ -2926,7 +4315,7 @@ done"#;
     fn a_stuck_runner_is_stopped() {
         let mut idle = watched(script("idle", "exec sleep 30"));
         let asked = std::time::Instant::now();
-        let e = idle.receive_frame().unwrap_err();
+        let e = idle.receive_frame(false).unwrap_err();
         let took = asked.elapsed();
         assert!(
             matches!(&e, RunnerError::Crashed(m) if m.contains("stopped working")),
@@ -2940,7 +4329,7 @@ done"#;
 
         let mut busy = watched(script("busy", "while :; do :; done"));
         let asked = std::time::Instant::now();
-        let e = busy.receive_frame().unwrap_err();
+        let e = busy.receive_frame(false).unwrap_err();
         assert!(
             matches!(&e, RunnerError::Crashed(m) if m.contains("still not done")),
             "{e:?}"
@@ -2950,7 +4339,7 @@ done"#;
         let mut blind = script("blind", "exec sleep 30");
         blind.set_patience(quick());
         let asked = std::time::Instant::now();
-        let e = blind.receive_frame().unwrap_err();
+        let e = blind.receive_frame(false).unwrap_err();
         assert!(
             matches!(&e, RunnerError::Crashed(m) if m.contains("did not answer")),
             "{e:?}"

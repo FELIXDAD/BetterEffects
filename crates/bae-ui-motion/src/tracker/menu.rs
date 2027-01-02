@@ -53,6 +53,7 @@ impl SourceDialog {
                     &mut self.source,
                     &layers,
                     width,
+                    Choices::Required,
                 );
             });
             dialog::buttons(ui, self.source.is_some())
@@ -144,9 +145,10 @@ pub(super) fn show(ui: &mut Ui, cx: &mut PanelContext<'_>) {
     let property = trackable_selection(cx.stage, &session.lock());
     let shared = shared(cx.resources);
     let mut s = shared.lock().unwrap();
-    let current = s.current.clone().filter(|t| {
-        cx.stage.has_prim(t) && query::owning_comp(cx.stage, t) == session.lock().active_comp
-    });
+    let current = s
+        .active_track(cx.stage)
+        .filter(|t| query::owning_comp(cx.stage, t) == session.lock().active_comp)
+        .cloned();
     let editable = current
         .as_ref()
         .is_some_and(|p| query::locked_layer_of(cx.stage, p).is_none());

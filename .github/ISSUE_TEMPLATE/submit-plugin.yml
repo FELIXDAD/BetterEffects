@@ -1,0 +1,161 @@
+name: 提交插件 / Submit a plug-in
+description: 把插件交到 BAE 的插件市场，或者先登记 / For the plug-in market of BAE, or to register it first
+title: "[插件] "
+labels: ["插件投稿"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        先照[提交指南](https://github.com/FELIXDAD/BetterEffects/blob/main/docs/plugins/market.md)做完第 3.1 到 3.3 段，再填这张表。BAE 扩展使用 0.2.18 的 API 1.2。仅官网按钮、格式和连接可直接填。
+        First do parts 3.1 to 3.3 of the [guide](https://github.com/FELIXDAD/BetterEffects/blob/main/docs/plugins/market.en.md), then complete this form. BAE extensions use API 1.2 in 0.2.18. Website-only entries, formats and connections may skip those steps.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: 种类 / Kind
+      description: 一个插件含几种时，选主要的那一种。/ If there is more than one, select the main one.
+      options:
+        - 效果 / Effect
+        - 转场 / Transition
+        - 动画预设 / Animation preset
+        - 工程模板 / Project template
+        - 脚本工具 / Script tool
+        - 字体 / Font
+        - 皮肤 / Skin
+        - AE 插件（.aex、.plugin）/ AE plug-in
+        - AE 脚本（.jsx）/ AE script
+        - AE 扩展面板（CEP）/ AE extension panel
+        - LUT / LUT (lut)
+        - 配色和渐变 / Colors and gradients (palette)
+        - 缓动曲线 / Easing curve (easing)
+        - 表达式 / Expression (expression)
+        - 文字样式 / Text style (text-style)
+        - 图形 / Graphic (graphic)
+        - 画笔 / Brush (brush)
+        - 基本图形模板 / Essential Graphics template (essential-graphics)
+        - 合成预设 / Composition preset (composition-preset)
+        - 输出预设 / Output preset (output-preset)
+        - 视频 / Video (video)
+        - 图片和纹理 / Pictures and textures (picture)
+        - 音效 / Sound effect (sound-effect)
+        - 音乐 / Music (music)
+        - 三维模型和环境光 / 3D models and environment lights (model)
+        - 加面板 / A new panel (panel)
+        - 换工具 / Another tool in place of BAE's (tool)
+        - 查看器辅助 / Viewer guides (viewer-guide)
+        - Agent 技能 / Agent skill (agent-skill)
+        - 工作区 / Workspace (workspace)
+        - 快捷键方案 / Keyboard shortcuts (keymap)
+        - 语言包 / Language pack (language)
+        - 插件汉化词库 / Translated names of plug-ins (plugin-names)
+        - 教程 / Tutorial (tutorial)
+        - 仅官网按钮 / Website only
+        - 登记导入导出格式或连接 / Register a format or connection
+    validations:
+      required: true
+  - type: input
+    id: category
+    attributes:
+      label: 分类 / Category
+      description: 从[种类全表](https://github.com/FELIXDAD/BetterEffects/blob/main/docs/plugins/market-kinds.md)里选，写编号。/ Write an ID from the [table](https://github.com/FELIXDAD/BetterEffects/blob/main/docs/plugins/market-kinds.md).
+      placeholder: color-correction
+    validations:
+      required: true
+  - type: input
+    id: address
+    attributes:
+      label: 仓库地址 / Address of the repository
+      description: 还没有发布包的，写介绍它的网页。/ If there is no package yet, write the address of its web page.
+      placeholder: https://github.com/example/soft-tint
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本号 / Version number
+      description: 和 Release 的标签一样。还没有发布包的，不用填。/ The same as the tag of the release. Leave it empty if there is no package yet.
+      placeholder: v1.0.0
+  - type: dropdown
+    id: license
+    attributes:
+      label: 许可证 / License
+      options:
+        - MIT
+        - Apache-2.0
+        - BSD-2-Clause
+        - BSD-3-Clause
+        - MPL-2.0
+        - GPL-3.0
+        - LGPL-3.0
+        - CC0-1.0
+        - CC-BY-4.0
+        - CC-BY-SA-4.0
+        - OFL-1.1（字体 / fonts）
+        - 指南 2.8.3 里的另一种，写在最下面 / Another one from rule 2.8.3, write it at the bottom
+        - 别的，写在最下面 / A different one, write it at the bottom
+        - 收费或者要登录，只放官网的按钮（2.13.3）/ Costs money or needs a login, only a button to its website (2.13.3)
+    validations:
+      required: true
+  - type: dropdown
+    id: source
+    attributes:
+      label: 源码 / Source code
+      options:
+        - 公开，在上面的仓库里 / Public, in the repository above
+        - 不公开 / Not public
+    validations:
+      required: true
+  - type: textarea
+    id: extension
+    attributes:
+      label: BAE 扩展必须填 / Necessary for BAE extensions
+      description: |
+        按指南第 8 节写出入口、所需权限和怎样验证。替代工具须写明替代位置及保存的路径类型。
+        Give the entry point, requested permissions and a way to test them (section 8). For tools, name the slot and the path type saved.
+      placeholder: |
+        入口 / Entry: panel/index.html
+        权限 / Permissions: project = "read"
+        验证步骤 / Steps:
+        替代位置与保存结果 / Slot and result: path.pen, Bézier
+  - type: textarea
+    id: closed
+    attributes:
+      label: 看不到源码的插件必须填 / Necessary if the source code is not public
+      description: |
+        .aex、.plugin、.jsxbin 和压缩过的 CEP 扩展。别的不用填。For .aex, .plugin, .jsxbin and minified CEP extensions. For the others, leave it empty.
+        1. 支持哪些系统（指南 2.13.5）。Which systems it supports (rule 2.13.5).
+        2. 怎么证明你是作者（指南 2.13.2）。How you show that you are the author (rule 2.13.2).
+      placeholder: |
+        系统 / Systems:
+        证明 / Proof:
+  - type: checkboxes
+    id: tracking
+    attributes:
+      label: 新版本 / Updates
+      description: 默认跟踪你在 GitHub 上的 Release，带代码的更新须经人工审核。/ By default we track your GitHub releases. Updates with code need human review.
+      options:
+        - label: "不跟踪我以后的 Release（--no-follow）。/ Do not track my future releases (--no-follow)."
+  - type: checkboxes
+    id: agreed
+    attributes:
+      label: 逐条确认 / Confirm each line
+      options:
+        - label: 里面的每一样都是我做的，或者许可证允许转发（2.8.5）。/ I made all parts myself, or their license lets me share them (2.8.5).
+          required: true
+        - label: 编号不会再改，前 31 个字节是唯一的（2.3）。/ The IDs are final, and their first 31 bytes are unique (2.3).
+          required: true
+        - label: 图和文件里没有我的用户名和路径（2.6.5）。/ The pictures and files do not contain my user name or my paths (2.6.5).
+          required: true
+        - label: "检查命令只说 ok，我自己装过、用过（3.2）。仅官网按钮和登记项不用勾。/ The check says only ok, and I installed and used it (3.2). Skip this for website-only entries and registrations."
+        - label: 两个文件都在 Release 里，从我的仓库能装上（3.3）。仅官网按钮和登记项不用勾。/ The two files are in the release, and it installs from my repository (3.3). Skip this for website-only entries and registrations.
+  - type: textarea
+    id: check
+    attributes:
+      label: 检查命令的原样输出 / Unchanged output of the check
+      description: AI 做的插件必须贴（指南 0.5.6）。仅官网按钮和登记项不用贴。/ Necessary if an AI made the plug-in (rule 0.5.6). Skip this for website-only entries and registrations.
+      placeholder: "soft-tint: ok — com.example.soft-tint 1.0.0 (API 1.0), effects: com.example.soft-tint/soft-tint"
+      render: text
+  - type: textarea
+    id: more
+    attributes:
+      label: 别的要说的 / Anything else
+      description: 许可证的名字、要登记的种类，或者想告诉我们的话。/ The name of the license, the kind to register, or what you want to tell us.

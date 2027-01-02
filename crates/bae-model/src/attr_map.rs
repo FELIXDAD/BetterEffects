@@ -211,6 +211,17 @@ impl AttrMap {
         }
     }
 
+    /// Locate a namespace once, skipping all unrelated attributes.
+    pub fn with_prefix<'a>(
+        &'a self,
+        prefix: &'a str,
+    ) -> impl Iterator<Item = &'a (AttrName, AttrSpec)> {
+        let start = self.at(prefix).unwrap_or_else(|i| i);
+        self.0[start..]
+            .iter()
+            .take_while(move |(name, _)| name.starts_with(prefix))
+    }
+
     pub fn iter(&self) -> Iter<'_> {
         Iter(self.0.iter())
     }

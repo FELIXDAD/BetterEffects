@@ -14,9 +14,10 @@
 //! effect registries. Script entries use the application command registry.
 
 use bae_model::ColdSort as _;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use bae_app::{Owner, Registry};
 use bae_model::{EffectDef, EffectRegistry};
@@ -24,15 +25,20 @@ use bae_render::{Effect, EffectLibrary};
 
 use crate::declarative::DeclarativeEffect;
 use crate::diag::Diagnostic;
+use crate::locale::{Locale, ZH};
 use crate::manifest::{EffectImplementation, MANIFEST_FILE, PluginManifest};
 use crate::native::{NativeConfig, NativeEffect, NativePlugin, Notice, NoticeKind, Notices};
 use crate::package::{DirSource, Package, PackageSource};
+use crate::scripts::SwitchedOff;
+use crate::trial::Trials;
 
 /// Where a plugin was found. Ties between equal versions go to the more
-/// specific scope (spec §6.4): project > user > system > bundled.
+/// specific scope (spec §6.4): project > user > system > bundled > built in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Scope {
-    /// Shipped with the application.
+    /// BAE's own effects and presets ([`crate::built_in`]).
+    BuiltIn,
+    /// Beside the application, where whoever set it up can put more.
     Bundled,
     /// Installed for all users.
     System,
@@ -71,6 +77,8 @@ pub struct Candidate {
     pub scope: Scope,
     /// The parsed, validated manifest.
     pub manifest: PluginManifest,
+    /// When the manifest was written: the same version can be put there again.
+    pub written: Option<SystemTime>,
 }
 
 /// Result of a scan: candidates and problems by package path.
@@ -97,9 +105,20 @@ pub struct LoadedPlugin {
     pub native_effects: Vec<Arc<NativeEffect>>,
     /// Warnings at load (e.g. contributions this host does not run yet).
     pub warnings: Vec<Diagnostic>,
+    /// When its manifest was written, for a package on the disk.
+    pub written: Option<SystemTime>,
 }
 
 impl LoadedPlugin {
+    /// Only installed pages are eligible for the Window menu. A project
+    /// directory was never approved as a source of executable web content.
+    pub fn panels(&self) -> &[crate::manifest::PanelDecl] {
+        if self.scope == Scope::Project || self.package.root.is_none() {
+            return &[];
+        }
+        &self.package.manifest.panels
+    }
+
     /// The plugin id.
     pub fn id(&self) -> &str {
         self.package.id()
@@ -161,7 +180,7 @@ pub struct EffectRegistries {
 
 impl EffectRegistrar for EffectRegistries {
     fn foreign_owner(&self, match_name: &str, plugin_id: &str) -> Option<String> {
-        let existing = self.definitions.get(match_name)?;
+        let existing = self.definitions.registered(match_name)?;
         match existing.plugin.as_ref().map(|p| p.id.as_str()) {
             Some(owner) if owner == plugin_id => None,
             Some(owner) => Some(format!("plugin {owner}")),
@@ -237,6 +256,11 @@ pub struct PluginHost {
     bindings: Option<Arc<dyn crate::scripts::ScriptBindings>>,
     native: NativeConfig,
     notices: Notices,
+    trials: Option<Arc<Trials>>,
+    disabled: BTreeSet<String>,
+    /// Those of them that BAE switched off itself, and what is in them.
+    slow: BTreeSet<String>,
+    switched_off: Vec<SwitchedOff>,
 }
 
 impl PluginHost {
@@ -279,7 +303,84 @@ impl PluginHost {
             bindings,
             native: NativeConfig::from_env(),
             notices: Notices::default(),
+            disabled: BTreeSet::new(),
+            slow: BTreeSet::new(),
+            switched_off: Vec::new(),
+            trials: None,
         }
+    }
+
+    /// Has what somebody else wrote drawn small and timed before it is drawn ([`crate::trial`]):
+    /// the effects loaded from now on.
+    pub fn set_trials(&mut self, trials: Trials) {
+        self.trials = Some(Arc::new(trials));
+    }
+
+    /// The plug-ins the user does not want loaded, from the next search on.
+    pub fn set_disabled(&mut self, ids: BTreeSet<String>) {
+        self.disabled = ids;
+    }
+
+    /// Those of them that are too slow for the graphics card.
+    pub(crate) fn set_slow(&mut self, ids: BTreeSet<String>) {
+        self.slow = ids;
+    }
+
+    /// The effects that are not loaded because they are too slow for the graphics card, as of the
+    /// last search.
+    pub fn switched_off(&self) -> &[SwitchedOff] {
+        &self.switched_off
+    }
+
+    fn note_switched_off(&mut self, report: &ScanReport) {
+        let slow = |c: &&Candidate| self.slow.contains(&c.manifest.plugin.id);
+        let mut found = BTreeMap::new();
+        for c in report.candidates.iter().filter(slow) {
+            let locale = Locale::read(&DirSource::new(&c.path)).unwrap_or_default();
+            for effect in &c.manifest.effects {
+                let zh = locale.of(ZH, &["effect", &effect.id, "name"]);
+                let entry = SwitchedOff {
+                    effect: c.manifest.effect_full_id(effect),
+                    name: effect.name.clone(),
+                    name_zh: zh.map(str::to_owned),
+                    category: effect.category.clone(),
+                };
+                found.insert(entry.effect.clone(), entry);
+            }
+        }
+        let found: Vec<_> = found.into_values().collect();
+        if found != self.switched_off {
+            if let Some(bindings) = &self.bindings {
+                bindings.switched_off(&found);
+            }
+            self.switched_off = found;
+        }
+    }
+
+    /// Of `report`'s packages those to load. The ones that are not for this BAE become problems
+    /// of it: an older version of the same plug-in may be.
+    fn choose(&self, report: &mut ScanReport) -> Vec<Candidate> {
+        let version = semver::Version::parse(bae_platform::VERSION).expect("BAE's own version");
+        let platform = crate::id::current_platform();
+        let mut fit = Vec::new();
+        for c in std::mem::take(&mut report.candidates) {
+            if self.disabled.contains(&c.manifest.plugin.id) {
+                continue;
+            }
+            match c.manifest.fits(&version, platform) {
+                Ok(()) => fit.push(c),
+                Err(why) => report.failed.push((
+                    c.path,
+                    vec![Diagnostic::error(MANIFEST_FILE, why.to_string())],
+                )),
+            }
+        }
+        let best: BTreeSet<PathBuf> = (Self::select(&fit).into_iter())
+            .map(|c| c.path.clone())
+            .collect();
+        fit.retain(|c| best.contains(&c.path));
+        fit.cold_sort_by(|a, b| a.manifest.plugin.id.cmp(&b.manifest.plugin.id));
+        fit
     }
 
     /// Package roots under `dir`: `dir` itself if it holds a manifest, its
@@ -336,6 +437,7 @@ impl PluginHost {
                             report.failed.push((path, diags));
                         } else {
                             report.candidates.push(Candidate {
+                                written: written(&path),
                                 path,
                                 scope: dir.scope,
                                 manifest,
@@ -376,10 +478,12 @@ impl PluginHost {
         dirs: &[PluginDir],
         target: &mut dyn EffectRegistrar,
     ) -> (Vec<String>, Vec<(PathBuf, Vec<Diagnostic>)>) {
-        let report = Self::scan(dirs);
+        let mut report = Self::scan(dirs);
+        self.note_switched_off(&report);
+        let chosen = self.choose(&mut report);
         let mut problems = report.failed;
         let mut loaded = Vec::new();
-        for c in Self::select(&report.candidates) {
+        for c in chosen {
             match self.load_from(&DirSource::new(&c.path), c.scope, target) {
                 Ok(p) => loaded.push(p.id().to_owned()),
                 Err(LoadError::Invalid(d)) => problems.push((c.path.clone(), d)),
@@ -400,12 +504,13 @@ impl PluginHost {
         dirs: &[PluginDir],
         target: &mut dyn EffectRegistrar,
     ) -> (usize, usize, Vec<(PathBuf, Vec<Diagnostic>)>) {
-        let report = Self::scan(dirs);
+        let mut report = Self::scan(dirs);
+        self.note_switched_off(&report);
+        let chosen = self.choose(&mut report);
         let mut problems = report.failed;
-        let chosen = Self::select(&report.candidates);
         let as_before = |p: &LoadedPlugin, c: &Candidate| {
             let (old, new) = (&p.package.manifest.plugin, &c.manifest.plugin);
-            old.id == new.id && old.version == new.version
+            old.id == new.id && old.version == new.version && p.written == c.written
         };
         // (Those that are part of BAE are nowhere on the disk.)
         let gone =
@@ -419,7 +524,7 @@ impl PluginHost {
         }
         let mut found = 0;
         for c in chosen {
-            if self.plugins().any(|p| as_before(p, c)) {
+            if self.plugins().any(|p| as_before(p, &c)) {
                 continue;
             }
             let problem = match self.load_from(&DirSource::new(&c.path), c.scope, target) {
@@ -443,8 +548,12 @@ impl PluginHost {
         scope: Scope,
         target: &mut dyn EffectRegistrar,
     ) -> Result<&LoadedPlugin, LoadError> {
-        let package = Package::load(source).map_err(LoadError::Invalid)?;
-        self.load_package(package, scope, target)
+        let package = match scope {
+            Scope::BuiltIn => Package::load_builtin(source),
+            Scope::User => Package::load_with(source, true, false),
+            _ => Package::load(source),
+        };
+        self.load_package(package.map_err(LoadError::Invalid)?, scope, target)
     }
 
     /// Registers an already loaded package.
@@ -455,6 +564,13 @@ impl PluginHost {
         target: &mut dyn EffectRegistrar,
     ) -> Result<&LoadedPlugin, LoadError> {
         let id = package.id().to_owned();
+        // A project did not go through the market's installation checks.
+        if scope == Scope::Project {
+            let faults = package.check_loops();
+            if !faults.is_empty() {
+                return Err(LoadError::Invalid(faults));
+            }
+        }
         // Conflicts with entries owned by someone else.
         for e in &package.effects {
             if let Some(owner) = target.foreign_owner(&e.def.match_name, &id) {
@@ -464,7 +580,7 @@ impl PluginHost {
                 });
             }
         }
-        let effects = DeclarativeEffect::from_package(&package);
+        let effects = DeclarativeEffect::from_package_tried(&package, self.trials.as_ref());
         let mut warnings = package.warnings.clone();
         let (native, native_effects) = match self.load_native(&package, scope) {
             Ok(n) => n,
@@ -489,22 +605,15 @@ impl PluginHost {
             .install(&id, package.scripts.as_ref(), scope)
             .map_err(|e| LoadError::Invalid(vec![e]))?;
         self.remove_effects(&id, target);
-        if let Some(bindings) = &self.bindings {
-            bindings.update(
-                &id,
-                package
-                    .scripts
-                    .as_ref()
-                    .map_or(&[], |p| p.entries.as_slice()),
-            );
-        }
         for effect in &effects {
             target.register(&id, effect.def().clone(), effect.clone() as Arc<dyn Effect>);
         }
         for effect in &native_effects {
             target.register(&id, effect.def().clone(), effect.clone() as Arc<dyn Effect>);
         }
+        package.locale.publish(&package.manifest);
         let plugin = LoadedPlugin {
+            written: package.root.as_deref().and_then(written),
             package,
             scope,
             effects,
@@ -512,6 +621,19 @@ impl PluginHost {
             native_effects,
             warnings,
         };
+        if let Some(bindings) = &self.bindings {
+            let entries = plugin
+                .package
+                .scripts
+                .as_ref()
+                .map_or(&[][..], |p| p.entries.as_slice());
+            bindings.update(
+                &id,
+                entries,
+                &plugin.package.template_entries(),
+                Some(&plugin),
+            );
+        }
         Ok(self.plugins.entry(id).insert_entry(plugin).into_mut())
     }
 
@@ -553,7 +675,7 @@ impl PluginHost {
         let report = self.remove_effects(id, target)?;
         self.commands().unregister_owner(&Owner::plugin(id));
         if let Some(bindings) = &self.bindings {
-            bindings.update(id, &[]);
+            bindings.update(id, &[], &[], None);
         }
         Some(report)
     }
@@ -611,6 +733,12 @@ impl PluginHost {
     pub fn plugins(&self) -> impl ExactSizeIterator<Item = &LoadedPlugin> + '_ {
         self.plugins.values()
     }
+}
+
+/// When the manifest of the package at `root` was written.
+fn written(root: &Path) -> Option<SystemTime> {
+    let manifest = std::fs::metadata(root.join(MANIFEST_FILE)).ok()?;
+    manifest.modified().ok()
 }
 
 fn is_hidden(p: &Path) -> bool {

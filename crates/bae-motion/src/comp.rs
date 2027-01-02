@@ -1,6 +1,7 @@
 //! Comp and project-panel commands: `comp.create`, `comp.set_settings`, `comp.set_switch`,
 //! `comp.set_work_area`, `comp.trim_to_work_area`, `folder.create`.
 
+use bae_model::schema::default_camera_attr;
 use bae_model::{
     AttrSpec, Command, CommandError, FrameRate, PrimPath, PrimType, Stage, Time, Transaction, Value,
 };
@@ -97,6 +98,28 @@ pub struct CreateCompParams {
 
 impl Command for CreateComp {
     type Params = CreateCompParams;
+    bae_model::read_command_params!(CreateCompParams {
+        name = default,
+        parent = default,
+        folder = default,
+        width = default_width,
+        height = default_height,
+        fps = default_fps,
+        duration = default,
+        bg_color = default,
+        pixel_aspect = default,
+        drop_frame = default,
+        resolution = default,
+        start_timecode = default,
+        shutter_angle = default,
+        shutter_phase = default,
+        samples_per_frame = default,
+        adaptive_sample_limit = default,
+        preserve_frame_rate = default,
+        preserve_resolution = default,
+        renderer = default,
+        label = default,
+    });
     type Output = CompOutput;
     const ID: &'static str = "comp.create";
     const TITLE: &'static str = "New Composition";
@@ -369,12 +392,81 @@ fn move_top_layers(
     })
 }
 
+/// The default camera of `comp`, which was as `was` says before its size changed, as AE leaves
+/// it (26.2.1): its zoom stays, or everything in front of and behind the comp's plane would
+/// move, and it goes as far as the layers do (`by`), whether it was turned or not.
+fn keep_default_camera(
+    tx: &mut Transaction<'_>,
+    comp: &PrimPath,
+    was: &query::CompInfo,
+    by: [f64; 2],
+) -> Result<(), CommandError> {
+    let Some(now) = query::comp_info(tx.stage(), comp) else {
+        return Ok(());
+    };
+    let kept = |tx: &Transaction<'_>, attr: &str| {
+        let view = tx.stage().prim(comp)?;
+        view.value(&default_camera_attr(attr)?).cloned()
+    };
+    let name = |attr: &str| default_camera_attr(attr).unwrap_or_default();
+    let zoom = bae_anim::default_camera_zoom(was.width, was.pixel_aspect);
+    // (It is focused as far as its zoom.)
+    for attr in ["camera:zoom", "camera:focus_distance"] {
+        if kept(tx, attr).is_none() {
+            set(tx, comp, &name(attr), Value::Float(zoom))?;
+        }
+    }
+    let zoom = kept(tx, "camera:zoom").and_then(|z| z.as_f64());
+    let zoom = zoom.unwrap_or_default();
+    let own = |of: &query::CompInfo, z: f64| {
+        let [x, y] = [of.width, of.height].map(|side| f64::from(side) / 2.0);
+        [x, y, z]
+    };
+    for (attr, z) in [
+        ("transform:position", -zoom),
+        ("transform:point_of_interest", 0.0),
+    ] {
+        let at = match kept(tx, attr) {
+            Some(Value::Vec3(v)) => Some(v),
+            _ => None,
+        };
+        let [x, y, depth] = at.unwrap_or(own(was, z));
+        let to = [x + by[0], y + by[1], depth];
+        // (In the middle, where it is by itself, it needs no place of its own.)
+        if at.is_some() || to != own(&now, z) {
+            set(tx, comp, &name(attr), Value::Vec3(to))?;
+        }
+    }
+    Ok(())
+}
+
 impl Command for SetCompSettings {
     type Params = CompSettingsParams;
+    bae_model::read_command_params!(CompSettingsParams {
+        comp,
+        name = default,
+        width = default,
+        height = default,
+        anchor = default,
+        pixel_aspect = default,
+        fps = default,
+        drop_frame = default,
+        resolution = default,
+        start_timecode = default,
+        duration = default,
+        bg_color = default,
+        shutter_angle = default,
+        shutter_phase = default,
+        samples_per_frame = default,
+        adaptive_sample_limit = default,
+        preserve_frame_rate = default,
+        preserve_resolution = default,
+        renderer = default,
+    });
     type Output = ();
     const ID: &'static str = "comp.set_settings";
     const TITLE: &'static str = "Composition Settings";
-    const DESCRIPTION: &'static str = "Change a comp's settings (AE Composition Settings, Cmd/Ctrl+K): name, size, pixel aspect ratio, frame rate, resolution, start timecode, duration, background color, motion blur shutter and samples, preserve options, 3D renderer. Resizing moves unparented layers with the anchor (default center) so they keep their place in the frame.";
+    const DESCRIPTION: &'static str = "Change a comp's settings (AE Composition Settings, Cmd/Ctrl+K): name, size, pixel aspect ratio, frame rate, resolution, start timecode, duration (the layers end where they did, as in AE), background color, motion blur shutter and samples, preserve options, 3D renderer. Resizing moves unparented layers with the anchor (default center) so they keep their place in the frame.";
 
     fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<(), CommandError> {
         let info = query::comp_info(tx.stage(), &p.comp)
@@ -383,22 +475,23 @@ impl Command for SetCompSettings {
             if name.is_empty() {
                 return Err(fail("the comp name cannot be empty"));
             }
-            set(tx, &p.comp, "name", Value::String(name.to_owned()))?;
+            crate::rename::rename(tx, &p.comp, name)?;
         }
         let width = p.width.unwrap_or(info.width);
         let height = p.height.unwrap_or(info.height);
         if !(1..=30_000).contains(&width) || !(1..=30_000).contains(&height) {
             return Err(fail("comp size must be between 1 and 30000 pixels"));
         }
+        let mut moved = [0.0; 2];
         if (width, height) != (info.width, info.height) {
             set(tx, &p.comp, "width", Value::Int(i64::from(width)))?;
             set(tx, &p.comp, "height", Value::Int(i64::from(height)))?;
             let f = p.anchor.unwrap_or_default().factor();
-            let d = [
+            moved = [
                 (f64::from(width) - f64::from(info.width)) * f[0],
                 (f64::from(height) - f64::from(info.height)) * f[1],
             ];
-            move_top_layers(tx, &p.comp, d)?;
+            move_top_layers(tx, &p.comp, moved)?;
             let old = [f64::from(info.width), f64::from(info.height)];
             crate::source_size::resized(tx, &p.comp, Some(old))?;
         }
@@ -407,6 +500,10 @@ impl Command for SetCompSettings {
                 return Err(fail("pixel aspect ratio must be between 0.01 and 100"));
             }
             set(tx, &p.comp, "pixel_aspect", Value::Float(a))?;
+        }
+        let aspect = p.pixel_aspect.unwrap_or(info.pixel_aspect);
+        if (width, height, aspect) != (info.width, info.height, info.pixel_aspect) {
+            keep_default_camera(tx, &p.comp, &info, moved)?;
         }
         if let Some(fps) = p.fps {
             if !FRAME_RATE_RANGE.contains(&fps) {
@@ -437,64 +534,23 @@ impl Command for SetCompSettings {
         if let Some(d) = p.duration
             && d != info.duration
         {
-            if d.0 <= 0 {
-                return Err(fail("duration must be positive"));
-            }
-            set(tx, &p.comp, "duration", Value::Time(d))?;
-            // Keep the work area inside the comp; a full-length one (no
-            // stored duration) follows the new end, like AE.
-            let ws = info.work_area.start;
-            let stored = tx
-                .stage()
-                .prim(&p.comp)
-                .and_then(|v| v.value("work_area_duration"))
-                .and_then(|v| v.as_time());
-            if ws >= d {
-                set(tx, &p.comp, "work_area_start", Value::Time(Time::ZERO))?;
-                set(tx, &p.comp, "work_area_duration", Value::Time(d))?;
-            } else if let Some(wd) = stored
-                && ws + wd > d
-            {
-                set(tx, &p.comp, "work_area_duration", Value::Time(d - ws))?;
-            } else if stored.is_some() && info.work_area.end == info.duration && ws == Time::ZERO {
-                // A work area covering the whole comp keeps covering it.
-                set(tx, &p.comp, "work_area_duration", Value::Time(d))?;
-            }
+            // (With the frame rate it has by now.)
+            crate::comp_length::set_length(tx, &info, d)?;
         }
         if let Some(c) = p.bg_color {
             set(tx, &p.comp, "bg_color", Value::Color(c))?;
         }
         if let Some(a) = p.shutter_angle {
-            set(
-                tx,
-                &p.comp,
-                "shutter_angle",
-                Value::Float(a.clamp(0.0, 720.0)),
-            )?;
+            set(tx, &p.comp, "shutter_angle", Value::Float(a))?;
         }
         if let Some(a) = p.shutter_phase {
-            set(
-                tx,
-                &p.comp,
-                "shutter_phase",
-                Value::Float(a.clamp(-360.0, 360.0)),
-            )?;
+            set(tx, &p.comp, "shutter_phase", Value::Float(a))?;
         }
         if let Some(n) = p.samples_per_frame {
-            set(
-                tx,
-                &p.comp,
-                "motion_blur_samples",
-                Value::Int(n.clamp(2, 64)),
-            )?;
+            set(tx, &p.comp, "motion_blur_samples", Value::Int(n))?;
         }
         if let Some(n) = p.adaptive_sample_limit {
-            set(
-                tx,
-                &p.comp,
-                "motion_blur_adaptive_limit",
-                Value::Int(n.clamp(16, 256)),
-            )?;
+            set(tx, &p.comp, "motion_blur_adaptive_limit", Value::Int(n))?;
         }
         if let Some(b) = p.preserve_frame_rate {
             set(tx, &p.comp, "preserve_frame_rate", Value::Bool(b))?;
@@ -555,6 +611,7 @@ pub struct SetCompSwitchParams {
 
 impl Command for SetCompSwitch {
     type Params = SetCompSwitchParams;
+    bae_model::read_command_params!(SetCompSwitchParams { comp, switch, on, nested = default });
     type Output = ();
     const ID: &'static str = "comp.set_switch";
     const TITLE: &'static str = "Composition Switch";
@@ -605,6 +662,7 @@ pub struct SetWorkAreaParams {
 
 impl Command for SetWorkArea {
     type Params = SetWorkAreaParams;
+    bae_model::read_command_params!(SetWorkAreaParams { comp, start = default, end = default });
     type Output = ();
     const ID: &'static str = "comp.set_work_area";
     const TITLE: &'static str = "Set Work Area";
@@ -618,8 +676,16 @@ impl Command for SetWorkArea {
         let snap = |t: Time| rate.frame_to_time(rate.time_to_frame(t + Time(frame.0 / 2)));
         let mut start = p.start.map_or(info.work_area.start, snap);
         let mut end = p.end.map_or(info.work_area.end, snap);
-        start = start.clamp(Time::ZERO, info.duration);
-        end = end.clamp(Time::ZERO, info.duration);
+        let inside = [0.0, info.duration.as_seconds()];
+        for (given, what, time) in [
+            (p.start, "start (seconds)", &mut start),
+            (p.end, "end (seconds)", &mut end),
+        ] {
+            if given.is_some() {
+                tx.within(&p.comp, what, time.as_seconds(), inside);
+            }
+            *time = (*time).clamp(Time::ZERO, info.duration);
+        }
         // AE 26.2.1 (B, N): a start at the end or after it takes everything up to the
         // comp's end, an end at the start or before it everything from 0.
         if end <= start {
@@ -650,6 +716,7 @@ pub struct SetPosterTimeParams {
 
 impl Command for SetPosterTime {
     type Params = SetPosterTimeParams;
+    bae_model::read_command_params!(SetPosterTimeParams { comp, time });
     type Output = ();
     const ID: &'static str = "comp.set_poster_time";
     const TITLE: &'static str = "Set Poster Time";
@@ -681,15 +748,16 @@ pub struct CropCompParams {
 
 impl Command for CropComp {
     type Params = CropCompParams;
+    bae_model::read_command_params!(CropCompParams { comp, rect });
     type Output = ();
     const ID: &'static str = "comp.crop";
     const TITLE: &'static str = "Crop Comp";
     const DESCRIPTION: &'static str = "Composition > Crop Comp to Region of Interest / to Selected Layer(s) Bounds: the comp becomes the size of `rect` and the top-level layers move so that what was inside it stays in place on screen.";
 
     fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<(), CommandError> {
-        let old = query::comp_info(tx.stage(), &p.comp)
-            .map(|c| [f64::from(c.width), f64::from(c.height)])
+        let was = query::comp_info(tx.stage(), &p.comp)
             .ok_or_else(|| fail(format!("{} is not a comp", p.comp)))?;
+        let old = [f64::from(was.width), f64::from(was.height)];
         let [l, t, r, b] = p.rect;
         let (l, t, r, b) = (l.floor(), t.floor(), r.ceil(), b.ceil());
         let (w, h) = (r - l, b - t);
@@ -699,6 +767,7 @@ impl Command for CropComp {
         set(tx, &p.comp, "width", Value::Int(w as i64))?;
         set(tx, &p.comp, "height", Value::Int(h as i64))?;
         move_top_layers(tx, &p.comp, [-l, -t])?;
+        keep_default_camera(tx, &p.comp, &was, [-l, -t])?;
         crate::source_size::resized(tx, &p.comp, Some(old))
     }
 }
@@ -714,6 +783,7 @@ pub struct TrimCompParams {
 
 impl Command for TrimCompToWorkArea {
     type Params = TrimCompParams;
+    bae_model::read_command_params!(TrimCompParams { comp });
     type Output = ();
     const ID: &'static str = "comp.trim_to_work_area";
     const TITLE: &'static str = "Trim Comp to Work Area";
@@ -728,6 +798,7 @@ impl Command for TrimCompToWorkArea {
         let layers: Vec<_> = layers
             .map(|l| (l.clone(), query::layer_timing(tx.stage(), &l)))
             .collect();
+        crate::comp_length::keep_ends(tx, &p.comp)?;
         set(tx, &p.comp, "duration", Value::Time(duration))?;
         // AE shifts every layer, locked ones too: the comp's range moves, not what the
         // layers show. What is over an end of the comp then goes (AE 26.2.1). (Of a layer
@@ -756,6 +827,9 @@ pub struct CreateFolder;
 
 #[derive(Deserialize, JsonSchema)]
 pub struct CreateFolderParams {
+    /// Items dropped on New Folder, moved together with their descendants.
+    #[serde(default)]
+    pub items: Vec<PrimPath>,
     /// Display name (default "Untitled N").
     #[serde(default)]
     pub name: Option<String>,
@@ -775,6 +849,12 @@ pub struct PathOutput {
 
 impl Command for CreateFolder {
     type Params = CreateFolderParams;
+    bae_model::read_command_params!(CreateFolderParams {
+        items = default,
+        name = default,
+        parent = default,
+        label = default,
+    });
     type Output = PathOutput;
     const ID: &'static str = "folder.create";
     const TITLE: &'static str = "New Folder";
@@ -787,6 +867,15 @@ impl Command for CreateFolder {
             crate::names::next_numbered(tx, &parent, crate::names::localized("Untitled"))
         });
         let path = create_project_folder(tx, &parent, name, p.label)?;
+        if !p.items.is_empty() {
+            MoveItems.run(
+                tx,
+                MoveItemsParams {
+                    items: p.items,
+                    folder: Some(path.clone()),
+                },
+            )?;
+        }
         Ok(PathOutput { path })
     }
 }
@@ -870,6 +959,7 @@ fn retarget_everywhere(
 
 impl Command for MoveItems {
     type Params = MoveItemsParams;
+    bae_model::read_command_params!(MoveItemsParams { items, folder = default });
     type Output = MoveItemsOutput;
     const ID: &'static str = "item.move";
     const TITLE: &'static str = "Move Items";
@@ -889,14 +979,18 @@ impl Command for MoveItems {
         {
             return Err(fail(format!("{folder} is not a folder")));
         }
-        let mut paths = Vec::new();
         for item in &p.items {
-            if !is_item(tx.stage(), item) {
+            if !is_item(stage, item) {
                 return Err(fail(format!("{item} is not a project item")));
             }
             if folder == *item || folder.ancestors().any(|a| a == *item) {
                 return Err(fail("a folder cannot go into itself"));
             }
+        }
+        // Move each selected subtree just once, even when children came first.
+        let roots = crate::items::outermost(&p.items);
+        let mut paths = Vec::with_capacity(roots.len());
+        for item in &roots {
             if item.parent().as_ref() == Some(&folder) {
                 paths.push(item.clone());
                 continue;
@@ -915,6 +1009,20 @@ impl Command for MoveItems {
             )?;
             retarget_everywhere(tx, item, &to)?;
             paths.push(to);
+        }
+        // Include descendants and duplicates in the original order in the reply.
+        if roots.len() != p.items.len() {
+            let moved: std::collections::HashMap<_, _> = roots.iter().zip(&paths).collect();
+            paths = p
+                .items
+                .iter()
+                .map(|item| {
+                    std::iter::once(item.clone())
+                        .chain(item.ancestors())
+                        .find_map(|root| item.reparent(&root, moved.get(&root)?))
+                        .expect("each selected item belongs to a moved tree")
+                })
+                .collect();
         }
         Ok(MoveItemsOutput { paths })
     }

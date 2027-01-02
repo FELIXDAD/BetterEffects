@@ -10,16 +10,16 @@
 //! the group and button rows, always); AE takes the others' defaults.
 
 use super::super::{
-    Fields, arbitrary_map, lumetri, mesh_warp, old_text, paint, profiles, puppet, shown,
+    Fields, arbitrary_map, lumetri, mesh_warp, old_text, paint, profiles, puppet, roto, shown,
 };
 use super::ae_params::{AE_PARAMS, KINDS};
 use super::definitions::{Definition, Definitions};
 use super::streams::mask_id;
 use super::*;
-use bae_model::EffectDef;
 use bae_model::effect::{
     EffectParamDef, OWN_LAYER, ParamKind, PointDefaultSpace, ae_name, layer_stage_id, param_id,
 };
+use bae_model::{ColdCollect, EffectDef};
 use std::borrow::Cow;
 
 // `PF_Param_*`.
@@ -48,6 +48,15 @@ pub(super) const POINT_3D: u8 = 18;
 pub trait EffectDefs {
     fn def(&self, match_name: &str) -> Option<EffectDef>;
     fn default_names(&self, _match_name: &str) -> Vec<String> {
+        Vec::new()
+    }
+    /// The names BAE shows for an effect nobody renamed, one a language: an
+    /// expression may have any of them.
+    fn shown_names(&self, match_name: &str) -> Vec<String> {
+        self.default_names(match_name)
+    }
+    /// The Chinese names of `def`'s parameters, by id.
+    fn param_names_zh(&self, _def: &EffectDef) -> Vec<(u32, String)> {
         Vec::new()
     }
     /// What the plug-in of an effect keeps of a new one besides its
@@ -174,7 +183,7 @@ fn is_stage(id: u32, def: &EffectDef) -> bool {
 
 /// A parameter `effect` has a value of that `def` lacks, or has of a kind the
 /// value cannot be of: `def` is another version's of the plug-in.
-pub(super) fn misfit(effect: &PrimTree, mn: &str, def: &EffectDef) -> Option<u32> {
+pub(super) fn misfit(effect: &PrimTree, mn: &str, def: &EffectDef, kept: bool) -> Option<u32> {
     let number = |kind| {
         matches!(
             kind,
@@ -191,6 +200,10 @@ pub(super) fn misfit(effect: &PrimTree, mn: &str, def: &EffectDef) -> Option<u32
             return Some(id);
         };
         let fits = match kind_of_value(mn, a) {
+            // The plug-in host uses x and y of a three-component value
+            // for a two-dimensional point, just as the importer does.
+            // Do not infer this from a saved definition of an older version.
+            Some(POINT_3D) if kind == POINT && !kept => true,
             Some(value @ (COLOR | POINT | POINT_3D)) => value == kind,
             Some(value) if number(value) => number(kind),
             _ => !number(kind) && !matches!(kind, COLOR | POINT | POINT_3D),
@@ -311,7 +324,7 @@ pub(super) fn plan<'a>(
         .iter()
         .filter_map(|(k, a)| Some((param_id(k)?, a)))
         .filter(|(id, _)| !arbitrary_map::is_own(mn, *id))
-        .collect();
+        .cold_map();
     let mut out = Vec::new();
     if mn == puppet::EFFECT {
         // The rest is in its group (`super::puppet`).
@@ -356,7 +369,7 @@ pub(super) fn plan<'a>(
         // plug-in: AE 26.2.1 resets controls then ("effect controls
         // conversion"), and L3tt3rM4pp3r2 ends it.
         let def = def.ok_or(Problem::NoDefinition)?;
-        if let Some(id) = misfit(effect, mn, def) {
+        if let Some(id) = misfit(effect, mn, def, false) {
             return Err(Problem::Parameter(id));
         }
         let own = |id: u32| old_text::is_own(mn, id) || is_stage(id, def);
@@ -384,16 +397,35 @@ pub(super) fn plan<'a>(
     Ok(out)
 }
 
-/// Parameter `id` of effect `mn` as AE names it.
-pub(super) fn param_name(mn: &str, id: u32) -> String {
+/// How many bytes of a match name AE has room for.
+const NAME: usize = 39;
+
+/// Parameter `id` of effect `mn` as AE names it. Where that is too long for AE,
+/// for effects that are none of its plug-ins' ([`Definition::is_ours`]), the
+/// effect's name is shorter in it and the number whole: AE 26.2.1 takes any
+/// name there, and who reads it goes by the number. (An AE plug-in's AE names
+/// itself.)
+pub(super) fn param_name(mn: &str, id: u32, ours: bool) -> String {
     let own: &[(&str, i32)] = match mn {
         paint::EFFECT => &paint::PARAMS,
         puppet::EFFECT => &puppet::PARAMS,
+        roto::EFFECT => &roto::PARAMS,
         _ => &[],
     };
     match own.iter().find(|(_, n)| *n as u32 == id) {
         Some((name, _)) => (*name).to_owned(),
-        None => format!("{mn}-{id:04}"),
+        None => {
+            let number = format!("-{id:04}");
+            let mut end = mn.len();
+            if ours {
+                end = end.min(NAME - number.len());
+                // (Two `-` would make the number a negative one.)
+                while !mn.is_char_boundary(end) || mn[..end].ends_with('-') {
+                    end -= 1;
+                }
+            }
+            format!("{}{number}", &mn[..end])
+        }
     }
 }
 
@@ -520,13 +552,18 @@ pub(super) fn slider(p: Option<&EffectParamDef>) -> Option<([f64; 4], u16, u16)>
             display,
             ..
         } => Some((
-            [*valid_min, *valid_max, *slider_min, *slider_max],
+            [
+                *valid_min,
+                *valid_max,
+                slider_min.min(*slider_max),
+                slider_min.max(*slider_max),
+            ],
             u16::from(*precision),
             match display.as_str() {
                 "percent" | "fraction" => 1,
                 "pixels" => 2,
                 _ => 0,
-            },
+            } | if slider_min > slider_max { 8 } else { 0 },
         )),
         _ => None,
     }
@@ -673,6 +710,10 @@ fn pard(kind: u8, p: Option<&EffectParamDef>, size: [f64; 2]) -> ([u8; 148], Opt
             word(&mut d, 56, dflt as u32);
             d[60] = dflt as u8;
             text = Some(String::new());
+            if let Some(p) = p.filter(|p| p.flags.nameless) {
+                d[16..48].fill(0);
+                text = Some(p.name.clone());
+            }
         }
         COLOR => {
             if let Some(Value::Color([r, g, b, a])) = p.and_then(|p| p.default.as_ref()) {
@@ -732,8 +773,12 @@ fn pard(kind: u8, p: Option<&EffectParamDef>, size: [f64; 2]) -> ([u8; 148], Opt
 /// numbers; an expression alone gets the default as its value.
 pub(super) fn as_kind(a: &AttrSpec, kind: u8, p: Option<&EffectParamDef>) -> AttrSpec {
     let mut a = a.clone();
-    let number = |v: &mut Value| {
-        if matches!(
+    let convert = |v: &mut Value| {
+        if kind == POINT
+            && let Value::Vec3([x, y, _]) = *v
+        {
+            *v = Value::Vec2([x, y]);
+        } else if matches!(
             kind,
             SLIDER | FIX_SLIDER | FLOAT_SLIDER | ANGLE | CHECKBOX | POPUP
         ) {
@@ -748,10 +793,10 @@ pub(super) fn as_kind(a: &AttrSpec, kind: u8, p: Option<&EffectParamDef>) -> Att
         a.value = p.and_then(|p| p.default.clone());
     }
     if let Some(v) = a.value.as_mut() {
-        number(v);
+        convert(v);
     }
     for k in a.keyframes.values_mut() {
-        number(&mut k.value);
+        convert(&mut k.value);
     }
     a
 }
@@ -808,6 +853,7 @@ impl Chunks {
         if unknown_layout(mn, &definition) {
             return Err(format_error(format!("effect {mn}: {:?}", Problem::Layout)));
         }
+        let ours = definition.is_ours();
         let Definition { def, part } = definition;
         // Its data has the chosen profiles; its menus say nothing.
         let chosen = def.as_deref().map_or(&[][..], |d| &d.params);
@@ -832,10 +878,13 @@ impl Chunks {
         }
         // Not renamed: AE shows the effect's name in its own language; AE
         // keeps the name it showed in `fnam`. One an expression names is
-        // written as a name of its own: AE 26.2.1 in Chinese turns off
-        // `effect("Slider Control")(1)` when it shows 滑块控制.
+        // written as a name of its own, the one the expression has: AE 26.2.1
+        // in Chinese turns off `effect("Slider Control")(1)` when it shows
+        // 滑块控制, in English `effect("滑块控制")(1)`.
         let name = name(effect);
-        let renamed = defs.is_quoted(name)
+        let quoted = defs.quoted_name(mn, name);
+        let name = quoted.as_deref().unwrap_or(name);
+        let renamed = quoted.is_some()
             || def.as_ref().is_none_or(|d| d.name != name)
                 && !defs.default_names(mn).iter().any(|n| n == name);
         let mut stream = Self::default();
@@ -882,15 +931,15 @@ impl Chunks {
         let stage = |id: u32| {
             let attr = bae_model::effect::param_attr(layer_stage_id(id));
             let said = effect.spec.attrs.get(attr.as_str());
-            let menu = match said.and_then(|a| a.value.as_ref()) {
-                Some(Value::Int(n)) => *n,
-                _ => super::super::first_stage(mn, id),
-            };
+            // (An exported parameter is a float.)
+            let menu = said.and_then(|a| a.value.as_ref()?.as_f64());
+            let first = || super::super::first_stage(mn, id);
+            let menu = menu.map_or_else(first, |n| n.round() as i64);
             let mut known = super::super::STAGES.iter();
             known.find(|(n, _)| *n == menu).map_or(0, |(_, ae)| *ae)
         };
         for p in &params {
-            let param = param_name(mn, p.id);
+            let param = param_name(mn, p.id, ours);
             table.match_name(&param);
             let (definition, text) = pard(p.kind, p.def, [size[0], size[1]]);
             table.leaf(b"pard", &definition);
@@ -928,7 +977,11 @@ impl Chunks {
                 {
                     let starts = p.def.map_or(0, |p| p.flags.default_ref);
                     let (tag, id) = match (p.kind, value) {
-                        (LAYER, Some(Value::PrimRef(r))) => (b"tdpi", layer_id(r.as_str())),
+                        // (One that is gone: where it starts, as AE has it.)
+                        (LAYER, Some(Value::PrimRef(r))) => {
+                            let own = (starts == OWN_LAYER).then_some(layer);
+                            (b"tdpi", layer_id(r.as_str()).or(own))
+                        }
                         (LAYER, _) if p.attr.is_none() && starts == OWN_LAYER => {
                             (b"tdpi", Some(layer))
                         }
@@ -982,23 +1035,32 @@ impl Chunks {
             let group = super::puppet::group(effect, timing, size, sourced)?;
             props.subgroup(puppet::GROUP, group);
         }
+        if let Some(Value::Bytes(strokes)) =
+            value(effect, roto::KEPT).filter(|_| mn == roto::EFFECT)
+        {
+            props.match_name(roto::STROKES);
+            props.list(b"tdgp", Self(strokes.to_vec()));
+        }
         let builtin = "ADBE Effect Built In Params";
         table.match_name(builtin);
         let mut end = [0; 148];
         end[15] = NO_DATA;
         table.leaf(b"pard", &end);
         // Compositing Options: Effect Opacity, the GPU switch;
-        // before them the mask the effect keeps to.
+        // before them the ordered mask references.
         let mut compositing = Self::group("Compositing Options");
-        let limit = match value(effect, bae_model::effect::MASK_ATTR) {
-            Some(Value::PrimRef(mask)) => mask_id(t, mask.as_str()),
-            _ => None,
-        };
-        if let Some(id) = limit {
+        let limits = (0..)
+            .map_while(|slot| value(effect, &bae_model::effect::mask_attr(slot)))
+            .filter_map(|v| mask_id(t, v.as_prim_ref()?.as_str()));
+        let mut parade = None;
+        for id in limits {
             let mut mask = Self::group("-_0_/-");
             mask.reference("ADBE Effect Path Stream Ref", timing, b"tdli", id);
-            let mut parade = Self::group("-_0_/-");
-            parade.subgroup("ADBE Effect Mask", mask);
+            parade
+                .get_or_insert_with(|| Self::group("-_0_/-"))
+                .subgroup("ADBE Effect Mask", mask);
+        }
+        if let Some(parade) = parade {
             compositing.subgroup("ADBE Effect Mask Parade", parade);
         }
         compositing.attributes(effect, timing, &[builtin])?;
@@ -1007,7 +1069,7 @@ impl Chunks {
         stream.list(b"tdgp", props.end());
         let state = arbitrary_map::data(mn, &effect.spec.attrs).or(state);
         match value(effect, bae_model::effect::STATE_ATTR) {
-            Some(Value::Bytes(kept)) => stream.leaf(b"sdat", state.as_ref().unwrap_or(kept)),
+            Some(Value::Bytes(kept)) => stream.leaf(b"sdat", state.as_deref().unwrap_or(kept)),
             _ => {
                 if let Some(state) = state.or_else(|| defs.new_state(mn)) {
                     stream.leaf(b"sdat", &state);
@@ -1031,7 +1093,7 @@ impl Chunks {
         (size, sourced): ([f64; 3], bool),
         layer_id: &dyn Fn(&str) -> Option<u32>,
         defs: &Definitions<'_>,
-        marks: bool,
+        (marks, defaults): (bool, bool),
     ) -> Result<()> {
         let effects = children(&t.children, "effects");
         if effects.is_empty() {
@@ -1047,9 +1109,7 @@ impl Chunks {
                 (size, sourced),
                 layer_id,
                 defs,
-                // Into a file that has definitions of its own, with other
-                // defaults than BAE's.
-                marks,
+                defaults,
             );
             let name = string(effect, "match_name").map(ae_name);
             let (mn, stream) = match (written, name) {
@@ -1063,6 +1123,9 @@ impl Chunks {
             if mn == puppet::EFFECT {
                 // From before this mark AE takes it for the Legacy engine's.
                 parade.number(b"engv", 2);
+            }
+            if mn == roto::EFFECT {
+                parade.text(string(effect, roto::TEXT).unwrap_or(""));
             }
             parade.list(b"sspc", stream);
         }
@@ -1083,6 +1146,7 @@ pub(in crate::aep) fn on_own_layer(name: &str, own: &[u8]) -> Option<Vec<u8>> {
         base: field(b"tdb4", 12)?,
         start: 0.,
         stretch: 1.,
+        preset: false,
     };
     let mut out = Chunks(Vec::new());
     out.reference(name, timing, b"tdpi", field(b"tdpi", 0)?);
@@ -1282,7 +1346,7 @@ mod tests {
     /// AE starts it on one (Stroke's Path: the first); one that has a mask is
     /// written with that mask's id, one left at AE's start is left out. A layer
     /// is always written, as in AE's own files: the effect's own too, which a
-    /// parameter nobody touched starts on.
+    /// parameter nobody touched starts on, and one whose layer is gone.
     #[test]
     fn references_are_written_where_ae_would_start_elsewhere() {
         use crate::aep::{Chunk, Fields, parse_chunks};
@@ -1305,6 +1369,8 @@ mod tests {
                 on(4, "Map", ParamKind::Layer, OWN_LAYER),
                 on(5, "Other Map", ParamKind::Layer, OWN_LAYER),
                 on(6, "No Map", ParamKind::Layer, 0),
+                on(7, "Gone Map", ParamKind::Layer, OWN_LAYER),
+                on(8, "Gone Other", ParamKind::Layer, 0),
             ],
             thread_safe: true,
             gpu: false,
@@ -1324,6 +1390,12 @@ mod tests {
             "param:0002".into(),
             AttrSpec::with_value(Value::PrimRef(second)),
         );
+        // Two that had a layer which is gone.
+        let gone = PrimPath::new("/comps/C/layers/M").unwrap();
+        for id in ["param:0007", "param:0008"] {
+            let gone = Value::PrimRef(gone.clone());
+            effect.attrs.insert(id.into(), AttrSpec::with_value(gone));
+        }
         // None, chosen in its menu.
         effect.attrs.insert(
             "param:0005".into(),
@@ -1351,6 +1423,7 @@ mod tests {
             base: 24,
             start: 0.,
             stretch: 1.,
+            preset: false,
         };
         let defs = |m: &str| (m == def.match_name).then(|| def.clone());
         let nothing = Interchange::new(crate::format::Generator {
@@ -1365,7 +1438,7 @@ mod tests {
             ([100.; 3], true),
             &|_| None,
             &defs,
-            false,
+            (false, false),
         )
         .unwrap();
         fn references(chunks: &[Chunk<'_>], out: &mut Vec<(String, Option<u32>)>) {
@@ -1396,6 +1469,8 @@ mod tests {
                 ("X Along Path-0004".to_owned(), Some(1)),
                 ("X Along Path-0005".to_owned(), Some(0)),
                 ("X Along Path-0006".to_owned(), Some(0)),
+                ("X Along Path-0007".to_owned(), Some(1)),
+                ("X Along Path-0008".to_owned(), Some(0)),
             ]
         );
     }
@@ -1448,11 +1523,12 @@ mod tests {
                 base: 24,
                 start: 0.,
                 stretch: 1.,
+                preset: false,
             };
             let mut out = Chunks(Vec::new());
             let defs = Definitions::new(&doc, &defs);
             let size = ([100.; 3], true);
-            out.effects(&layer, timing, 1, size, &|_| None, &defs, false)
+            out.effects(&layer, timing, 1, size, &|_| None, &defs, (false, false))
                 .unwrap();
             fn names(chunks: &[crate::aep::Chunk<'_>], out: &mut Vec<String>) {
                 for c in chunks {
@@ -1526,11 +1602,12 @@ mod tests {
                 base: 24,
                 start: 0.,
                 stretch: 1.,
+                preset: false,
             };
             let mut out = Chunks(Vec::new());
             let defs = Definitions::new(&nothing, &defs);
             let size = ([100.; 3], true);
-            out.effects(&layer, timing, 1, size, &|_| None, &defs, false)
+            out.effects(&layer, timing, 1, size, &|_| None, &defs, (false, false))
                 .unwrap();
             fn names(chunks: &[Chunk<'_>], out: &mut Vec<String>) {
                 for c in chunks {

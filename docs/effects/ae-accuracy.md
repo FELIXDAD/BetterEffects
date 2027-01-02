@@ -16,8 +16,8 @@
 | 状态 | 个数 |
 |---|---:|
 | 和 AE 对照过，一致（最大差 ≤ 2） | 74 |
-| 和 AE 对照过，还有偏差，或者是随机的、只能比统计 | 144 |
-| 有实现，没对照过 | 81 |
+| 和 AE 对照过，还有偏差，或者是随机的、只能比统计 | 145 |
+| 有实现，没对照过 | 80 |
 | BAE 没有 | 4 |
 
 ## 修复顺序
@@ -117,7 +117,7 @@ BAE 没有的 4 个：Mocha AE、mocha shape 走插件路线；Cineware 暂缓�
 | CC Radial Blur | `CC Radial Blur` | Rust | 按 AE 插件读到的位置重写（2026-12-22）：两组参数各比一帧，平均差 1.43，0.0% 的像素差超过 16 级；AE 的插件在 BAE 里画是 0.85，0.0%。1080p 每帧约 1 毫秒，插件约 124 毫秒 |
 | CC Radial Fast Blur | `CC Radial Fast Blur` | Rust | 15 组参数和 AE 的插件比：16 位平均差 0.03 级以内，8 位 0.6 级以内。每帧 4K 2.7 毫秒（插件 340），1080p 2.1 毫秒（插件 33）（M6）。以前差 1.5 到 6.6 级 |
 | CC Vector Blur | `CC Vector Blur` | Rust | 24 组参数和 AE 的插件比，16 位、8 位都在平均差 0.9 级以内，差在图层边缘 20 像素以内。Type 选 Direction 而 Ridge Smoothness 不是 1 时没有对上。每帧 4K 6.3 毫秒（插件 835），1080p 2.1 毫秒（插件 177）（M6）。以前平均差 8.4 级 |
-| Camera Lens Blur | `ADBE Camera Lens Blur` | Rust | 有实现，没对照 |
+| Camera Lens Blur | `ADBE Camera Lens Blur` | Rust | 照 AE 26.2.1 重写（12-30）：一个亮点糊开以后每个像素的数，量了 74 种光圈，形状、圆度、长宽比、旋转、衍射条纹、模糊图、模糊焦距都按量的来；高光和线性工作空间本来就一样。46 个场景（半径 5 到 500，八种形状，用不用模糊图）平均差 0.19 级，最多 0.38 级；不用模糊图的，除了半径 5 的硬边（6）、三角形的尖（10）和它的条纹（19），最大差不超过 4。用模糊图时，光圈只有几个像素的地方，黑白硬边上最多差 62 级，几百个像素。半径大时先把画面缩小再算，单个很亮的点糊开，光圈的边比 AE 软（半径 144 约 5 像素，500 约 9 像素，AE 是 1 像素） |
 | Camera-Shake Deblur | `ADBE CameraShakeDeblur` | — | 没有 |
 | Channel Blur | `ADBE Channel Blur` | Rust | 有实现，没对照 |
 | Compound Blur | `ADBE Compound Blur` | Rust | 有对照 155 组（宽 4 到 1000 像素，8 / 16 / 32 位）：16 位最大差 1，8 位最大差 3，最差平均 0.88（一致）。32 位用渐变控制图时最大差 54：AE 把控制图亮度取整到每两级一档，BAE 不取整 |
@@ -191,10 +191,10 @@ BAE 没有的 4 个：Mocha AE、mocha shape 走插件路线；Cineware 暂缓�
 | Levels (Individual Controls) | `ADBE Pro Levels2` | 声明式（逐像素） | 有对照 1 组，最大差 2 / 平均差 0.50（一致） |
 | Lumetri Color | `ADBE Lumetri` | Rust | 有对照 47 组，最大差 121 / 平均差 1.33（有偏差；多数组合 3 以内） |
 | OCIO CDL Transform | `ADBE OCIO CDL Transform` | Rust | 有实现，没对照 |
-| OCIO Color Space Transform | `ADBE OCIO Color Space Transform` | Rust | 没有 OCIO 配置、没选过色彩空间时和 AE 一样不改画面；其余没对照 |
-| OCIO Display Transform | `ADBE OCIO Display Transform` | Rust | 在 BAE 里新加、没选过色彩空间时不改画面；从 .aep 打开时平均差 3.0（AE 默认存第 3 个色彩空间，但没有 OCIO 配置就不转换） |
+| OCIO Color Space Transform | `ADBE OCIO Color Space Transform` | Rust | 用 OCIO 的工程：菜单照工程的配置，次序和 AE 一样，没选过就是工作空间；换算用 AE 量过的素材和显示同一套，差 0.0002 以内。没有 OCIO 配置时和 AE 一样不改画面 |
+| OCIO Display Transform | `ADBE OCIO Display Transform` | Rust | 用 OCIO 的工程：三套配置的 56 种显示和 AE 差 0.00005 以内（一种颜色，32 位）。没有 OCIO 配置时不改画面 |
 | OCIO File Transform | `ADBE OCIO FILE Transform` | Rust | 有实现，没对照 |
-| OCIO Look Transform | `ADBE OCIO Look Transform` | Rust | 没有 OCIO 配置、没选过色彩空间时和 AE 一样不改画面；其余没对照 |
+| OCIO Look Transform | `ADBE OCIO Look Transform` | Rust | 用 OCIO 的工程：菜单照配置；“参考色域压缩”按公开的公式做，没和 AE 比过。没有 OCIO 配置时和 AE 一样不改画面 |
 | PS Arbitrary Map | `ADBE PS Arbitrary Map` | Rust | 有对照 29 组（相位、五张映射表、是否带上 Alpha），每组 256 个色阶都比：8 位逐像素一致；16 位工程里 AE 降到 8 位时加了杂色，千分之四的像素差 1 到 3。素材里本来全透明的像素被 Alpha 的表变得看得见时，AE 有它的颜色，BAE 是黑的 |
 | Photo Filter | `ADBE PhotoFilterPS` | 声明式（逐像素） | 有对照 3 组，最大差 8 / 平均差 0.85（有偏差） |
 | Selective Color | `ADBE SelectiveColor` | 声明式（逐像素） | 有对照 22 组，最大差 2 / 平均差 0.45（一致） |
@@ -216,7 +216,7 @@ BAE 没有的 4 个：Mocha AE、mocha shape 走插件路线；Cineware 暂缓�
 | CC Flo Motion | `CC Flo Motion` | Rust | 7 组参数，平均差 0.3–3，差在边缘的像素上；不再走 AE 的插件 |
 | CC Griddler | `CC Griddler` | Rust | 按 AE 插件读到的位置重写（2026-12-22）：两组参数各比一帧，平均差 1.59，1.8% 的像素差超过 16 级；AE 的插件在 BAE 里画是 1.75，1.7%。1080p 每帧约 1 毫秒，插件约 4 毫秒 |
 | CC Lens | `CC Lens` | Rust | 按 AE 插件读到的位置重写（2026-12-22）：两组参数各比一帧，平均差 0.73，0.0% 的像素差超过 16 级；AE 的插件在 BAE 里画是 0.76，0.0%。1080p 每帧约 1 毫秒，插件约 28 毫秒；画到图层外的范围和 AE 差不到 1 像素 |
-| CC Page Turn | `CC Page Turn` | Rust | 按 AE 插件读到的位置重写（2026-12-22）：两组参数各比一帧，平均差 1.03，0.4% 的像素差超过 16 级；AE 的插件在 BAE 里画是 0.93，0.3%。1080p 每帧约 1 毫秒，插件约 33 毫秒 |
+| CC Page Turn | `CC Page Turn` | Rust | 47 种设置和 AE 26.2.1 的插件比（四个方向、五种折痕、四个角、背面选“无”、选大小不同的图层、半透明的图层）：平均差 0.16，最多 0.52，差在正面卷起来的边上。背面选“无”是 Paper Color 的纸，选别的图层就铺满整张纸背；以前这两样不对，差 7 到 57。1080p 每帧约 1 毫秒，插件约 33 毫秒 |
 | CC Power Pin | `CC Power Pin` | Rust | 30 多组参数和 AE 的插件比：平均差 0.1 级以内，边缘也一样。四个角交叉或凹进去时不一样。每帧 4K 2.0 毫秒（插件 38），1080p 2.5 毫秒（插件 11）（M6）。以前差 0.5、4.2 级 |
 | CC Ripple Pulse | `CC Ripple Pulse` | Rust | 和 AE 的插件比，静止的和动的 24 组参数（时间跨度、振幅、中心、三种大小、半分辨率）平均差 1 级以内（半分辨率 3 级以内，差在最外面一行一列）。每帧 1080p 4.1 毫秒（插件 18.7），4K 5.9 毫秒（插件 37.3）（M6）。以前动起来差 7 到 52 级 |
 | CC Slant | `CC Slant` | Rust | 两组参数各比一帧：平均差 1.17，1.2% 的像素差超过 16 级；画到图层外的范围和 AE 差不到 1 像素 |

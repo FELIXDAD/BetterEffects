@@ -4,13 +4,13 @@
 
 use std::fs::{self, File, FileTimes, Metadata, OpenOptions};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
 /// Node's name of `error`.
-pub(crate) fn code(error: &io::Error) -> &'static str {
+pub fn code(error: &io::Error) -> &'static str {
     use io::ErrorKind::*;
     match error.kind() {
         NotFound => "ENOENT",
@@ -67,6 +67,20 @@ fn run(op: &str, args: &Value) -> Result<Value, &'static str> {
             .map(|m| about(&m))
             .map_err(|e| code(&e)),
         "access" => access(path, args["mode"].as_u64().unwrap_or(0)).map(|()| Value::Null),
+        // (Node changes the owner of nothing on Windows, and says it did.)
+        "chown" | "lchown" => {
+            #[cfg(unix)]
+            {
+                let id = |name: &str| args[name].as_u64().and_then(|id| u32::try_from(id).ok());
+                let change = match op {
+                    "chown" => std::os::unix::fs::chown,
+                    _ => std::os::unix::fs::lchown,
+                };
+                done(change(path, id("uid"), id("gid")))
+            }
+            #[cfg(not(unix))]
+            Ok(Value::Null)
+        }
         "chmod" => {
             let mode = args["mode"].as_u64();
             crate::fs::chmod(path, mode).map_err(|e| code(&e))
@@ -78,10 +92,10 @@ fn run(op: &str, args: &Value) -> Result<Value, &'static str> {
             done(file.and_then(|file| file.set_len(length)))
         }
         "realpath" => fs::canonicalize(path)
-            .map(|p| json!(plain(p)))
+            .map(|p| json!(plain(&p)))
             .map_err(|e| code(&e)),
         "readlink" => fs::read_link(path)
-            .map(|p| json!(plain(p)))
+            .map(|p| json!(plain(&p)))
             .map_err(|e| code(&e)),
         "symlink" => done(link_to(place("target")?, path, args["type"].as_str())),
         "link" => done(fs::hard_link(place("target")?, path)),
@@ -90,7 +104,7 @@ fn run(op: &str, args: &Value) -> Result<Value, &'static str> {
 }
 
 /// A path as programs write it: Windows' own prefix for long ones off.
-fn plain(path: PathBuf) -> String {
+pub fn plain(path: &Path) -> String {
     let text = path.to_string_lossy().into_owned();
     match text.strip_prefix(r"\\?\") {
         Some(share) if share.starts_with(r"UNC\") => format!(r"\\{}", &share[4..]),
@@ -297,7 +311,7 @@ fn access(path: &Path, mode: u64) -> Result<(), &'static str> {
 }
 
 /// `atime` and `mtime` in seconds since 1970.
-fn set_times(path: &Path, atime: &Value, mtime: &Value) -> io::Result<()> {
+pub(crate) fn times(atime: &Value, mtime: &Value) -> io::Result<FileTimes> {
     let time = |seconds: &Value| {
         let seconds = seconds.as_f64().filter(|s| s.is_finite());
         let seconds = seconds.ok_or(io::ErrorKind::InvalidInput)?;
@@ -309,9 +323,13 @@ fn set_times(path: &Path, atime: &Value, mtime: &Value) -> io::Result<()> {
         };
         time.ok_or(io::Error::from(io::ErrorKind::InvalidInput))
     };
-    let times = FileTimes::new()
+    Ok(FileTimes::new()
         .set_accessed(time(atime)?)
-        .set_modified(time(mtime)?);
+        .set_modified(time(mtime)?))
+}
+
+fn set_times(path: &Path, atime: &Value, mtime: &Value) -> io::Result<()> {
+    let times = times(atime, mtime)?;
     // (A folder is opened to read, which is enough on macOS.)
     let file = match path.is_dir() {
         true => File::open(path)?,
@@ -505,7 +523,7 @@ mod tests {
             (r"\\?\UNC\server\share\a", r"\\server\share\a"),
             ("/a/b", "/a/b"),
         ] {
-            assert_eq!(plain(path.into()), is);
+            assert_eq!(plain(Path::new(path)), is);
         }
     }
 }

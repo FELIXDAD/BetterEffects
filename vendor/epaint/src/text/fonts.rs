@@ -113,27 +113,46 @@ pub struct FontData {
     /// The content of a `.ttf` or `.otf` file.
     pub font: Cow<'static, [u8]>,
 
+    /// Fit small full-width UI glyphs and their advances to the same pixel grid.
+    #[cfg(windows)]
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub snap_small_glyphs: bool,
+
     /// Which font face in the file to use.
     /// When in doubt, use `0`.
     pub index: u32,
 
     /// Extra scale and vertical tweak to apply to all text of this font.
     pub tweak: FontTweak,
+
+    /// Move the baseline down by this fraction of an em before snapping,
+    /// without changing the line height. Applied once when loading the face.
+    #[cfg(windows)]
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub baseline_shift_factor: f32,
 }
 
 impl FontData {
     pub fn from_static(font: &'static [u8]) -> Self {
         Self {
+            #[cfg(windows)]
+            snap_small_glyphs: false,
             font: Cow::Borrowed(font),
             index: 0,
+            #[cfg(windows)]
+            baseline_shift_factor: 0.0,
             tweak: Default::default(),
         }
     }
 
     pub fn from_owned(font: Vec<u8>) -> Self {
         Self {
+            #[cfg(windows)]
+            snap_small_glyphs: false,
             font: Cow::Owned(font),
             index: 0,
+            #[cfg(windows)]
+            baseline_shift_factor: 0.0,
             tweak: Default::default(),
         }
     }
@@ -843,9 +862,14 @@ impl FontsView<'_> {
     ///
     /// If the font doesn't exist, this will return `0.0`.
     pub fn glyph_width(&mut self, font_id: &FontId, c: char) -> f32 {
+        let scale = if cfg!(windows) {
+            self.pixels_per_point
+        } else {
+            1.0
+        };
         self.fonts
             .font(&font_id.family)
-            .glyph_width(c, font_id.size)
+            .glyph_width_at_scale(c, font_id.size, scale)
     }
 
     /// Can we display this glyph?
@@ -980,14 +1004,8 @@ impl FontsImpl {
         let mut fonts_by_name: ahash::HashMap<String, FontFaceKey> = Default::default();
         for (name, font_data) in &definitions.font_data {
             let blob = blob_from_font_data(font_data);
-            let font_face = FontFace::new(
-                options,
-                name.clone(),
-                blob,
-                font_data.index,
-                font_data.tweak.clone(),
-            )
-            .unwrap_or_else(|err| panic!("Error parsing {name:?} TTF/OTF font file: {err}"));
+            let font_face = FontFace::new(options, name.clone(), blob, font_data)
+                .unwrap_or_else(|err| panic!("Error parsing {name:?} TTF/OTF font file: {err}"));
             let key = FontFaceKey::new();
             fonts_by_id.insert(key, font_face);
             fonts_by_name.insert(name.clone(), key);

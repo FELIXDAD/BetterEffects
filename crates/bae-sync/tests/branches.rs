@@ -955,19 +955,10 @@ impl Transport for SmallMessages {
     }
 }
 
-/// A remote that keeps plain documents (a hub's store; a shared folder
-/// alike) knows nothing of a new branch document, so the branch's first
-/// transfer is everything since the empty version: the whole history of
-/// the line it was made from up to its base, plus its own ops, in one
-/// message (spec 5.7). A layer that grew in steps that each fit syncs on
-/// the main line, but once its history is larger than a message, a branch
-/// of it does not, not even with one small edit: the session skips it
-/// (`MessageTooLarge`, listed by `too_large`, unsynced), and the main
-/// line's small edits keep going out. The history is synced: the remote
-/// knows of the branch, not its content. What the protocol does today; a
-/// branch that goes out with only the ops after its base is not done.
+/// A remote with no local fork needs the entire base history of a
+/// branch. The first transfer may take several independent updates.
 #[test]
-fn a_branch_goes_out_with_its_whole_history_and_may_not_fit_where_main_does() {
+fn a_branch_with_a_large_history_reaches_the_hub_in_small_updates() {
     const MAX: usize = 64 << 10;
     let mut proj = Project::new(base(), "alice");
     let mut store = bae_sync::MemDocs::new();
@@ -1023,36 +1014,38 @@ fn a_branch_goes_out_with_its_whole_history_and_may_not_fit_where_main_does() {
     assert!(history.len() > MAX, "{} bytes", history.len());
     assert_eq!(store.version(&root), proj.docs().version(&root));
 
-    // A branch of it with one small edit: its whole history at once.
+    // A branch of it with one small edit: its whole history is needed.
     let line = proj.branch("A");
     let branch_doc = DocKey::in_line(&line, &SublayerId::root());
     proj.edit(set(&layer("title"), "opacity", 20.0));
     let (errors, too_large, unsynced) = settle(&mut proj, &mut store);
-    assert!(
-        matches!(
-            &errors[..],
-            [bae_sync::SyncError::MessageTooLarge { doc: Some(d), .. }] if *d == branch_doc
-        ),
-        "{errors:?}"
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(too_large.is_empty());
+    assert!(unsynced.is_empty(), "{unsynced:?}");
+    assert_eq!(store.version(&branch_doc), proj.docs().version(&branch_doc));
+    // Opening the layer in the editor also opens its empty metadata root.
+    // That creates no operation. Open the same root on the bare Hub replica
+    // before comparing every container, including any metadata values.
+    let replica = store.get(&branch_doc).unwrap();
+    replica.get_map("meta");
+    assert_eq!(
+        replica.get_deep_value(),
+        proj.docs().document(&branch_doc).unwrap().get_deep_value()
     );
-    assert_eq!(too_large, std::slice::from_ref(&branch_doc));
-    assert!(unsynced.contains(&branch_doc), "{unsynced:?}");
-    assert!(store.version(&branch_doc).is_none());
     assert_eq!(
         store.version(&DocKey::History),
         proj.docs().version(&DocKey::History),
         "the branch is listed"
     );
 
-    // Main's small edits still go out; the branch is not tried again (it
-    // cannot have become smaller), nor reported again.
+    // Main edits still go out without changing the branch.
     proj.switch(&Line::Main);
     proj.edit(set(&layer("title"), "opacity", 50.0));
     let (errors, too_large, _) = settle(&mut proj, &mut store);
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(store.version(&root), proj.docs().version(&root));
-    assert_eq!(too_large, std::slice::from_ref(&branch_doc));
-    assert!(store.version(&branch_doc).is_none());
+    assert!(too_large.is_empty());
+    assert_eq!(store.version(&branch_doc), proj.docs().version(&branch_doc));
 }
 
 /// A branch whose shared-folder log cannot be written on this link (an

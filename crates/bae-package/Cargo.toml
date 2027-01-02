@@ -17,6 +17,8 @@ bae-anim.workspace = true
 bae-model.workspace = true
 # The pixels of photo documents go along.
 bae-blocks.workspace = true
+# The project's XMP packet; already in the app.
+roxmltree = "0.21.2"
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -21,6 +21,7 @@ pub struct Bundle {
     pub folder: PathBuf,
     /// `<Host Name="AEFT" Version="…"/>` and the others.
     pub hosts: Vec<(String, VersionRange)>,
+    pub required_runtimes: Vec<(String, VersionRange)>,
     pub extensions: Vec<Extension>,
     /// `locale/…/messages.properties` for the resolved locale
     /// (`CSInterface.initResourceBundle`).
@@ -59,6 +60,9 @@ pub struct Extension {
     pub main_path: Option<PathBuf>,
     /// Query and fragment for navigation only, never part of a disk path.
     pub main_suffix: String,
+    /// The default and host-specific slots reported by getExtensions.
+    pub default_data_xml: String,
+    pub special_data_xml: String,
     /// The host script evaluated in ExtendScript (`<ScriptPath>`), absolute.
     pub script_path: Option<PathBuf>,
     /// Width × height in pixels.
@@ -170,10 +174,24 @@ pub fn parse(
         let text = text.trim();
         (!text.is_empty()).then(|| folder.join(text.trim_start_matches("./")))
     };
-    let hosts = root
-        .descendants()
-        .filter(|n| n.has_tag_name("Host"))
+    let hosts = child(root, "ExecutionEnvironment")
+        .into_iter()
+        .flat_map(|n| n.descendants().filter(|n| n.has_tag_name("Host")))
         .map(|n| (attr(n, "Name"), VersionRange::parse(&attr(n, "Version"))))
+        .collect();
+    let required_runtimes = child(root, "ExecutionEnvironment")
+        .and_then(|env| child(env, "RequiredRuntimeList"))
+        .into_iter()
+        .flat_map(|list| {
+            list.children()
+                .filter(|n| n.has_tag_name("RequiredRuntime"))
+        })
+        .map(|n| {
+            (
+                attr(n, "Name"),
+                VersionRange::parse(n.attribute("Version").unwrap_or_default()),
+            )
+        })
         .collect();
     let listed: Vec<(String, Option<String>)> = child(root, "ExtensionList")
         .into_iter()
@@ -194,6 +212,18 @@ pub fn parse(
                 .filter(|e| e.attribute("Id") == Some(id.as_str()))
                 .flat_map(|e| e.children().filter(|c| c.has_tag_name("DispatchInfo")))
         };
+        // One of them can be for some programs only: a bundle for all of Adobe's has a page for
+        // each, and the others' scripts are nothing for this one.
+        let own = dispatch
+            .iter()
+            .filter(|e| e.attribute("Id") == Some(id.as_str()))
+            .filter_map(|e| child(*e, "HostList"));
+        let own: Vec<_> = own
+            .flat_map(|list| list.children().filter(|c| c.has_tag_name("Host")))
+            .collect();
+        if !own.is_empty() && !own.iter().any(|h| h.attribute("Name") == Some(host)) {
+            continue;
+        }
         let shared = infos().find(|d| d.attribute("Host").is_none());
         let specific = infos().find(|d| d.attribute("Host") == Some(host));
         if specific.is_none() && shared.is_none() {
@@ -236,6 +266,19 @@ pub fn parse(
             Some("Custom") => UiKind::Custom,
             _ => UiKind::Invisible,
         };
+        // CEP chooses shared data first, but reports it in the special
+        // slot whenever a dispatch for this host exists.
+        let data = shared
+            .into_iter()
+            .chain(specific)
+            .find_map(|info| child(info, "ExtensionData"))
+            .map(|node| xml[node.range()].to_owned())
+            .unwrap_or_default();
+        let (default_data_xml, special_data_xml) = if specific.is_some() {
+            (String::new(), data)
+        } else {
+            (data, String::new())
+        };
         extensions.push(Extension {
             id,
             version,
@@ -245,6 +288,8 @@ pub fn parse(
                 .filter(|m| !m.is_empty()),
             main_path: resolve(page),
             main_suffix: suffix.to_owned(),
+            default_data_xml,
+            special_data_xml,
             script_path: text(&["Resources", "ScriptPath"]).and_then(|p| resolve(&p)),
             size: size("Size"),
             min_size: size("MinSize"),
@@ -275,6 +320,7 @@ pub fn parse(
         version: attr(root, "ExtensionBundleVersion"),
         folder: folder.to_owned(),
         hosts,
+        required_runtimes,
         extensions,
         messages: messages.clone(),
     })
@@ -344,6 +390,29 @@ mod tests {
     </Extension>
   </DispatchInfoList>
 </ExtensionManifest>"#;
+
+    /// adobe-discord-rpc has a page for each program: in After Effects only its own starts.
+    #[test]
+    fn a_page_for_another_program_is_left_out() {
+        let page = |id: &str, host: &str| {
+            format!(
+                r#"<Extension Id="{id}">{host}<DispatchInfo><Resources><MainPath>./rpc.html</MainPath></Resources><UI><Type>Custom</Type></UI></DispatchInfo></Extension>"#
+            )
+        };
+        let for_ = |name: &str| format!(r#"<HostList><Host Name="{name}"/></HostList>"#);
+        let xml = format!(
+            r#"<ExtensionManifest ExtensionBundleId="a"><ExtensionList><Extension Id="a.panel"/><Extension Id="a.ae"/><Extension Id="a.ps"/></ExtensionList>
+            <ExecutionEnvironment><HostList><Host Name="AEFT" Version="[0.0,99.9]"/></HostList></ExecutionEnvironment>
+            <DispatchInfoList>{}{}{}</DispatchInfoList></ExtensionManifest>"#,
+            page("a.panel", ""),
+            page("a.ae", &for_("AEFT")),
+            page("a.ps", &for_("PHXS")),
+        );
+        let bundle = parse(Path::new("/x"), &xml, &HashMap::new(), "AEFT").unwrap();
+        let ids: Vec<&str> = bundle.extensions.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, ["a.panel", "a.ae"]);
+        assert_eq!(bundle.hosts.len(), 1);
+    }
 
     #[test]
     fn host_geometry_keeps_the_shared_page_and_navigation_suffix() {

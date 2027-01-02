@@ -84,7 +84,7 @@ pub(crate) fn suite(name: &[u8], version: i32, real: *const c_void) -> *const c_
         .iter()
         .find(|s| s.name == name && s.version == version);
     let slots = match known {
-        Some(s) => s.fns.len(),
+        Some(s) => s.fns.len() + crate::padding::EXTRA,
         None if crate::aegp::is_stubbed(name) => crate::aegp::STUB_SLOTS,
         None => {
             eprintln!("bae-aex-runner call: (its functions are not traced)");
@@ -117,7 +117,7 @@ pub(crate) unsafe fn callbacks<T: Copy>(label: &str, callbacks: &T, names: &[&'s
     }
 }
 
-/// A copy of the table of `slots` functions at `real` with each one traced,
+/// A copy of the table of `slots` functions at `real` with named entries traced,
 /// made once for the same functions.
 ///
 /// # Safety
@@ -147,7 +147,9 @@ unsafe fn table(
             if f < 0x10000 || known.all.len() == MOST {
                 return f;
             }
-            let (name, outs) = name_of(i).unwrap_or(("", &[]));
+            let Some((name, outs)) = name_of(i) else {
+                return f;
+            };
             known.all.push(Function {
                 label: format!("{label} #{i} {name}"),
                 outs,
@@ -479,6 +481,9 @@ mod tests {
         // SAFETY: a table of three; the functions called as they are.
         unsafe {
             let copy = table("Test", real.as_ptr(), 3, &|i| {
+                if i == 1 {
+                    return Some(("second", &[]));
+                }
                 (i == 0).then_some((
                     "many",
                     &[Out {

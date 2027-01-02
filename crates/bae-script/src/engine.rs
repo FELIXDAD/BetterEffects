@@ -20,6 +20,12 @@ pub(crate) fn host_js() -> &'static str {
     TEXT.get_or_init(|| inflate(include_bytes!(concat!(env!("OUT_DIR"), "/host.js.deflate"))))
 }
 
+/// Adobe's XMP library for scripts (`xmp.js`), which one asks for with `ExternalObject`.
+pub(crate) fn xmp_js() -> &'static str {
+    static TEXT: OnceLock<String> = OnceLock::new();
+    TEXT.get_or_init(|| inflate(include_bytes!(concat!(env!("OUT_DIR"), "/xmp.js.deflate"))))
+}
+
 /// A script `build.rs` deflated into `$OUT_DIR`, inflated (once per caller's
 /// `OnceLock`).
 fn inflate(deflated: &[u8]) -> String {
@@ -32,10 +38,15 @@ fn inflate(deflated: &[u8]) -> String {
 }
 
 /// Before [`host_js`] in the host module: `__lib.indexed` (the native
-/// engine's 1-based collections) as a Proxy.
+/// engine's 1-based collections) as a Proxy, `__lib.run` (more host code) and
+/// `__lib.named` (the class of the objects with a prototype).
 const PRELUDE_HEAD: &str = concat!(
     "var __lib = { indexed: function (base, at) { return new Proxy(base, { get: function (t, k) {",
-    " return typeof k === 'string' && /^[0-9]+$/.test(k) ? at(Number(k)) : t[k]; } }); } };\n",
+    " return typeof k === 'string' && /^[0-9]+$/.test(k) ? at(Number(k)) : t[k]; } }); },\n",
+    " missing: function () {},\n",
+    " run: function (source) { (0, eval)(source); },\n",
+    " named: function (prototype, name) {",
+    " Object.defineProperty(prototype, Symbol.toStringTag, { configurable: true, value: name }); } };\n",
 );
 
 /// After [`host_js`] in the host module: the exports plugins import from "bae".
@@ -200,11 +211,11 @@ pub(crate) enum Program<'a> {
 pub struct CompiledModule(Vec<u8>);
 
 impl CompiledModule {
-    fn from_module(module: &Module<'_>) -> rquickjs::Result<Self> {
+    pub(crate) fn from_module(module: &Module<'_>) -> rquickjs::Result<Self> {
         module.write(Default::default()).map(Self)
     }
 
-    fn load<'js>(&self, ctx: &Ctx<'js>) -> rquickjs::Result<Module<'js>> {
+    pub(crate) fn load<'js>(&self, ctx: &Ctx<'js>) -> rquickjs::Result<Module<'js>> {
         // SAFETY: only from_module constructs these bytes. They are immutable and
         // the installed package (or static host module) outlives the JS runtime.
         unsafe { Module::load(ctx.clone(), &self.0) }
@@ -461,7 +472,7 @@ fn host_bridge<'js>(
 /// runs in the same context, one after another; each ends with
 /// [`crate::interactive::Request::Done`].
 pub(crate) fn session(
-    code: std::sync::mpsc::Receiver<String>,
+    code: std::sync::mpsc::Receiver<(String, bool)>,
     requests: std::sync::mpsc::SyncSender<crate::interactive::Request>,
     limit: Duration,
 ) {
@@ -539,12 +550,20 @@ pub(crate) fn session(
             Ok(host) => host,
             Err(e) => return fail(describe(e, None)),
         };
-        for source in code {
+        for (source, for_plugin) in code {
             *deadline.lock().unwrap() = Instant::now() + limit;
             // A new run: the prelude's caches start over.
             version.next_run();
             let run = || -> rquickjs::Result<Json> {
                 let result = Program::File(&source).eval(&ctx, host)?;
+                if for_plugin {
+                    if result.is_null() {
+                        return Ok(Json::String("null".into()));
+                    }
+                    if result.is_undefined() {
+                        return Ok(Json::String("undefined".into()));
+                    }
+                }
                 if result.is_object() {
                     return Ok(Json::Null);
                 }
@@ -554,7 +573,22 @@ pub(crate) fn session(
                     .transpose()?;
                 Ok(serde_json::from_str(text.as_deref().unwrap_or("null")).unwrap_or(Json::Null))
             };
-            let result = run().catch(&ctx).map_err(|e| describe(e, None));
+            let result = run().catch(&ctx).map_err(|e| match e {
+                CaughtError::Exception(ex) if for_plugin => {
+                    format!(
+                        "Uncaught JavaScript exception: {}",
+                        ex.message().unwrap_or_default()
+                    )
+                }
+                CaughtError::Value(v) if for_plugin && v.is_string() => {
+                    let text = v
+                        .as_string()
+                        .and_then(|s| s.to_string().ok())
+                        .unwrap_or_default();
+                    format!("Uncaught JavaScript exception: {text}")
+                }
+                e => describe(e, None),
+            });
             if requests.send(Request::Done(result)).is_err() {
                 return;
             }

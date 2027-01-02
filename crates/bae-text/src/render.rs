@@ -13,7 +13,7 @@ use bae_gpu::GpuContext;
 use bae_model::{FillAndStroke, TextDocument, Time};
 use bae_render::{
     ContentPlane, CustomContent, EncodeContext, FrameBatches, GpuImage, IRect, LayerSource,
-    RenderError, SourceProvider, SourceRequest,
+    MovingContent, RenderError, SourceProvider, SourceRequest,
 };
 use bae_vector::batch::VectorBatch;
 use bae_vector::render::{
@@ -27,6 +27,7 @@ use vello::{FontEmbolden, Glyph, NormalizedCoord};
 
 use crate::fonts::{FontSystem, SharedFonts};
 use crate::layout::{GlyphRun, PositionedGlyph, TextLayout, TextPaint, layout_text};
+use crate::look::{Look, is_plain, look, outline};
 use crate::outline::{glyph_outlines, run_of, wider_than_a_contour};
 
 /// Rasterize a family sample for the Character menu during background warm-up.
@@ -63,23 +64,22 @@ pub fn font_menu_sample(fonts: &mut FontSystem, family: &str, width: u16, height
 /// transform of every glyph run by it, giving what drawing with it encodes)
 /// instead of encoding every character's fill and stroke again. A text with
 /// a fill and a stroke draws each character twice, each a call that parses
-/// the font. `None` with per-character styles or a colour or bitmap font
-/// (Vello bakes the transform into those glyphs' paths).
+/// the font. `None` with per-character styles or characters that are pictures
+/// (Vello bakes the transform into those).
 fn glyph_fragment(text: &TextLayout) -> Option<vello::Scene> {
-    use skrifa::MetadataProvider as _;
-    use skrifa::raw::TableProvider as _;
-    if !text.styles.is_empty() {
+    if !text.styles.is_empty() || text.runs.iter().any(has_own_colors) {
         return None;
-    }
-    for run in &text.runs {
-        let font = skrifa::FontRef::from_index(run.font.data.as_ref(), run.font.index).ok()?;
-        if (font.colr().is_ok() && font.cpal().is_ok()) || !font.bitmap_strikes().is_empty() {
-            return None;
-        }
     }
     let mut scene = vello::Scene::new();
     encode_clipped(&mut scene, text, Affine::IDENTITY, None);
     Some(scene)
+}
+
+/// Whether the run draws characters as pictures in colours of their own (emoji): they are
+/// larger than their outlines.
+fn has_own_colors(run: &GlyphRun) -> bool {
+    let is_picture = |g: &PositionedGlyph| look(run, g.id) == Look::Picture;
+    !is_plain(run) && run.glyphs.iter().any(is_picture)
 }
 
 fn encode_clipped(
@@ -220,9 +220,21 @@ fn encode_batch(
     }
 }
 
-enum Paint<'a> {
+pub(crate) enum Paint<'a> {
     Fill(&'a peniko::Brush),
     Stroke(&'a bae_vector::StrokeStyle, &'a peniko::Brush),
+}
+
+/// `run`, with these glyphs, as its strokes go round them: Faux Bold thickens what is filled, the
+/// stroke is drawn round the characters as their font has them (AE 26.2.1). `None`: it is not bold.
+fn as_stroked(run: &GlyphRun, glyphs: Vec<PositionedGlyph>) -> Option<GlyphRun> {
+    (run.embolden > 0.0).then(|| GlyphRun {
+        font: run.font.clone(),
+        normalized_coords: run.normalized_coords.clone(),
+        glyphs,
+        embolden: 0.0,
+        ..*run
+    })
 }
 
 /// How far a stroke's outline may be from it, in pixels.
@@ -235,6 +247,11 @@ fn draw(
     glyphs: &[PositionedGlyph],
     paint: Paint<'_>,
 ) {
+    let round = match &paint {
+        Paint::Stroke(..) => as_stroked(run, Vec::new()),
+        Paint::Fill(_) => None,
+    };
+    let run = round.as_ref().unwrap_or(run);
     // Strokes wider than a contour of their glyph are filled as outlines. The
     // characters' own scale (horizontal, vertical, small capitals) does not
     // widen a stroke, so it is drawn round the scaled outline (AE 26.2).
@@ -271,6 +288,64 @@ fn draw(
 }
 
 fn draw_run(
+    scene: &mut vello::Scene,
+    run: &GlyphRun,
+    transform: Affine,
+    glyphs: &[PositionedGlyph],
+    paint: &Paint<'_>,
+) {
+    if is_plain(run) {
+        draw_from_font(scene, run, transform, glyphs, paint);
+        return;
+    }
+    // Vello would take a black and white bitmap of the font for them, and draw nothing.
+    let given = |g: &PositionedGlyph| matches!(look(run, g.id), Look::Outline | Look::Nothing);
+    for glyphs in glyphs.chunk_by(|a, b| given(a) == given(b)) {
+        if !given(&glyphs[0]) {
+            draw_from_font(scene, run, transform, glyphs, paint);
+            continue;
+        }
+        draw_outlines(scene, run, transform, glyphs, paint);
+    }
+}
+
+/// The glyphs by their outlines, which are kept ([`crate::look::outline`]).
+pub(crate) fn draw_outlines(
+    scene: &mut vello::Scene,
+    run: &GlyphRun,
+    transform: Affine,
+    glyphs: &[PositionedGlyph],
+    paint: &Paint<'_>,
+) {
+    let place = |g: &PositionedGlyph| Affine::translate((f64::from(g.x), f64::from(g.y)));
+    let mut draw = |transform: Affine, path: &BezPath| match paint {
+        Paint::Fill(brush) => {
+            scene.fill(peniko::Fill::NonZero, transform, *brush, None, path);
+        }
+        Paint::Stroke(style, brush) => {
+            scene.stroke(&style.to_kurbo(), transform, *brush, None, path);
+        }
+    };
+    if let [one] = glyphs {
+        if let Some(path) = outline(run, one.id) {
+            draw(transform * place(one), &path);
+        }
+        return;
+    }
+    // (In one path, as Vello has the glyphs of a run.)
+    let mut all = BezPath::new();
+    for g in glyphs {
+        if let Some(path) = outline(run, g.id) {
+            all.extend(path.iter().map(|el| place(g) * el));
+        }
+    }
+    if !all.is_empty() {
+        draw(transform, &all);
+    }
+}
+
+/// The glyphs as Vello takes them from the run's font.
+pub(crate) fn draw_from_font(
     scene: &mut vello::Scene,
     run: &GlyphRun,
     transform: Affine,
@@ -354,6 +429,8 @@ pub struct TextSource {
     fragment: Arc<Fragment>,
     /// Characters that blend with each other, drawn as shapes.
     blended: Option<Arc<ShapeSource>>,
+    /// Characters nothing draws, by font ([`crate::look::undrawn`]).
+    undrawn: std::sync::OnceLock<Vec<(String, String)>>,
 }
 
 /// The display list of a text whose characters blend with those before them
@@ -367,8 +444,17 @@ fn blended_scene(text: &TextLayout) -> Option<bae_vector::VectorScene> {
         return None;
     }
     let characters = crate::outline::char_outlines(text);
+    // What the strokes go round: the characters without Faux Bold (see [`as_stroked`]).
+    let bold = text.runs.iter().any(|run| run.embolden > 0.0);
+    let thin = bold.then(|| {
+        let mut text = text.clone();
+        for run in &mut text.runs {
+            run.embolden = 0.0;
+        }
+        crate::outline::char_outlines(&text)
+    });
     let pass = |pass: Pass, blend| -> Vec<DrawItem> {
-        let draw = |c: &crate::CharOutline| {
+        let draw = |(i, c): (usize, &crate::CharOutline)| {
             // Its outlines before its own transform, which its stroke takes
             // too.
             let style = text.styles.get(c.char_index);
@@ -377,6 +463,10 @@ fn blended_scene(text: &TextLayout) -> Option<bae_vector::VectorScene> {
                 return None;
             }
             let path = transform.inverse() * c.path.clone();
+            let round = match thin.as_ref().and_then(|thin| thin.get(i)) {
+                Some(thin) => transform.inverse() * thin.path.clone(),
+                None => path.clone(),
+            };
             let paint = pass.keep(c.paint);
             let fill = paint.fill.map(|color| {
                 DrawItem::Fill(FillDraw {
@@ -395,8 +485,8 @@ fn blended_scene(text: &TextLayout) -> Option<bae_vector::VectorScene> {
                     ..StrokeStyle::default()
                 };
                 DrawItem::Stroke(StrokeDraw {
-                    outline: merged(&path, &style, TOLERANCE),
-                    path: path.clone(),
+                    outline: merged(&round, &style, TOLERANCE),
+                    path: round.clone(),
                     transform,
                     style,
                     brush: Brush::Solid(s.color),
@@ -411,7 +501,7 @@ fn blended_scene(text: &TextLayout) -> Option<bae_vector::VectorScene> {
             (!items.is_empty() && opacity > 0.0)
                 .then(|| DrawItem::Layer(LayerDraw::new(opacity, blend, items)))
         };
-        characters.iter().filter_map(draw).collect()
+        characters.iter().enumerate().filter_map(draw).collect()
     };
     let normal = bae_vector::BlendMode::Normal;
     let items = match *Pass::of(text.fill_and_stroke) {
@@ -447,6 +537,7 @@ impl TextSource {
             planes: std::sync::OnceLock::new(),
             fragment: Arc::default(),
             blended: blended_scene(&layout).map(|s| Arc::new(ShapeSource::new(Arc::new(s)))),
+            undrawn: std::sync::OnceLock::new(),
             layout,
         }
     }
@@ -589,6 +680,11 @@ impl VectorDraw for TextLayout {
         encode_clipped(scene, self, transform, Some(viewport));
     }
 
+    fn encode_part(&self, scene: &mut vello::Scene, transform: Affine, viewport: Rect) {
+        let part = self.shown_in(transform, viewport, has_own_colors);
+        encode_clipped(scene, &part, transform, Some(viewport));
+    }
+
     fn draw_cpu(&self, ctx: &mut vello_cpu::RenderContext, transform: Affine) {
         draw_cpu(ctx, self, transform);
     }
@@ -598,8 +694,21 @@ impl VectorDraw for TextLayout {
 /// outlines from skrifa, filled and stroked as paths in the same per-character
 /// order. Colour (COLR/bitmap) glyphs are drawn as their outlines.
 pub fn draw_cpu(ctx: &mut vello_cpu::RenderContext, text: &TextLayout, transform: Affine) {
+    /// What is filled of a character and, where that is another, what its stroke goes round.
+    type Drawn = Option<(BezPath, Option<BezPath>)>;
     ctx.set_fill_rule(peniko::Fill::NonZero);
-    let outlines: Vec<_> = text.runs.iter().map(glyph_outlines).collect();
+    let outlines = |run: &GlyphRun| -> Vec<Drawn> {
+        let round = as_stroked(run, run.glyphs.clone()).map(|run| glyph_outlines(&run));
+        let mut round = round.into_iter().flatten();
+        let filled = glyph_outlines(run).into_iter();
+        filled
+            .map(|path| {
+                let round = round.next().flatten();
+                Some((path?, round))
+            })
+            .collect()
+    };
+    let outlines: Vec<_> = text.runs.iter().map(outlines).collect();
     for &pass in Pass::of(text.fill_and_stroke) {
         for (run, outlines) in text.runs.iter().zip(&outlines) {
             let mut paths = outlines.iter();
@@ -626,7 +735,8 @@ pub fn draw_cpu(ctx: &mut vello_cpu::RenderContext, text: &TextLayout, transform
                     };
                     (style, cpu_paint(peniko::Brush::Solid(Color::new(s.color))))
                 });
-                for path in paths.flatten() {
+                for (path, round) in paths.flatten() {
+                    let round = round.as_ref().unwrap_or(path);
                     let paint_fill = |ctx: &mut vello_cpu::RenderContext| {
                         if let Some(f) = &fill {
                             ctx.set_paint(f.clone());
@@ -636,11 +746,11 @@ pub fn draw_cpu(ctx: &mut vello_cpu::RenderContext, text: &TextLayout, transform
                     let paint_stroke = |ctx: &mut vello_cpu::RenderContext| {
                         if let Some((style, brush)) = &stroke {
                             ctx.set_paint(brush.clone());
-                            match merged(path, style, TOLERANCE) {
+                            match merged(round, style, TOLERANCE) {
                                 Some(outline) => ctx.fill_path(&outline),
                                 None => {
                                     ctx.set_stroke(style.to_kurbo());
-                                    ctx.stroke_path(path);
+                                    ctx.stroke_path(round);
                                 }
                             }
                         }
@@ -709,6 +819,10 @@ impl VectorDraw for PlacedText {
             Some(fragment) => scene.append(fragment, Some(transform)),
             None => self.layout.encode(scene, transform, viewport),
         }
+    }
+
+    fn encode_part(&self, scene: &mut vello::Scene, to_texels: Affine, viewport: Rect) {
+        (self.layout).encode_part(scene, to_texels * self.transform, viewport);
     }
 
     fn draw_cpu(&self, ctx: &mut vello_cpu::RenderContext, to_texels: Affine) {
@@ -1036,6 +1150,14 @@ impl SourceProvider for TextProvider {
         crate::TEXT_PROVIDER
     }
 
+    fn undrawn(&self, content: &CustomContent) -> Option<Vec<(String, String)>> {
+        let layer = content.data.downcast_ref::<EvaluatedLayer>()?;
+        let text = &layer.text.as_ref()?.text;
+        let source = self.text_source(content).ok()?;
+        let undrawn = || crate::look::undrawn(&source.layout, text);
+        Some(source.undrawn.get_or_init(undrawn).clone())
+    }
+
     /// The glyphs' filled outlines in layer pixels, for Advanced 3D
     /// extrusion (04).
     fn outlines(&self, content: &CustomContent) -> Option<Arc<bae_render::source::Outlines>> {
@@ -1094,6 +1216,36 @@ impl SourceProvider for TextProvider {
             })
             .clone()
     }
+
+    /// Animated characters that only move while the shutter is open.
+    fn moving(&self, contents: &[CustomContent]) -> Option<Vec<MovingContent>> {
+        let source = |c: &CustomContent| {
+            c.data.downcast_ref::<EvaluatedLayer>()?;
+            self.text_source(c).ok()
+        };
+        let sources = contents.iter().map(source).collect::<Option<Vec<_>>>()?;
+        let layouts: Vec<&TextLayout> = sources.iter().map(|s| &*s.layout).collect();
+        let first = contents.first()?;
+        let of = |part: crate::layout::Moving| MovingContent {
+            opacity: part.opacity,
+            places: (part.places.iter())
+                .map(|p| bae_anim::glam::DAffine2::from_cols_array(&p.as_coeffs()))
+                .collect(),
+            content: CustomContent {
+                provider: first.provider.clone(),
+                prim: first.prim.clone(),
+                size: None,
+                hash: part.layout.content_hash(),
+                data: Arc::new(part.layout),
+            },
+        };
+        Some(
+            crate::layout::moving(&layouts)?
+                .into_iter()
+                .map(of)
+                .collect(),
+        )
+    }
 }
 
 impl TextProvider {
@@ -1130,6 +1282,10 @@ impl bae_anim::SourceBounds for TextProvider {
         let group = bae_vector::ShapeGroup::from_evaluated(contents, &mut warnings);
         let r = bae_vector::VectorScene::from_group(&group).source_rect(include_extents)?;
         Some([r.x0, r.y0, r.width(), r.height()])
+    }
+
+    fn fonts(&self, said: &str) {
+        crate::know_fonts(said);
     }
 }
 
@@ -1205,7 +1361,15 @@ fn text_outlines(text: &TextLayout) -> bae_render::source::Outlines {
                 }
                 let contours = &mut out.fills.last_mut().expect("pushed").contours;
                 for path in batch {
-                    bae_render::mask::flatten(matrix * path, 0.25, |el| match el {
+                    // Drawn flat each character is filled by itself. Here they are filled as
+                    // one: where a character of another font lies over it, both have to run the
+                    // same way round.
+                    let path = matrix * path;
+                    let path = match kurbo::Shape::area(&path) < 0. {
+                        true => path.reverse_subpaths(),
+                        false => path,
+                    };
+                    bae_render::mask::flatten(path, 0.25, |el| match el {
                         kurbo::PathEl::MoveTo(p) => contours.push(vec![[p.x, p.y]]),
                         kurbo::PathEl::LineTo(p) => {
                             if let Some(c) = contours.last_mut() {
@@ -1267,6 +1431,11 @@ mod outline_tests {
         let out = text_outlines(&layout);
         let contours: Vec<&Vec<[f64; 2]>> = out.fills.iter().flat_map(|f| &f.contours).collect();
         assert_eq!(contours.len(), 2, "outside and hole");
+        let area = |c: &&Vec<[f64; 2]>| bae_render::model::area::signed_area(c);
+        assert!(
+            contours.iter().map(area).sum::<f64>() > 0.,
+            "whatever way the font's outlines run"
+        );
         let ys: Vec<f64> = contours
             .iter()
             .flat_map(|c| c.iter().map(|p| p[1]))
@@ -1385,7 +1554,9 @@ mod fragment_tests {
         for (text, over, bold) in [
             ("动效预览 Motion 07", false, false),
             ("Stroke over fill", true, false),
-            ("Faux 粗斜", false, true),
+            // (Letters of those above: a stroke wider than a contour of one is filled as an outline
+            // that is as fine as the size it is drawn at asks for.)
+            ("Motion 动效", false, true),
         ] {
             let mut doc = TextDocument::new(text, "Arial", 56.0);
             doc.style.fill_color = [1.0, 0.9, 0.3, 1.0];

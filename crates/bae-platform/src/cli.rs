@@ -56,6 +56,7 @@ pub struct CliSubcommand {
     run: Option<RunFn>,
     hidden: bool,
     plugins: Option<PluginsFn>,
+    asks_for_plugins: bool,
 }
 
 impl CliSubcommand {
@@ -68,6 +69,7 @@ impl CliSubcommand {
             run: None,
             hidden: false,
             plugins: None,
+            asks_for_plugins: false,
         }
     }
 
@@ -84,6 +86,13 @@ impl CliSubcommand {
         uses: impl Fn(&ArgMatches) -> bool + Send + Sync + 'static,
     ) -> Self {
         self.plugins = Some(Arc::new(uses));
+        self
+    }
+
+    /// It asks for the After Effects plug-ins it needs itself, once it knows which: it does
+    /// not wait for all that are installed.
+    pub fn asks_for_plugins(mut self) -> Self {
+        self.asks_for_plugins = true;
         self
     }
 
@@ -304,7 +313,7 @@ pub fn implement(
 }
 
 /// Options shared by every mode.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct GlobalOptions {
     /// `--headless`: no window.
     pub headless: bool,
@@ -318,6 +327,16 @@ pub struct GlobalOptions {
     pub open: Vec<PathBuf>,
     /// `--show <OBJECT>`: the path of what is to be seen in it (a drawing, a composition).
     pub show: Option<String>,
+}
+
+impl fmt::Debug for GlobalOptions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GlobalOptions")
+            .field("headless", &self.headless)
+            .field("safe_mode", &self.safe_mode)
+            .field("open_count", &self.open.len())
+            .finish_non_exhaustive()
+    }
 }
 
 /// What the user asked for.
@@ -409,6 +428,16 @@ const ENVIRONMENT: &str = if cfg!(windows) {
 } else {
     "Environment:\n  BAE_FONTS  Folders with more fonts, separated by `:`: BAE uses them without their being installed"
 };
+
+/// Whether `invocation` asks for the plug-ins it needs ([`CliSubcommand::asks_for_plugins`]).
+pub fn asks_for_plugins(invocation: &Invocation, registry: &Registry<CliSubcommand>) -> bool {
+    match invocation {
+        Invocation::Subcommand { name, .. } => {
+            registry.get(name).is_some_and(|s| s.asks_for_plugins)
+        }
+        _ => false,
+    }
+}
 
 /// Parses `args` (including the program name) against the registered subcommands.
 /// Whether `invocation` loads the installed plugins: the window and headless

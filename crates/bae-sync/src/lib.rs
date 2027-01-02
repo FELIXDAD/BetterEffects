@@ -27,6 +27,7 @@
 //! This crate has no GPU, window or platform dependencies.
 
 pub mod activity;
+mod batches;
 mod branch;
 mod client;
 mod commands;
@@ -35,7 +36,9 @@ mod connection;
 mod dir;
 mod docs;
 mod error;
+mod exporter;
 pub mod history;
+pub mod http_head;
 #[cfg(feature = "hub")]
 mod hub;
 mod identity;
@@ -46,6 +49,7 @@ mod presence;
 mod protocol;
 mod relay;
 mod session;
+pub mod size;
 mod threaded;
 mod transport;
 
@@ -57,6 +61,8 @@ pub use conflicts::{
     ConflictTracker, DetachedMerge, Element, ElementValue, MergeSummary, OfflineEdit, OfflinePrim,
     OfflinePrimChange, merge_summary,
 };
+#[cfg(feature = "hub")]
+pub use connection::HubDialer;
 pub use connection::{
     Backoff, Closing, Connection, ConnectionConfig, ConnectionOutcome, ConnectionState,
     ConnectionStatus, FOLDER_SEND_INTERVAL, Failure, Target,
@@ -74,11 +80,11 @@ pub use docs::{
 pub use error::SyncError;
 pub use history::{
     AutoSnapshotStats, AutoSnapshots, Branch, Checkpoint, CheckpointId, CheckpointKind, History,
-    Layout, MergeRecord, Placement, Placements, PrimChange, PrimDiff, ProjectDocs, ProjectVersion,
-    Retention, RetentionTier, RevertScope, VersionJson, VersionView,
+    HistoryRetention, Layout, MergeRecord, Placement, Placements, PrimChange, PrimDiff,
+    ProjectDocs, ProjectVersion, Retention, RetentionTier, RevertScope, VersionJson, VersionView,
 };
 #[cfg(feature = "hub")]
-pub use hub::{ACCESS_HEADER, HubLimits, HubTransport, MAX_INCOMING_HEADER};
+pub use hub::{ACCESS_HEADER, HubLimits, HubStream, HubTransport, MAX_INCOMING_HEADER};
 pub use lines::{BRANCHES_DIR, Lines, Refreshed, fork};
 pub use merge::{
     ConflictId, ConflictKind, MergeChoices, MergeConflict, MergeReport, Prefer, PreparedMerge,
@@ -88,5 +94,5 @@ pub use presence::{AgentPresence, PeerPresence, Playhead, PointerPos, PresenceSt
 pub use protocol::{BRANCHES_SINCE, BranchDoc, DocKey, Message, PROTOCOL_VERSION};
 pub use relay::{PeerHandle, Relay, RelayOutcome};
 pub use session::{PumpOutcome, SessionConfig, SyncSession, SyncStats};
-pub use threaded::ThreadedTransport;
+pub use threaded::{SnapshotWork, ThreadedTransport};
 pub use transport::{Access, FileNotes, LinkNotes, MemoryTransport, NotWritten, Transport};

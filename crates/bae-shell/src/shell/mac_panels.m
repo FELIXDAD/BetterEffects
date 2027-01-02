@@ -1,6 +1,39 @@
 // AppKit runs these modal interactions on the shell's main thread.
 #import <AppKit/AppKit.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <ColorSync/ColorSync.h>
 #import <UserNotifications/UserNotifications.h>
+
+// The saving key follows the display across sleep and connector changes.
+void *bae_video_display_id(uint32_t display) {
+    CFUUIDRef id = CGDisplayCreateUUIDFromDisplayID(display);
+    if (!id) return NULL;
+    CFStringRef text = CFUUIDCreateString(NULL, id);
+    CFRelease(id);
+    return (void *)text;
+}
+
+uint32_t bae_video_rate(NSScreen *screen) {
+    if (@available(macOS 12.0, *)) return (uint32_t)screen.maximumFramesPerSecond * 1000;
+    return 60000;
+}
+
+void bae_video_window(NSView *view, NSScreen *screen, bool half) {
+    NSWindow *window = view.window;
+    NSRect rect = screen.frame;
+    if (half) {
+        rect.size.width /= 2;
+        rect.origin.x += rect.size.width;
+    }
+    window.ignoresMouseEvents = YES;
+    window.hasShadow = NO;
+    window.level = NSMainMenuWindowLevel + 1;
+    window.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
+                                NSWindowCollectionBehaviorFullScreenAuxiliary |
+                                NSWindowCollectionBehaviorIgnoresCycle;
+    [window setFrame:rect display:NO];
+    [window orderFront:nil];
+}
 
 @interface BAEImportOptions : NSObject <NSOpenSavePanelDelegate>
 @property(strong) NSButton *sequence;
@@ -12,6 +45,8 @@
 @property(strong) NSButton *order;
 @property(strong) NSButton *create;
 @property(strong) NSPopUpButton *kind;
+/// Whether the one picture selected is one of a series (`import_options::in_series`).
+@property(assign) bool (*inSeries)(const char *path);
 @end
 
 @implementation BAEImportOptions
@@ -39,24 +74,29 @@
     self.sequence.enabled = format != nil;
     self.sequence.title = format ? [self.sequenceTemplate stringByReplacingOccurrencesOfString:@"{}" withString:format]
                                  : self.unavailable;
-    NSString *stem = panel.URL.lastPathComponent.stringByDeletingPathExtension;
-    BOOL numbered = stem && [stem rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet].location != NSNotFound;
-    self.sequence.state = numbered && self.sequence.enabled ? NSControlStateValueOn : NSControlStateValueOff;
+    BOOL series = self.sequence.enabled && panel.URLs.count == 1 && self.inSeries(panel.URL.fileSystemRepresentation);
+    self.sequence.state = series ? NSControlStateValueOn : NSControlStateValueOff;
     [self updateOrder];
 }
 @end
 
-NSArray<NSURL *> *bae_import_panel(NSView *owner, NSArray<NSString *> *labels, NSArray<NSString *> *sequenceExtensions,
-                                   NSArray<NSString *> *sequenceFormats, bool *sequences, bool *alphabetical,
+NSArray<NSURL *> *bae_import_panel(NSView *owner, bool multiple, NSArray<NSString *> *labels,
+                                   NSArray<NSString *> *sequenceExtensions,
+                                   NSArray<NSString *> *sequenceFormats, bool (*inSeries)(const char *path),
+                                   bool *sequences, bool *alphabetical,
                                    bool *createComp, NSInteger *importKind) NS_RETURNS_RETAINED;
-NSArray<NSURL *> *bae_import_panel(NSView *owner, NSArray<NSString *> *labels, NSArray<NSString *> *sequenceExtensions,
-                                   NSArray<NSString *> *sequenceFormats, bool *sequences, bool *alphabetical,
+NSArray<NSURL *> *bae_import_panel(NSView *owner, bool multiple, NSArray<NSString *> *labels,
+                                   NSArray<NSString *> *sequenceExtensions,
+                                   NSArray<NSString *> *sequenceFormats, bool (*inSeries)(const char *path),
+                                   bool *sequences, bool *alphabetical,
                                    bool *createComp, NSInteger *importKind) {
     NSOpenPanel *panel = NSOpenPanel.openPanel;
     panel.title = labels[0];
-    panel.canChooseDirectories = YES;
+    // Not multiple: one file for an item that is there already, and only how
+    // its sequence is read.
+    panel.canChooseDirectories = multiple;
     panel.canChooseFiles = YES;
-    panel.allowsMultipleSelection = YES;
+    panel.allowsMultipleSelection = multiple;
     NSButton *sequence = [NSButton checkboxWithTitle:labels[1] target:nil action:nil];
     sequence.state = NSControlStateValueOn;
     NSButton *create = [NSButton checkboxWithTitle:labels[2] target:nil action:nil];
@@ -66,6 +106,7 @@ NSArray<NSURL *> *bae_import_panel(NSView *owner, NSArray<NSString *> *labels, N
     delegate.formats = [NSDictionary dictionaryWithObjects:sequenceFormats forKeys:sequenceExtensions];
     delegate.sequenceTemplate = labels[8];
     delegate.unavailable = labels[1];
+    delegate.inSeries = inSeries;
     delegate.order = order;
     delegate.create = create;
     sequence.target = delegate;
@@ -76,7 +117,8 @@ NSArray<NSURL *> *bae_import_panel(NSView *owner, NSArray<NSString *> *labels, N
     delegate.kind = kind;
     [delegate panelSelectionDidChange:panel];
     NSStackView *kindRow = [NSStackView stackViewWithViews:@[[NSTextField labelWithString:labels[4]], kind]];
-    NSStackView *options = [NSStackView stackViewWithViews:@[kindRow, sequence, order, create]];
+    NSStackView *options = [NSStackView stackViewWithViews:multiple ? @[kindRow, sequence, order, create]
+                                                                        : @[sequence, order]];
     options.orientation = NSUserInterfaceLayoutOrientationVertical;
     options.alignment = NSLayoutAttributeLeading;
     options.edgeInsets = NSEdgeInsetsMake(6, 12, 6, 12);
@@ -94,6 +136,53 @@ NSArray<NSURL *> *bae_import_panel(NSView *owner, NSArray<NSString *> *labels, N
     *createComp = create.state == NSControlStateValueOn;
     *importKind = kind.indexOfSelectedItem;
     return panel.URLs;
+}
+
+@interface BAEOutputOptions : NSObject
+@property(strong) NSTextField *name;
+@end
+
+@implementation BAEOutputOptions
+- (void)updateName:(NSButton *)toggle {
+    self.name.enabled = toggle.state == NSControlStateValueOn;
+}
+@end
+
+NSArray<NSString *> *bae_output_panel(NSView *owner, NSArray<NSString *> *fields, bool checked) NS_RETURNS_RETAINED;
+NSArray<NSString *> *bae_output_panel(NSView *owner, NSArray<NSString *> *fields, bool checked) {
+    NSSavePanel *panel = NSSavePanel.savePanel;
+    panel.title = fields[0];
+    panel.canCreateDirectories = YES;
+    if (fields[3].length) panel.directoryURL = [NSURL fileURLWithPath:fields[3] isDirectory:YES];
+    panel.nameFieldStringValue = fields[4];
+    if (@available(macOS 11.0, *)) {
+        UTType *type = [UTType typeWithFilenameExtension:fields[5]];
+        if (type) panel.allowedContentTypes = @[type];
+    }
+
+    __attribute__((objc_precise_lifetime)) BAEOutputOptions *choice = [BAEOutputOptions new];
+    NSButton *toggle = [NSButton checkboxWithTitle:fields[1] target:choice action:@selector(updateName:)];
+    toggle.state = checked ? NSControlStateValueOn : NSControlStateValueOff;
+    NSTextField *name = [NSTextField textFieldWithString:fields[2]];
+    name.accessibilityLabel = fields[1];
+    [name.widthAnchor constraintEqualToConstant:240].active = YES;
+    choice.name = name;
+    [choice updateName:toggle];
+    [toggle sizeToFit];
+    CGFloat inset = NSMinX([toggle.cell titleRectForBounds:toggle.bounds]);
+    NSStackView *row = [NSStackView stackViewWithViews:@[name]];
+    row.edgeInsets = NSEdgeInsetsMake(0, inset, 0, 0);
+    NSStackView *options = [NSStackView stackViewWithViews:@[toggle, row]];
+    options.orientation = NSUserInterfaceLayoutOrientationVertical;
+    options.alignment = NSLayoutAttributeLeading;
+    options.edgeInsets = NSEdgeInsetsMake(6, 12, 6, 12);
+    panel.accessoryView = options;
+    if (owner.window) {
+        [panel beginSheetModalForWindow:owner.window completionHandler:^(NSModalResponse result) { (void)result; }];
+    }
+    NSModalResponse result = [panel runModal];
+    if (result != NSModalResponseOK || !panel.URL.path) return nil;
+    return toggle.state == NSControlStateValueOn ? @[panel.URL.path, name.stringValue] : @[panel.URL.path];
 }
 
 void bae_dock_progress(int percent) {

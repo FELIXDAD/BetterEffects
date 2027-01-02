@@ -44,6 +44,9 @@
 
 ## 进度
 
+- 2027-01-01 Intel Mac（#2377）。发布流程增加单独的 x86_64 DMG，和 Apple 芯片版分开验包、签名、更新。首包待核对体积、启动和逐帧画面，Intel 核显与 AMD 独显待真机反馈。
+- 2027-01-01 为 0.2.18 合入 #2675 和 #2752 的 Linux 桌面移植，接入双源解码下载、tar.gz 与 AppImage 出包和签名更新。Ubuntu 22.04 和 24.04 上的试用包已验证安装、导入、播放、导出和工程回读。两套输入法均通过 X11 和 Wayland 测试。正式包与候选包在本机制作，从草稿发布手动验收。三端画面、真显卡和 Windows、macOS 的体积与速度待复核。
+
 - [x] 默认日志过滤 Loro 导出和插件运行器的逐帧信息，保留警告和错误。开启详细日志仍可排查这两类问题。
 - 2026-12-19：Windows 扫描 AE 插件时保留原生菜单栏和已有命令，只更新有变化的下拉菜单（#1046）。加载效果时工具栏和 CEP 面板保持原位，切换语言后保留最近项目和分支列表。
 
@@ -89,3 +92,7 @@ bae-color 的 `DisplayTarget { monitor, surface, headroom }` 需要平台层的�
 1. **显示器色彩空间。** 窗口所在显示器的原色和白点（以及 ICC 是矩阵/TRC 型时的传递函数）：macOS 从 `NSScreen.colorSpace` / ColorSync 读，Windows 从 `DXGI_OUTPUT_DESC1`（`RedPrimary`…`WhitePoint`、`ColorSpace`）读。建议在 bae-gpu 的 `SurfaceInfo` 或 bae-platform 里加 `DisplayColorInfo { primaries: [[f32; 2]; 4], transfer_hint, sdr_white_nits, max_luminance_nits }`，窗口换屏或系统设置变化时发事件。
 2. **EDR 余量会变**（macOS `maximumExtendedDynamicRangeColorComponentValue` 随亮度变化）：希望 `SurfaceInfo` 能刷新 `edr_headroom`，或者给个回调。
 3. 交换链选中的格式和色彩空间对应 `bae_color::SurfaceEncoding`：`*Srgb` → `HardwareSrgb`，`Rgba16Float + ExtendedSrgbLinear` → `ExtendedLinear(srgb-linear)`，`ExtendedDisplayP3` → `ExtendedLinear(p3-d65-linear)`，`Bt2100Pq` → `Pq`。映射由 04/11 做也可以，bae-gpu 只要把选中的组合暴露出来（`best_hdr` 已经有一部分）。
+
+### 日志级别（2026-12-30）
+
+- 发布版保留到 `debug`，通过 `BAE_LOG` 开启 `trace` 也只会看到 `debug` 及以上。开发版仍能记录 `trace`。

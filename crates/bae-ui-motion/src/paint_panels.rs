@@ -239,7 +239,7 @@ fn swatch(ui: &Ui, id: &str, c: &mut [f64; 3], tip: &str, at: Rect) {
     let resp = ui
         .interact(at, ui.id().with(id), Sense::click())
         .on_hover_text(tr(tip));
-    ui.painter().rect_filled(at, 0.0, color32(*c));
+    theme::paint_true_color(ui.painter(), at, color32(*c));
     ui.painter().rect_stroke(
         at,
         0.0,
@@ -556,7 +556,7 @@ fn title_line(ui: &mut Ui, form: &Form, title: &str) {
     });
 }
 
-mod brushes;
+pub(crate) mod brushes;
 pub(crate) use brushes::{BrushLibrary, BrushesPanel};
 
 const BRUSH_LABELS: [&str; 8] = [
@@ -612,7 +612,7 @@ fn brush_controls(ui: &mut Ui, form: &Form, p: &mut PaintOptions) {
 /// The Paint and Brushes panels and their Chinese (AE's Paint workspace, in
 /// `workspaces`, lays them out).
 pub(crate) fn register(app: &mut bae_app::AppBuilder) {
-    bae_ui::i18n::register(ZH);
+    bae_ui::i18n::register_table!(ZH);
     crate::register_panel(
         app,
         "paint",

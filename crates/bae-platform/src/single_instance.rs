@@ -17,6 +17,7 @@ use std::io::{self, Read as _, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 /// Errors acquiring the instance lock.
 #[derive(Debug, thiserror::Error)]
@@ -40,7 +41,7 @@ pub enum SingleInstanceError {
 /// Holds the instance lock until dropped.
 #[derive(Debug)]
 pub struct SingleInstance {
-    _lock: File,
+    lock: Option<File>,
     lock_path: PathBuf,
     pid_path: PathBuf,
     /// Where later launches reach this one.
@@ -88,7 +89,7 @@ impl SingleInstance {
             let _ = write!(file, "{}", std::process::id());
         }
         Ok(Self {
-            _lock: lock,
+            lock: Some(lock),
             lock_path,
             pid_path,
             channel: Channel::new(dir, name),
@@ -106,14 +107,51 @@ impl SingleInstance {
         Ok(())
     }
 
+    /// Acquire the lock, or deliver absolute paths to a listening owner.
+    /// A closing instance keeps its lock until all writers are done. Retry
+    /// both operations so simultaneous launches can follow the new owner.
+    pub fn acquire_or_forward(
+        dir: &Path,
+        name: &str,
+        paths: &[PathBuf],
+        wait: Duration,
+    ) -> Result<Option<Self>, SingleInstanceError> {
+        let until = Instant::now() + wait;
+        loop {
+            match Self::acquire(dir, name) {
+                Ok(instance) => return Ok(Some(instance)),
+                Err(error @ SingleInstanceError::AlreadyRunning { .. }) => {
+                    if forward(dir, name, paths).is_ok() {
+                        return Ok(None);
+                    }
+                    let remaining = until.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        return Err(error);
+                    }
+                    std::thread::sleep(remaining.min(Duration::from_millis(50)));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
     /// Path of the lock file.
     pub fn lock_path(&self) -> &Path {
         &self.lock_path
     }
-}
 
-impl Drop for SingleInstance {
-    fn drop(&mut self) {
+    /// On final application shutdown, let the OS close the lock handle
+    /// after all background threads have stopped. Remove the PID and socket
+    /// normally. Explicit restarts instead drop the lock before spawning.
+    pub fn hold_until_exit(mut self) {
+        static EXIT_LOCK: std::sync::OnceLock<File> = std::sync::OnceLock::new();
+        if let Some(lock) = self.lock.take() {
+            let _ = EXIT_LOCK.set(lock);
+        }
+    }
+
+    /// Disconnect later launches without releasing the lock during shutdown.
+    pub fn stop_serving(&mut self) {
         // No launch may reach an instance that is going away: the server
         // stops (a connection of its own wakes it; it may take a few
         // tries while it creates the next pipe) before the lock is released.
@@ -125,10 +163,16 @@ impl Drop for SingleInstance {
             }
             let _ = server.thread.join();
         }
+    }
+}
+
+impl Drop for SingleInstance {
+    fn drop(&mut self) {
+        self.stop_serving();
         let _ = std::fs::remove_file(&self.pid_path);
         #[cfg(unix)]
         let _ = std::fs::remove_file(&self.channel.0);
-        // The lock itself is released when `_lock` is closed.
+        // The lock itself is released when its file is closed.
     }
 }
 
@@ -377,6 +421,32 @@ mod tests {
         drop(first);
         let again = SingleInstance::acquire(dir.path(), "bae-test");
         assert!(again.is_ok(), "{again:?}");
+    }
+
+    #[test]
+    fn closing_keeps_the_lock_without_accepting_more_projects() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = "bae-closing";
+        let paths = [dir.path().join("Film.aep")];
+        let mut running = SingleInstance::acquire(dir.path(), name).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        running.serve(move |paths| tx.send(paths).unwrap()).unwrap();
+        let launch = |wait| SingleInstance::acquire_or_forward(dir.path(), name, &paths, wait);
+        assert!(launch(Duration::ZERO).unwrap().is_none());
+        assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), paths);
+        running.stop_serving();
+        assert!(matches!(
+            launch(Duration::from_millis(10)),
+            Err(SingleInstanceError::AlreadyRunning { .. })
+        ));
+        let saving = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(80));
+            drop(running);
+        });
+        let new = launch(Duration::from_secs(3)).unwrap();
+        assert!(new.is_some());
+        assert!(rx.try_recv().is_err());
+        saving.join().unwrap();
     }
 
     /// A later launch's paths (Chinese, spaces, none) reach the running

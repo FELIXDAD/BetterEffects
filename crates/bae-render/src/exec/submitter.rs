@@ -50,6 +50,8 @@ const THREADS: usize = 3;
 const LONGEST_WAIT: Duration = Duration::from_secs(2);
 
 struct Part {
+    /// Foreign pool leases released after queue submission, not GPU completion.
+    _reads: Vec<Arc<u64>>,
     /// Parts are submitted in this order.
     number: u64,
     encoder: wgpu::CommandEncoder,
@@ -71,6 +73,8 @@ struct State {
     paced: Paced,
     lost: Option<GpuError>,
     panic: Option<Box<dyn std::any::Any + Send>>,
+    /// wgpu's errors in parts since the last [`Submitter::wait`].
+    errors: u64,
 }
 
 struct Shared {
@@ -145,6 +149,7 @@ impl Submitter {
         encoder: wgpu::CommandEncoder,
         nodes: usize,
         paced: bool,
+        reads: Vec<Arc<u64>>,
     ) {
         let (parts, shared) = self.started(gpu);
         let number = {
@@ -153,6 +158,7 @@ impl Submitter {
             state.sent - 1
         };
         let part = Part {
+            _reads: reads,
             number,
             encoder,
             writes: gpu.later_writes().take(),
@@ -164,7 +170,9 @@ impl Submitter {
     }
 
     /// Waits until every part is submitted: before anything else that has to
-    /// come after them on the queue.
+    /// come after them on the queue. That something was drawn into a texture that does not
+    /// exist is only found when its part is finished: an error of this thread, as if it had
+    /// done that itself ([`bae_gpu::Faults`]).
     pub fn wait(&self) -> Result<(), GpuError> {
         let Some((_, shared)) = &self.0 else {
             return Ok(());
@@ -173,6 +181,7 @@ impl Submitter {
         shared
             .turn
             .wait_while(&mut state, |state| state.submitted < state.sent);
+        bae_gpu::Faults::add(std::mem::take(&mut state.errors));
         if let Some(panic) = state.panic.take() {
             drop(state);
             std::panic::resume_unwind(panic);
@@ -186,6 +195,11 @@ fn run(gpu: &GpuContext, parts: &Mutex<mpsc::Receiver<Part>>, shared: &Shared) {
     let next = || parts.lock().recv();
     while let Ok(part) = next() {
         bae_gpu::warm_up::raise_priority(part.raised);
+        let faults = bae_gpu::Faults::begin();
+        #[cfg(test)]
+        if part.nodes == tests::WRONG {
+            bae_gpu::simulate_error();
+        }
         // A wgpu validation error panics in debug builds: the renderer's to
         // report ([`Submitter::wait`]).
         let catch = |f: &mut dyn FnMut() -> Result<(), GpuError>| {
@@ -232,6 +246,7 @@ fn run(gpu: &GpuContext, parts: &Mutex<mpsc::Receiver<Part>>, shared: &Shared) {
             Ok(Err(lost)) => state.lost = Some(lost),
             Err(panic) => state.panic = Some(panic),
         }
+        state.errors += faults.count();
         state.paced = paced;
         FINISHED.fetch_sub(passes, Ordering::Relaxed);
         state.submitted += 1;
@@ -339,6 +354,26 @@ mod tests {
         assert_eq!((paced.nodes, paced.done.get()), (4, None));
     }
 
+    /// So many nodes: a part with an error of the GPU's.
+    pub(super) const WRONG: usize = 12_345;
+
+    /// What draws into a texture that does not exist is found out on the thread that
+    /// finishes the part: the frame's has to hear of it.
+    #[test]
+    fn errors_in_a_part_are_the_frames() {
+        let Some(gpu) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        let mut submitter = Submitter::default();
+        let faults = bae_gpu::Faults::begin();
+        for (nodes, errors) in [(1, 0), (WRONG, 1), (1, 1)] {
+            let encoder = gpu.device().create_command_encoder(&Default::default());
+            submitter.send(&gpu, encoder, nodes, false, Vec::new());
+            submitter.wait().unwrap();
+            assert_eq!(faults.count(), errors);
+        }
+    }
+
     /// Parts run in the order they were sent, before what is submitted after
     /// [`Submitter::wait`].
     #[test]
@@ -357,8 +392,8 @@ mod tests {
         };
         let end = buffer(wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ);
         let value = |v: u32| {
-            use wgpu::util::DeviceExt;
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            use bae_gpu::BufferInit as _;
+            device.buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: None,
                 contents: &v.to_ne_bytes(),
                 usage: wgpu::BufferUsages::COPY_SRC,
@@ -372,7 +407,7 @@ mod tests {
         for paced in [false, true] {
             let mut submitter = Submitter::default();
             for v in 1..=9 {
-                submitter.send(&gpu, copy(v), 3, paced);
+                submitter.send(&gpu, copy(v), 3, paced, Vec::new());
             }
             submitter.wait().unwrap();
             let slice = end.slice(..);
@@ -411,7 +446,7 @@ mod tests {
                 gpu.later_writes().push(&place, 0, &v.to_ne_bytes());
                 let mut encoder = gpu.device().create_command_encoder(&Default::default());
                 encoder.copy_buffer_to_buffer(&place, 0, &read, u64::from(v) * 4, 4);
-                submitter.send(&gpu, encoder, 3, paced);
+                submitter.send(&gpu, encoder, 3, paced, Vec::new());
             }
             submitter.wait().unwrap();
             read.slice(..)

@@ -1,0 +1,41 @@
+{
+  "id": "com.leafchina.yz-depth-pro-2",
+  "kind": "ae-plugin",
+  "name": {
+    "en": "YZ Depth pro2",
+    "zh-CN": "YZ Depth pro2"
+  },
+  "summary": {
+    "en": "Noncommercial research only. Windows needs NVIDIA. First download ~480 MB.",
+    "zh-CN": "模型仅限非商业研究。Windows 需 NVIDIA，首次默认下载约 480 MB。"
+  },
+  "about": {
+    "en": "Turn images or video into depth maps. The v0.1.2 code is MIT licensed. Apple licenses the weights for non-commercial research and academic use only. No commercial use. Requires an NVIDIA CUDA GPU on Windows x64 or an Apple silicon Mac. Get the installer from the author. It sets up a separate Python environment and a local inference service. The package excludes the weights. If you agree to download them, the default Base and FoV models total 480,009,344 bytes. Other models range from 97 MB to 3.49 GB before the optional FoV model.",
+    "zh-CN": "把图片或视频转成深度图。v0.1.2 的代码采用 MIT 许可，Apple 模型权重仅限非商业研究和学术用途，不能商用。Windows x64 需要支持 CUDA 的 NVIDIA 显卡，Mac 需要 Apple 芯片。请从作者发布页获取安装包。安装脚本另建 Python 环境，并在本机运行推理服务。安装包不含权重。首次同意下载后，默认 Base 与视场角模型合计 480,009,344 字节。其他档位约 97 MB 至 3.49 GB，另可选视场角模型。"
+  },
+  "author": {
+    "name": "LEAFCHINA"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/LEAFCHINA/yz-depth-pro-2",
+  "category": "3d-channel",
+  "shelves": [
+    "ae-plugin/3d-channel"
+  ],
+  "sealed": false,
+  "site": "https://github.com/LEAFCHINA/yz-depth-pro-2/releases/tag/v0.1.2",
+  "tags": [
+    "depth",
+    "depth map",
+    "3D",
+    "深度图",
+    "景深",
+    "YZ Tools"
+  ],
+  "cover": {
+    "url": "pictures/com.leafchina.yz-depth-pro-2-36dc64bf.png",
+    "size": 349443,
+    "sha256": "36dc64bf9aad3867ad4bfec33bc421b3c659868d7282690d0b87d7314e797ebf"
+  },
+  "versions": []
+}

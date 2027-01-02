@@ -1,5 +1,5 @@
-//! In-process optional decoder. Resolve only the pinned ABI in BAE's data
-//! directory. No system search, external executable or temporary movie.
+//! In-process optional decoder. Resolve the pinned ABI in BAE's data directory.
+//! Linux can also use system libraries of the same ABI.
 use crate::{
     AlphaMode, ColorInfo, CpuFrame, FrameRate, FrameRequest, GpuFrame, MediaError, MediaFormat,
     MediaGpu, MediaInfo, MediaKind, MediaSource, PixelAspect, SampleType, VideoInfo,
@@ -14,11 +14,17 @@ const LOOKAHEAD: usize = 2;
 mod admission;
 #[cfg(windows)]
 mod cuda;
+#[cfg(any(test, all(any(windows, target_os = "linux"), target_arch = "x86_64")))]
+mod download;
 mod ffi;
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
 mod install;
-#[cfg(all(windows, target_arch = "x86_64"))]
-pub use install::install;
+#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+pub use download::Progress;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub use install::install_from;
+#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+pub use install::{ARCHIVE, DOWNLOAD, install};
 mod pixels;
 mod queue;
 mod reader;
@@ -37,8 +43,8 @@ pub fn installed() -> bool {
 }
 
 const MOVIES: &[&str] = &[
-    "mp4", "mov", "m4v", "qt", "3gp", "mkv", "avi", "webm", "wmv", "mxf", "mts", "m2ts", "ts",
-    "gif", "mpg", "mpeg", "vob", "m1v", "m2v", "flv", "dv", "dif", "h263", "263", "ogv",
+    "mp4", "mov", "m4v", "qt", "3gp", "mkv", "avi", "webm", "wmv", "mxf", "mts", "m2ts", "m2t",
+    "ts", "mpg", "mpeg", "vob", "m1v", "m2v", "flv", "dv", "dif", "h263", "263", "ogv",
 ];
 pub(crate) fn supports(path: &Path) -> bool {
     crate::audio::is_audio_file(path)
@@ -130,27 +136,48 @@ impl MediaFormat for Movies {
         false
     }
     fn open(&self, path: &Path) -> Result<Box<dyn MediaSource>, MediaError> {
-        let cancel = Arc::new(AtomicBool::new(false));
         #[cfg(windows)]
         let try_hw = crate::media_foundation::hardware_enabled();
         #[cfg(not(windows))]
         let try_hw = cfg!(target_os = "macos");
-        let reader = Reader::open(path, 0, try_hw, cancel)?;
-        let info = metadata(&reader)?;
-        let orientation = crate::mp4::read_moov(path)
-            .as_deref()
-            .and_then(crate::mp4::orientation)
-            .unwrap_or_default();
-        let display = crate::orientation::Display::new(&info, orientation);
-        let video = info.video.as_ref().unwrap();
-        Ok(Box::new(Movie {
-            queue: queue::Queue::new(reader, video.frame_rate.unwrap(), video.frame_count),
-            info,
-            display,
-            #[cfg(windows)]
-            bridge: None,
-        }))
+        movie(path, try_hw)
     }
+}
+
+pub(crate) fn movie(path: &Path, try_hw: bool) -> Result<Box<dyn MediaSource>, MediaError> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let reader = Reader::open(path, 0, try_hw, cancel)?;
+    let info = metadata(&reader)?;
+    let moov = crate::mp4::read_moov(path);
+    #[cfg(target_os = "linux")]
+    let (info, wait) = {
+        let mut info = info;
+        let mut wait = 0.0;
+        // A fragmented recording's header can count only the first fragment.
+        if let Some(f) = moov.as_deref().and_then(|m| crate::mp4::fragments(path, m)) {
+            let video = info.video.as_mut().unwrap();
+            video.frame_rate = crate::time::frame_rate_from_f64(f.rate()).or(video.frame_rate);
+            video.frame_count = Some(f.samples);
+            wait = f.wait(1_000_000) as f64 / 1e6;
+        }
+        (info, wait)
+    };
+    let orientation = moov
+        .as_deref()
+        .and_then(crate::mp4::orientation)
+        .unwrap_or_default();
+    let display = crate::orientation::Display::new(&info, orientation);
+    let video = info.video.as_ref().unwrap();
+    let queue = queue::Queue::new(reader, video.frame_rate.unwrap(), video.frame_count);
+    #[cfg(target_os = "linux")]
+    let queue = queue.with_wait(wait);
+    Ok(Box::new(Movie {
+        queue,
+        info,
+        display,
+        #[cfg(windows)]
+        bridge: None,
+    }))
 }
 struct Movie {
     queue: queue::Queue,
@@ -191,6 +218,26 @@ impl MediaSource for Movie {
     }
     fn interrupt_handle(&self) -> Option<Arc<AtomicBool>> {
         Some(self.queue.cancel())
+    }
+    /// From the sample table, for the clips a package is cut to (the other
+    /// systems cut with their own readers).
+    #[cfg(target_os = "linux")]
+    fn sync_frames(&mut self) -> Option<Vec<i64>> {
+        let video = self.info.video.as_ref()?;
+        let (rate, count) = (video.frame_rate?, video.frame_count? as i64);
+        let moov = crate::mp4::read_moov(&self.info.path)?;
+        let scale = 10_000_000 * i128::from(rate.den);
+        let index = |time: i64| {
+            ((i128::from(time) * i128::from(rate.num) + scale / 2).div_euclid(scale)) as i64
+        };
+        let mut sync: Vec<i64> = crate::mp4::video_samples(&moov)?
+            .filter(|s| s.sync)
+            .map(|s| index(s.presentation))
+            .filter(|index| (0..count).contains(index))
+            .collect();
+        sync.sort_unstable();
+        sync.dedup();
+        Some(sync)
     }
     fn decode_cpu(&mut self, request: &FrameRequest) -> Result<CpuFrame, MediaError> {
         let mut img = self.get(request.index)?;

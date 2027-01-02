@@ -1,5 +1,5 @@
 //! Exercise the native muxer and reopen its AAC track with the normal source decoder.
-#![cfg(any(windows, target_os = "macos"))]
+#![cfg(any(windows, target_os = "macos", feature = "movie-tests"))]
 use bae_media::audio::time_to_sample;
 use bae_media::export::AudioEncodeSettings;
 use bae_media::{
@@ -17,7 +17,7 @@ fn movie_has_decodable_audio_aligned_with_ntsc_frames() {
     let dir = tempfile::tempdir().unwrap();
     #[cfg(windows)]
     let tracks = [("mp4", "aac")];
-    #[cfg(target_os = "macos")]
+    #[cfg(not(windows))]
     let tracks = [("mp4", "aac"), ("mov", "aac"), ("mov", "pcm_s24le")];
     for (ext, codec) in tracks {
         let path = dir.path().join(format!("audio.{ext}"));
@@ -135,4 +135,36 @@ fn prores_with_pcm_audio_finishes_past_the_interleave_window() {
     assert_eq!(written, frames as u64);
     let pcm = FileAudio::open(&path).unwrap().read(0, 200_000).unwrap();
     assert!(pcm.frames().abs_diff(144_000) <= 2048, "{}", pcm.frames());
+}
+
+/// A movie begins with its first picture, not with the wait for it (After Effects 26.2.1).
+/// One in fragments has all of its pictures, at their own rate.
+#[test]
+fn a_movie_has_its_pictures_from_the_first() {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    for file in [
+        "late-sound.mp4",
+        "late-picture.mp4",
+        "fragmented.mp4",
+        "pieces.mp4",
+    ] {
+        let mut source = bae_media::MediaFormats::builtin()
+            .open(&fixtures.join(file), &bae_media::OpenOptions::default())
+            .unwrap_or_else(|e| panic!("{file}: {e}"));
+        let video = source.info().video.clone().unwrap();
+        assert_eq!(video.frame_rate, Some(FrameRate::FPS_25), "{file}");
+        assert_eq!(video.frame_count, Some(40), "{file}");
+        // Each picture says its number: a grey of 40 and 4 more for each before it. (Back
+        // and forth.)
+        for index in [0, 20, 39, 1, 13, 14, 15, 0] {
+            let frame = source.decode_cpu(&bae_media::FrameRequest::new(index));
+            let frame = frame.unwrap_or_else(|e| panic!("{file}, picture {index}: {e}"));
+            let grey = f64::from(frame.pixel_f32(32, 18)[1]) * 219.0 + 16.0;
+            let number = (grey - 40.0) / 4.0;
+            assert!(
+                (number - index as f64).abs() < 0.45,
+                "{file}, picture {index}: {number}"
+            );
+        }
+    }
 }

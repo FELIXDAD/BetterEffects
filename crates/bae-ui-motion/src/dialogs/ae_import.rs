@@ -2,24 +2,20 @@
 //! project After Effects exported with `bridges/ae/bae-export.jsx` (which
 //! brings over more). File ▸ Import ▸ File… and dropped files route both here
 //! too, as AE imports a project dropped on it. The `ae.import` command does
-//! the import (one undo step); the report of what did not come over is
-//! worked out from the same file on a background thread and shown when it is
-//! ready, so the UI never waits for it.
+//! the import in one undo step. The worker reads and plans it once, including
+//! the report; no second pass through the project or its footage is needed.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
-use bae_interop_ae::{EntryKind, ImportReport};
-use bae_model::{PrimPath, Value};
+use bae_aex::startup::DISABLED;
+use bae_interop_ae::{EntryKind, ImportAe, ImportReport};
 use bae_ui::PanelContext;
 use bae_ui::files::{OpenRequest, SharedFilePicker};
 use bae_ui::tr;
 use serde_json::json;
 
 use super::Dialog;
-
-/// The report being worked out (kept with the app's dialogs).
-pub(crate) type Pending = mpsc::Receiver<Result<ImportReport, String>>;
 
 /// Asks for the project and imports it.
 pub(crate) fn import(cx: &mut PanelContext<'_>) {
@@ -51,53 +47,200 @@ pub(crate) fn import(cx: &mut PanelContext<'_>) {
 
 /// Imports the AE project at `file` (see [`bae_interop_ae::is_project_file`]).
 pub(crate) fn import_path(cx: &mut PanelContext<'_>, file: &Path) {
-    let file = file.to_owned();
-    let project_dir = project_dir(cx);
-    let mut params = json!({ "file": file });
-    if let Some(dir) = &project_dir {
-        params["project_dir"] = json!(dir);
+    // Hosts without the motion module only accept ordinary command requests.
+    if cx.resources.get::<ImportAe>().is_none() {
+        cx.invoke_with("ae.import", import_params(file, project(cx)));
+        return;
     }
-    cx.invoke_with("ae.import", params);
-
-    // The report, off the UI thread.
-    let project = PrimPath::new("/project").expect("valid");
-    let of_project = |a: &&str| {
-        let v = cx.stage.prim(&project)?.value(a)?.clone();
-        Some(((*a).to_owned(), v))
-    };
-    // (An empty one takes the AE project's.)
-    let settings: Option<Vec<(String, Value)>> = (!bae_interop_ae::is_empty_project(cx.stage))
-        .then(|| {
-            let compared = bae_interop_ae::COMPARED_SETTINGS.iter();
-            compared.filter_map(of_project).collect()
-        });
-    let defs = crate::effects::registries(cx.resources).map(|r| r.defs);
-    let (tx, rx) = mpsc::channel();
     let dialogs = super::shared(cx.resources);
-    dialogs.lock().ae_report = Some(rx);
-    let spawned = std::thread::Builder::new()
-        .name("bae-ae-import-report".into())
-        .spawn(move || {
-            let lookup = |m: &str| {
-                defs.as_ref()?
-                    .snapshot()
-                    .iter()
-                    .find(|e| e.item().match_name == m)
-                    .map(|e| (**e.item()).clone())
+    let mut dialogs = dialogs.lock();
+    let batch = dialogs.ae_import.get_or_insert_with(|| Batch {
+        stage_id: cx.stage.instance_id(),
+        ..Default::default()
+    });
+    batch.files.push_back(file.to_owned());
+}
+
+fn project(cx: &PanelContext<'_>) -> Option<PathBuf> {
+    cx.resources.get::<bae_ui::files::ProjectFile>()?.get()
+}
+
+/// Script imports use the same relative footage paths as the file menu.
+pub(crate) fn import_params(file: &Path, project: Option<PathBuf>) -> serde_json::Value {
+    json!({"file": file, "project_dir": project.and_then(project_dir)})
+}
+
+fn project_dir(path: PathBuf) -> Option<PathBuf> {
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("baez"))
+    {
+        path.parent().map(Path::to_owned)
+    } else {
+        Some(path)
+    }
+}
+
+/// Plan one input at a time: the next folder name depends on what the last
+/// command added. A cancelled worker has no access to the destination.
+#[derive(Debug, Default)]
+pub(crate) struct Batch {
+    stage_id: u64,
+    files: std::collections::VecDeque<PathBuf>,
+    reading: Option<mpsc::Receiver<Result<bae_interop_ae::PreparedImport, String>>>,
+    submitted: Option<(u64, mpsc::Receiver<ImportReport>)>,
+    done: usize,
+}
+
+const CHANGED: &str = "The project was closed or replaced. Import stopped.";
+const READING: &str = "Reading AE project {current} of {total}…";
+
+pub(super) fn poll(ctx: &egui::Context, cx: &mut PanelContext<'_>) -> bool {
+    let dialogs = super::shared(cx.resources);
+    let Some(mut batch) = dialogs.lock().ae_import.take() else {
+        return false;
+    };
+    let Some(import) = cx.resources.get::<ImportAe>() else {
+        return false;
+    };
+    let title = tr("Import AE Project");
+    let changed = batch.stage_id != cx.stage.instance_id();
+    if changed || bae_ui::ProjectReadOnly::of(cx.resources) {
+        import.discard();
+        let reason = if changed {
+            CHANGED
+        } else {
+            bae_ui::read_only::READ_ONLY
+        };
+        super::alert(cx, title, tr(reason).to_owned());
+        return false;
+    }
+    let frame = ctx.cumulative_frame_nr();
+    if let Some((sent, report)) = &batch.submitted {
+        // egui can do multiple passes before the host dispatches this frame.
+        if *sent == frame {
+            dialogs.lock().ae_import = Some(batch);
+            ctx.request_repaint();
+            return true;
+        }
+        import.discard();
+        let Ok(mut report) = report.try_recv() else {
+            return false;
+        };
+        explain_disabled(&mut report, cx.resources);
+        if !cx.stage.has_prim(&report.folder) {
+            return false;
+        }
+        dialogs
+            .lock()
+            .waiting
+            .push_back(Dialog::AeImportReport(Box::new(report)));
+        batch.submitted = None;
+        batch.done += 1;
+        batch.files.pop_front();
+    }
+    let Some(file) = batch.files.front() else {
+        return false;
+    };
+    if batch.reading.is_none() {
+        let dir = project(cx)
+            .and_then(project_dir)
+            .map(|p| p.to_string_lossy().into_owned());
+        let work = import.prepare(cx.stage, file.to_string_lossy().into_owned(), dir);
+        // The desktop checks readability when describing a file error.
+        // Keep that work off the UI thread too.
+        let describe = cx.resources.get::<super::AeImportError>().map(|f| f.0);
+        let path = file.clone();
+        let (send, receive) = mpsc::channel();
+        let start = std::thread::Builder::new()
+            .name("bae-ae-import".into())
+            .spawn(move || {
+                let _ = send.send(work().map_err(|e| match describe {
+                    Some(explain) => explain(&path, &e.to_string()),
+                    None => e.to_string(),
+                }));
+                bae_gpu::warm_up::request_redraw();
+            });
+        if let Err(error) = start {
+            super::file_error(cx, title, error.to_string());
+            return false;
+        }
+        batch.reading = Some(receive);
+    }
+    let result = batch.reading.as_ref().unwrap().try_recv();
+    match result {
+        Err(mpsc::TryRecvError::Empty) => {
+            let text = tr(READING)
+                .replace("{current}", &(batch.done + 1).to_string())
+                .replace("{total}", &(batch.done + batch.files.len()).to_string());
+            if bae_ui::dialog::busy(ctx, egui::Id::new("ae-import-progress"), title, &text, true) {
+                return false;
+            }
+            ctx.request_repaint_after(std::time::Duration::from_millis(80));
+        }
+        Ok(Ok(prepared)) => {
+            let dir = project(cx)
+                .and_then(project_dir)
+                .map(|p| p.to_string_lossy().into_owned());
+            let (params, report) = import.queue_into(prepared, dir);
+            cx.invoke_with("ae.import", params);
+            batch.reading = None;
+            batch.submitted = Some((frame, report));
+            ctx.request_repaint();
+        }
+        error => {
+            let message = match error {
+                Ok(Err(message)) => message,
+                _ => tr("Could not read the AE project.").to_owned(),
             };
-            let report = bae_interop_ae::preview_import(&file, &lookup, settings.as_deref())
-                .map_err(|e| e.to_string());
-            let _ = tx.send(report);
-            bae_gpu::warm_up::request_redraw();
-        });
-    if spawned.is_err() {
-        dialogs.lock().ae_report = None;
+            super::file_error(cx, title, message);
+            batch.reading = None;
+            batch.files.pop_front();
+            batch.done += 1;
+            ctx.request_repaint();
+        }
+    }
+    dialogs.lock().ae_import = Some(batch);
+    true
+}
+
+/// The effects here an AE project's `match_name` may be, when nobody can tell which: AE has room
+/// for only the beginning of a long name.
+fn alike(match_name: &str) -> Vec<String> {
+    let Some(effects) = bae_effects::registries::global() else {
+        return Vec::new();
+    };
+    let all = effects.defs.snapshot();
+    let names = all.iter().map(|e| e.item().match_name.as_str());
+    let found = bae_model::effect::cut_names(match_name, names);
+    found.into_iter().map(str::to_owned).collect()
+}
+
+/// What the report says of an effect that may be any of `alike`, else that it is not here.
+fn not_here(detail: &str, alike: &[String]) -> String {
+    match alike {
+        [] => tr(detail).to_owned(),
+        several => tr(SEVERAL).replace("{names}", &several.join(", ")),
+    }
+}
+
+/// Only annotate genuinely missing effects: an enabled alternate file may have supplied one.
+fn explain_disabled(report: &mut ImportReport, resources: &bae_app::Resources) {
+    if let Some(startup) = resources.get::<std::sync::Arc<bae_aex::startup::Startup>>() {
+        let disabled = startup.disabled();
+        for entry in &mut report.entries {
+            if entry.kind == EntryKind::Effect
+                && disabled.iter().any(|f| f.effects.contains(&entry.what))
+            {
+                entry.detail = DISABLED.to_owned();
+            }
+        }
     }
 }
 
 /// The folder the project is saved in: footage paths are also written
 /// relative to it.
-pub(super) fn project_dir(cx: &PanelContext<'_>) -> Option<std::path::PathBuf> {
+pub(super) fn timeline_project_dir(cx: &PanelContext<'_>) -> Option<std::path::PathBuf> {
     let file = cx.resources.get::<bae_ui::files::ProjectFile>()?.get()?;
     let packaged = file
         .extension()
@@ -119,20 +262,40 @@ fn open_warnings(report: &ImportReport) -> Option<String> {
         .of(EntryKind::Footage)
         .map(|e| e.what.as_str())
         .collect();
+    let disabled: std::collections::BTreeSet<_> = report
+        .of(EntryKind::Effect)
+        .filter(|e| e.detail == DISABLED)
+        .map(|e| e.what.as_str())
+        .collect();
+    let shown: Vec<String> = report
+        .of(EntryKind::Effect)
+        .filter(|e| e.detail != DISABLED)
+        .map(|e| match &alike(&e.what)[..] {
+            [] => e.what.clone(),
+            several => several.join(" / "),
+        })
+        .collect();
     let mut effects: Vec<&str> = Vec::new();
-    for e in report.of(EntryKind::Effect) {
-        if !effects.contains(&e.what.as_str()) {
-            effects.push(&e.what);
+    for name in &shown {
+        if !effects.contains(&name.as_str()) {
+            effects.push(name);
         }
     }
-    if files.is_empty() && effects.is_empty() {
+    if files.is_empty() && effects.is_empty() && disabled.is_empty() {
         return None;
     }
     let mut lines = vec![tr(super::missing_footage::WARNINGS).to_owned()];
     if !files.is_empty() {
         lines.push(super::missing_footage::text(&files));
     }
+    if !disabled.is_empty() {
+        let names = disabled.into_iter().collect::<Vec<_>>().join(", ");
+        lines.push(format!("{} ({names})", tr(DISABLED)));
+    }
     if !effects.is_empty() {
+        #[cfg(target_os = "linux")]
+        let key = "Linux cannot run AE plug-ins, so {n} effects are skipped with settings preserved ({names}).";
+        #[cfg(not(target_os = "linux"))]
         let key = match (effects.len(), effects.len() > NAMED_EFFECTS) {
             (1, _) => {
                 "This project contains {n} reference to a missing effect. Please install the following effect to restore this reference. ({names})"
@@ -159,12 +322,14 @@ impl super::SharedDialogs {
     /// warnings about missing footage and effects, then the report of what
     /// did not map, when there is any (missing fonts come from the font check
     /// every opened project gets).
-    pub fn ae_project_opened(&self, report: ImportReport) {
+    pub fn ae_project_opened(&self, mut report: ImportReport, resources: &bae_app::Resources) {
+        explain_disabled(&mut report, resources);
         let mut d = self.lock();
         if d.open.is_none()
             && let Some(message) = open_warnings(&report)
         {
             d.open = Some(Dialog::Alert {
+                diagnostics: true,
                 title: tr("Open Project").to_owned(),
                 message,
             });
@@ -173,37 +338,80 @@ impl super::SharedDialogs {
             .into_iter()
             .any(|k| report.of(k).next().is_some());
         if more {
-            let (tx, rx) = mpsc::channel();
-            let _ = tx.send(Ok(report));
-            d.ae_report = Some(rx);
+            d.ae_report = Some(Box::new(report));
         }
     }
 }
 
-/// The report dialog once the report is ready (the dialogs check every frame).
-pub(super) fn ready(pending: &mut Option<Pending>) -> Option<Dialog> {
-    let result = pending.as_ref()?.try_recv();
-    match result {
-        Ok(report) => {
-            pending.take();
-            Some(match report {
-                Ok(report) => Dialog::AeImportReport(Box::new(report)),
-                Err(message) => Dialog::Alert {
-                    title: tr("Import AE Project").to_owned(),
-                    message,
-                },
-            })
+/// Section titles, in the report's order.
+fn section(kind: EntryKind) -> &'static str {
+    match kind {
+        EntryKind::Footage => "Footage not found",
+        EntryKind::Effect => "Effects BAE does not have (kept as placeholders)",
+        EntryKind::Property => "Properties and values",
+        EntryKind::Export => "Not brought over from After Effects",
+        EntryKind::Setting => "Project settings not applied",
+    }
+}
+
+/// The plain-text report (also what Copy puts on the clipboard).
+pub fn text(report: &ImportReport) -> String {
+    let c = &report.counts;
+    // Opened (File ▸ Open Project): the items are at the root, no folder.
+    let summary = if report.folder.is_root() {
+        "{comps} comps, {layers} layers, {keys} keyframes, {expressions} expressions and {effects} effects opened."
+    } else {
+        "{comps} comps, {layers} layers, {keys} keyframes, {expressions} expressions and {effects} effects imported into “{folder}”."
+    };
+    let mut out = tr(summary)
+        .replace("{comps}", &c.comps.to_string())
+        .replace("{layers}", &c.layers.to_string())
+        .replace("{keys}", &c.keyframes.to_string())
+        .replace("{expressions}", &c.expressions.to_string())
+        .replace("{effects}", &c.effects.to_string())
+        .replace("{folder}", report.folder.name());
+    if report.is_clean() {
+        out.push_str("\n\n");
+        out.push_str(tr("Everything in the After Effects project came over."));
+        return out;
+    }
+    for kind in [
+        EntryKind::Footage,
+        EntryKind::Effect,
+        EntryKind::Property,
+        EntryKind::Export,
+        EntryKind::Setting,
+    ] {
+        let mut entries = report.of(kind).peekable();
+        if entries.peek().is_none() {
+            continue;
         }
-        Err(mpsc::TryRecvError::Empty) => None,
-        Err(mpsc::TryRecvError::Disconnected) => {
-            pending.take();
-            None
+        out.push_str("\n\n");
+        out.push_str(tr(section(kind)));
+        for e in entries {
+            out.push_str("\n• ");
+            if !e.location.is_empty() {
+                out.push_str(&e.location);
+                out.push_str(" — ");
+            }
+            out.push_str(&e.what);
+            out.push_str(": ");
+            match kind {
+                EntryKind::Effect if e.detail == DISABLED => out.push_str(tr(DISABLED)),
+                EntryKind::Effect => out.push_str(&not_here(&e.detail, &alike(&e.what))),
+                _ => out.push_str(tr(&e.detail)),
+            }
         }
     }
+    out
 }
 
 /// Draws the report; returns whether it stays open.
-pub(super) fn ui(ctx: &egui::Context, report: &ImportReport) -> bool {
+pub(super) fn ui(
+    ctx: &egui::Context,
+    report: &ImportReport,
+    resources: &bae_app::Resources,
+) -> bool {
     use bae_ui::dialog::{self, Outcome};
     let id = egui::Id::new("bae-ui-motion.ae-import-report");
     let body = report.text(tr);
@@ -217,8 +425,14 @@ pub(super) fn ui(ctx: &egui::Context, report: &ImportReport) -> bool {
     let shown = dialog::window(ctx, id, tr(title), |ui| {
         ui.set_max_width(560.0);
         egui::ScrollArea::vertical()
-            .max_height((ctx.content_rect().height() - 140.0).clamp(80.0, 480.0))
+            .max_height((ctx.content_rect().height() - 210.0).clamp(80.0, 480.0))
             .show(ui, |ui| ui.label(&body));
+        if !report.is_clean() {
+            ui.add_space(8.0);
+            if let Some(request) = super::logs::buttons(ui, &body, None) {
+                request.run(ctx, resources);
+            }
+        }
         ui.add_space(8.0);
         let mut ok = false;
         ui.allocate_ui_with_layout(
@@ -244,13 +458,31 @@ pub(super) fn ui(ctx: &egui::Context, report: &ImportReport) -> bool {
     }
 }
 
+const SEVERAL: &str = "After Effects keeps only the beginning of the name, and these effects all begin so: {names}. Kept as a placeholder with its settings";
+
 /// Chinese strings (AE's Simplified Chinese terms).
 pub(crate) const ZH: &[(&str, &str)] = &[
     ("Import AE Project", "导入 AE 工程"),
+    (CHANGED, "工程已关闭或切换，导入已停止。"),
+    (READING, "正在读取 AE 工程（{current}/{total}）…"),
+    ("Could not read the AE project.", "无法读取 AE 工程。"),
+    (
+        "Import expired. Choose the project again.",
+        "导入已失效，请重新选择工程。",
+    ),
     ("Open Project", "打开项目"),
+    (
+        DISABLED,
+        "你停用了这个插件，请到“首选项 ▸ 插件和脚本文件夹 ▸ 插件启动”重新启用。",
+    ),
     (
         "{comps} comps, {layers} layers, {keys} keyframes, {expressions} expressions and {effects} effects opened.",
         "已打开 {comps} 个合成、{layers} 个图层、{keys} 个关键帧、{expressions} 个表达式和 {effects} 个效果。",
+    ),
+    #[cfg(target_os = "linux")]
+    (
+        "Linux cannot run AE plug-ins, so {n} effects are skipped with settings preserved ({names}).",
+        "有 {n} 处效果不可用（{names}），Linux 无法运行 AE 插件，已保留插件和参数。",
     ),
     (
         "This project contains {n} reference to a missing effect. Please install the following effect to restore this reference. ({names})",
@@ -267,8 +499,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("BAE Interchange File", "BAE 交换文件"),
     ("After Effects Project", "After Effects 项目"),
     (
-        "not read from .aep files yet: export the project with the BAE script to bring it over",
-        "暂时不能从 .aep 文件读取：用 BAE 导出脚本导出项目即可带过来",
+        "BAE cannot read this from .aep files yet; it may look different from After Effects",
+        "BAE 暂时读不了 .aep 里的这一项，画面可能和 AE 不一样",
     ),
     ("a blend mode BAE does not know", "BAE 不认识的混合模式"),
     (
@@ -302,6 +534,14 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     (
         "not available in BAE: kept as a placeholder with its settings",
         "BAE 里没有这个效果：保留为占位，设置都在",
+    ),
+    (
+        "the .aep has only the beginning of these parameters' numbers: they are at their defaults",
+        ".aep 里这几个参数的编号只剩开头，分不清是哪一个：现在是默认值",
+    ),
+    (
+        SEVERAL,
+        "After Effects 只留下名字的开头，这几个效果都对得上，分不清是哪一个：{names}；保留为占位，设置都在",
     ),
     (
         "animated in AE; kept, but BAE does not use it yet",
@@ -339,6 +579,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "AE does not let scripts read this value (curves, levels…)",
         "AE 不允许脚本读取这个值（曲线、色阶等）",
     ),
+    (
+        "BAE does not hear this expression yet: the sound is as loud as without it",
+        "音量上的表达式 BAE 暂时听不到：声音和没有这个表达式时一样大",
+    ),
     ("property path too long to export", "属性路径太长，没有导出"),
     (
         "the expression had an error in AE",
@@ -357,6 +601,14 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("an AE setting BAE does not know", "BAE 不认识的 AE 设置"),
     ("a value type AE does not document", "AE 没有说明的值类型"),
 ];
+
+/// Where nobody can tell which effect AE's short name was, the report says which it may be.
+#[test]
+fn effects_that_begin_alike_are_named() {
+    let names = ["a.b/one".to_owned(), "a.b/other".to_owned()];
+    assert!(not_here("not here", &names).contains("a.b/one, a.b/other"));
+    assert_eq!(not_here("not here", &[]), "not here");
+}
 
 #[test]
 fn open_project_resolves_an_installed_effect_before_the_scan_finishes() {
@@ -391,4 +643,46 @@ fn open_project_resolves_an_installed_effect_before_the_scan_finishes() {
         (vec!["Unrelated".into()], read),
         (vec![name.into()], Box::new(register)),
     ]);
+}
+
+#[test]
+fn disabled_effects_are_not_reported_as_uninstalled() {
+    let report = ImportReport {
+        folder: bae_model::PrimPath::root(),
+        comps: vec![],
+        assets: vec![],
+        counts: Default::default(),
+        changed_footage: vec![],
+        entries: vec![bae_interop_ae::ReportEntry {
+            kind: EntryKind::Effect,
+            location: String::new(),
+            what: "BAE Mint".into(),
+            detail: DISABLED.into(),
+        }],
+    };
+    let message = open_warnings(&report).unwrap();
+    assert!(message.contains("BAE Mint") && message.contains(tr(DISABLED)));
+    assert!(!message.contains("Please install"));
+    assert!(text(&report).contains(tr(DISABLED)));
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn unavailable_effect_is_named_without_asking_to_install_it() {
+    let report = ImportReport {
+        folder: bae_model::PrimPath::root(),
+        comps: vec![],
+        assets: vec![],
+        counts: Default::default(),
+        changed_footage: vec![],
+        entries: vec![bae_interop_ae::ReportEntry {
+            kind: EntryKind::Effect,
+            location: String::new(),
+            what: "Example Filter".into(),
+            detail: String::new(),
+        }],
+    };
+    let message = open_warnings(&report).unwrap();
+    assert!(message.contains("Linux") && message.contains("Example Filter"));
+    assert!(!message.contains("Please install"));
 }

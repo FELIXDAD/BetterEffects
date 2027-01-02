@@ -226,6 +226,7 @@ pub struct AddPointParams {
 pub struct AddPoint;
 impl Command for AddPoint {
     type Params = AddPointParams;
+    bae_model::read_command_params!(AddPointParams { tracker });
     type Output = PrimPath;
     const ID: &'static str = "tracker.add_point";
     const TITLE: &'static str = "New Track Point";
@@ -269,6 +270,12 @@ pub struct CreateParams {
 pub struct CreateTracker;
 impl Command for CreateTracker {
     type Params = CreateParams;
+    bae_model::read_command_params!(CreateParams {
+        layer,
+        center,
+        stabilize = default,
+        property_target = optional,
+    });
     type Output = PrimPath;
     const ID: &'static str = "tracker.create";
     const TITLE: &'static str = "Track Motion";
@@ -343,6 +350,7 @@ pub struct ConfigureParams {
 pub struct ConfigureTracker;
 impl Command for ConfigureTracker {
     type Params = ConfigureParams;
+    bae_model::read_command_params!(ConfigureParams { tracker, values });
     type Output = ();
     const ID: &'static str = "tracker.configure";
     const TITLE: &'static str = "Edit Motion Tracker";
@@ -409,6 +417,7 @@ pub(crate) fn key(
 pub struct RecordTrack;
 impl Command for RecordTrack {
     type Params = RecordParams;
+    bae_model::read_command_params!(RecordParams { tracker, frames });
     type Output = ();
     const ID: &'static str = "tracker.record";
     const TITLE: &'static str = "Analyze Motion";
@@ -447,6 +456,7 @@ pub struct TrackerParams {
 pub struct ResetTracker;
 impl Command for ResetTracker {
     type Params = TrackerParams;
+    bae_model::read_command_params!(TrackerParams { tracker });
     type Output = ();
     const ID: &'static str = "tracker.reset";
     const TITLE: &'static str = "Reset Tracker";

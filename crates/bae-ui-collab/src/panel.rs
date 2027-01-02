@@ -258,7 +258,7 @@ impl VersionHistory {
                     if bae_ui::clicks::double_clicked(&resp) && !shown {
                         cx.invoke_with(ids::VIEW, serde_json::json!({ "id": c.id.0 }));
                     }
-                    resp.context_menu(|ui| {
+                    bae_ui::native_menu::context_menu(&resp, &mut |ui| {
                         self.selected = Some(c.id.clone());
                         row_menu(ui, cx, c, shown);
                     });
@@ -377,7 +377,7 @@ impl VersionHistory {
                         // By layer (the comp and other items by themselves),
                         // each line what changed and who changed it.
                         for (owner, changes) in by_layer(diffs) {
-                            let name = bae_motion::query::display_name_of(cx.stage, &owner);
+                            let name = owner_name(cx.stage, &owner, &changes);
                             let restore = restorable_layer(&owner, &changes);
                             let header = ui.horizontal(|ui| {
                                 let label = ui.label(
@@ -389,7 +389,7 @@ impl VersionHistory {
                                     return false;
                                 }
                                 let mut asked = false;
-                                label.context_menu(|ui| {
+                                bae_ui::native_menu::context_menu(&label, &mut |ui| {
                                     if ui
                                         .add_enabled(
                                             !read_only,
@@ -640,10 +640,19 @@ pub(crate) fn owner(path: &PrimPath) -> PrimPath {
     path.layer().unwrap_or_else(|| path.clone())
 }
 
-/// The changes grouped by [`owner`], in the order they first appear.
+/// The changes grouped by [`owner`], in the order they first appear. What only
+/// holds others (`effects`, `comps`) is left out: nobody added or deleted that.
 pub(crate) fn by_layer(diffs: &[PrimDiff]) -> Vec<(PrimPath, Vec<&PrimDiff>)> {
     let mut groups: Vec<(PrimPath, Vec<&PrimDiff>)> = Vec::new();
     for d in diffs {
+        let top = d.path.parent().is_some_and(|p| p.is_root());
+        let holder = match d.path.name() {
+            "comps" | "assets" => top,
+            _ => d.attrs.is_empty() && d.fields.is_empty() && d.name.is_none(),
+        };
+        if holder && matches!(d.change, PrimChange::Added | PrimChange::Removed) {
+            continue;
+        }
         let o = owner(&d.path);
         match groups.iter_mut().find(|(g, _)| *g == o) {
             Some((_, list)) => list.push(d),
@@ -653,19 +662,26 @@ pub(crate) fn by_layer(diffs: &[PrimDiff]) -> Vec<(PrimPath, Vec<&PrimDiff>)> {
     groups
 }
 
-/// An attribute's name for people: `transform:anchor_point` → "Anchor
-/// Point", in the UI language (AE's property names).
-pub(crate) fn attr_name(attr: &str) -> String {
-    let last = attr.rsplit(':').next().unwrap_or(attr);
-    let words: Vec<String> = last
-        .split('_')
-        .map(|w| {
-            let mut c = w.chars();
-            c.next()
-                .map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
-        })
-        .collect();
-    tr(&words.join(" ")).to_owned()
+/// What the owner of `changes` ([`by_layer`]) is called, also when it is gone.
+pub(crate) fn owner_name(stage: &Stage, owner: &PrimPath, changes: &[&PrimDiff]) -> String {
+    bae_ui::names::prim(stage, owner)
+        .or_else(|| changes.iter().find(|d| d.path == *owner)?.name.clone())
+        .unwrap_or_else(|| owner.name().to_owned())
+}
+
+/// What attributes of a prim are called, one after the other, each name once.
+pub(crate) fn listed(names: impl Iterator<Item = String>, most: usize) -> String {
+    let mut list: Vec<String> = Vec::new();
+    for name in names {
+        if !list.contains(&name) {
+            list.push(name);
+        }
+    }
+    if list.len() > most {
+        list.truncate(most);
+        list.push("…".to_owned());
+    }
+    list.join(tr(", "))
 }
 
 /// One line under a layer: what changed (a part of it, its properties) and
@@ -686,14 +702,19 @@ pub(crate) fn change_row(
     };
     let mut line = change.to_owned();
     if d.path != *owner {
-        line.push_str(&format!(
-            "  {}",
-            bae_motion::query::display_name_of(stage, &d.path)
-        ));
+        let name = bae_ui::names::prim(stage, &d.path).unwrap_or_else(|| {
+            let (title, effect) = (d.name.as_deref(), d.match_name.as_deref());
+            bae_ui::names::called(title, None, effect, d.path.name())
+        });
+        line.push_str(&format!("  {name}"));
     }
-    let what: Vec<String> = d.attrs.iter().map(|a| attr_name(a)).collect();
-    if !what.is_empty() {
-        line.push_str(&format!("  {}", what.join(", ")));
+    // (All that is new of something new says nothing.)
+    if matches!(d.change, PrimChange::Modified | PrimChange::Moved { .. }) {
+        let attrs = (d.attrs.iter()).map(|a| bae_ui::names::property(stage, &d.path, a));
+        let what = listed(attrs, usize::MAX);
+        if !what.is_empty() {
+            line.push_str(&format!("  {what}"));
+        }
     }
     let who: Vec<String> = d
         .authors
@@ -701,7 +722,7 @@ pub(crate) fn change_row(
         .map(|a| bae_ui::history::author_label_named(Some(a), me, Some(names)).0)
         .collect();
     if !who.is_empty() {
-        line.push_str(&format!(" — {}", who.join(", ")));
+        line.push_str(&format!(" — {}", who.join(tr(", "))));
     }
     ui.label(
         egui::RichText::new(format!("    {line}"))
@@ -711,8 +732,10 @@ pub(crate) fn change_row(
 }
 
 /// A question or a name the panel asks for, in a dialog.
-#[derive(Clone, Debug)]
 pub(crate) enum Ask {
+    Teams(Box<crate::teams::List>),
+    Invite(Box<crate::invite::Form>),
+    Setup(Box<crate::setup::Form>),
     /// File ▸ Save Version…: a name and a note for the current version.
     Save,
     Rename(Checkpoint),
@@ -789,7 +812,12 @@ impl OpenDialog {
                 )
             }
             Ask::RenameBranch(b) => (b.name.clone(), b.note.clone()),
-            Ask::DeleteBranch(_) | Ask::Merge(_) | Ask::Hub(_) => (String::new(), String::new()),
+            Ask::Setup(_)
+            | Ask::Invite(_)
+            | Ask::Teams(_)
+            | Ask::DeleteBranch(_)
+            | Ask::Merge(_)
+            | Ask::Hub(_) => (String::new(), String::new()),
             Ask::Rename(c) if c.is_auto() => (
                 tr("Snapshot {time}").replace("{time}", &local_time(c.created_ms)),
                 c.note.clone(),
@@ -818,6 +846,9 @@ impl OpenDialog {
         let id = egui::Id::new("bae-ui-collab.dialog");
         match &mut self.what {
             Ask::Merge(form) => form.ui(ctx, id, cx),
+            Ask::Teams(list) => list.ui(ctx, id, cx),
+            Ask::Setup(form) => form.ui(ctx, id.with("setup"), cx),
+            Ask::Invite(form) => form.ui(ctx, id.with("invite"), cx),
             Ask::Hub(form) => form.ui(ctx, id, cx),
             Ask::DeleteBranch(b) => {
                 let alert = Alert::new(

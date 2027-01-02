@@ -309,15 +309,16 @@ Conventions used in this file:
     | Value (中文) | Scripting enum | Meaning |
     |---|---|---|
     | Metrics (度量标准) | `AutoKernType.METRIC_KERN` | default; the font's pairs (`kern`) and its proportional metrics (`palt`); in vertical text `vkrn` and `vpal` for upright characters |
-    | Optical (视觉) | `AutoKernType.OPTICAL_KERN` | Adobe optical kerning computed from glyph shapes |
+    | Optical (视觉) | `AutoKernType.OPTICAL_KERN` | computed from the outlines, whatever the font says (below) |
     | 0 / manual value | `AutoKernType.NO_AUTO_KERN` + `kerning` | manual pair kern |
 
   - Manual `kerning`: integer, 1/1000 em, applied between the character before the caret and the one after it (stored on the character before, UNVERIFIED); positive = apart. Setting `kerning` switches the affected characters to `NO_AUTO_KERN`; reading returns 0 when Metrics/Optical. With a range selected, manual kerning is unavailable (use tracking).
   - Measured in AE 26.2.1 (`crates/bae-text/tests/ae/proportional.jsx`): a character has its proportional metrics while the gaps on both sides of it are automatic; after a gap set by hand it has its whole width, and still its pair with the next. Optical leaves upright characters of a column as wide as the em. The last letter of a paragraph kerns with its end as with a space (Metrics), which moves centred and right-aligned lines.
+  - Optical, measured in AE 26.2.1 with fonts of plain bars and with 99 × 99 pairs of ten real fonts (`crates/bae-text/src/layout/optical.rs`), in 1/1000 em: `kern = 0.45·ref − 0.55·gap − 9 + push`. `gap`: the least distance between the two outlines in the rows both have, or `dx + |dy|` where a corner is nearer (between the baseline and just above the x-height only: an r goes under the bar of a T, a dash not into a C); without a common row `dx + 0.2·|dy|`. `ref`: that gap between two O of the font, for small Latin letters two o, half of each in a mixed pair. `push = max(0, 0.34·(r(ref) − r))`, `r` how much more the gap is in 55 % of the common rows than at the least, `r(ref)` that of the same O and o. Digits, punctuation and CJK go by the O. Whole widths, no `kern`, no `palt`; none beside a space; Horizontal Scale scales it, Tsume comes on top; baseline shift and faux styles do not count. BAE's strings end within about 1 px of AE's at size 80, 3 px with a comma in Arial (without it 10–45 px too wide).
   - Formula: `advance_i += kern_pair(i, i+1)` (font units scaled) for Metrics; `+= kerning_i/1000 * fontSize_i` for manual.
-- **Priority:** P0 (Metrics, manual); P2 (Optical)
+- **Priority:** P0
 - **Owner:** bae-text
-- **Notes:** Implementation hint: Metrics = enable OpenType `kern` feature in the shaper (parley/harfrust); manual = per-cluster advance adjustment after shaping. Optical kerning is proprietary; BAE decision: approximate by side-bearing based spacing and mark as an approximation. Lottie has no kerning key (glyph positions come from the renderer's own shaping).
+- **Notes:** Implementation hint: Metrics = enable OpenType `kern` feature in the shaper (parley/harfrust); manual = per-cluster advance adjustment after shaping. Optical is BAE's own reading of what AE does (above), not Adobe's code. Lottie has no kerning key (glyph positions come from the renderer's own shaping).
 
 ### AE-TXT-020 · Leading and auto leading (行距)
 
@@ -1012,6 +1013,7 @@ Conventions used in this file:
   | Y Rotation (Y 轴旋转) | 1D angle | 0x+0° | degrees | per-character 3D only |
 
   - Additive across animators (`Σ r_j·m_ij`); positive = clockwise for Z. Per-character 3D rotation order per AE-TXT-054.
+  - X and Y Rotation without per-character 3D (AE 26.2.1, 2026-12-29): the menu does not add them, a script does (`addProperty`), and AE turns the characters by them as with it, on a 2D layer too. **BAE does not**: it keeps the values and leaves the characters as they are.
 - **Priority:** P0 (Rotation); P1 (X/Y)
 - **Owner:** bae-text
 - **Notes:** matchNames `ADBE Text Rotation` (Z), `ADBE Text Rotation X`, `ADBE Text Rotation Y`. Lottie `t.a[].a.r` (or `rz`), `rx`, `ry`.
@@ -1504,6 +1506,7 @@ offset(line 0) = 0;  offset(line k) = offset(line k-1) + lineSpacing(line k)    
   - Animators: transforms and opacity apply to colour glyphs; Fill/Stroke Color animators do not recolour embedded colours (UNVERIFIED).
 - **Priority:** P2
 - **Owner:** bae-text (+ bae-render)
+- **Black and white bitmaps** (measured, AE 26.2.1, Mac, 2026-12-29): the bitmaps that many fonts carry for small text on a screen (`EBDT`, in SimSun for one) are not used at any size; the text is its outlines. A font of ours with them and the same font without draw the same to the pixel at 9, 12, 16, 40 and 200 px (`crates/bae-text/tests/fonts/generate_bitmaps.py`).
 - **Notes:** BAE decision: support COLRv0/v1 and OpenType-SVG via skrifa/vello (COLR) with an SVG glyph path through the SVG importer; bitmap emoji (sbix/CBDT) drawn as images, scaled with the glyph matrix. Apple Color Emoji (sbix) is the default emoji font on macOS, so Chinese/English users typing emoji expect it to render.
 
 ### AE-TXT-086 · Fonts in packaging and Collect Files (字体打包)

@@ -297,7 +297,7 @@ fn editable_mesh_translates_pixels_and_other_warps_dispatch() {
             &gpu,
             F32,
             builtin(name),
-            vec![(id, Value::Bytes(grid.clone()))],
+            vec![(id, Value::Bytes(grid.clone().into()))],
             &pixels,
             rect,
             1.,
@@ -709,4 +709,194 @@ fn a_displacement_map_of_floats_moves_no_further_than_set() {
         "{black} {white}"
     );
     assert_eq!((moved(-0.1), moved(60.0)), (black, white));
+}
+
+/// The lower right corner folds over the upper left. Both sheets are
+/// translucent, so reading just one root of the inverse cannot give this alpha.
+#[test]
+fn ae_bezier_warp_draws_the_folded_sheet_over_the_front() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(640, 360);
+    let input = Pixels::new(rect, |x, y| {
+        if x > 480 && y > 270 {
+            [0.5, 0., 0., 0.5]
+        } else {
+            [0., 0., 0.5, 0.5]
+        }
+    });
+    let fx = builtin("ADBE BEZMESH");
+    let params = vec![(7, Value::Vec2([160., 90.]))];
+    let full = run(&gpu, F16, fx, params.clone(), &input, rect, 1.);
+    assert_eq!(full.get(240, 150), [0.5, 0., 0.25, 0.75]);
+    assert_eq!(full.get(600, 320), [0.; 4]);
+    let tile = IRect::new(220, 138, 260, 166);
+    let part = run(&gpu, F16, fx, params, &input, tile, 1.);
+    assert_close(&part, &full, tile, 0.001, "folded tile");
+}
+
+#[test]
+fn bezier_warp_resolves_partial_coverage_outside_the_pixel_center() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(120, 120);
+    let input = Pixels::new(rect, |_, _| [1.; 4]);
+    // Shear an opaque rectangle. At y = 1.5 the edge is at x = 119.25.
+    // The centre misses it, but a quarter of the area is covered.
+    // Depending on the 4x MSAA pattern, one or two samples are inside.
+    let handles = [
+        [0., 0.],
+        [40., 0.],
+        [80., 0.],
+        [120., 0.],
+        [100., 40.],
+        [80., 80.],
+        [60., 120.],
+        [20., 120.],
+        [-20., 120.],
+        [-60., 120.],
+        [-40., 80.],
+        [-20., 40.],
+    ];
+    let params = (1..=12).zip(handles.map(Value::Vec2)).collect();
+    let out = run(&gpu, F16, builtin("ADBE BEZMESH"), params, &input, rect, 1.);
+    let edge = out.get(119, 1);
+    assert!(matches!(edge[3], 0.25 | 0.5), "{edge:?}");
+    assert_eq!(edge[0], edge[3]);
+    assert_eq!(out.get(118, 1), [1.; 4]);
+}
+
+#[test]
+fn ae_generator_magnify_blends_premultiplied_channels() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(32, 32);
+    let src = Pixels::new(rect, |_, _| [0.25, 0.125, 0., 0.5]);
+    for (mode, expected) in [
+        (11, [1. / 3., 1. / 7., 0., 0.75]),
+        (12, [5. / 12., 0.15, 0., 0.75]),
+    ] {
+        let params = vec![
+            (1, Value::Vec2([16., 16.])),
+            (2, Value::Float(12.)),
+            (12, Value::Int(mode)),
+        ];
+        let out = run(&gpu, F32, builtin("ADBE Magnify"), params, &src, rect, 1.);
+        let got = out.get(16, 16);
+        assert!(
+            got.iter()
+                .zip(expected)
+                .all(|(a, b)| (a - b).abs() < 0.0001),
+            "{mode}: {got:?}"
+        );
+    }
+}
+
+#[test]
+fn wave_crest_preserves_quarter_pixel_edge_coverage() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(64, 32);
+    let source = Pixels::new(rect, |_, _| [1.; 4]).upload(&gpu, F32);
+    let inst = instance("ADBE Wave Warp", vec![(5, Value::Float(0.75))]);
+    let params = EffectParams {
+        time: bae_model::Time::from_seconds(0.4),
+        float: false,
+        ..EffectParams::new(&inst)
+    };
+    let mut target = bae_effects::Standalone::new(gpu.clone(), F32);
+    let out = builtin("ADBE Wave Warp")
+        .render(&mut target, &params, &source, rect)
+        .unwrap();
+    target.finish().unwrap();
+    // At x=3 the two horizontal sample positions move by 19 and 20
+    // half-pixels. Only one of the four taps still hits the bottom row.
+    let pixels = Pixels::download(&gpu, &out);
+    assert!((pixels.get(3, 22)[3] - 0.25).abs() <= 1. / 255.);
+}
+
+/// Two frames on a tiny synthetic grid. The second pans right by two
+/// pixels with one more pixel of residual motion at the right edge.
+fn saved_stabilization() -> Value {
+    use flate2::{Compression, write::ZlibEncoder};
+    use std::io::Write;
+    let mut b = b"Stab".to_vec();
+    for x in [32u32, 24, 1, 1, 2, 0, 0] {
+        b.extend(x.to_be_bytes());
+    }
+    let times = r#"{"StartTime":{"scale":1,"value":0},"StepTime":{"scale":24,"value":1}}"#;
+    b.extend((times.len() as u64).to_be_bytes());
+    for x in times.encode_utf16() {
+        b.extend(x.to_be_bytes());
+    }
+    b.extend([0; 24]);
+    b.extend(b"Guid");
+    b.extend([0; 20]);
+    b.extend(b"Solv");
+    b.extend([0; 20]);
+    b.extend(b"Mesh");
+    b.extend(2u32.to_be_bytes().repeat(2));
+    for dx in [0_f64, 2.] {
+        for x in [dx, 0., 31. + dx, 0., dx, 23., 31. + dx, 23.] {
+            b.extend(x.to_le_bytes());
+        }
+        for x in [0_i32, 0, 256, 0].repeat(2) {
+            b.extend(x.to_le_bytes());
+        }
+    }
+    b.extend(b"MtoN");
+    b.extend([0; 8]);
+    b.extend(b"StrF");
+    b.extend([0; 4]);
+    b.extend(b"Crop\x01");
+    for x in [2u32, 34, 24, 28, 20] {
+        b.extend(x.to_be_bytes());
+    }
+    for x in [2.5_f32, 2.5, 29.5, 21.5].repeat(2) {
+        b.extend(x.to_le_bytes());
+    }
+    b.extend(b"CPup DPtG");
+    let mut z = ZlibEncoder::new(Vec::new(), Compression::fast());
+    z.write_all(&b).unwrap();
+    let z = z.finish().unwrap();
+    let mut state = vec![0; 24];
+    state[0] = 16;
+    state[4] = 1;
+    state[16..24].copy_from_slice(&(z.len() as u64).to_le_bytes());
+    state.extend(z);
+    state.extend([0; 7]);
+    Value::Bytes(state.into())
+}
+
+#[test]
+fn saved_camera_path_uses_source_frame_and_mesh_before_any_local_analysis() {
+    use bae_model::Time;
+    let Some(gpu) = context() else { return };
+    let r = IRect::from_size(32, 24);
+    let input = Pixels::new(r, |x, y| [x as f32 / 32., y as f32 / 24., 0., 1.]);
+    use bae_model::effect::stabilizer::saved;
+    let state = saved_stabilization();
+    let cache = saved::Cache::default();
+    let draw = |frame, framing| {
+        run(
+            &gpu,
+            F32,
+            builtin("ADBE SubspaceStabilizer"),
+            vec![
+                (22, Value::Int(framing)),
+                (
+                    saved::STATE,
+                    cache
+                        .frame(&state, Time::from_seconds(frame as f64 / 24.))
+                        .unwrap(),
+                ),
+            ],
+            &input,
+            r,
+            1.,
+        )
+    };
+    let first = draw(0, 1);
+    let second = draw(1, 1);
+    // x' = x + pan + x/31. With no pan x' = 16 reads x = 15.5.
+    assert!((first.get(16, 10)[0] * 32. - 15.5).abs() < 0.01);
+    assert!((second.get(16, 10)[0] * 32. - 13.5625).abs() < 0.01);
+    assert_eq!(draw(1, 2).get(1, 12)[3], 0.);
+    assert_eq!(draw(1, 3).get(1, 12)[3], 1.);
 }

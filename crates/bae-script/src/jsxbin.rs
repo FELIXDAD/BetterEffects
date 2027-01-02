@@ -646,7 +646,15 @@ impl Printer {
                 }
             }
             Node::Value(lit) => self.lit(lit),
-            Node::Unsupported(what) => {
+            Node::Unsupported(_)
+            | Node::Xml(_)
+            | Node::Space(..)
+            | Node::Below(..)
+            | Node::Filter(..) => {
+                let what = match node {
+                    Node::Unsupported(what) => what,
+                    _ => "E4X (XML literals and operators) is not supported",
+                };
                 let s = js_literal(what);
                 self.w(&format!(
                     "(function () {{ throw new SyntaxError({s}); }})()"
@@ -717,10 +725,10 @@ impl Printer {
         }
     }
 
+    /// Statements in JSXBIN's stored execution order (not sorted by line, since
+    /// `#include` files reset line numbers to 1).
     fn statements(&mut self, items: &[Node]) -> R<()> {
-        let mut order: Vec<&Node> = items.iter().collect();
-        order.cold_sort_by_key(|n| n.line().map_or(0, |l| l.line));
-        for item in order {
+        for item in items {
             self.statement(item)?;
         }
         Ok(())

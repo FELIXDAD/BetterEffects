@@ -149,26 +149,24 @@ fn text_section(
         .as_deref()
         .and_then(|c| c.lookup(&font).map(|(i, face)| (&c.families[i], face)));
     let family = active.map_or(font.as_str(), |(f, _)| f.name.as_str());
-    let english =
-        crate::prefs::current(cx.resources).bool(bae_prefs::keys::SHOW_ENGLISH_FONT_NAMES);
-    let missing = character::missing_label(catalog.is_some(), active.is_none(), &font);
-    let family_shown = missing
-        .as_deref()
-        .unwrap_or_else(|| active.map_or(font.as_str(), |(f, _)| f.shown(english)));
     let face_style = active
         .and_then(|(_, face)| face)
-        .map(character::style_name)
+        .map(|face| character::shown_style(face, &font))
         .unwrap_or_default();
     let width = FONT_W.min(ui.available_width() - 23.0).max(60.0);
     row(ui, FIELD_ROW, |ui, left| {
         common::goto(ui, left + 11.0);
-        let resp = character::combo(ui, family_shown, width, tr("Set the font family"));
-        bae_ui::a11y::value_source(&resp, bae_ui::a11y::VERBATIM_VALUE);
-        character::family_menu(&resp, id.with("family"), cx, family, english, change);
+        font_menu::family_field(ui, id.with("family"), cx, &font, width);
     });
     row(ui, FIELD_ROW, |ui, left| {
         common::goto(ui, left + 11.0);
-        let resp = character::combo(ui, &face_style, width, tr("Set the font style"));
+        let axes = crate::ae_panels::axes::has(&font);
+        let room = if axes {
+            crate::ae_panels::axes::BUTTON_W
+        } else {
+            0.0
+        };
+        let resp = character::combo(ui, &face_style, width - room, tr("Set the font style"));
         bae_ui::a11y::value_source(&resp, bae_ui::a11y::VERBATIM_VALUE);
         let faces = active.map_or(&[][..], |(f, _)| f.faces());
         character::style_menu(
@@ -180,6 +178,10 @@ fn text_section(
             family,
             change,
         );
+        if axes {
+            ui.add_space(2.0);
+            crate::ae_panels::axes::button(ui, id, &font, change, gesture);
+        }
     });
     ui.add_space(4.0);
     // Size | leading.
@@ -312,7 +314,9 @@ fn text_section(
     );
     let stroke = styles.character(|s| s.stroke_color);
     let stroke_on = stroke.is_none_or(|c| c.is_some());
-    let width = styles.character(|s| s.stroke_width).unwrap_or(0.0);
+    let width = styles.character(|s| s.stroke_width);
+    let first_stroke =
+        styles.character(|s| s.stroke_off_color.is_none()) == Some(true) && width == Some(0.0);
     paint_row(
         ui,
         id.with("stroke"),
@@ -320,21 +324,67 @@ fn text_section(
         stroke_on,
         stroke.flatten(),
         change,
-        |on, c| {
-            if on {
-                // A stroke you can see (AE's default: black, 1 px).
-                let mut out =
-                    json!({ "stroke": true, "stroke_color": c.unwrap_or([0.0, 0.0, 0.0, 1.0]) });
-                if width <= 0.0 {
-                    out["stroke_width"] = json!(1.0);
-                }
-                out
+        |on, _| {
+            // Let text.set_style restore each character's own stored color.
+            if on && first_stroke {
+                json!({ "stroke": true, "stroke_width": 1.0 })
             } else {
-                json!({ "stroke": false })
+                json!({ "stroke": on })
             }
         },
         |c| json!({ "stroke": true, "stroke_color": c }),
     );
+    if stroke_on {
+        row(ui, FIELD_ROW, |ui, left| {
+            common::goto(ui, left + ICON_1);
+            let label = tr("Set the stroke width");
+            character::field_icon(ui, Icon::TextStroke, label);
+            common::goto(ui, left + VALUE_1);
+            if let Some(v) = character::number(
+                ui,
+                gesture,
+                id.with("stroke_width"),
+                width,
+                tr("px"),
+                0.0..=1000.0,
+                2,
+                label,
+            ) {
+                change["stroke_width"] = json!(v);
+            }
+            common::goto(ui, left + PRESETS_1);
+            const WIDTHS: [f64; 22] = [
+                0.25, 0.5, 0.75, 1., 2., 3., 4., 5., 6., 7., 8., 9., 10., 20., 30., 40., 50., 60.,
+                70., 80., 90., 100.,
+            ];
+            if let Some(v) =
+                character::presets(ui, id.with("stroke-presets"), &WIDTHS, tr("px"), None)
+            {
+                change["stroke_width"] = json!(v);
+            }
+            use bae_model::TextJoin::{Bevel, Miter, Round};
+            let join = styles.character(|s| s.line_join);
+            for (i, ((_, icon, tip), value)) in
+                super::JOINS.iter().zip([Miter, Round, Bevel]).enumerate()
+            {
+                common::goto(ui, left + ICON_2 + i as f32 * 25.0);
+                let on = join == Some(value);
+                if icons::button(ui, *icon, 24.0, on)
+                    .labeled_toggle(egui::WidgetType::Button, tr(tip), on)
+                    .on_hover_text(tr(tip))
+                    .clicked()
+                    && !on
+                {
+                    change["line_join"] = json!(value);
+                }
+            }
+        });
+        row(ui, FIELD_ROW, |ui, left| {
+            common::goto(ui, left + VALUE_1);
+            let w = ui.available_width().clamp(60.0, 190.0);
+            character::stroke_order(ui, cx.stage, selection, id, w, tr("Fill & Stroke"), change);
+        });
+    }
     ui.add_space(4.0);
     if state.more_text {
         text_more(ui, selection, id, change, gesture);
@@ -603,7 +653,7 @@ fn paragraph_section(
     title_with_menu(ui, cx, tr("Paragraph"), false);
     ui.add_space(4.0);
     let token = styles
-        .paragraph(|p| p.justification.clone())
+        .paragraph(|p| p.alignment().to_owned())
         .unwrap_or_default();
     let current = if token == "justify_last_full" {
         "justify_all"
@@ -798,7 +848,7 @@ fn choice_row<T: Copy + PartialEq>(
         let name = |c: &Choice<T>| if zh { c.2 } else { c.1 };
         let shown = all.iter().find(|c| c.0 == now).map_or("", name);
         let resp = character::combo(ui, shown, 120.0, tr(label));
-        egui::Popup::menu(&resp).id(id.with(label)).show(|ui| {
+        bae_ui::native_menu::show_popup(egui::Popup::menu(&resp).id(id.with(label)), &mut |ui| {
             for c in all {
                 if ui.selectable_label(c.0 == now, name(c)).clicked() {
                     set(c.0);

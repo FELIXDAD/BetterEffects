@@ -7,7 +7,7 @@
 
 use std::sync::{Arc, OnceLock, RwLock};
 
-use bae_app::{Registry, Resources};
+use bae_app::{Owner, Registry, Resources};
 use bae_model::{EffectDef, EffectParamDef, ParamKind};
 use bae_render::effect::registry_id;
 
@@ -32,14 +32,13 @@ impl std::fmt::Debug for EffectRegistries {
 impl EffectRegistries {
     /// The definition of `match_name`.
     pub fn def(&self, match_name: &str) -> Option<Arc<EffectDef>> {
-        let known = self.defs.get(&registry_id(match_name));
-        known.or_else(|| clip_only(match_name))
+        bae_render::effect::registered(&self.defs, match_name).or_else(|| clip_only(match_name))
     }
 
     /// The catalog entry of `match_name` (built-in effects).
     pub fn info(&self, match_name: &str) -> Option<Arc<EffectInfo>> {
-        let known = self.infos.get(&registry_id(match_name));
-        known.or_else(|| Some(own(match_name)?.1.clone()))
+        bae_render::effect::registered(&self.infos, match_name)
+            .or_else(|| Some(own(match_name)?.1.clone()))
     }
 }
 
@@ -78,9 +77,64 @@ pub(crate) fn publish_first(registries: EffectRegistries) {
     }
 }
 
+/// The owner of the definitions [`define_pseudo`] registers.
+const PSEUDO: &str = "project-pseudo-effects";
+
+/// Registers pseudo effect `match_name` by the `definition` an instance of it carries (AE's
+/// controls defined in XML, `Pseudo/…`, Dropdown Menu Controls among them), unless it is known.
+pub fn define_pseudo(defs: &Registry<EffectDef>, match_name: &str, definition: &str) {
+    let id = registry_id(match_name);
+    if !bae_model::effect::is_pseudo(match_name) || defs.contains(&id) {
+        return;
+    }
+    let def = serde_json::from_str::<EffectDef>(definition).ok();
+    if let Some(def) = def.filter(|def| def.match_name == match_name) {
+        let _ = defs.register(Owner::module(PSEUDO), id.into_owned(), def);
+    }
+}
+
 fn put(global: &mut Option<EffectRegistries>, registries: EffectRegistries) {
     bae_anim::set_effect_params(Arc::new(ParamNames(registries.clone())));
     *global = Some(registries);
+}
+
+/// The names an effect has while nobody renamed it: in English, and in Chinese
+/// where that is another; `def` is the app's definition of it. As the panels
+/// show it, and AE for its own. Where BAE writes the name of a new one not as AE
+/// does ("Change To Color"), that is the third.
+pub fn default_names(match_name: &str, def: Option<&EffectDef>) -> Vec<String> {
+    let (name, zh) = match bae_catalog::ae_effect(match_name) {
+        Some(e) => (e.name, Some(e.name_zh)),
+        None => match def {
+            Some(def) => (&*def.name, bae_i18n::translation(&def.name)),
+            None => return Vec::new(),
+        },
+    };
+    let own = def.map(|def| &*def.name).filter(|own| *own != name);
+    let zh = zh.filter(|zh| own.is_some() || *zh != name);
+    [Some(name), zh, own]
+        .into_iter()
+        .flatten()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The Chinese names of `def`'s parameters, by id, where they are not the English
+/// ones: an effect's own list first, as panels show them.
+pub fn param_names_zh(def: &EffectDef) -> Vec<(u32, String)> {
+    let info = global().and_then(|r| r.info(&def.match_name));
+    chinese_names(def, info.as_deref())
+}
+
+fn chinese_names(def: &EffectDef, info: Option<&EffectInfo>) -> Vec<(u32, String)> {
+    let own = info.map_or(&[][..], |i| &i.param_names_zh);
+    let name = |p: &EffectParamDef| {
+        let own = own.iter().find(|(id, _)| *id == p.id);
+        let zh = own.map(|(_, zh)| zh.as_str());
+        let zh = zh.or_else(|| bae_i18n::translation(&p.name))?;
+        (zh != p.name).then(|| (p.id, zh.to_owned()))
+    };
+    def.params.iter().filter_map(name).collect()
 }
 
 /// Parameter names for expressions (`effect("Gaussian Blur")("Blurriness")`,
@@ -104,9 +158,19 @@ impl bae_anim::EffectParams for ParamNames {
             .map(|p| p.id)
     }
 
+    fn default_names(&self, match_name: &str) -> Vec<String> {
+        default_names(match_name, self.0.def(match_name).as_deref())
+    }
+
     fn name(&self, match_name: &str, id: u32) -> Option<String> {
         let def = self.0.def(match_name)?;
         def.param(id).map(|p| p.name.clone())
+    }
+
+    fn chinese_names(&self, match_name: &str) -> Vec<(u32, String)> {
+        let def = self.0.def(match_name);
+        let info = self.0.info(match_name);
+        def.map_or_else(Vec::new, |def| chinese_names(&def, info.as_deref()))
     }
 
     fn count(&self, match_name: &str) -> Option<usize> {
@@ -130,6 +194,11 @@ impl bae_anim::EffectParams for ParamNames {
         // on every layer.
         def.params
             .iter()
+            // A missing triangle count selects the original mesh in older Puppet projects.
+            .filter(|p| {
+                match_name != bae_render::puppet::PUPPET_EFFECT
+                    || p.id != crate::effects::puppet::TRIANGLES
+            })
             .filter(|p| {
                 p.flags.point_default_space() == bae_model::effect::PointDefaultSpace::Pixels
             })
@@ -141,6 +210,16 @@ impl bae_anim::EffectParams for ParamNames {
         let def = self.0.def(match_name);
         let kind = def.as_ref().and_then(|def| Some(&def.param(id)?.kind));
         matches!(kind, Some(ParamKind::Slider { integer: true, .. }))
+    }
+
+    fn layers(&self, match_name: &str) -> Vec<(u32, bool)> {
+        let Some(def) = self.0.def(match_name) else {
+            return Vec::new();
+        };
+        (def.params.iter())
+            .filter(|p| matches!(p.kind, ParamKind::Layer))
+            .map(|p| (p.id, p.flags.default_ref == bae_model::effect::OWN_LAYER))
+            .collect()
     }
 
     fn shares(&self, match_name: &str) -> Vec<(u32, [f64; 2])> {
@@ -166,6 +245,10 @@ impl bae_anim::EffectParams for ParamNames {
 
     fn range(&self, match_name: &str, id: u32) -> Option<[f64; 2]> {
         self.0.def(match_name)?.param(id)?.kind.range()
+    }
+
+    fn define(&self, match_name: &str, definition: &str) {
+        define_pseudo(&self.0.defs, match_name, definition);
     }
 
     fn is_plugin(&self, match_name: &str) -> bool {
@@ -241,6 +324,14 @@ pub fn param_label(match_name: &str, param: &EffectParamDef) -> String {
         && let Some((_, zh)) = info.param_names_zh.iter().find(|(id, _)| *id == param.id)
     {
         return zh.clone();
+    }
+    // Callers outside the panel (e.g. project import warnings) have no
+    // effect dictionary. An unrelated UI label is not a plug-in translation.
+    if chinese()
+        && bae_catalog::ae_effect(match_name).is_none()
+        && definition(match_name).is_some_and(|d| d.plugin.is_some())
+    {
+        return param.name.clone();
     }
     bae_i18n::tr(&param.name).to_owned()
 }

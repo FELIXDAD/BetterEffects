@@ -1,10 +1,12 @@
+use std::collections::BTreeMap;
+
 use crate::{
     query,
     util::{child, composed_tree, create, ensure_unlocked, fail, set},
 };
 use bae_model::{
-    Command, CommandError, Op, PrimPath, PrimType, Transaction, Value,
-    effect::param_attr,
+    AttrSpec, Command, CommandError, Op, PrimPath, PrimType, Transaction, Value,
+    effect::{param_attr, param_id},
     layer_styles::{self as styles, Group},
 };
 use schemars::JsonSchema;
@@ -16,7 +18,16 @@ pub struct EditStyles;
 #[derive(JsonSchema, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "operation")]
 pub enum Operation {
-    Add { style: String },
+    Add {
+        style: String,
+    },
+    Remove {
+        styles: Vec<String>,
+    },
+    Paste {
+        attrs: BTreeMap<String, AttrSpec>,
+        replace: bool,
+    },
     ShowAll,
     RemoveAll,
     Convert,
@@ -94,6 +105,34 @@ impl Command for EditStyles {
             }
             let path = child(layer, styles::PRIM)?;
             match &p.operation {
+                Operation::Remove { styles: tokens } => {
+                    if !tx.stage().has_prim(&path)
+                        && let Some(source) = styles::effective_styles(tx.stage(), layer)
+                    {
+                        copy_source(tx, layer, &path, &source)?;
+                    }
+                    // Styles share a prim. Each owns one block of 100 parameter
+                    // IDs, including imported values not shown in the timeline.
+                    for token in tokens {
+                        let group = styles::group(token)
+                            .filter(|g| g.enabled != 0)
+                            .ok_or_else(|| fail(format!("not a removable layer style: {token}")))?;
+                        let Some(view) = tx.stage().prim(&path) else {
+                            continue;
+                        };
+                        let attrs: Vec<_> = view
+                            .attr_names()
+                            .into_iter()
+                            .filter(|name| {
+                                param_id(name).is_some_and(|id| id / 100 == group.enabled / 100)
+                            })
+                            .map(str::to_owned)
+                            .collect();
+                        for attr in attrs {
+                            tx.clear_attr(&path, &attr)?;
+                        }
+                    }
+                }
                 Operation::RemoveAll => {
                     if styles::source_styles(tx.stage(), layer).is_some() {
                         set(tx, layer, styles::USE_SOURCE, Value::Bool(false))?;
@@ -124,7 +163,9 @@ impl Command for EditStyles {
                         set(tx, &path, "name", Value::String("Layer Styles".into()))?;
                     }
                     add_group(tx, &path, &styles::GROUPS[0], true)?;
-                    if let Operation::Add { style } = op {
+                    if let Operation::Paste { attrs, replace } = op {
+                        paste(tx, &path, attrs, *replace)?;
+                    } else if let Operation::Add { style } = op {
                         let g = styles::group(style)
                             .ok_or_else(|| fail(format!("unknown layer style {style}")))?;
                         let attr = param_attr(g.enabled);
@@ -150,4 +191,56 @@ impl Command for EditStyles {
         }
         Ok(())
     }
+}
+
+/// A complete group replaces all styles. A single style owns its block of
+/// 100 IDs, including imported settings that have no timeline row.
+fn paste(
+    tx: &mut Transaction<'_>,
+    path: &PrimPath,
+    attrs: &BTreeMap<String, AttrSpec>,
+    replace: bool,
+) -> Result<(), CommandError> {
+    let owned = |name: &str| {
+        if name == "enabled" {
+            return replace;
+        }
+        let Some(id) = param_id(name) else {
+            return false;
+        };
+        replace || attrs.contains_key(&param_attr(id / 100 * 100))
+    };
+    let prim = tx
+        .stage()
+        .prim(path)
+        .ok_or_else(|| fail("missing layer styles"))?;
+    let stale: Vec<_> = prim
+        .attr_names()
+        .into_iter()
+        .filter(|name| owned(name) && !attrs.contains_key(*name))
+        .map(str::to_owned)
+        .collect();
+    for attr in stale {
+        tx.clear_attr(path, &attr)?;
+    }
+    for (attr, spec) in attrs {
+        if !owned(attr) {
+            return Err(fail(format!("not a copied style parameter: {attr}")));
+        }
+        for value in spec
+            .value
+            .iter()
+            .chain(spec.keyframes.values().map(|k| &k.value))
+        {
+            bae_model::schema::check_value(path, Some(&PrimType::EFFECT), attr, value)?;
+        }
+        crate::util::write_attr(tx, path, attr, spec.clone())?;
+    }
+    add_group(tx, path, &styles::GROUPS[0], true)?;
+    for g in &styles::GROUPS[1..] {
+        if attrs.contains_key(&param_attr(g.enabled)) {
+            add_group(tx, path, g, true)?;
+        }
+    }
+    Ok(())
 }

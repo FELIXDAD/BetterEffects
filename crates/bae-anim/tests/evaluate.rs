@@ -2,10 +2,11 @@
 
 use bae_anim::glam::DVec3;
 use bae_anim::{
-    EvalError, EvaluatedComp, Evaluator, LayerSource, TrackMatte, evaluate_attribute, evaluate_comp,
+    EvalError, EvaluatedComp, Evaluator, LayerSource, Sampled, TrackMatte, evaluate_attribute,
+    evaluate_comp,
 };
 use bae_model::{
-    AttrSpec, AuthorId, BezierPath, FrameRate, Keyframe, Op, PrimPath, PrimType, Stage,
+    AttrSpec, AuthorId, BezierPath, Expression, FrameRate, Keyframe, Op, PrimPath, PrimType, Stage,
     TextDocument, Time, Transaction, Value,
 };
 
@@ -406,6 +407,77 @@ fn motion_sample_preserves_layer_transforms_without_expanding_children() {
     ));
 }
 
+/// A shutter sample has what it is asked for as it is then, with the places of parents and what
+/// expressions read of other layers, and nothing of the layers it is not for.
+#[test]
+fn a_shutter_sample_has_what_it_is_for() {
+    let written = |source: &str| AttrSpec {
+        expression: Some(Expression::new(source)),
+        ..AttrSpec::with_value(Value::Float(0.0))
+    };
+    let stage = stage(|b| {
+        let still = |b: &mut B<'_, '_>, name: &str, kind: &str| b.layer("/comps/main", name, kind);
+        let carrier = still(b, "carrier", "null");
+        let child = still(b, "child", "solid");
+        let words = still(b, "words", "text");
+        let said = Value::TextDocument(Box::new(TextDocument::new("said", "Arial", 20.0)));
+        let idle = still(b, "idle", "solid");
+        b.set(&carrier, "enabled", false)
+            .set(&idle, "enabled", false)
+            .set(&child, "parent", Value::PrimRef(p(&carrier)))
+            .set(&words, "text:source", said);
+        let turn = |from: f32| {
+            let end = Value::Float(90.0);
+            vec![
+                (0.0, Keyframe::linear(Value::Float(from.into()))),
+                (1.0, Keyframe::linear(end)),
+            ]
+        };
+        b.keys(&carrier, "transform:rotation", turn(0.0)).keys(
+            &idle,
+            "transform:rotation",
+            turn(30.0),
+        );
+        let reads = "thisComp.layer(\"idle\").transform.rotation + time";
+        b.0.apply(Op::SetAttr {
+            path: p(&child),
+            attr: "transform:rotation".into(),
+            spec: Some(written(reads)),
+        })
+        .unwrap();
+    });
+    let (mut eval, path) = (Evaluator::new(), p("/comps/main"));
+    let (at, frame) = (secs(0.5), secs(0.4));
+    let mut sample = |only: Option<&[Sampled]>| {
+        eval.evaluate_shutter(&stage, &path, (at, frame), &[], &[], only, None)
+            .unwrap()
+    };
+    let all = sample(None);
+    let place = Sampled {
+        place: true,
+        drawing: false,
+    };
+    let nothing = Sampled::default();
+    let some = sample(Some(&[nothing, place, Sampled::ALL, nothing]));
+    assert_eq!(
+        sample(Some(&[Sampled::ALL; 4])).layers[1].transform,
+        all.layers[1].transform
+    );
+    let [carrier, child, words, idle] = [0, 1, 2, 3].map(|i| (&some.layers[i], &all.layers[i]));
+    assert_eq!(child.0.world_matrix, child.1.world_matrix);
+    assert_eq!(child.0.transform.rotation.z, 60.5);
+    // Its parent is where it is then, asked for or not.
+    assert_eq!(carrier.0.world_matrix, carrier.1.world_matrix);
+    assert_eq!(
+        (&words.0.text, words.0.world_matrix),
+        (&words.1.text, words.1.world_matrix)
+    );
+    assert!(words.0.text.is_some());
+    assert_eq!(idle.0.transform.rotation.z, 0.0);
+    assert_ne!(idle.1.transform.rotation.z, 0.0);
+    assert!(!some.circular);
+}
+
 #[test]
 fn precomp_cycles_are_cut() {
     let s = stage(|b| {
@@ -689,6 +761,58 @@ fn evaluator_recompiles_changed_layers_and_new_structure() {
         b.layer("/comps/main", "c", "null");
     });
     assert_eq!(eval(&mut ev, &s).layers.len(), 3);
+}
+
+/// An effect whose layer is deleted has no choice any more: the parameter is at its default
+/// (AE 26.2.1: the effect's own layer, or none). It has it again when the layer is back.
+#[test]
+fn a_deleted_layer_is_not_chosen_until_it_is_back() {
+    let fx = "/comps/main/layers/a/effects/fx";
+    let mut s = stage(|b| {
+        b.layer("/comps/main", "a", "null");
+        b.layer("/comps/main", "b", "null");
+        b.layer("/comps/main", "c", "null");
+        b.folder("/comps/main/layers/a/effects")
+            .prim(fx, PrimType::EFFECT)
+            .set(fx, "match_name", "Test Two Layers")
+            .set(fx, "param:0001", Value::PrimRef(p("/comps/main/layers/b")))
+            .set(fx, "param:0002", Value::PrimRef(p("/comps/main/layers/c")))
+            .set(fx, "param:0003", 7.0);
+    });
+    let (comp, author) = (p("/comps/main"), AuthorId::new("user:test").unwrap());
+    let mut ev = Evaluator::new();
+    let chosen = |ev: &mut Evaluator, s: &Stage| {
+        let out = ev.evaluate_comp(s, &comp, Time::ZERO).unwrap();
+        let a = out.layers.iter().find(|l| l.path.name() == "a").unwrap();
+        let params = &a.effects[0].params;
+        assert_eq!(params.get("0003"), Some(&Value::Float(7.0)));
+        ["0001", "0002"].map(|id| {
+            let layer = params.get(id).and_then(Value::as_prim_ref);
+            layer.map(|l| l.name().to_owned())
+        })
+    };
+    let (b, c) = (Some("b".to_owned()), Some("c".to_owned()));
+    assert_eq!(chosen(&mut ev, &s), [b.clone(), c.clone()]);
+    let edit = |s: &mut Stage, ev: &mut Evaluator, f: &dyn Fn(&mut B<'_, '_>)| {
+        let (_, event) = s
+            .transact(&author, "edit", |tx| {
+                f(&mut B(tx));
+                Ok::<_, bae_model::ModelError>(())
+            })
+            .unwrap();
+        ev.invalidate(&event);
+    };
+    edit(&mut s, &mut ev, &|b| {
+        let path = p("/comps/main/layers/b");
+        b.0.apply(Op::DeletePrim { path }).unwrap();
+    });
+    assert_eq!(chosen(&mut ev, &s), [None, c.clone()]);
+    // From the start, too.
+    assert_eq!(chosen(&mut Evaluator::new(), &s), [None, c.clone()]);
+    edit(&mut s, &mut ev, &|b| {
+        b.layer("/comps/main", "b", "null");
+    });
+    assert_eq!(chosen(&mut ev, &s), [b, c]);
 }
 
 #[test]
@@ -1056,5 +1180,75 @@ fn wiggles_run_on_the_layers_time_and_hold_their_rate() {
         ]
         .map(|a| wiggly.f64(a).unwrap());
         assert_eq!(got, [time, rate, correlation, phase], "{t} s");
+    }
+}
+
+/// A comp made shorter ends the layers that show it there: AE 26.2.1's in and out points of eight
+/// of them, their comp made 2 seconds from 10, and again when it is 8 (they keep their own).
+#[test]
+fn a_layer_ends_with_the_comp_it_shows() {
+    // Start, stretch, in and out as set; in and out at 2 and at 8 seconds.
+    let layers = [
+        ("plain", [0.0, 100.0, 0.0, 10.0], [0.0, 2.0], [0.0, 8.0]),
+        ("late", [3.0, 100.0, 3.0, 13.0], [3.0, 5.0], [3.0, 11.0]),
+        ("trimmed", [0.0, 100.0, 1.0, 6.0], [1.0, 2.0], [1.0, 6.0]),
+        ("past it", [0.0, 100.0, 5.0, 8.0], [2.0, 2.0], [5.0, 8.0]),
+        ("slower", [0.0, 150.0, 0.0, 15.0], [0.0, 3.0], [0.0, 12.0]),
+        (
+            "backwards",
+            [12.0, -100.0, 12.0, 2.0],
+            [12.0, 10.0],
+            [12.0, 4.0],
+        ),
+        (
+            "remapped",
+            [0.0, 100.0, 0.0, 15.0],
+            [0.0, 15.0],
+            [0.0, 15.0],
+        ),
+        // One without an out point of its own.
+        (
+            "to the end",
+            [0.0, 100.0, 0.0, f64::NAN],
+            [0.0, 2.0],
+            [0.0, 8.0],
+        ),
+    ];
+    let main = "/comps/main";
+    let mut s = stage(|b| {
+        b.set(main, "duration", Value::Time(secs(20.0)))
+            .prim("/comps/inner", PrimType::COMP)
+            .folder("/comps/inner/layers");
+        for (name, [start, stretch, from, to], ..) in &layers {
+            let l = b.layer(main, &name.replace(' ', "_"), "pre_comp");
+            b.set(&l, "source", Value::PrimRef(p("/comps/inner")))
+                .set(&l, "start_time", Value::Time(secs(*start)))
+                .set(&l, "stretch", *stretch)
+                .set(&l, "in_point", Value::Time(secs(*from)));
+            if !to.is_nan() {
+                b.set(&l, "out_point", Value::Time(secs(*to)));
+            }
+            if *name == "remapped" {
+                b.set(&l, "time_remap_enabled", true);
+            }
+        }
+    });
+    let mut evaluator = Evaluator::new();
+    for (duration, which) in [(2.0, 0), (8.0, 1)] {
+        let author = AuthorId::new("user:test").unwrap();
+        let length = |tx: &mut Transaction<'_>| {
+            B(tx).set("/comps/inner", "duration", Value::Time(secs(duration)));
+            Ok::<_, bae_model::ModelError>(())
+        };
+        let ((), event) = s.transact(&author, "length", length).unwrap();
+        evaluator.invalidate(&event);
+        let ec = evaluator.evaluate_comp(&s, &p(main), secs(2.5)).unwrap();
+        for (l, (name, _, short, long)) in ec.layers.iter().zip(&layers) {
+            let [from, to] = [short, long][which];
+            let spans = [l.timing.in_point, l.timing.out_point];
+            assert_eq!(spans, [secs(*from), secs(*to)], "{name} at {duration} s");
+            let on = from.min(*to) <= 2.5 && 2.5 < from.max(*to);
+            assert_eq!(l.active, on, "{name} at {duration} s");
+        }
     }
 }

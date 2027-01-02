@@ -4,6 +4,7 @@
 //! changing the resolution or editing the comp.
 
 use super::*;
+use crate::gpu_preview::GpuPreview;
 use bae_gpu::{testing::shared_context, viewport::ViewportTextureRegistry};
 use bae_model::Time;
 use std::sync::Arc;
@@ -47,6 +48,24 @@ fn blank_frames(h: &mut H, registry: &ViewportTextureRegistry, wall: Duration) -
         std::thread::sleep(Duration::from_millis(4));
     }
     blank
+}
+
+#[test]
+fn playback_cost_is_shared_at_actual_resolution_and_consumed_once() {
+    let Some(gpu) = shared_context() else { return };
+    let mut viewer = CompositionViewer::new(None);
+    let comp = PrimPath::new("/comp").unwrap();
+    let session = SharedSession::default();
+    let preview = GpuPreview::with(gpu, Arc::new(ViewportTextureRegistry::new()));
+    let cost = Duration::from_millis(27);
+    preview.playback.cost().record([2, 2], cost);
+    viewer.gpu = Some(preview);
+    viewer.observe_render_cost(&comp, &session);
+    assert_eq!(session.lock().frame_render_time, Some(cost));
+    assert_eq!(viewer.adaptive.factor(1, 16), 2);
+    session.lock().frame_render_time = None;
+    viewer.observe_render_cost(&comp, &session);
+    assert_eq!(session.lock().frame_render_time, None);
 }
 
 #[test]
@@ -199,4 +218,155 @@ fn a_heavy_comp_does_not_hold_the_interface_up_in_another_3d_view() {
         }
     }
     assert!(frames > 8);
+}
+
+#[test]
+fn live_update_replaces_the_cached_picture_while_dragging_a_graph_handle() {
+    let Some(gpu) = shared_context() else { return };
+    let mut h = H::new();
+    let registry = Arc::new(ViewportTextureRegistry::new());
+    h.resources.insert(gpu);
+    h.resources.insert(registry.clone());
+    h.resources
+        .insert(Arc::new(bae_prefs::PrefsStore::default()));
+    h.viewer = CompositionViewer::new(None);
+    let solid = h.layer("solid");
+    let deadline = crate::tests::hang_deadline();
+    while !shows_picture(&h, &registry) {
+        register(&registry);
+        h.frame(Vec::new(), Modifiers::NONE);
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let live = |h: &H| h.viewer.gpu.as_ref().unwrap().live_frames();
+    for x in [125.0, 275.0] {
+        let before = live(&h);
+        h.session().lock().key_preview = Some(crate::session::KeyPreview {
+            owner: "graph",
+            specs: vec![bae_anim::AttrOverride {
+                prim: solid.clone(),
+                attr: "transform:position".into(),
+                spec: bae_model::AttrSpec::with_value(Value::Vec3([x, 150., 0.])),
+            }],
+            committed: None,
+        });
+        let until = Instant::now() + Duration::from_secs(5);
+        while live(&h) == before {
+            register(&registry);
+            h.frame(Vec::new(), Modifiers::NONE);
+            assert!(Instant::now() < until, "the viewer kept its cached picture");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+#[test]
+fn live_update_crops_a_new_mask_while_the_pointer_is_still_down() {
+    let Some(gpu) = shared_context() else { return };
+    for (tool, live) in [
+        (Tool::Rectangle, true),
+        (Tool::Ellipse, true),
+        (Tool::Rectangle, false),
+        (Tool::Ellipse, false),
+    ] {
+        let mut h = H::new();
+        let registry = Arc::new(ViewportTextureRegistry::new());
+        h.resources.insert(gpu.clone());
+        h.resources.insert(registry.clone());
+        h.resources
+            .insert(Arc::new(bae_prefs::PrefsStore::default()));
+        h.viewer = CompositionViewer::new(None);
+        h.side = Some(Box::new(crate::TimelinePanel::from_state(Some(
+            &json!({"display": {"live": live}}),
+        ))));
+        let solid = h.layer("solid");
+        h.select(&[&solid]);
+        let revision = h.stage.revision();
+        let alpha = |h: &mut H, point: [f64; 2], expected: u8| {
+            let until = if shows_picture(h, &registry) {
+                Instant::now() + Duration::from_secs(8)
+            } else {
+                crate::tests::hang_deadline()
+            };
+            loop {
+                register(&registry);
+                h.frame(Vec::new(), Modifiers::NONE);
+                if shows_picture(h, &registry)
+                    && let Some(pixel) = h.viewer.gpu.as_mut().unwrap().sample(point, 1, &h.ctx)
+                    && pixel[3] == expected
+                {
+                    break;
+                }
+                assert!(
+                    Instant::now() < until,
+                    "{tool:?} live={live} at {point:?}: wanted {expected}"
+                );
+                std::thread::sleep(Duration::from_millis(4));
+            }
+        };
+        let middle = [230., 140.];
+        alpha(&mut h, middle, 255);
+        let before = h.viewer.gpu.as_ref().unwrap().live_frames();
+        h.tools().lock().set(tool);
+        h.drag_to((40., 40.), (140., 100.), Modifiers::NONE);
+        assert!(h.viewer.shape.as_ref().unwrap().geometry().is_some());
+        alpha(&mut h, middle, if live { 0 } else { 255 });
+        h.move_to(h.screen(420., 240.), Modifiers::NONE, vec![]);
+        alpha(&mut h, middle, 255);
+        alpha(&mut h, [550., 140.], if live { 0 } else { 255 });
+        if !live {
+            assert_eq!(h.viewer.gpu.as_ref().unwrap().live_frames(), before);
+        }
+        assert_eq!(h.stage.revision(), revision);
+        let r = h.release((420., 240.), Modifiers::NONE);
+        assert_eq!(one(&r, "mask.create")["layer"], json!(solid));
+        h.apply(&r);
+        let folder = solid.child("masks").unwrap();
+        assert_eq!(h.children(&folder).len(), 1);
+        h.stage.undo(&h.author).unwrap();
+        assert!(h.children(&folder).is_empty());
+    }
+}
+
+#[test]
+fn transmit_takes_the_same_quarter_resolution_texture_and_holds_drafts() {
+    use crate::transmit::{Feed, Frame};
+    use crate::viewer::display::FAST_PREVIEWS;
+    let Some(gpu) = shared_context() else { return };
+    let mut h = H::new();
+    let registry = Arc::new(ViewportTextureRegistry::new());
+    h.resources.insert(gpu);
+    h.resources.insert(registry.clone());
+    h.resources
+        .insert(Arc::new(bae_prefs::PrefsStore::default()));
+    h.resources.insert(Feed::default());
+    h.viewer = CompositionViewer::new(None);
+    h.layer("solid");
+    h.run(
+        "comp.set_settings",
+        json!({"comp": h.comp, "resolution": [4, 4]}),
+    );
+    h.session().lock().fixed_resolution = true;
+    let take = |h: &mut H| {
+        register(&registry);
+        h.frame(Vec::new(), Modifiers::NONE);
+        h.resources.get::<Feed>().unwrap().take()
+    };
+    let deadline = crate::tests::hang_deadline();
+    loop {
+        if let Frame::Picture { image, aspect, .. } = take(&mut h) {
+            assert_eq!(
+                image.view.texture(),
+                &h.viewer.shown_for_test(&registry).unwrap()
+            );
+            assert_eq!(image.size, [160, 90]);
+            assert!((aspect - 16.0 / 9.0).abs() < 0.001);
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let r = h.action_with(FAST_PREVIEWS, json!({"mode": "draft_3d"}));
+    h.apply(&r);
+    assert!(matches!(take(&mut h), Frame::Hold));
 }

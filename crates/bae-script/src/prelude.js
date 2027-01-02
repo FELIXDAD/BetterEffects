@@ -22,7 +22,8 @@
       snapshot = {
         items: new Map(), layers: new Map(), properties: new Map(),
         effectInfo: new Map(), parts: new Map(),
-        soloed: new Map(), cameras: new Map(), audio: new Map(), mattes: new Map()
+        soloed: new Map(), cameras: new Map(), audio: new Map(), mattes: new Map(),
+        puppets: new Map()
       };
     }
     return snapshot;
@@ -183,16 +184,6 @@
     return cache.get(key);
   }
   function effectInfo(path) { return cachedRead("effectInfo", path, "effect", { path: path }); }
-  function selection() {
-    var cache = reads();
-    if (!cache.selected) cache.selected = new Set(H("context").selected);
-    return cache.selected;
-  }
-  function selectedItems() {
-    var cache = reads();
-    if (!cache.selectedItems) cache.selectedItems = new Set(H("context").selectedItems);
-    return cache.selectedItems;
-  }
   function setComment(o, v) {
     H("invoke", { id: "attr.set", params: { path: o._p, attr: "comment", value: { type: "string", value: String(v) } } });
   }
@@ -211,11 +202,13 @@
       },
     };
   }
-  // The properties selected in the Timeline, as [path, attr] pairs.
-  function selectedProps() {
+  // The selection in timeline order, or one set of paths for membership tests.
+  function selectionRows(key) {
     var cache = reads();
-    if (!cache.selectedProps) cache.selectedProps = H("context").selectedProps;
-    return cache.selectedProps;
+    if (!cache.selection) cache.selection = H("context");
+    if (!key) return cache.selection;
+    if (!cache[key]) cache[key] = new Set(cache.selection[key]);
+    return cache[key];
   }
   // The layer a property's prim belongs to (the layer itself, or one of its
   // effects, masks or contents).
@@ -223,60 +216,86 @@
     var m = /^.*?\/layers\/[^\/]+/.exec(path);
     return m ? m[0] : null;
   }
-  // A selected property as the object its layer's property tree holds.
-  function propertyAt(layer, path, attr) {
-    var queue = [layer];
-    while (queue.length) {
-      var gr = queue.shift();
-      for (var i = 1; i <= gr.numProperties; i++) {
-        var c = gr.property(i);
+  // `comp.selectedProperties` / `layer.selectedProperties`: those of the layers `keep` accepts,
+  // layer by layer as they were selected, in each as its property tree has them, a group before
+  // its members (AE 26.2.1: whatever was selected first).
+  function selectedProperties(keep) {
+    var context = selectionRows(), layers = new Map();
+    function on(path) {
+      var layer = layerOf(path);
+      if (!layer || !keep(layer)) return null;
+      if (!layers.has(layer)) layers.set(layer, { groups: new Set(), props: new Map() });
+      return layers.get(layer);
+    }
+    context.selected.forEach(on);
+    context.selectedGroups.forEach(function (path) {
+      var of = on(path);
+      if (of) of.groups.add(path);
+    });
+    context.selectedProps.forEach(function (p) {
+      var of = on(p[0]);
+      if (of) of.props.set(p[0] + "\n" + p[1], p);
+    });
+    var out = [];
+    layers.forEach(function (of, layer) {
+      if (of.groups.size || of.props.size) selectedIn(mkLayer(layer), of.groups, of.props, out);
+    });
+    return out;
+  }
+  // Groups of a layer's property tree that hold layer contents and are at no path themselves.
+  var CONTAINERS = ["ADBE Root Vectors Group", "ADBE Mask Parade", "ADBE Effect Parade",
+    "ADBE Text Properties", "ADBE Text Animators", "ADBE Text Selectors",
+    "ADBE FreePin3 ARAP Group", "ADBE FreePin3 Mesh Group", "ADBE FreePin3 Mesh Atom",
+    "ADBE FreePin3 PosPins", "ADBE FreePin3 HghtPins", "ADBE FreePin3 StarchPins"];
+  // Adds the groups (shape items, masks, effects, animators, selectors, puppet pins) at the paths
+  // `groups` and the properties `props` of `layer` to `out`; only the groups on the way to them
+  // are opened.
+  function selectedIn(layer, groups, props, out) {
+    var wanted = Array.from(groups);
+    props.forEach(function (p) { wanted.push(p[0]); });
+    var left = wanted.length;
+    // AE 26.2.1 lists selected transforms before effects, even though
+    // property(index) enumerates Effects first. Only reorder this local list.
+    var roots = layer._groups(), at = layer._table().indexOf(EFFECTS);
+    if (at >= 0 && layer._table()[at + 1] === PLACE) {
+      var effects = roots[at];
+      roots[at] = roots[at + 1];
+      roots[at + 1] = effects;
+    }
+    (function visit(list) {
+      for (var i = 0; i < list.length && left; i++) {
+        var c = list[i];
         if (c instanceof Property) {
-          if (c._p === path && c._a === attr) return c;
-        } else if (c) {
-          queue.push(c);
+          var key = c._p + "\n" + c._a;
+          if (!props.has(key)) continue;
+          props.delete(key);
+          out.push(c);
+          left--;
+          continue;
+        }
+        if (!(c instanceof PropertyGroup)) continue;
+        var at = c._path;
+        if (at !== undefined && groups.has(at)) {
+          out.push(c);
+          left--;
+        }
+        var open = at === undefined ? props.size || CONTAINERS.indexOf(c._m) >= 0
+          : wanted.some(function (p) { return p === at || p.indexOf(at + "/") === 0; });
+        if (!open) continue;
+        var start = out.length;
+        visit(c._children());
+        if (out.length === start) continue;
+        if (c._m === "ADBE FreePin3 Mesh Atom") {
+          __lib.selectedMesh(c, out, start, groups, selectionRows().selectedProps);
+        } else if (c._m === "ADBE FreePin3" && !groups.has(at)) {
+          // A click in the viewer only stores the pin row, unlike a script
+          // selection. Expose its effect without also selecting it for Delete.
+          out.splice(start, 0, c);
         }
       }
-    }
-    return new Property(path, attr, attr, attr, null);
-  }
-  // `comp.selectedProperties` / `layer.selectedProperties`: those of layers
-  // `keep` accepts, in selection order.
-  function selectedProperties(keep) {
-    var out = [];
-    var groups = H("context").selectedGroups;
-    var layers = [];
-    groups.forEach(function (g) {
-      var layer = layerOf(g);
-      if (layer && keep(layer) && layers.indexOf(layer) < 0) layers.push(layer);
-    });
-    layers.forEach(function (layer) { out = out.concat(groupsAt(mkLayer(layer), groups)); });
-    selectedProps().forEach(function (pa) {
-      var layer = layerOf(pa[0]);
-      if (layer && keep(layer)) out.push(propertyAt(mkLayer(layer), pa[0], pa[1]));
-    });
-    return out;
-  }
-  // Groups of `layer`'s property tree that hold layer contents.
-  var CONTAINERS = ["ADBE Root Vectors Group", "ADBE Mask Parade", "ADBE Effect Parade",
-    "ADBE Text Properties", "ADBE Text Animators", "ADBE Text Selectors"];
-  // The selected layer contents (shape items, masks, effects, animators,
-  // selectors) of `layer` at `paths`, as its property tree holds them;
-  // only the groups on the way to them are opened.
-  function groupsAt(layer, paths) {
-    var out = [];
-    var toward = function (path) {
-      return paths.some(function (p) { return p === path || p.indexOf(path + "/") === 0; });
-    };
-    var visit = function (list) {
-      list.forEach(function (c) {
-        if (!(c instanceof PropertyGroup)) return;
-        if (c._path !== undefined && paths.indexOf(c._path) >= 0) out.push(c);
-        var open = c._path !== undefined ? toward(c._path) : CONTAINERS.indexOf(c._m) >= 0;
-        if (open) visit(c._children());
-      });
-    };
-    visit(layer._groups());
-    return out;
+    })(roots);
+    // (What the tree does not show.)
+    props.forEach(function (p) { out.push(new Property(p[0], p[1], p[1], p[1], null)); });
   }
   var hide = function (obj, key, value) {
     Object.defineProperty(obj, key, { value: value, enumerable: false, writable: true });
@@ -386,7 +405,7 @@
     firstLineIndent: textField.number(-Infinity, Infinity),
     spaceBefore: textField.number(-Infinity, Infinity), spaceAfter: textField.number(-Infinity, Infinity),
     leadingType: textField.oneOf([10812, 10813]), everyLineComposer: textField.flag, hangingRoman: textField.flag,
-    direction: textField.oneOf([10212], [10213]), composerEngine: textField.oneOf([10413], [10412]),
+    direction: textField.oneOf([10212, 10213]), composerEngine: textField.oneOf([10413], [10412]),
     autoHyphenate: textField.only(false),
   };
   var TEXT_FIELDS = {
@@ -522,8 +541,8 @@
     for (var i = 0; i < FEATHER.length; i++) this[FEATHER[i]] = [];
   }
   function KeyframeEase(speed, influence) {
-    if (!Number.isFinite(speed) || !Number.isFinite(influence) || influence < 0.1 || influence > 100)
-      throw new RangeError("invalid keyframe speed or influence");
+    if (!Number.isFinite(speed) || !Number.isFinite(influence)) throw new RangeError("invalid keyframe speed or influence");
+    if (influence < 0.1 || influence > 100) g.__refuse("Constructor", 2, "Value " + influence + " out of range 0.1 to 100.");
     this.speed = speed;
     this.influence = influence;
   }
@@ -576,9 +595,11 @@
 
   // ---- collections (1-based, like AE) ---------------------------------------
 
+  function ItemCollection() {}
+  function LayerCollection() {}
   // Of what `list()` returns; `extra` adds methods.
-  var collection = function (list, make, extra) {
-    var base = { get length() { return size(list()); } };
+  var collection = function (Collection, list, make, extra) {
+    var base = Object.create(Collection.prototype, { length: { get: function () { return size(list()); } } });
     for (var k in extra) Object.defineProperty(base, k, Object.getOwnPropertyDescriptor(extra, k));
     return __lib.indexed(base, function (i) {
       var row = member(list(), i - 1);
@@ -606,7 +627,7 @@
 
   // AE hands out one object per item and layer (`app.project.activeItem ===
   // comp`): each class makes one wrapper per path.
-  var wrappers = new Map();
+  var wrappers = new Map(), layersMoved = false;
   function once(obj, path, base) {
     var known = wrappers.get(path);
     if (known && known.constructor === obj.constructor) return known;
@@ -626,8 +647,105 @@
       var path = to + m[0].slice(from.length);
       wrappers.delete(m[0]);
       m[1]._p = path;
+      if (m[1] instanceof Layer) layersMoved = true;
       wrappers.set(path, m[1]);
     });
+  }
+
+  // Removed items, layers and queue entries are unique wrappers. Shadow their
+  // public members only on retirement. A later Undo can reuse the path, but it
+  // cannot make the script's old reference live again (AE 26.2.1).
+  function invalid() {
+    var error = new ReferenceError(inChinese() ? "对象无效" : "Object is invalid");
+    error.number = 45;
+    throw error;
+  }
+  function publicMembers(proto, visit) {
+    var names = __lib.memberNames ? __lib.memberNames(proto) : Object.getOwnPropertyNames(proto);
+    names.forEach(function (name) {
+      if (name[0] !== "_" && name !== "constructor" && name !== "toString" && name !== "toJSON")
+        visit(name, Object.getOwnPropertyDescriptor(proto, name));
+    });
+  }
+  var retired = new Map();
+  function retire(o) {
+    var proto = Object.getPrototypeOf(o), dead = retired.get(proto);
+    if (!dead) {
+      dead = Object.create(proto);
+      hide(dead, "_removed", retired);
+      for (var p = proto; p && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
+        publicMembers(p, function (name, d) {
+          // BAE scripts can still identify a deleted object by its last path.
+          if (!Object.getOwnPropertyDescriptor(dead, name))
+            Object.defineProperty(dead, name, { get: name === "primPath" ? d.get : invalid, set: invalid });
+        });
+      }
+      retired.set(proto, dead);
+    }
+    Object.setPrototypeOf(o, dead);
+  }
+  function removeOwner(owner, deleted) {
+    var path = owner._p;
+    if (deleted) deleted.forEach(function (key) {
+      var layer = wrappers.get(key);
+      if (layer instanceof Layer) removeOwner(layer);
+    });
+    if (owner instanceof Layer || owner instanceof FootageItem) {
+      retire(owner);
+      wrappers.delete(path);
+      removed(path);
+      return;
+    }
+    var gone = [];
+    wrappers.forEach(function (o, key) {
+      if (key === path || key.indexOf(path + "/") === 0) gone.push(key);
+    });
+    gone.forEach(function (key) { retire(wrappers.get(key)); wrappers.delete(key); });
+    removed(path);
+  }
+
+  // Properties are fresh views, often thousands in a script. Keep the last
+  // removal per path instead of retaining the views. A child shares the
+  // lifetime of its parent, even if it has no path of its own.
+  var generation = 0, deaths;
+  function expired(o) {
+    var view = o;
+    for (var depth = 0; o && "_parent" in o; depth++) {
+      if (depth > 256) return true;
+      var born = "_born" in o ? o._born : 0;
+      if ("_a" in o) {
+        if (deaths.get(o._p) > born || deaths.get(o._p + "\0" + o._a) > born) return true;
+      } else if ("_path" in o && deaths.get(o._path) > born) return true;
+      o = o._parent;
+    }
+    if (o && "_removed" in o) return true;
+    // One ancestry check per edit, including on long runs of value reads.
+    hide(view, "_live", generation);
+    return false;
+  }
+  function checked(f) {
+    return function () {
+      if (generation && this._live !== generation && expired(this)) invalid();
+      return f.apply(this, arguments);
+    };
+  }
+  function guard(d) {
+    if (d.get) d.get = checked(d.get);
+    if (d.set) d.set = checked(d.set);
+    if (typeof d.value === "function" && !d.value._moves) d.value = checked(d.value);
+    return d;
+  }
+  function removed(path, attr) {
+    if (!generation) {
+      deaths = new Map();
+      [Property, PropertyGroup, MaskPropertyGroup].forEach(function (Class) {
+        publicMembers(Class.prototype, function (key, d) {
+          if (Class === Property && key === "value") return;
+          if (d.configurable) Object.defineProperty(Class.prototype, key, guard(d));
+        });
+      });
+    }
+    deaths.set(attr === undefined ? path : path + "\0" + attr, ++generation);
   }
 
   // AE's id of an item or layer: an integer that stays through renames and
@@ -669,13 +787,13 @@
       repath(this._p, H("invoke", { id: "item.move", params: { items: [this._p], folder: to } }).paths[0]);
     },
     // In the Project panel.
-    get selected() { return selectedItems().has(this._p); },
+    get selected() { return selectionRows("selectedItems").has(this._p); },
     set selected(v) { H("selectItem", { path: this._p, value: !!v }); },
     get comment() { return this._i().comment || ""; },
     set comment(v) { setComment(this, v); },
     get label() { return this._i().label || 0; },
     set label(v) { setLabel(this, v); },
-    remove: function () { H("deleteItem", { path: this._p }); },
+    remove: function () { removeOwner(this, H("deleteItem", { path: this._p })); },
     toJSON: function () { return { item: this._p, name: this._p === "/" ? "Root" : H("nameOf", { path: this._p }) }; },
     toString: function () { return "[object " + this.constructor.name + "]"; },
   };
@@ -686,7 +804,7 @@
     items: {
       get: function () {
         var self = this;
-        return collection(function () { return itemsOf(self._p); }, itemFromRow, {
+        return collection(ItemCollection, function () { return itemsOf(self._p); }, itemFromRow, {
           addComp: function (n, w, h, pa, d, fr) {
             return g.app.project.items.addComp(n, w, h, pa, d, fr, self._p === "/" ? null : self._p);
           },
@@ -700,6 +818,8 @@
     item: { value: function (i) { return typeof i === "number" ? itemAt(itemsOf(this._p), i) : this.items[i]; } },
   });
 
+  // The seconds a frame of an item takes: of a still or a solid one (AE 26.2.1).
+  function frameLength(i) { return i.frameRate > 0 ? 1 / i.frameRate : i.duration === 0 ? 1 : 0; }
   function AVItem(path) { Item.call(this, path); }
   AVItem.prototype = derive(Item.prototype, {
     constructor: { value: AVItem },
@@ -708,7 +828,7 @@
     pixelAspect: { get: function () { return this._i().pixelAspect; } },
     duration: { get: function () { return this._i().duration; } },
     frameRate: { get: function () { return this._i().frameRate; } },
-    frameDuration: { get: function () { var r = this._i().frameRate; return r > 0 ? 1 / r : 0; } },
+    frameDuration: { get: function () { return frameLength(this._i()); } },
     hasVideo: { get: function () { return true; } },
     // The comps with a layer of it, in the project's order.
     usedIn: {
@@ -785,7 +905,7 @@
       },
     },
     frameDuration: {
-      get: function () { var r = this._i().frameRate; return r > 0 ? 1 / r : 0; },
+      get: function () { return frameLength(this._i()); },
       set: function () { rateOf(this, "frameDuration"); },
     },
     pixelAspect: {
@@ -900,14 +1020,12 @@
     get nativeFrameRate() { return this._item._i().fileRate || this._item._i().frameRate; },
     get displayFrameRate() { return this._item._i().frameRate; },
   };
-  function source(base) {
-    function S() {}
-    S.prototype = derive(base.prototype, { constructor: { value: S } });
-    return S;
-  }
-  var SolidSource = source(FootageSource);
-  var FileSource = source(FootageSource);
-  var PlaceholderSource = source(FootageSource);
+  function SolidSource() {}
+  function FileSource() {}
+  function PlaceholderSource() {}
+  [SolidSource, FileSource, PlaceholderSource].forEach(function (Source) {
+    Source.prototype = derive(FootageSource.prototype, { constructor: { value: Source } });
+  });
   Object.defineProperty(SolidSource.prototype, "color", {
     configurable: true,
     get: function () { return this._item._i().color.slice(); },
@@ -941,6 +1059,15 @@
   var compSetter = function (field) {
     return function (v) { H("setComp", { path: this._p, field: field, value: v }); };
   };
+  // Beyond what AE takes it says so, in the words it has for it.
+  var compNumber = function (field, min, max, whole) {
+    var set = compSetter(field);
+    return function (v) {
+      if (whole && v % 1 !== 0) badValue(field, v + " is not an integer.");
+      if (!(v >= min && v <= max)) badValue(field, "Value " + v + " out of range " + min + " to " + max + ".");
+      set.call(this, v);
+    };
+  };
   CompItem.prototype = derive(AVItem.prototype, {
     constructor: { value: CompItem },
     width: { get: function () { return this._i().width; }, set: compSetter("width") },
@@ -973,10 +1100,10 @@
     workAreaDuration: { get: function () { return this._i().workAreaDuration; }, set: compSetter("workAreaDuration") },
     displayStartTime: { get: function () { return this._i().displayStartTime; }, set: compSetter("displayStartTime") },
     resolutionFactor: { get: function () { return this._i().resolutionFactor.slice(); }, set: compSetter("resolutionFactor") },
-    shutterAngle: { get: function () { return this._i().shutterAngle; }, set: compSetter("shutterAngle") },
-    shutterPhase: { get: function () { return this._i().shutterPhase; }, set: compSetter("shutterPhase") },
-    motionBlurSamplesPerFrame: { get: function () { return this._i().motionBlurSamplesPerFrame; }, set: compSetter("motionBlurSamplesPerFrame") },
-    motionBlurAdaptiveSampleLimit: { get: function () { return this._i().motionBlurAdaptiveSampleLimit; }, set: compSetter("motionBlurAdaptiveSampleLimit") },
+    shutterAngle: { get: function () { return this._i().shutterAngle; }, set: compNumber("shutterAngle", 0, 720) },
+    shutterPhase: { get: function () { return this._i().shutterPhase; }, set: compNumber("shutterPhase", -360, 360) },
+    motionBlurSamplesPerFrame: { get: function () { return this._i().motionBlurSamplesPerFrame; }, set: compNumber("motionBlurSamplesPerFrame", 2, 64, true) },
+    motionBlurAdaptiveSampleLimit: { get: function () { return this._i().motionBlurAdaptiveSampleLimit; }, set: compNumber("motionBlurAdaptiveSampleLimit", 16, 256, true) },
     motionBlur: { get: function () { return this._i().motionBlur; }, set: compSetter("motionBlur") },
     frameBlending: { get: function () { return this._i().frameBlending; }, set: compSetter("frameBlending") },
     draft3d: { get: function () { return this._i().draft3d; }, set: compSetter("draft3d") },
@@ -985,7 +1112,10 @@
     dropFrame: { get: function () { return this._i().dropFrame; }, set: compSetter("dropFrame") },
     time: {
       get: function () { return H("compTime", { path: this._p }); },
-      set: function (v) { H("setComp", { path: this._p, field: "time", value: Number(v) }); },
+      set: function (v) {
+        if (Number(v) < 0) badValue("time", "Value " + v + " out of range 0 to 10800.");
+        H("setComp", { path: this._p, field: "time", value: Number(v) });
+      },
     },
     numLayers: { get: function () { return size(layersOf(this._p)); } },
     layers: {
@@ -995,12 +1125,12 @@
           args.comp = comp._p;
           return mkLayer(H("addLayer", args));
         };
-        return collection(function () { return layersOf(comp._p); }, layerFromRow, {
+        return collection(LayerCollection, function () { return layersOf(comp._p); }, layerFromRow, {
           addSolid: function (color, name, w, h, pa, d) {
             return add({ kind: "solid", color: color, name: name, width: w, height: h, pixelAspect: pa, duration: d });
           },
           addText: function (t) {
-            var layer = add({ kind: "text", text: t === undefined ? undefined : String(t) });
+            var layer = add({ kind: "text", text: t === undefined ? "" : String(t) });
             if (t instanceof TextDocument) layer.text.sourceText.setValue(t);
             return layer;
           },
@@ -1028,6 +1158,14 @@
             return add({ kind: type === "comp" ? "pre_comp" : "footage", source: item._p, duration: d });
           },
           byName: function (n) { return comp.layer(n); },
+          unprecompose: function (indices, allowChanges) {
+            var layers = indices.map(function (i) {
+              var row = Number.isInteger(i) && member(layersOf(comp._p), i - 1);
+              if (!row) throw new RangeError("invalid layer index");
+              return row.path;
+            });
+            return H("invoke", { id: "layer.unprecompose", params: { layers: layers, allow_changes: allowChanges === true } }).paths.map(function (p) { return mkLayer(p); });
+          },
           precompose: function (indices, name, moveAllAttributes) {
             var layers = indices.map(function (i) {
               var row = Number.isInteger(i) && member(layersOf(comp._p), i - 1);
@@ -1051,7 +1189,7 @@
     selectedLayers: {
       get: function () {
         var comp = this._p;
-        return Array.from(selection()).filter(function (p) {
+        return Array.from(selectionRows("selected")).filter(function (p) {
           return layerInfo(p).comp === comp;
         }).map(function (p) { return mkLayer(p); });
       },
@@ -1115,6 +1253,23 @@
     for (; p && p._parent; p = p._parent) depth++;
     return depth;
   }
+  // Properties, groups and effects have two names: `_n` in English, and in Chinese the one of
+  // names.js or `_zh`, what the host says. A script reads the one of the interface (AE) and can
+  // ask by both, in a Chinese AE too, which for effects and their parameters knows only its own.
+  // `en`: another name than `_n`, where that goes with the layer.
+  function chinese(p, en) { return p._zh || __lib.chinese(p._m, en || p._n); }
+  // (Asked once until the project or the run is another: a script goes through thousands of names.)
+  function inChinese() {
+    var r = reads();
+    if (r.chinese === undefined) r.chinese = H("locale") === "zh_CN";
+    return r.chinese;
+  }
+  function shown(p, en) { return inChinese() && chinese(p, en) || en || p._n; }
+  // Every name `p` can be asked for by, the one it shows first.
+  function namesOf(p) {
+    var names = [String(p.name), String(p._n), chinese(p)].concat(p._also);
+    return names.filter(function (name) { return name; });
+  }
   // A property: `attr` on the prim at `path`.
   function Property(path, attr, name, matchName, parent) {
     hide(this, "_p", path);
@@ -1122,10 +1277,11 @@
     hide(this, "_n", name);
     hide(this, "_m", matchName || name);
     hide(this, "_parent", parent || null);
+    if (generation) hide(this, "_born", generation);
   }
   Property.prototype = {
     constructor: Property,
-    get name() { return this._n; },
+    get name() { return shown(this); },
     get matchName() { return this._m; },
     get parentProperty() { return this._parent; },
     propertyGroup: propertyGroup,
@@ -1140,22 +1296,31 @@
       var group = this._parent && this._parent._m;
       if (group === "ADBE Text Animator Properties")
         H("invoke", { id: "attr.clear", params: { path: this._p, attr: this._a } });
-      else if (group === "ADBE Vector Stroke Dashes" && this._a !== "dash_offset")
+      else if (group === "ADBE Vector Stroke Dashes")
         H("invoke", { id: "attr.clear", params: { path: this._p, attr: this._a } });
       else g.__notIndexed("remove");
+      removed(this._p, this._a);
     },
     duplicate: function () { g.__notIndexed("duplicate"); },
     moveTo: function () { g.__notIndexed("moveTo"); },
     get isDropdownEffect() { return this._a === "param:0001" && !!this._parent && this._parent._m === "ADBE Dropdown Control"; },
     get enabled() { return true; },
-    get value() { return fromHost(H("sample", { path: this._p, attr: this._a })); },
+    get value() {
+      if (generation && this._live !== generation && expired(this)) invalid();
+      return fromHost(H("sample", { path: this._p, attr: this._a }));
+    },
     valueAtTime: function (t, preExpression) { return fromHost(H("sample", { path: this._p, attr: this._a, time: t, preExpression: !!preExpression })); },
-    setValue: function (v) { this._write(g.__within(this, "setValue", 1, v)); },
+    setValue: function (v) {
+      writes(this, "set value");
+      v = g.__within(this, "setValue", 1, v);
+      try { this._write(v); } catch (e) { throw g.__misfit(this, "setValue", 1, v, e); }
+    },
     _write: function (v) { H("set", { path: this._p, attr: this._a, value: toHost(v) }); },
-    _writeAt: function (t, v) {
-      H("set", { path: this._p, attr: this._a, value: toHost(v), time: t, key: true });
+    _writeAt: function (t, v, untold) {
+      H("set", { path: this._p, attr: this._a, value: toHost(v), time: t, key: true, untold: untold });
     },
     setValueAtTime: function (t, v) {
+      writes(this, "set value at time");
       try { v = g.__within(this, "setValueAtTime", 2, v); }
       catch (e) {
         // AE has set the key before it looks at the value: it stays, with
@@ -1163,19 +1328,29 @@
         this.addKey(t);
         throw e;
       }
-      this._writeAt(t, v);
+      try { this._writeAt(t, v); }
+      catch (e) {
+        var why = g.__misfit(this, "setValueAtTime", 2, v, e);
+        if (why !== e) this.addKey(t);
+        throw why;
+      }
     },
-    // One after the other, up to one that is refused (AE).
+    // One after the other, up to one that is refused (AE). A plug-in that watches the
+    // parameter hears of the first, then of them all at the comp's time (AE).
     setValuesAtTimes: function (times, values) {
+      changes(this, "set value at times");
       if (times.length !== values.length)
         g.__refuse("setValuesAtTimes", 2, "Value array does not have " + times.length + " elements.");
       for (var i = 0; i < times.length; i++)
-        this._writeAt(times[i], g.__within(this, "setValuesAtTimes", 2, values[i]));
+        try { this._writeAt(times[i], g.__within(this, "setValuesAtTimes", 2, values[i]), i > 0); }
+        catch (e) { throw g.__misfit(this, "setValuesAtTimes", 2, values[i], e); }
+      if (times.length > 1) H("pluginHears", { path: this._p, attr: this._a });
     },
     setValueAtKey: function (i, v) {
       var count = this.numKeys;
       if (!(i >= 1 && i <= count)) g.__refuse("setValueAtKey", 1, "Value " + i + " out of range 1 to " + count + ".");
-      this._writeAt(this.keyTime(i), g.__within(this, "setValueAtKey", 2, v));
+      v = g.__within(this, "setValueAtKey", 2, v);
+      try { this._writeAt(this.keyTime(i), v); } catch (e) { throw g.__misfit(this, "setValueAtKey", 2, v, e); }
     },
     get numKeys() { return size(keysOf(this)); },
     get isTimeVarying() { return size(keysOf(this)) > 0 || this.expressionEnabled; },
@@ -1189,9 +1364,16 @@
       if (!k) throw new RangeError("keyframe index " + i + " is out of range");
       return fromHost(k.value !== null && typeof k.value === "object" ? JSON.parse(JSON.stringify(k.value)) : k.value);
     },
-    addKey: function (t) { return H("addKey", { path: this._p, attr: this._a, time: t }); },
-    removeKey: function (i) { H("removeKey", { path: this._p, attr: this._a, index: i }); },
+    addKey: function (t) {
+      changes(this, "addKey");
+      return H("addKey", { path: this._p, attr: this._a, time: t });
+    },
+    removeKey: function (i) {
+      if (!this.numKeys) g.__refuse("removeKey", 1, "The range has no values.");
+      H("removeKey", { path: this._p, attr: this._a, index: i });
+    },
     nearestKeyIndex: function (t) {
+      if (!this.numKeys) throw new Error("After Effects error: Can not operations on keys for this property because it has no keyframes.");
       var keys = members(keysOf(this)), best = 0, dist = Infinity;
       for (var i = 0; i < keys.length; i++) {
         var d = Math.abs(keys[i].time - t);
@@ -1200,6 +1382,8 @@
       return best;
     },
     setInterpolationTypeAtKey: function (i, inType, outType) {
+      if (!this.isInterpolationTypeValid(inType) || (outType !== undefined && !this.isInterpolationTypeValid(outType)))
+        throw new RangeError("invalid keyframe interpolation for this property");
       var name = function (t) {
         if (!INTERP[t]) throw new RangeError("invalid keyframe interpolation");
         return INTERP[t];
@@ -1210,22 +1394,32 @@
       });
     },
     get selected() { return propInfo(this).selected; },
-    set selected(v) { H("selectProp", { path: this._p, attr: this._a, value: !!v }); },
+    // With all its keyframes; one of those selects it, too (AE).
+    set selected(v) {
+      changes(this, "set selected");
+      for (var i = 1, count = this.numKeys; i <= count; i++) H("selectKey", { path: this._p, attr: this._a, index: i, value: !!v });
+      H("selectProp", { path: this._p, attr: this._a, value: !!v });
+    },
     get selectedKeys() {
       var out = [];
       members(keysOf(this)).forEach(function (k, i) { if (k.selected) out.push(i + 1); });
       return out;
     },
-    keySelected: function (i) { return keyData(this, i).selected; },
+    keySelected: function (i) { return keyData(this, i, "keySelected").selected; },
     setSelectedAtKey: function (i, on) {
+      // AE keeps a script-selected row after the script deselects its last key.
+      var selectRow = on && !this.selected;
       H("selectKey", { path: this._p, attr: this._a, index: i, value: !!on });
+      if (selectRow) H("selectProp", { path: this._p, attr: this._a, value: true });
     },
     get expression() { return propInfo(this).expression; },
     set expression(src) {
+      changes(this, "set expression");
       H("setExpression", { path: this._p, attr: this._a, source: String(src), enabled: true });
     },
     get expressionEnabled() { return propInfo(this).expressionEnabled; },
     set expressionEnabled(on) {
+      changes(this, "set expression");
       H("setExpression", { path: this._p, attr: this._a, source: this.expression, enabled: !!on });
     },
     get expressionError() { return propInfo(this).expression ? H("expressionError", { path: this._p, attr: this._a }) : ""; },
@@ -1247,20 +1441,41 @@
   INTERP[6613] = "bezier";
   INTERP[6614] = "hold";
 
-  function keyData(p, i) {
-    var k = member(keysOf(p), i - 1);
+  function keyData(p, i, name) {
+    var k = member(keysOf(p), i - 1), count = k ? 0 : size(keysOf(p));
+    if (!k && !count && name === "keySelected") g.__refuse(name, 1, "The range has no values.");
+    if (!k && name && count) g.__refuse(name, 1, "Value " + i + " out of range 1 to " + count + ".");
     if (!k) throw new RangeError("invalid keyframe index");
     return k;
   }
-  // A linear segment's speed per ease dimension (one, along the path, for
-  // spatial values).
-  function segmentSpeeds(a, b, dims) {
-    var dt = b.time - a.time, va = [].concat(a.value), vb = [].concat(b.value);
-    if (dims === 1 && va.length > 1) {
-      var sum = 0;
-      for (var d = 0; d < va.length; d++) sum += (vb[d] - va[d]) * (vb[d] - va[d]);
-      return [Math.sqrt(sum) / dt];
+  // Only a place has a path, and keys that rove on it.
+  function needsPath(p) {
+    if (!/_SPATIAL$/.test(propInfo(p).valueType))
+      throw new Error("After Effects error: This property does not have a spatial PropertyValueType (ThreeD_SPATIAL or TwoD_SPATIAL).");
+  }
+  // How long the way from `a` to `b` is with those tangents. A curve is measured in 127 steps, as
+  // AE does it (26.2.1: four curves to the last of six digits).
+  function wayBetween(a, out, into, b) {
+    var curved = out.concat(into).some(function (v) { return v; }), steps = curved ? 127 : 1, way = 0, last = a;
+    for (var i = 1; i <= steps; i++) {
+      var t = i / steps, u = 1 - t, sum = 0;
+      var here = i === steps ? b : a.map(function (v, d) {
+        return u * u * u * v + 3 * u * u * t * (v + (out[d] || 0)) + 3 * u * t * t * (b[d] + (into[d] || 0)) + t * t * t * b[d];
+      });
+      for (var d = 0; d < here.length; d++) sum += (here[d] - last[d]) * (here[d] - last[d]);
+      way += Math.sqrt(sum);
+      last = here;
     }
+    return way;
+  }
+  // A linear segment's speed per ease dimension: one along the path for a place, for a colour one in
+  // steps of 255, for a path or 3D orientation one unit of progress.
+  function segmentSpeeds(a, b, dims, p) {
+    var type = propInfo(p).valueType;
+    if (type === "SHAPE" || p._a === "transform:orientation") return [1];
+    var dt = b.time - a.time, va = [].concat(a.value), vb = [].concat(b.value);
+    if (type === "COLOR") return [wayBetween(va, [], [], vb) * 255 / dt];
+    if (dims === 1 && va.length > 1) return [wayBetween(va, a.spatial_out || [], b.spatial_in || [], vb) / dt];
     return va.slice(0, dims).map(function (v, d) { return (vb[d] - v) / dt; });
   }
   function editKey(p, i, fields) {
@@ -1283,12 +1498,18 @@
     // neighbours' slope); without one it reads as the curve uses it, 0 and
     // 33.33%.
     Property.prototype["key" + side + "TemporalEase"] = function (i) {
-      var k = keyData(this, i), e = k["ease_" + field];
-      if (e.length) return e.map(function (v) { return readEase(v.speed, v.influence); });
-      var keys = keysOf(this), type = interpolationOf(this, k, field);
+      // AE gives these hold-only properties zero influence as well as zero speed.
+      if (this._a === "marker" || this._a === "text:source") {
+        this.keyTime(i);
+        return [readEase(0, 0)];
+      }
+      var k = keyData(this, i, "key" + side + "TemporalEase"), e = k["ease_" + field], type = interpolationOf(this, k, field);
+      // (An ease from before the side was made linear or hold is none any more.)
+      if (e.length && type === "bezier") return e.slice(0, k.dimensions).map(function (v) { return readEase(v.speed, v.influence); });
+      var keys = keysOf(this);
       var a = side === "In" ? member(keys, i - 2) : k, b = side === "In" ? k : member(keys, i);
       var speeds = type === "linear" && a && b && a.interp_out !== "hold" && b.interp_in !== "hold"
-        ? segmentSpeeds(a, b, k.dimensions) : [];
+        ? segmentSpeeds(a, b, k.dimensions, this) : [];
       var influence = type === "bezier" ? 100 / 3 : 100 / 6;
       return Array.from({length: k.dimensions}, function (_, d) {
         return readEase(speeds[d] || 0, influence);
@@ -1303,6 +1524,7 @@
    ["Roving", "roving", "roving"]].forEach(function (o) {
     Property.prototype["key" + o[0]] = function (i) { return keyData(this, i)[o[1]]; };
     Property.prototype["set" + o[0] + "AtKey"] = function (i, on) {
+      if (!/^Temporal/.test(o[0])) needsPath(this);
       var fields = {};
       fields[o[2]] = !!on;
       editKey(this, i, fields);
@@ -1316,6 +1538,7 @@
     };
   });
   Property.prototype.setSpatialTangentsAtKey = function (i, inTangent, outTangent) {
+    needsPath(this);
     var pad = function (t) { return [Number(t[0]) || 0, Number(t[1]) || 0, Number(t[2]) || 0]; };
     keyData(this, i);
     editKey(this, i, { spatial_in: pad(inTangent), spatial_out: pad(outTangent === undefined ? inTangent : outTangent) });
@@ -1323,7 +1546,7 @@
   // A Dropdown Menu Control's own menu items (`menu_items` on the effect, a
   // JSON list; Effect Controls shows them).
   Property.prototype.setPropertyParameters = function (items) {
-    if (this._a !== "param:0001" || !this._parent || this._parent.matchName !== "ADBE Dropdown Control")
+    if (!this.isDropdownEffect)
       throw new Error("setPropertyParameters only sets a Dropdown Menu Control's menu");
     var list = Array.prototype.map.call(items, String);
     if (!list.length) throw new RangeError("a menu needs at least one item");
@@ -1331,6 +1554,17 @@
       value: { type: "string", value: JSON.stringify(list) } } });
     return this;
   };
+  // How much of its layer an effect's layer parameter reads: 1 its source, 2 with its
+  // masks, 3 with its masks and effects (the menu beside it in Effect Controls).
+  // BAE's own: After Effects' scripts cannot reach that menu.
+  Object.defineProperty(Property.prototype, "layerSource", {
+    configurable: true,
+    get: function () {
+      var n = H("layerSource", { path: this._p, attr: this._a });
+      return n === null ? undefined : n;
+    },
+    set: function (n) { H("layerSource", { path: this._p, attr: this._a, value: Number(n) }); },
+  });
   Property.prototype.keyLabel = function (i) { return keyData(this, i).label; };
   Property.prototype.setLabelAtKey = function (i, label) { editKey(this, i, { label: Number(label) }); };
   Property.prototype.isInterpolationTypeValid = function (type) {
@@ -1345,6 +1579,17 @@
     configurable: true,
     get: function () { return propInfo(this).spatial; },
   });
+  // What AE has hidden now (26.2.1), the host's `hides` and what `shownWhile` has: it says what it
+  // is, and refuses changes.
+  var MAY_HIDE = /^(transform:(orientation$|rotation_[xy]$|position)|material:)/;
+  function isHidden(p) {
+    return p._shown ? !p._shown() : MAY_HIDE.test(p._a) && H("hidden", { path: p._p, attr: p._a });
+  }
+  __lib.isHidden = isHidden;
+  function changes(p, what) { if (isHidden(p)) hidden(what); }
+  // The same before a value is written: for the others the host looks as it writes it.
+  function writes(p, what) { if (p._shown && !p._shown()) hidden(what); }
+
   // `position.dimensionsSeparated` (AE: on the Position property).
   Object.defineProperty(Property.prototype, "dimensionsSeparated", {
     configurable: true,
@@ -1383,24 +1628,41 @@
     return this._parent.property("ADBE Position_" + dimension);
   };
   Property.prototype.setTemporalEaseAtKey = function (i, incoming, outgoing) {
-    var dims = keyData(this, i).dimensions;
+    var dims = keyData(this, i, "setTemporalEaseAtKey").dimensions, info = propInfo(this);
     outgoing = outgoing === undefined ? incoming : outgoing;
-    if (incoming.length !== dims || outgoing.length !== dims) throw new RangeError("invalid number of ease dimensions");
-    editKey(this, i, { ease_in: incoming, ease_out: outgoing, interp_in: "bezier", interp_out: "bezier" });
+    if (!info.interpolates)
+      throw new Error("After Effects error: Can not set temporal ease. BEZIER interpolation required for ease, but not permitted for this property.");
+    [incoming, outgoing].forEach(function (eases, at) {
+      if (eases.length !== dims) g.__refuse("setTemporalEaseAtKey", at + 2, "Value array does not have " + dims + " elements.");
+    });
+    // What goes one way, along a path or between two colours, does not go back on it.
+    var ahead = function (e) { return { speed: info.spatial ? Math.max(0, e.speed) : e.speed, influence: e.influence }; };
+    editKey(this, i, { ease_in: Array.prototype.map.call(incoming, ahead), ease_out: Array.prototype.map.call(outgoing, ahead), interp_in: "bezier", interp_out: "bezier" });
   };
+  // In AE 26.2.1 keyValue and valueAtTime return plain marker records.
+  // They still support reading and replacing cue point parameters.
+  var markerRecord = {};
+  hide(markerRecord, "getParameters", MarkerValue.prototype.getParameters);
+  hide(markerRecord, "setParameters", MarkerValue.prototype.setParameters);
+  var markersChosen = new Map();
   function markerProperty(owner) {
     var p = Object.create(Property.prototype);
     Property.call(p, owner._p, "marker", "Marker", "ADBE Marker", owner);
-    function rows() { return partsOf("markers", owner._p); }
+    function rows() {
+      if ("_removed" in owner) invalid();
+      return partsOf("markers", owner._p);
+    }
     function at(i) {
       var row = member(rows(), i - 1);
       if (!row) throw new RangeError("invalid marker index");
       return row;
     }
     Object.defineProperty(p, "numKeys", {get: function () { return size(rows()); }});
+    Object.defineProperty(p, "isModified", {get: function () { return size(rows()) > 0; }});
     p.keyTime = function (i) { return at(i).time; };
     p.keyValue = function (i) {
-      var row = Object.assign({}, at(i).value), v = new MarkerValue();
+      var row = Object.assign({}, at(i).value), v = Object.create(markerRecord);
+      MarkerValue.call(v);
       v.setParameters(row.parameters);
       delete row.parameters;
       return Object.assign(v, row);
@@ -1411,6 +1673,36 @@
     };
     p.setValueAtKey = function (i, v) { p.setValueAtTime(p.keyTime(i), v); };
     p.removeKey = function (i) { H("invoke", {id: "marker.delete", params: {markers: [at(i).path]}}); };
+    // Composition markers have no layer row. Layer markers share the
+    // timeline's selection across scripts, ScriptUI and CEP sessions.
+    function chosen() {
+      if (!markersChosen.has(owner._p)) markersChosen.set(owner._p, new Set());
+      return markersChosen.get(owner._p);
+    }
+    function key(name, i) {
+      var count = p.numKeys;
+      if (!(i >= 1 && i <= count)) g.__refuse(name, 1, "Value " + i + " out of range 1 to " + count + ".");
+      return at(i).path;
+    }
+    p.keySelected = function (i) {
+      var path = key("keySelected", i);
+      return owner instanceof Layer ? H("groupSelected", {path: path}) : chosen().has(path);
+    };
+    p.setSelectedAtKey = function (i, on) {
+      var path = key("setSelectedAtKey", i);
+      if (owner instanceof Layer) H("selectGroup", {path: path, value: !!on});
+      else if (on) chosen().add(path);
+      else chosen().delete(path);
+    };
+    Object.defineProperty(p, "selectedKeys", { get: function () {
+      var out = [];
+      for (var i = 1; i <= p.numKeys; i++) if (p.keySelected(i)) out.push(i);
+      return out;
+    } });
+    Object.defineProperty(p, "selected", {
+      get: function () { return p.selectedKeys.length > 0; },
+      set: function (v) { for (var i = 1; i <= p.numKeys; i++) p.setSelectedAtKey(i, v); }
+    });
     p.nearestKeyIndex = function (t) {
       var best = 0, dist = Infinity;
       members(rows()).forEach(function (r, i) {
@@ -1419,6 +1711,13 @@
       });
       return best;
     };
+    // The last marker by then, before all of them the first, without any an empty one (AE 26.2.1).
+    p.valueAtTime = function (t) {
+      var last = 1;
+      members(rows()).forEach(function (r, i) { if (r.time <= t + 1e-6) last = i + 1; });
+      return size(rows()) ? p.keyValue(last) : new MarkerValue();
+    };
+    Object.defineProperty(p, "value", {get: function () { return p.valueAtTime((owner.containingComp || owner).time); }});
     return p;
   }
 
@@ -1465,17 +1764,91 @@
     hide(f, "_n", name);
     hide(f, "_m", matchName);
     hide(f, "_parent", parent || null);
+    if (generation) hide(f, "_born", generation);
     hide(f, "_children", children);
     if (extra) {
       for (var k in extra) {
         var d = Object.getOwnPropertyDescriptor(extra, k), of = Object.getOwnPropertyDescriptor(PropertyGroup.prototype, k);
         // Read only: as members.js has it for every group.
         if (d.get && !d.set && of) d.set = of.set;
-        Object.defineProperty(f, k, d);
+        Object.defineProperty(f, k, k[0] === "_" ? d : guard(d));
       }
     }
     return f;
   };
+
+  // `group.transform`, `stroke.strokeWidth`, `effect.blurriness`, `layer.materialOption`: a
+  // member by its name written together (AE 26.2.1); groups lose the "s" of their plural, and
+  // those of a list their number.
+  var TOGETHER = Object.create(null);
+  function together(name) {
+    if (TOGETHER[name] !== undefined) return TOGETHER[name];
+    var words = name.replace(/[^A-Za-z0-9]+/g, " ").split(" ").filter(function (w) { return w; });
+    return TOGETHER[name] = words.map(function (w, i) {
+      return (i ? w.charAt(0).toUpperCase() : w.charAt(0).toLowerCase()) + w.slice(1);
+    }).join("");
+  }
+  function calledBy(name, key, isGroup, ofList) {
+    if (name === key) return true;
+    if (/[^\x00-\x7f]/.test(name)) return false;
+    var short = together(ofList ? name.replace(/ \d+$/, "") : name);
+    return isGroup && short === key + "s" || short === key && (ofList || !isGroup || !/s$/.test(short));
+  }
+  // Groups whose members are always the same, by what kind of group it is: the names they can be
+  // asked for, and where the member of a name is. Who asks for a name none of them has hears so
+  // without one being made, and who wants one of them gets that one without the others.
+  var FIXED = Object.create(null);
+  // `group` as one of its `kind`: `size` members, each made by `at` (from 0).
+  function fixed(kind, group, size, at) {
+    hide(group, "_fixed", kind);
+    hide(group, "_size", size);
+    hide(group, "_at", at);
+    return group;
+  }
+  function kindOf(owner) {
+    var kind = FIXED[owner._fixed];
+    if (kind) return kind;
+    kind = { can: Object.create(null), at: Object.create(null) };
+    // (The one whose name goes with the layer: it is found by that one after the other.)
+    kind.can.rotation = kind.can.zRotation = true;
+    owner._children().forEach(function (member, i) {
+      var name = String(member._n), short = together(name), others = [chinese(member)].concat(member._also);
+      kind.can[name] = kind.can[short] = kind.can[short.replace(/s$/, "")] = true;
+      others = others.filter(function (name) { return name; });
+      others.forEach(function (name) { kind.can[name] = true; });
+      var called = [String(member.matchName).toLowerCase()].concat(member._alias || []);
+      if (member._m !== "ADBE Rotate Z")
+        called = called.concat([name].concat(others).map(function (name) { return name.toLowerCase(); }));
+      called.forEach(function (name) { if (kind.at[name] === undefined) kind.at[name] = i; });
+    });
+    return FIXED[owner._fixed] = kind;
+  }
+  function shortNamed(owner, key) {
+    // (The class itself is asked too: it has no members. And who walks through a layer asks
+    // groups what only properties have.)
+    if (!owner._children || key in Property.prototype) return undefined;
+    // (Its name of old.)
+    if (key === "maskShape") key = "maskPath";
+    var ofList = owner._list !== undefined;
+    try {
+      if (owner._fixed !== undefined && kindOf(owner).can[key] !== true) return undefined;
+      var list = owner._children();
+      for (var i = 0; i < list.length; i++) {
+        var names = namesOf(list[i]), isGroup = list[i] instanceof PropertyGroup;
+        if (names.some(function (name) { return calledBy(name, key, isGroup, ofList); })) return list[i];
+      }
+    } catch (e) {} // One that was deleted has none.
+  }
+
+  function groupNamed(layer, key) {
+    if (layer._p === undefined) return undefined;
+    try {
+      var table = layer._table();
+      for (var i = 0; i < table.length; i++)
+        if (calledBy(table[i][0], key, /Options$|s$/.test(table[i][0]), false) || __lib.chinese(table[i][1], table[i][0]) === key)
+          return table[i][2](layer);
+    } catch (e) {}
+  }
 
   // A group whose members are those of `list()`, each made by `make`.
   function listGroup(name, matchName, parent, list, make, extra) {
@@ -1485,11 +1858,12 @@
     return f;
   }
 
+  hide(Property.prototype, "_live", 0);
   // AE's classes are global constructors scripts test with instanceof.
   function PropertyGroup() {}
   PropertyGroup.prototype = {
     constructor: PropertyGroup,
-    get name() { return this._n; },
+    get name() { return shown(this); },
     get matchName() { return this._m; },
     get parentProperty() { return this._parent; },
     propertyGroup: propertyGroup,
@@ -1499,18 +1873,34 @@
     // Shape items, masks, effects, text animators and selectors (AE selects
     // them in the Timeline; Copy and Paste work on them).
     get selected() {
-      return this._path !== undefined ? H("context").selectedGroups.indexOf(this._path) >= 0
-        : g.__kept.get(this, "PropertyGroup.selected", false);
+      var path = this._path;
+      if (path === undefined) return g.__kept.get(this, "PropertyGroup.selected", false);
+      // repath updates the layer wrapper, but a group held by the script
+      // still has its original path. Its path within the layer is unchanged.
+      if (layersMoved) {
+        var layer = this;
+        while (layer._parent) layer = layer._parent;
+        path = layer._p + path.slice(layerOf(path).length);
+      }
+      return selectionRows("selectedGroups").has(path);
     },
     set selected(v) {
       if (this._path !== undefined) H("selectGroup", { path: this._path, value: !!v });
       else g.__kept.set(this, "PropertyGroup.selected", !!v);
     },
-    get numProperties() { return this._list ? size(this._list()) : this._children().length; },
+    get numProperties() {
+      if (this._size !== undefined) return this._size;
+      return this._list ? size(this._list()) : this._children().length;
+    },
     property: function (which) {
       if (this._list && typeof which === "number") {
         var row = member(this._list(), which - 1);
         return row ? this._make(row) : null;
+      }
+      if (this._at !== undefined) {
+        var n = typeof which === "number" ? which - 1 : kindOf(this).at[String(which).toLowerCase()];
+        if (n !== undefined && n >= 0 && n < this._size && n % 1 === 0) return this._at(n);
+        if (typeof which === "number") return null;
       }
       var list = this._children();
       if (typeof which === "number") return list[which - 1] || null;
@@ -1520,7 +1910,9 @@
         if (c.name.toLowerCase() === key || String(c.matchName).toLowerCase() === key ||
             (c._alias && c._alias.indexOf(key) >= 0)) return c;
       }
-      return null;
+      for (i = 0; i < list.length; i++)
+        if (namesOf(list[i]).some(function (name) { return name.toLowerCase() === key; })) return list[i];
+      return shortNamed(this, String(which)) || null;
     },
     canAddProperty: function () { return false; },
     addProperty: function () { unsupported("addProperty on " + this._n); },
@@ -1541,6 +1933,8 @@
     moveTo: function () { g.__notIndexed("moveTo"); },
     remove: function () { g.__notIndexed("remove"); },
   };
+  hide(PropertyGroup.prototype, "_live", 0);
+  __lib.missing(PropertyGroup.prototype, shortNamed);
   // The eye of a shape item, a text animator or a selector.
   function eyeOf(path) { return H("sample", { path: path, attr: "enabled" }) !== false; }
   function setEye(path, v) {
@@ -1574,17 +1968,18 @@
       var p = new Property(layer._p, d[2], d[0], d[1], g0);
       return adapt ? adapt(p) : p;
     }
+    function at(i) {
+      var d = fields[i], p = make(d);
+      hide(p, "_alias", [d[3].toLowerCase()].concat(d[4] || []));
+      return p;
+    }
     var g0 = group(name, matchName, parent || layer, function () {
-      return fields.map(function (d) {
-        var p = make(d);
-        hide(p, "_alias", [d[3].toLowerCase()].concat(d[4] || []));
-        return p;
-      });
+      return fields.map(function (d, i) { return at(i); });
     }, { get propertyType() { return g.PropertyType.NAMED_GROUP; } });
     fields.forEach(function (d) {
       Object.defineProperty(g0, d[3], { get: function () { return make(d); } });
     });
-    return g0;
+    return fixed(matchName + "/" + fields[0][0] + "/" + fields.length, g0, fields.length, at);
   }
 
   // AE keeps a camera's or light's point of interest where others have the anchor point.
@@ -1595,9 +1990,15 @@
   // Of a layer that is the environment of others; hidden on the rest. (BAE does not keep it.)
   var ENVIRONMENT = [["Appears in Reflections", "ADBE Envir Appear in Reflect", "transform:appears_in_reflections", "appearsInReflections"]];
 
+  // `p` is Rotation, and Z Rotation where `is3D()`.
+  function turned(p, is3D) {
+    hide(p, "_also", [__lib.chinese(p._m, "Z Rotation")]);
+    return Object.defineProperty(p, "name", { get: function () { return shown(p, is3D() ? "Z Rotation" : p._n); } });
+  }
   function transformGroup(layer) {
     var aimed = layer instanceof CameraLayer || layer instanceof LightLayer;
     var t = namedProperties(layer, "Transform", "ADBE Transform Group", (aimed ? AIMED_TRANSFORM : TRANSFORM).concat(ENVIRONMENT), null, function (p) {
+      if (p._m === "ADBE Rotate Z") return turned(p, function () { return aimed || layer.threeDLayer; });
       return p._m === ENVIRONMENT[0][1] ? shownWhile(p, never, 1) : p;
     });
     // (AE's own defaults are not those of a new layer.)
@@ -1723,34 +2124,103 @@
   function emptyGroup(layer, name, matchName) {
     return group(name, matchName, layer, function () { return []; });
   }
-  // The layer's source, as Essential Graphics publishes it: no value to read.
+  // `p` as AE has a property that says nothing: no value to read, none to set.
+  function valueless(p) {
+    var none = function () {
+      throw new Error("After Effects error: Can not get or set a value of this property (its matchname is \u201c" + p._m + "\u201d).");
+    };
+    return Object.defineProperties(p, {
+      value: { get: none }, valueAtTime: { value: none }, setValue: { value: none }, setValueAtTime: { value: none },
+      setValuesAtTimes: { value: none }, addKey: { value: none },
+      numKeys: { value: 0 }, isModified: { value: true }, propertyValueType: { value: 6412 },
+    });
+  }
+  // The layer's source, as Essential Graphics publishes it.
   function sourceOptionsGroup(layer) {
     var gr = group("Replace Source", "ADBE Source Options Group", layer, function () {
-      var p = new Property(layer._p, "source", "Item Cache Entry", "ADBE Layer Source Alternate", gr);
-      var none = function () {
-        throw new Error("After Effects error: Can not get or set a value of this property (its matchname is \u201cADBE Layer Source Alternate\u201d).");
-      };
-      return [Object.defineProperties(p, {
-        value: { get: none }, valueAtTime: { value: none }, setValue: { value: none }, setValueAtTime: { value: none },
-        setValuesAtTimes: { value: none }, addKey: { value: none },
-        numKeys: { value: 0 }, isModified: { value: true }, propertyValueType: { value: 6412 },
-      })];
+      return [valueless(new Property(layer._p, "source", "Item Cache Entry", "ADBE Layer Source Alternate", gr))];
     }, namedGroup);
     return gr;
   }
 
+  // What every effect has after its parameters: the mask it is limited to (AE takes several,
+  // BAE one), how much of its result shows, and what draws it.
+  var EFFECT_MASK = "compositing:mask", BUILT_IN = "ae:ADBE_Effect_Built_In_Params:";
+  function compositingOptions(layer, path, effect) {
+    // By its place among the layer's masks from 1; 0 is none.
+    function slots() { return H("effectMaskSlots", { path: path }); }
+    function change(slot, v) {
+      var all = layer.property("ADBE Mask Parade"), count = all.numProperties, next = slots();
+      if (typeof v !== "number" || v < 0 || v % 1 !== 0) g.__refuse("setValue", 1, v + " is not an unsigned integer.");
+      if (v > count) g.__refuse("setValue", 1, "Value " + v + " out of range 0 to " + count + ".");
+      if (slot > next.length) throw new RangeError("missing mask reference");
+      if (v) next[slot] = v;
+      else next.splice(slot, 1);
+      H("invoke", { id: "effect.set_masks", params: { effect: path, masks: next.map(function (i) { return all.property(i)._path; }) } });
+    }
+    function reference(slot) {
+      function mask() { return slots()[slot] || 0; }
+      var attr = slot ? EFFECT_MASK + ":" + (slot + 1) : EFFECT_MASK;
+      var one = group("Mask Reference " + (slot + 1), "ADBE Effect Mask", masks, function () {
+        var p = keyless(new Property(path, attr, "Mask Reference", "ADBE Effect Path Stream Ref", one));
+        return [Object.defineProperties(p, {
+          value: { get: mask }, valueAtTime: { value: mask }, numKeys: { value: 0 },
+          isModified: { get: function () { return mask() > 0; } },
+          propertyValueType: { get: function () { return g.PropertyValueType.MASK_INDEX; } },
+          setValue: { value: function (v) { change(slot, v); } },
+        })];
+      }, {
+        get propertyType() { return g.PropertyType.NAMED_GROUP; },
+        get propertyIndex() { return slot + 1; },
+        remove: function () { change(slot, 0); },
+      });
+      return one;
+    }
+    var options = group("Compositing Options", "ADBE Effect Built In Params", effect, function () {
+      var gpu = keyless(new Property(path, BUILT_IN + "ADBE_Force_CPU_GPU", "GPU Rendering", "ADBE Force CPU GPU", options));
+      var drawn = function () { return propertyValue.call(gpu) || 1; };
+      Object.defineProperties(gpu, {
+        value: { get: drawn }, valueAtTime: { value: drawn }, isModified: { get: function () { return drawn() !== 1; } },
+        propertyValueType: { value: 6417 },
+      });
+      return [masks, new Property(path, BUILT_IN + "ADBE_Effect_Mask_Opacity", "Effect Opacity", "ADBE Effect Mask Opacity", options), gpu];
+    }, namedGroup);
+    var masks = group("Masks", "ADBE Effect Mask Parade", options, function () {
+      return slots().map(function (_, slot) { return reference(slot); });
+    }, {
+      canAddProperty: function (name) { return name === "ADBE Effect Mask"; },
+      addProperty: function () { return reference(slots().length); },
+    });
+    return options;
+  }
+
   var effectGroup = function (layer, e, parent) {
+    var puppet = e.matchName === "ADBE FreePin3", told, made;
     var eg = group(e.name, e.matchName, parent, function () {
-      return effectInfo(e.path).params.map(function (p) {
-        var made = new Property(e.path, p.attr, p.name, p.matchName, eg);
-        hide(made, "_range", p.range);
+      // A script that goes through the parameters asks for them again with each one, and an
+      // effect can have thousands: they are made once until an edit.
+      var params = effectInfo(e.path).params;
+      if (told === params) return made;
+      // (The rest of the Puppet effect's parameters are in its group.)
+      made = params.filter(function (p) { return !puppet || p.attr < "param:0004"; }).map(function (p) {
+        var one = new Property(e.path, p.attr, p.name, p.matchName, eg);
+        hide(one, "_range", p.range);
+        hide(one, "_zh", p.zh);
         // A Dropdown Menu Control's own items count.
         if (e.matchName === "ADBE Dropdown Control" && p.attr === "param:0001")
-          Object.defineProperty(made, "_range", { get: function () { return Object.assign({}, p.range, { max: made.propertyParameters.length }); } });
-        hide(made, "_menu", p.menu);
-        return made;
-      });
+          Object.defineProperty(one, "_range", { get: function () { return Object.assign({}, p.range, { max: one.propertyParameters.length }); } });
+        hide(one, "_menu", p.menu);
+        return one;
+      }).concat(puppet ? [eg.arap] : [], [compositingOptions(layer, e.path, eg)]);
+      told = params;
+      return made;
     }, {
+      // Keep the expensive list cached. AE hands out a fresh wrapper for
+      // each lookup, even for two reads from the very same effect.
+      property: function (which) {
+        var p = PropertyGroup.prototype.property.call(this, which);
+        return p instanceof Property ? Object.create(p) : p;
+      },
       // BAE extension: point values are full-resolution pixels in this space.
       get pointSpace() { return effectInfo(e.path).pointSpace; },
       get enabled() { return effectInfo(e.path).enabled; },
@@ -1760,10 +2230,27 @@
       get propertyType() { return g.PropertyType.NAMED_GROUP; },
       get name() { return effectInfo(e.path).name; },
       set name(v) { rename(e.path, v); },
-      remove: function () { H("removeEffect", { path: e.path }); },
+      remove: function () { H("removeEffect", { path: e.path }); removed(e.path); },
       moveTo: mover("effect.reorder", "effects", e.path),
     });
     hide(eg, "_path", e.path);
+    hide(eg, "_also", e.also);
+    // AE exposes a dropdown's instance ID on both the group and its menu.
+    // Keep the registered name for lookup and for isDropdownEffect.
+    if (e.matchName === "ADBE Dropdown Control") {
+      hide(eg, "_alias", [e.matchName.toLowerCase()]);
+      Object.defineProperty(eg, "matchName", {get: function () {
+        var menu = effectInfo(e.path).params[0];
+        return menu && /^Pseudo\/@@.+-0001$/.test(menu.matchName) ? menu.matchName.slice(0, -5) : e.matchName;
+      }});
+    }
+    // The first mask, for older plug-in runners.
+    hide(eg, "__mask", function (place) {
+      var refs = eg.property("ADBE Effect Built In Params").property(1);
+      if (place !== undefined) (refs.numProperties ? refs.property(1) : refs.addProperty("ADBE Effect Mask")).property(1).setValue(place);
+      return refs.numProperties ? refs.property(1).property(1).value : 0;
+    });
+    if (puppet) __lib.puppetGroup(e.path, eg);
     return eg;
   };
 
@@ -1771,7 +2258,7 @@
     function effects() { return partsOf("effects", layer._p); }
     function make(e) { return effectGroup(layer, e, eg); }
     var eg = listGroup("Effects", "ADBE Effect Parade", layer, effects, make, {
-      canAddProperty: function () { return true; },
+      canAddProperty: function (matchName) { return H("knowsEffect", { matchName: String(matchName) }); },
       addProperty: function (matchName) {
         var path = H("applyEffect", { layer: layer._p, matchName: String(matchName) });
         return make(memberAt(effects(), path));
@@ -1836,14 +2323,14 @@
       get: function () { return H("nameOf", { path: this._path }); },
       set: function (v) { rename(this._path, v); },
     },
-    remove: { value: function () { H("invoke", { id: "content.delete", params: { prims: [this._path] } }); } },
+    remove: { value: function () { H("invoke", { id: "content.delete", params: { prims: [this._path] } }); removed(this._path); } },
   });
 
   var masksGroup = function (layer) {
     function mask(m) {
         var mg = group(m.name, "ADBE Mask Atom", masks, function () {
           return MASK_PROPS.map(function (d) { return new Property(m.path, d[2], d[0], d[1], mg); });
-        }, { moveTo: mover("content.reorder", "prims", m.path) });
+        }, { moveTo: mover("content.reorder", "prims", m.path), get propertyType() { return g.PropertyType.NAMED_GROUP; } });
         hide(mg, "_path", m.path);
         Object.setPrototypeOf(mg, MaskPropertyGroup.prototype);
         MASK_PROPS.forEach(function (d) {
@@ -1856,7 +2343,10 @@
       canAddProperty: function (name) { return name === "ADBE Mask Atom" || name === "Mask"; },
       addProperty: function (name) {
         if (!masks.canAddProperty(name)) throw new Error("unknown mask type " + name);
-        var path = H("invoke", {id: "mask.create", params: {layer: layer._p, kind: "rect"} }).mask;
+        // As large as what the layer shows, 1 × 1 where that has no size of its own (AE 26.2.1).
+        var s = layer.source || (layer.nullLayer ? { width: 100, height: 100 } : null), w = s ? s.width : 1, h = s ? s.height : 1, none = [[0, 0], [0, 0], [0, 0], [0, 0]];
+        var path = H("invoke", { id: "mask.create", params: { layer: layer._p, kind: "path",
+          path: { vertices: [[0, 0], [0, h], [w, h], [w, 0]], in_tangents: none, out_tangents: none, closed: true } } }).mask;
         return mask(memberAt(rows(), path));
       }
     });
@@ -1875,25 +2365,55 @@
     "ADBE Vector Repeater Opacity 2": "End Opacity", "ADBE Text Range Advanced": "Advanced",
     "ADBE Text Selector Max Amount": "Amount", "ADBE Text Range Type2": "Based On",
     "ADBE Vector Stroke Dash 1": "Dash", "ADBE Vector Stroke Gap 1": "Gap",
+    "ADBE Vector Star Inner Roundess": "Inner Roundness", "ADBE Vector Star Outer Roundess": "Outer Roundness",
+    "ADBE Vector Composite Order": "Composite", "ADBE Vector Fill Rule": "Fill Rule",
+    "ADBE Vector Grad Start Pt": "Start Point", "ADBE Vector Grad End Pt": "End Point",
+    "ADBE Vector Grad HiLite Length": "Highlight Length", "ADBE Vector Grad HiLite Angle": "Highlight Angle",
+    "ADBE Vector Taper StartWidthPx": "Start Length", "ADBE Vector Taper EndWidthPx": "End Length",
+    "ADBE Vector Taper Wavelength": "Wavelength",
+    "ADBE Vector Merge Type": "Mode", "ADBE Vector Trim Type": "Trim Multiple Shapes",
+    "ADBE Vector Repeater Order": "Composite", "ADBE Vector Repeater Anchor": "Anchor Point",
+    "ADBE Vector Xform Temporal Freq": "Wiggles/Second", "ADBE Vector Temporal Freq": "Wiggles/Second",
+    "ADBE Vector Wiggler Anchor": "Anchor Point", "ADBE Vector Zigzag Detail": "Ridges per segment",
+    "ADBE Text Levels Max Ease": "Ease High", "ADBE Text Levels Min Ease": "Ease Low",
   };
   // "ADBE Vector Rect Size" → "Size".
   function aeName(matchName) {
     if (AE_NAMES[matchName]) return AE_NAMES[matchName];
     var words = matchName.replace(/^ADBE (Vector|Text) /, "").replace(/ 3D$/, "").split(" ");
-    if (words.length > 1 && /^(Rect|Ellipse|Star|Fill|Stroke|Group|Trim|Merge|Repeater|Offset|PuckerBloat|RoundCorner|Twist|Roughen|Zigzag|Percent|Range|Selector|Levels)$/.test(words[0]))
+    if (words.length > 1 && /^(Rect|Ellipse|Star|Fill|Stroke|Grad|Group|Trim|Merge|Repeater|Offset|PuckerBloat|RoundCorner|Twist|Roughen|Wiggler|Zigzag|Percent|Range|Selector|Levels|Taper)$/.test(words[0]))
       words.shift();
+    if (words[0] === "Wave" && words.length > 1) words.shift();
     return words.join(" ");
   }
   var aeTables = new Map();
-  // BAE's AE property table for a prim type: [{ae: [matchName…], attr}].
+  // What AE has before an item's other properties, in its order.
+  var AE_FIRST = ["ADBE Vector Shape Direction", "ADBE Vector Blend Mode", "ADBE Vector Composite Order", "ADBE Vector Fill Rule",
+    "ADBE Vector Grad Type", "ADBE Vector Grad Start Pt", "ADBE Vector Grad End Pt", "ADBE Vector Grad HiLite Length",
+    "ADBE Vector Grad HiLite Angle", "ADBE Vector Grad Scale", "ADBE Vector Grad Rotation", "ADBE Vector Grad Colors"];
+  // BAE's AE property table for a prim type, in AE's order: [{ae: [matchName…], attr}].
   function aeProps(type) {
-    if (!aeTables.has(type)) aeTables.set(type, H("aeProps", { type: type }));
+    if (!aeTables.has(type)) {
+      var first = [], rest = [];
+      H("aeProps", { type: type }).forEach(function (e) {
+        var place = AE_FIRST.indexOf(e.ae[0]);
+        if (place < 0) rest.push(e);
+        else first[place] = e;
+      });
+      aeTables.set(type, first.filter(function (e) { return !!e; }).concat(rest));
+    }
     return aeTables.get(type);
   }
   function aeItems(parent) { return partsOf("aeItems", parent); }
   function aeItem(parent, path) { return memberAt(aeItems(parent), path); }
-  // A stroke's Dashes: Add gives it a dash, a gap (10 px) or the offset (0),
-  // which stay as they are when it has them.
+  // A stroke's Dashes: all seven are there, hidden until Add gives it a dash, a gap (10 px) or
+  // the offset (0), which stay as they are when it has them (AE 26.2.1). The offset is there
+  // with any dash, too, as the Timeline shows it.
+  function dash(p) {
+    return shownWhile(p, function () {
+      return H("dashes", { path: p._p }).indexOf(p._a) >= 0;
+    }, p._a === "dash_offset" ? 0 : 10);
+  }
   function dashes(path, entries, owner) {
     function entry(name) {
       return entries.filter(function (e) { return e.ae[0] === "ADBE Vector Stroke Dashes" && e.ae[1] === name; })[0];
@@ -1903,10 +2423,10 @@
       canAddProperty: function (name) { return !!entry(name); },
       addProperty: function (name) {
         var e = entry(name);
-        if (!e) throw new Error("unknown dash " + name);
-        var p = new Property(path, e.attr, aeName(name), name, owner());
-        if (p.value === undefined || p.value === null)
-          H("invoke", { id: "attr.set", params: { path: path, attr: e.attr, value: { type: "float", value: 10 } } });
+        if (!e) throw new Error("After Effects error: Can not add a property with name \u201c" + name + "\u201d to this PropertyGroup.");
+        var p = dash(new Property(path, e.attr, aeName(name), name, owner()));
+        if (isHidden(p))
+          H("invoke", { id: "attr.set", params: { path: path, attr: e.attr, value: { type: "float", value: e.attr === "dash_offset" ? 0 : 10 } } });
         return p;
       },
     };
@@ -1917,7 +2437,10 @@
     entries.forEach(function (e) {
       for (var i = 0; i < prefix.length; i++) if (e.ae[i] !== prefix[i]) return;
       var rest = e.ae.slice(prefix.length);
-      if (rest.length === 1) out.push(new Property(path, e.attr, aeName(rest[0]), rest[0], owner));
+      if (rest.length === 1) {
+        var p = new Property(path, e.attr, aeName(rest[0]), rest[0], owner);
+        out.push(prefix[0] === "ADBE Vector Stroke Dashes" ? dash(p) : p);
+      }
       else if (groups.indexOf(rest[0]) < 0) groups.push(rest[0]);
     });
     groups.forEach(function (mn) {
@@ -1965,7 +2488,8 @@
         entries = entries.filter(function (e) { return e.attr.indexOf(op + ":") === 0; });
       }
       var props = nested(it.path, entries, [], item);
-      if (it.type === "ShapeGroup") props.unshift(vectorsGroup(it.path + "/contents", it.path, item, "ADBE Vectors Group"));
+      // (After its Blend Mode.)
+      if (it.type === "ShapeGroup") props.splice(1, 0, vectorsGroup(it.path + "/contents", it.path, item, "ADBE Vectors Group"));
       return props;
     }, {
       get propertyType() { return g.PropertyType.NAMED_GROUP; },
@@ -1974,48 +2498,71 @@
       get enabled() { return eyeOf(it.path); },
       set enabled(v) { setEye(it.path, v); },
       _canSetEnabled: true,
-      remove: function () { H("invoke", { id: "content.delete", params: { prims: [it.path] } }); },
+      remove: function () { H("invoke", { id: "content.delete", params: { prims: [it.path] } }); removed(it.path); },
       moveTo: mover("content.reorder", "prims", it.path),
     });
     hide(item, "_path", it.path);
     return item;
   }
 
-  // Text animator properties: AE matchName, BAE attribute, Animate Text item.
+  // Text animator properties in AE's order: AE matchName, BAE attribute, Animate Text item (none:
+  // it comes with others), name.
   var ANIMATOR_PROPS = [
     ["ADBE Text Anchor Point 3D", "animator:anchor_point", "anchor_point", "Anchor Point"],
     ["ADBE Text Position 3D", "animator:position", "position", "Position"],
     ["ADBE Text Scale 3D", "animator:scale", "scale", "Scale"],
     ["ADBE Text Skew", "animator:skew", "skew", "Skew"],
     ["ADBE Text Skew Axis", "animator:skew_axis", "skew", "Skew Axis"],
-    ["ADBE Text Rotation", "animator:rotation", "rotation", "Rotation"],
+    ["ADBE Text Rotation X", "animator:rotation_x", "rotation_x", "X Rotation"],
+    ["ADBE Text Rotation Y", "animator:rotation_y", "rotation_y", "Y Rotation"],
+    ["ADBE Text Rotation", "animator:rotation", "rotation_z", "Rotation"],
     ["ADBE Text Opacity", "animator:opacity", "opacity", "Opacity"],
-    ["ADBE Text Fill Color", "animator:fill_color", "fill_rgb", "Fill Color"],
-    ["ADBE Text Fill Hue", "animator:fill_hue", "fill_hue", "Fill Hue"],
-    ["ADBE Text Fill Saturation", "animator:fill_saturation", "fill_saturation", "Fill Saturation"],
-    ["ADBE Text Fill Brightness", "animator:fill_brightness", "fill_brightness", "Fill Brightness"],
     ["ADBE Text Fill Opacity", "animator:fill_opacity", "fill_opacity", "Fill Opacity"],
-    ["ADBE Text Stroke Color", "animator:stroke_color", "stroke_rgb", "Stroke Color"],
-    ["ADBE Text Stroke Hue", "animator:stroke_hue", "stroke_hue", "Stroke Hue"],
-    ["ADBE Text Stroke Saturation", "animator:stroke_saturation", "stroke_saturation", "Stroke Saturation"],
-    ["ADBE Text Stroke Brightness", "animator:stroke_brightness", "stroke_brightness", "Stroke Brightness"],
     ["ADBE Text Stroke Opacity", "animator:stroke_opacity", "stroke_opacity", "Stroke Opacity"],
+    ["ADBE Text Fill Color", "animator:fill_color", "fill_rgb", "Fill Color"],
+    ["ADBE Text Stroke Color", "animator:stroke_color", "stroke_rgb", "Stroke Color"],
+    ["ADBE Text Fill Hue", "animator:fill_hue", "fill_hue", "Fill Hue"],
+    ["ADBE Text Stroke Hue", "animator:stroke_hue", "stroke_hue", "Stroke Hue"],
+    ["ADBE Text Fill Saturation", "animator:fill_saturation", "fill_saturation", "Fill Saturation"],
+    ["ADBE Text Stroke Saturation", "animator:stroke_saturation", "stroke_saturation", "Stroke Saturation"],
+    ["ADBE Text Fill Brightness", "animator:fill_brightness", "fill_brightness", "Fill Brightness"],
+    ["ADBE Text Stroke Brightness", "animator:stroke_brightness", "stroke_brightness", "Stroke Brightness"],
     ["ADBE Text Stroke Width", "animator:stroke_width", "stroke_width", "Stroke Width"],
+    ["ADBE Text Line Anchor", "animator:line_anchor", "line_anchor", "Line Anchor"],
     ["ADBE Text Track Type", "animator:tracking_type", "tracking_type", "Tracking Type"],
     ["ADBE Text Tracking Amount", "animator:tracking", "tracking", "Tracking Amount"],
-    ["ADBE Text Line Spacing", "animator:line_spacing", "line_spacing", "Line Spacing"],
-    ["ADBE Text Line Anchor", "animator:line_anchor", "line_anchor", "Line Anchor"],
-    ["ADBE Text Character Offset", "animator:character_offset", "character_offset", "Character Offset"],
+    ["ADBE Text Character Change Type", "animator:character_alignment", null, "Character Alignment"],
+    ["ADBE Text Character Range", "animator:character_range", null, "Character Range"],
     ["ADBE Text Character Replace", "animator:character_value", "character_value", "Character Value"],
+    ["ADBE Text Character Offset", "animator:character_offset", "character_offset", "Character Offset"],
+    ["ADBE Text Line Spacing", "animator:line_spacing", "line_spacing", "Line Spacing"],
     ["ADBE Text Blur", "animator:blur", "blur", "Blur"],
   ];
   var SELECTOR_KINDS = {
     "ADBE Text Selector": "range", "ADBE Text Wiggly Selector": "wiggly",
     "ADBE Text Expressible Selector": "expression",
   };
+  var SELECTOR_NAMES = {
+    "ADBE Text Selector": ["Range Selector ", "范围选择器 "],
+    "ADBE Text Wiggly Selector": ["Wiggly Selector ", "摆动选择器 "],
+    "ADBE Text Expressible Selector": ["Expression Selector ", "表达式选择器 "],
+  };
+  // A Wiggly Selector's properties, in AE's order.
+  var WIGGLY = [
+    ["ADBE Text Selector Mode", "mode", "Mode"],
+    ["ADBE Text Wiggly Max Amount", "max_amount", "Max Amount"],
+    ["ADBE Text Wiggly Min Amount", "min_amount", "Min Amount"],
+    ["ADBE Text Range Type2", "based_on", "Based On"],
+    ["ADBE Text Temporal Freq", "wiggles_per_second", "Wiggles/Second"],
+    ["ADBE Text Character Correlation", "correlation", "Correlation"],
+    ["ADBE Text Temporal Phase", "temporal_phase", "Temporal Phase"],
+    ["ADBE Text Spatial Phase", "spatial_phase", "Spatial Phase"],
+    ["ADBE Text Wiggly Lock Dim", "lock_dimensions", "Lock Dimensions"],
+    ["ADBE Text Wiggly Random Seed", "random_seed", "Random Seed"],
+  ];
   function animatorsGroup(layer, parent) {
     var folder = layer._p + "/animators";
-    function make(it) { return animatorGroup(folder, it, ag); }
+    function make(it) { return animatorGroup(layer, folder, it, ag); }
     var ag = listGroup("Animators", "ADBE Text Animators", parent, function () { return aeItems(folder); }, make, {
       canAddProperty: function (name) { return name === "ADBE Text Animator"; },
       addProperty: function (name) {
@@ -2025,9 +2572,9 @@
     });
     return ag;
   }
-  function animatorGroup(folder, it, parent) {
+  function animatorGroup(layer, folder, it, parent) {
     var an = group(it.name, "ADBE Text Animator", parent, function () {
-      return [selectorsGroup(it.path, an), animatorProperties(folder, it.path, an)];
+      return [selectorsGroup(it.path, an), animatorProperties(layer, folder, it.path, an)];
     }, {
       get propertyType() { return g.PropertyType.NAMED_GROUP; },
       get name() { return aeItem(folder, it.path).name; },
@@ -2035,41 +2582,82 @@
       get enabled() { return eyeOf(it.path); },
       set enabled(v) { setEye(it.path, v); },
       _canSetEnabled: true,
-      remove: function () { H("invoke", { id: "prim.delete", params: { path: it.path } }); },
+      remove: function () { H("invoke", { id: "prim.delete", params: { path: it.path } }); removed(it.path); },
       moveTo: mover("content.reorder", "prims", it.path),
     });
     hide(an, "_path", it.path);
     return an;
   }
-  function animatorProperties(folder, animator, parent) {
+  // Its font axes (AE 26), by their places.
+  var FONT_AXIS = "animator:font_axis:";
+  function fontAxes(animator, has, parent) {
+    return has.filter(function (a) { return a.indexOf(FONT_AXIS) === 0; }).map(function (attr) {
+      var tag = attr.slice(FONT_AXIS.length), of = "font_axis_of:" + tag, said = {};
+      if (has.indexOf(of) >= 0)
+        said = JSON.parse(String(fromHost(H("sample", { path: animator, attr: of, preExpression: true }))));
+      return { attr: attr, slot: said.slot || 9, name: said.title || "Font Axis " + (said.name || tag) };
+    }).sort(function (a, b) { return a.slot - b.slot; }).map(function (a) {
+      return new Property(animator, a.attr, a.name, "ADBE Text VF Axis " + a.slot, parent);
+    });
+  }
+  function animatorProperties(layer, folder, animator, parent) {
+    function make(d) {
+      var p = new Property(animator, d[1], d[3], d[0], ap);
+      if (d[1] !== "animator:rotation") return p;
+      return turned(p, function () { return layer.threeDPerChar; });
+    }
     var ap = group("Properties", "ADBE Text Animator Properties", parent, function () {
       var has = aeItem(folder, animator).attrs;
-      return ANIMATOR_PROPS.filter(function (d) { return has.indexOf(d[1]) >= 0; }).map(function (d) {
-        return new Property(animator, d[1], d[3], d[0], ap);
-      });
+      return ANIMATOR_PROPS.filter(function (d) { return has.indexOf(d[1]) >= 0; }).map(make).concat(fontAxes(animator, has, ap));
     }, {
       get propertyType() { return g.PropertyType.NAMED_GROUP; },
-      canAddProperty: function (name) { return ANIMATOR_PROPS.some(function (d) { return d[0] === name; }); },
+      canAddProperty: function (name) { return ANIMATOR_PROPS.some(function (d) { return d[0] === name && d[2]; }); },
       addProperty: function (name) {
-        var d = ANIMATOR_PROPS.filter(function (d) { return d[0] === name; })[0];
-        if (!d) throw new Error("unknown text animator property " + name);
+        var d = ANIMATOR_PROPS.filter(function (d) { return d[0] === name && d[2]; })[0];
+        if (!d) throw new Error("After Effects error: Can not add a property with name \u201c" + name + "\u201d to this PropertyGroup.");
         H("invoke", { id: "text.animate", params: { animator: animator, property: d[2] } });
-        return new Property(animator, d[1], d[3], d[0], ap);
+        return make(d);
+      },
+      // By its four letters (AE 26.2.1); one that is there already is that one.
+      addVariableFontAxis: function (tag) {
+        if (!arguments.length) throw new Error("After Effects error: Unable to call \u201caddVariableFontAxis\u201d because the call requires 1 parameter.");
+        tag = String(tag);
+        if (!/^[\x20-\x7e]{4}$/.test(tag)) throw new Error("After Effects error: Axis tag must be exactly 4 ASCII characters.");
+        function its() {
+          return fontAxes(animator, aeItem(folder, animator).attrs, ap).filter(function (p) { return p._a === FONT_AXIS + tag; })[0];
+        }
+        var there = its();
+        if (there) return there;
+        if (!H("hasFontAxis", { layer: layer._p, tag: tag })) throw new Error("After Effects error: Variable Font Axis was not found on current font.");
+        H("invoke", { id: "text.animate", params: { animator: animator, property: "font_axes", axes: [tag] } });
+        return its();
       },
     });
     return ap;
   }
   function selectorsGroup(animator, parent) {
-    var sg = group("Selectors", "ADBE Text Selectors", parent, function () {
-      return members(aeItems(animator)).filter(function (it) { return it.type === "TextSelector"; }).map(function (it) {
-        return selectorGroup(animator, it, sg);
+    function selectors() {
+      return members(aeItems(animator)).filter(function (it) { return it.type === "TextSelector"; });
+    }
+    // As AE's: each kind is numbered on its own.
+    function nameOf(path, matchName) {
+      var n = 0, own = null;
+      selectors().some(function (it) {
+        if (it.matchName === matchName) n++;
+        if (it.path === path) own = it.name;
+        return it.path === path;
       });
+      // (One without a name of its own reads as the last part of its path.)
+      return own === null || own === path.slice(path.lastIndexOf("/") + 1) ? SELECTOR_NAMES[matchName][inChinese() ? 1 : 0] + n : own;
+    }
+    var sg = group("Selectors", "ADBE Text Selectors", parent, function () {
+      return selectors().map(function (it) { return selectorGroup(it, sg, nameOf); });
     }, {
       canAddProperty: function (name) { return !!SELECTOR_KINDS[name]; },
       addProperty: function (name) {
         if (!SELECTOR_KINDS[name]) throw new Error("unknown text selector " + name);
         var made = H("invoke", { id: "text.add_selector", params: { animator: animator, selector: SELECTOR_KINDS[name] } });
-        return selectorGroup(animator, aeItem(animator, made.path), sg);
+        return selectorGroup(aeItem(animator, made.path), sg, nameOf);
       },
     });
     return sg;
@@ -2088,24 +2676,11 @@
   }
   function indexProperty(selector, d, parent) {
     var p = new Property(selector, d[1], d[2], d[0], parent);
-    var shown = function () {
+    return shownWhile(p, function () {
       return fromHost(H("sample", { path: selector, attr: "units", preExpression: true })) === 2;
-    };
-    var unlessHidden = function (f) {
-      return function () {
-        if (!shown()) hidden("set value");
-        return f.apply(p, arguments);
-      };
-    };
-    Object.defineProperties(p, {
-      value: { get: function () { return shown() ? propertyValue.call(p) : 0; } },
-      canSetExpression: { get: shown },
-      setValue: { value: unlessHidden(Property.prototype.setValue) },
-      setValueAtTime: { value: unlessHidden(Property.prototype.setValueAtTime) },
-    });
-    return p;
+    }, 0);
   }
-  function selectorGroup(animator, it, parent) {
+  function selectorGroup(it, parent, nameOf) {
     var sel = group(it.name, it.matchName, parent, function () {
       // AE's Expression Selector: Based On and the Amount its expression drives.
       if (it.matchName === "ADBE Text Expressible Selector") {
@@ -2114,19 +2689,23 @@
           new Property(it.path, "expression_amount", "Amount", "ADBE Text Expressible Amount", sel),
         ];
       }
-      var props = nested(it.path, aeProps("TextSelector"), [], sel);
-      if (it.matchName === "ADBE Text Selector") {
-        props.splice.apply(props, [3, 0].concat(SELECTOR_INDEX.map(function (d) {
-          return indexProperty(it.path, d, sel);
-        })));
-      }
+      if (it.matchName === "ADBE Text Wiggly Selector")
+        return WIGGLY.map(function (d) { return new Property(it.path, d[1], d[2], d[0], sel); });
+      // (The table has the other kinds' properties too.)
+      var props = nested(it.path, aeProps("TextSelector").filter(function (e) {
+        return e.ae.length > 1 || /^ADBE Text Percent /.test(e.ae[0]);
+      }), [], sel);
+      props.splice.apply(props, [3, 0].concat(SELECTOR_INDEX.map(function (d) {
+        return indexProperty(it.path, d, sel);
+      })));
       return props;
     }, {
+      get name() { return nameOf(it.path, it.matchName); },
       get propertyType() { return g.PropertyType.NAMED_GROUP; },
       get enabled() { return eyeOf(it.path); },
       set enabled(v) { setEye(it.path, v); },
       _canSetEnabled: true,
-      remove: function () { H("invoke", { id: "prim.delete", params: { path: it.path } }); },
+      remove: function () { H("invoke", { id: "prim.delete", params: { path: it.path } }); removed(it.path); },
       moveTo: mover("content.reorder", "prims", it.path),
     });
     hide(sel, "_path", it.path);
@@ -2179,21 +2758,12 @@
      ["propertyValueType", Array.isArray(start) ? 6416 : 6417]].forEach(function (m) {
       var own = Object.getOwnPropertyDescriptor(Property.prototype, m[0]);
       members[m[0]] = { get: function () { return on() ? own.get.call(p) : m[1]; } };
-      if (own.set) members[m[0]].set = function (v) {
-        if (!on()) hidden("set expression");
-        own.set.call(p, v);
-      };
+      if (own.set) members[m[0]].set = function (v) { own.set.call(p, v); };
     });
     members.valueAtTime = { value: function () {
       return on() ? Property.prototype.valueAtTime.apply(p, arguments) : start;
     } };
-    [["setValue", "set value"], ["setValueAtTime", "set value at time"], ["setValuesAtTimes", "set value at times"],
-     ["addKey", "addKey"]].forEach(function (m) {
-      members[m[0]] = { value: function () {
-        if (!on()) hidden(m[1]);
-        return Property.prototype[m[0]].apply(p, arguments);
-      } };
-    });
+    members._shown = { value: on };
     return Object.defineProperties(p, members);
   }
   // Text \u25b8 More Options (AE's fifth, Variable Font Spacing, is not in BAE).
@@ -2230,7 +2800,11 @@
   // and every style, each on or off (`enabled`); AE scripts cannot add one.
   var styleTable = null;
   function layerStylesGroup(layer) {
-    if (!styleTable) styleTable = H("layerStyleTable");
+    if (!styleTable) {
+      styleTable = H("layerStyleTable");
+      // (AE has the Stroke last.)
+      styleTable.styles.sort(function (a, b) { return (a.token === "frameFX") - (b.token === "frameFX"); });
+    }
     var state = function () { return H("layerStyles", { layer: layer._p }); };
     var field = function (f, parent) {
       var p = new Property(layer._p + "/layer_styles", f.attr, f.name, f.matchName, parent);
@@ -2240,25 +2814,29 @@
       });
       return p;
     };
-    var ls = group("Layer Styles", "ADBE Layer Styles", layer, function () {
-      var blending = styleTable.blending;
-      var options = group("Blending Options", "ADBE Blend Options Group", ls, function () {
-        var advanced = group("Advanced Blending", "ADBE Adv Blend Group", options, function () {
-          return blending.advanced.map(function (f) { return field(f, advanced); });
-        }, namedGroup);
-        return blending.top.map(function (f) { return field(f, options); }).concat([advanced]);
-      }, namedGroup);
-      return [options].concat(styleTable.styles.map(function (st) {
-        var sg = group(st.name, st.token + "/enabled", ls, function () {
-          return st.fields.map(function (f) { return field(f, sg); });
-        }, {
-          get propertyType() { return g.PropertyType.NAMED_GROUP; },
-          get enabled() { var now = state(); return now.enabled && now.on[st.token]; },
-          set enabled(v) { H("setLayerStyles", { layer: layer._p, style: st.token, on: !!v }); },
-          _canSetEnabled: true,
-        });
-        return sg;
-      }));
+    // A group of `size` members, `at` makes one.
+    function styleGroup(kind, name, matchName, parent, size, at, extra) {
+      var made = group(name, matchName, parent, function () {
+        for (var all = [], i = 0; i < size; i++) all.push(at(i, made));
+        return all;
+      }, extra);
+      return fixed(kind, made, size, function (i) { return at(i, made); });
+    }
+    function fields(list) { return function (i, parent) { return field(list[i], parent); }; }
+    var blending = styleTable.blending;
+    function options(i, parent) {
+      if (i < blending.top.length) return field(blending.top[i], parent);
+      return styleGroup("advanced", "Advanced Blending", "ADBE Adv Blend Group", parent, blending.advanced.length, fields(blending.advanced), namedGroup);
+    }
+    return styleGroup("styles", "Layer Styles", "ADBE Layer Styles", layer, 1 + styleTable.styles.length, function (i, ls) {
+      if (!i) return styleGroup("blending", "Blending Options", "ADBE Blend Options Group", ls, blending.top.length + 1, options, namedGroup);
+      var st = styleTable.styles[i - 1];
+      return styleGroup(st.token, st.name, st.token + "/enabled", ls, st.fields.length, fields(st.fields), {
+        get propertyType() { return g.PropertyType.NAMED_GROUP; },
+        get enabled() { var now = state(); return now.enabled && now.on[st.token]; },
+        set enabled(v) { H("setLayerStyles", { layer: layer._p, style: st.token, on: !!v }); },
+        _canSetEnabled: true,
+      });
     }, {
       get propertyType() { return g.PropertyType.NAMED_GROUP; },
       get enabled() { return state().enabled; },
@@ -2267,7 +2845,6 @@
         throw new Error("After Effects error: Can not add a property with name \u201c" + name + "\u201d to this PropertyGroup, because this propertyGroup is neither an INDEXED_GROUP nor a text animator property group.");
       },
     });
-    return ls;
   }
 
   // ---- layers ---------------------------------------------------------------
@@ -2289,6 +2866,12 @@
     if (kind === "light") return new LightLayer(path);
     return new AVLayer(path);
   };
+
+  // The place of the layer another one moves beside.
+  function besideOther(layer, other) {
+    if (other._p === layer._p) throw new Error("After Effects error: Can not move a layer before or after itself.");
+    return other.index;
+  }
 
   var layerSetter = function (field) {
     return function (v) { H("setLayer", { path: this._p, field: field, value: toHost(v) }); };
@@ -2348,14 +2931,18 @@
     get propertyDepth() { return 0; },
     // BAE: the item's or layer's path in the project (`bae.commands.invoke`).
     get primPath() { return this._p; },
-    get inPoint() { return this._i().inPoint; },
+    // (One that goes backwards begins at its later end.)
+    get inPoint() { var i = this._i(); return i.stretch < 0 ? i.outPoint : i.inPoint; },
     set inPoint(v) { layerSetter("inPoint").call(this, v); },
-    get outPoint() { return this._i().outPoint; },
+    get outPoint() { var i = this._i(); return i.stretch < 0 ? i.inPoint : i.outPoint; },
     set outPoint(v) { layerSetter("outPoint").call(this, v); },
     get startTime() { return this._i().startTime; },
     set startTime(v) { layerSetter("startTime").call(this, v); },
     get stretch() { return this._i().stretch; },
     set stretch(v) {
+      // (AE makes 1 of what is nearer to 0.)
+      if (!(v >= -9900 && v <= 9900)) badValue("stretch", "Value " + v + " out of range -9900 to 9900.");
+      if (v > -1 && v < 1) v = v < 0 ? -1 : 1;
       H("invoke", { id: "layer.time_stretch", params: { layers: [this._p], stretch: Number(v) } });
     },
     get enabled() { return this._i().enabled; },
@@ -2368,7 +2955,7 @@
     set locked(v) { layerSetter("locked").call(this, !!v); },
     get label() { return this._i().label; },
     set label(v) { setLabel(this, v); },
-    get selected() { return selection().has(this._p); },
+    get selected() { return selectionRows("selected").has(this._p); },
     set selected(v) { layerSetter("selected").call(this, !!v); },
     get nullLayer() { return this._i().kind === "null"; },
     get hasVideo() { var k = this._i().kind; return k !== "camera" && k !== "light" && k !== "audio"; },
@@ -2401,16 +2988,16 @@
       later.selected = true;
       return later;
     },
-    remove: function () { H("deleteLayer", { path: this._p }); },
+    remove: function () { H("deleteLayer", { path: this._p }); removeOwner(this); },
     duplicate: function () { return mkLayer(H("duplicateLayer", { path: this._p })); },
     moveToBeginning: function () { H("moveLayer", { path: this._p, index: 0 }); },
     moveToEnd: function () { H("moveLayer", { path: this._p, index: 1e9 }); },
     moveBefore: function (other) {
-      var a = this.index, b = other.index;
+      var a = this.index, b = besideOther(this, other);
       H("moveLayer", { path: this._p, index: a < b ? b - 2 : b - 1 });
     },
     moveAfter: function (other) {
-      var a = this.index, b = other.index;
+      var a = this.index, b = besideOther(this, other);
       H("moveLayer", { path: this._p, index: a < b ? b - 1 : b });
     },
     _table: function () { return GROUPS[this._i().kind] || OTHER_GROUPS; },
@@ -2428,15 +3015,19 @@
       if (typeof which === "number") return table[which - 1] ? table[which - 1][2](this) : null;
       var key = String(which).toLowerCase();
       for (i = 0; i < table.length; i++)
-        if (table[i][0].toLowerCase() === key || table[i][1].toLowerCase() === key) return table[i][2](this);
-      // Lenient: transform properties and Source Text directly on the layer.
-      for (i = 0; i < table.length; i++) {
+        if (table[i][0].toLowerCase() === key || table[i][1].toLowerCase() === key || __lib.chinese(table[i][1], table[i][0]) === which)
+          return table[i][2](this);
+      // Lenient: transform properties and Source Text directly on the layer, by their English
+      // names (a Chinese AE has null for the others there).
+      for (i = 0; i < table.length && !/[^\x00-\x7f]/.test(key); i++) {
         if (!table[i][3] || table[i] === AUDIO && !this.hasAudio) continue;
         var p = table[i][2](this).property(which);
         if (p) return p;
       }
-      return null;
+      return groupNamed(this, String(which)) || null;
     },
+    // `layer("opacity")` (AE 26.2.1; the native engine calls this).
+    _called: function (which) { return this.property(which); },
     get transform() { return transformGroup(this); },
     get audio() { return this._group("ADBE Audio Group"); },
     get geometryOption() { return this._group("ADBE Plane Options Group") || this._group("ADBE Extrsn Options Group"); },
@@ -2460,9 +3051,12 @@
     toJSON: function () { return { layer: this._p, name: H("nameOf", { path: this._p }) }; },
     toString: function () { return "[object " + this.constructor.name + "]"; },
   };
+  __lib.missing(Layer.prototype, groupNamed);
   // Transform properties directly on the layer (`layer.position`), as AE allows.
   TRANSFORM.concat([AIMED_TRANSFORM[0]]).forEach(function (d) {
+    // (Open: `shortcuts` has others for two of them. A plug-in's script is strict about that.)
     Object.defineProperty(Layer.prototype, d[3], {
+      configurable: true,
       get: function () { return this.transform[d[3]]; },
     });
   });
@@ -2491,6 +3085,14 @@
     var p = new Property(layer._p, "time_remap", "Time Remap", "ADBE Time Remapping", layer);
     return layer.timeRemapEnabled ? p : shownWhile(p, never, 0);
   }
+  // The scripting methods take source and comp pixels even on a 3D layer.
+  // Expression toComp and fromComp have different signatures.
+  function layerPoint(layer, point, toComp) {
+    if (!Array.isArray(point) || point.length !== 2)
+      g.__refuse(toComp ? "sourcePointToComp" : "compPointToSource", 1, "Value array does not have 2 elements.");
+    return H("layerPoint", { path: layer._p, point: point, toComp: toComp });
+  }
+
   function AVLayer(path) { return once(this, path, Layer); }
   var MATTES = { none: 5012, alpha: 5013, alpha_inverted: 5014, luma: 5015, luma_inverted: 5016 };
   var matteName = function (type) {
@@ -2501,8 +3103,10 @@
   var setMatte = function (layer, type, source) {
     H("invoke", { id: "layer.set_track_matte", params: { layers: [layer._p], matte: matteName(type), source: source } });
   };
-  AVLayer.prototype = derive(Layer.prototype, {
-    constructor: { value: AVLayer },
+  // What footage, text and shapes have in common. Only a layer of footage is an AVLayer to
+  // `instanceof` (AE 26.2.1): scripts tell by it which layers have a source.
+  function MediaLayer() {}
+  MediaLayer.prototype = derive(Layer.prototype, {
     materialOption: { get: function () { return materialGroup(this); } },
     trackMatteType: {
       get: function () { return MATTES[matteOf(this).type || "none"]; },
@@ -2522,13 +3126,21 @@
         if (!(item instanceof CompItem || item instanceof FootageItem))
           throw new Error("After Effects error: Unable to call \u201creplaceSource\u201d because of parameter 1. " + item + " is not of the correct type.");
         if (!this.source) throw new Error("After Effects error: The layer has no source.");
-        H("invoke", { id: "layer.replace_source", params: { layers: [this._p], source: item._p } });
+        H("invoke", { id: "layer.replace_source", params: { layers: [this._p], source: item._p, expressions: !!fixExpressions } });
       },
     },
     threeDLayer: { get: function () { return this._i().threeD; }, set: function (v) { layerSetter("threeD").call(this, !!v); } },
     adjustmentLayer: { get: function () { return this._i().adjustment; }, set: function (v) { layerSetter("adjustment").call(this, !!v); } },
     motionBlur: { get: function () { return this._i().motionBlur; }, set: function (v) { layerSetter("motionBlur").call(this, !!v); } },
-    collapseTransformation: { get: function () { return this._i().collapseTransformation; }, set: function (v) { layerSetter("collapseTransformation").call(this, !!v); } },
+    // Text and shapes are always drawn anew at their size (AE), and say so.
+    collapseTransformation: {
+      get: function () { return this instanceof TextLayer || this instanceof ShapeLayer || this._i().collapseTransformation; },
+      set: function (v) {
+        if (!this.canSetCollapseTransformation)
+          throw new Error("After Effects error: Can not set collapseTransformation on Layer \u201c" + this.name + "\u201d. Check layer.canSetCollapseTransformation before setting.");
+        layerSetter("collapseTransformation").call(this, !!v);
+      },
+    },
     audioEnabled: { get: function () { return this._i().audioEnabled; }, set: function (v) { layerSetter("audioEnabled").call(this, !!v); } },
     hasAudio: { get: function () { var s = this.source; return !!s && itemHasAudio(s); } },
     audioActive: { get: function () { return this.audioActiveAtTime(this.time); } },
@@ -2551,7 +3163,7 @@
       get: function () { return this._i().timeRemapEnabled; },
       set: function (v) {
         if (!this.canSetTimeRemapEnabled)
-          throw new Error("After Effects error: Can not set timeRemapEnabled on layer \u201c" + this.name + "\u201d. Check layer.canSetTimeRemapEnabled before setting.");
+          throw new Error("After Effects error: Can not set timeRemapEnabled on Layer \u201c" + this.name + "\u201d. Check layer.canSetTimeRemapEnabled before setting.");
         if (!!v !== this.timeRemapEnabled) layerSetter("timeRemapEnabled").call(this, !!v);
       },
     },
@@ -2559,13 +3171,21 @@
     effectsActive: { get: function () { return this._i().effectsActive; }, set: function (v) { layerSetter("effectsActive").call(this, !!v); } },
     preserveTransparency: { get: function () { return this._i().preserveTransparency; }, set: function (v) { layerSetter("preserveTransparency").call(this, !!v); } },
     guideLayer: { get: function () { return this._i().guideLayer; }, set: function (v) { layerSetter("guideLayer").call(this, !!v); } },
-    blendingMode: { get: function () { return this._i().blendingMode; }, set: function (v) { layerSetter("blendingMode").call(this, String(v)); } },
+    blendingMode: {
+      get: function () { return modes[(this._i().blendingMode || "normal").toUpperCase()]; },
+      set: function (v) {
+        // Keep accepting BAE's original spelling on write.
+        var name = typeof v === "number" ? blendNames[v - 5212] : v;
+        if (typeof name !== "string" || blendNames.indexOf(name) < 0) badValue("blendingMode", NOT_AN_ENUM);
+        layerSetter("blendingMode").call(this, name);
+      }
+    },
     width: { get: function () { var s = this.source; return s ? s.width : this.containingComp.width; } },
     sourcePointToComp: {
-      value: function (point) { return H("layerPoint", { path: this._p, point: point, toComp: true }); },
+      value: function (point) { return layerPoint(this, point, true); },
     },
     compPointToSource: {
-      value: function (point) { return H("layerPoint", { path: this._p, point: point, toComp: false }); },
+      value: function (point) { return layerPoint(this, point, false); },
     },
     sourceRectAtTime: {
       value: function (t, includeExtents) {
@@ -2576,22 +3196,25 @@
     height: { get: function () { var s = this.source; return s ? s.height : this.containingComp.height; } },
   });
 
-  function TextLayer(path) { return once(this, path, AVLayer); }
-  TextLayer.prototype = derive(AVLayer.prototype, {
+  AVLayer.prototype = derive(MediaLayer.prototype, { constructor: { value: AVLayer } });
+
+  function TextLayer(path) { return once(this, path, Layer); }
+  TextLayer.prototype = derive(MediaLayer.prototype, {
     constructor: { value: TextLayer },
     text: { get: function () { return textGroup(this); } },
     sourceText: { get: function () { return textGroup(this).sourceText; } },
     threeDPerChar: { get: function () { return this._i().threeDPerChar; }, set: function (v) { layerSetter("threeDPerChar").call(this, !!v); } },
   });
 
-  function ShapeLayer(path) { return once(this, path, AVLayer); }
-  ShapeLayer.prototype = derive(AVLayer.prototype, {
+  function ShapeLayer(path) { return once(this, path, Layer); }
+  ShapeLayer.prototype = derive(MediaLayer.prototype, {
     constructor: { value: ShapeLayer },
     content: { get: function () { return contentsGroup(this); } },
   });
   function CameraLayer(path) { return once(this, path, Layer); }
   CameraLayer.prototype = derive(Layer.prototype, {
     constructor: { value: CameraLayer },
+    source: { get: function () { return null; } },
     cameraOption: { get: function () { return cameraGroup(this); } },
   });
   CAMERA_OPTIONS.forEach(function (d) {
@@ -2618,6 +3241,7 @@
   ];
   LightLayer.prototype = derive(Layer.prototype, {
     constructor: { value: LightLayer },
+    source: { get: function () { return null; } },
     lightOption: { get: function () { return namedProperties(this, "Light Options", "ADBE Light Options Group", LIGHT_OPTIONS); } },
     lightType: {
       get: function () {
@@ -2647,6 +3271,28 @@
       get: function () { return this.lightOption[d[3]]; },
     });
   });
+  // The rest of what AE 26.2.1 has on a layer itself: `layer.zRotation`, `layer.ambient`,
+  // `layer.audioLevels`; and what has a name of one word by that (`layer.Position`).
+  function shortcuts(cls, names) {
+    Object.keys(names).forEach(function (name) {
+      Object.defineProperty(cls.prototype, name, { configurable: true, get: names[name] });
+    });
+  }
+  function aimedAt() { return this.transform.property("ADBE Anchor Point"); }
+  function also(name) { return function () { return this[name]; }; }
+  shortcuts(Layer, {
+    anchorPoint: aimedAt, pointOfInterest: aimedAt, zRotation: also("rotation"), Transform: also("transform"),
+    Position: also("position"), Scale: also("scale"), Rotation: also("rotation"), Orientation: also("orientation"),
+    Opacity: also("opacity"), Marker: also("marker"),
+  });
+  shortcuts(MediaLayer, { audioLevels: function () { return this.audio.audioLevels; }, Audio: also("audio") });
+  shortcuts(TextLayer, { Text: also("text") });
+  shortcuts(ShapeLayer, { Contents: also("content") });
+  MATERIAL_OPTIONS.forEach(function (d) {
+    var material = {};
+    material[d[3]] = function () { return materialGroup(this)[d[3]]; };
+    if (d[3] !== "appearsInReflections") shortcuts(MediaLayer, material);
+  });
   // What AE 26.2.1 refuses on a locked layer; a script changes everything
   // else of it: properties, keyframes, effects, masks, text, shapes, markers,
   // the other switches.
@@ -2671,9 +3317,21 @@
       };
     });
   }
+  // A layer's switches as AE's plug-ins are told of them and set them, by BAE's names: scripts
+  // have no words for some.
+  Object.defineProperty(Layer.prototype, "__switches", { value: function () {
+    var path = this._p;
+    return ["audio_enabled", "effects_enabled", "collapse_transformation", "guide", "environment_layer",
+      "markers_locked", "hide_locked_masks", "time_remap_enabled", "frame_blending"].map(function (a) {
+      return H("sample", { path: path, attr: a });
+    });
+  } });
+  Object.defineProperty(Layer.prototype, "__switch", { value: function (attr, value) {
+    H("set", { path: this._p, attr: attr, value: value });
+  } });
   refuseLocked(Layer.prototype, "name comment startTime inPoint outPoint stretch parent",
     "remove moveToBeginning moveToEnd moveBefore moveAfter setParentWithJump");
-  refuseLocked(AVLayer.prototype, "threeDLayer adjustmentLayer guideLayer blendingMode preserveTransparency " +
+  refuseLocked(MediaLayer.prototype, "threeDLayer adjustmentLayer guideLayer blendingMode preserveTransparency " +
     "effectsActive collapseTransformation environmentLayer timeRemapEnabled trackMatteType", "");
   refuseLocked(TextLayer.prototype, "threeDPerChar", "");
   // Layer.matchName (AE 26.2.1: solids, nulls and pre-comps are AV layers).
@@ -2688,7 +3346,7 @@
   function Application() {}
   var project = {
     get items() {
-      return collection(function () { return itemsOf(null); }, itemFromRow, {
+      return collection(ItemCollection, function () { return itemsOf(null); }, itemFromRow, {
         addComp: function (name, w, h, pa, d, fr, parent) {
           return new CompItem(H("addComp", {
             name: name, width: w, height: h, pixelAspect: pa, duration: d, frameRate: fr, parent: parent || null,
@@ -2711,10 +3369,11 @@
     layerByPath: function (path) { return mkLayer(path); },
     get rootFolder() { return new FolderItem("/"); },
     get activeItem() {
-      var c = H("context").activeComp;
-      return c ? new CompItem(c) : null;
+      var context = H("context");
+      if (context.activeComp) return new CompItem(context.activeComp);
+      return context.selectedItems.length === 1 ? mkItem(context.selectedItems[0]) : null;
     },
-    get selection() { return Array.from(selectedItems()).map(function (p) { return mkItem(p); }); },
+    get selection() { return Array.from(selectionRows("selectedItems")).map(function (p) { return mkItem(p); }); },
     get file() { return null; },
     get bitsPerChannel() { return H("projectSettings").bitsPerChannel; },
     set bitsPerChannel(v) {
@@ -2734,6 +3393,16 @@
     },
     get ocioConfigurationFile() { return H("projectSettings").ocioConfiguration; },
     set ocioConfigurationFile(v) { H("setProjectSettings", { ocioConfiguration: String(v) }); },
+    // What scripts keep in the project (XMP, `lib:AdobeXMPScript`).
+    // There is always a packet, and what is none does not become one.
+    get xmpPacket() {
+      return H("xmpPacket") || '<?xpacket begin="\ufeff" id="W5M0MpCehiHzreSzNTczkc9d"?>\n<x:xmpmeta xmlns:x="adobe:ns:meta/">\n' +
+        '   <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n      <rdf:Description rdf:about=""\n' +
+        '            xmlns:dc="http://purl.org/dc/elements/1.1/"\n            xmlns:xmp="http://ns.adobe.com/xap/1.0/">\n' +
+        '         <dc:format>application/vnd.adobe.aftereffects.project</dc:format>\n' +
+        '         <xmp:CreatorTool>BetterEffects</xmp:CreatorTool>\n      </rdf:Description>\n   </rdf:RDF>\n</x:xmpmeta>\n<?xpacket end="w"?>';
+    },
+    set xmpPacket(v) { H("setProjectSettings", { xmpPacket: /<rdf:RDF[\s>]/.test(String(v)) ? String(v) : "" }); },
     get workingSpace() { return H("projectSettings").workingSpace; },
     // One it does not know is None to AE too, without a word.
     set workingSpace(v) {
@@ -2844,6 +3513,9 @@
       return app.project.activeItem instanceof CompItem ? new Viewer(g.ViewerType.VIEWER_COMPOSITION) : null;
     },
   });
+  // AE 26 has it no more (its themes have names now) and stops there: scripts for older ones
+  // ask for the color behind a panel, and go on with this one.
+  app.themeColor = function () { return [29 / 255, 29 / 255, 29 / 255]; };
   g.app = app;
   // Whether this engine still has tasks of app.scheduleTask to run.
   g.__tasksLeft = function () { return H("tasksLeft", {}) === true; };
@@ -2902,19 +3574,83 @@
   g.PurgeTarget = Object.freeze({ ALL_CACHES: 1412, UNDO_CACHES: 1413, SNAPSHOT_CACHES: 1414, IMAGE_CACHES: 1415 });
   g.Language = Object.freeze({ ENGLISH: 1612, JAPANESE: 1613, GERMAN: 1614, FRENCH: 1615, ITALIAN: 1616, SPANISH: 1617, KOREAN: 1618, CHINESE: 1619, RUSSIAN: 1620, PORTUGUESE: 1621 });
   g.ResolveType = Object.freeze({ ACCEPT_THEIRS: 8612, ACCEPT_THEIRS_AND_COPY: 8613, ACCEPT_YOURS: 8614 });
+  // Numeric order in ExtendScript (Types-for-Adobe, AfterEffects 23.0).
+  // Keep the host's menu order for scripts that enumerate the keys.
+  var blendNames = ("normal dissolve dancing_dissolve darken multiply linear_burn color_burn classic_color_burn " +
+    "add lighten screen linear_dodge color_dodge classic_color_dodge overlay soft_light hard_light linear_light " +
+    "vivid_light pin_light hard_mix difference classic_difference exclusion hue saturation color luminosity " +
+    "stencil_alpha stencil_luma silhouette_alpha silhouette_luma alpha_add luminescent_premul " +
+    "lighter_color darker_color subtract divide").split(" ");
   var modes = {};
   var names = H("blendModes");
-  for (var m = 0; m < names.length; m++) modes[names[m].toUpperCase()] = names[m];
+  for (var m = 0; m < names.length; m++) modes[names[m].toUpperCase()] = 5212 + blendNames.indexOf(names[m]);
   modes.SILHOUETE_ALPHA = modes.SILHOUETTE_ALPHA;
   g.BlendingMode = Object.freeze(modes);
   g.KeyframeInterpolationType = KeyframeInterpolationType;
   g.Item = Item;
-  g.BridgeTalk = {
-    appName: "aftereffects",
-    get appLocale() { return app.isoLanguage; },
-    appVersion: app.version,
-    appSpecifier: "aftereffects-" + parseInt(app.version, 10)
-  };
+  // Messages to other Adobe programs, for whom BAE is not there: each of them is one that is not
+  // installed, as they are to an After Effects that is alone (26.2.1). What a script sends to After
+  // Effects itself runs here, at once.
+  function BridgeTalk() {
+    this.sender = "";
+    this.target = "";
+    this.timeout = 0;
+    this.type = "ExtendScript";
+    this.body = "";
+    this.headers = {};
+  }
+  (function () {
+    function here(specifier) { return /^aftereffects(-|$)/i.test(String(specifier)); }
+    function answer(message, handler, type, body) {
+      if (typeof message[handler] !== "function") return;
+      var back = new BridgeTalk();
+      back.type = type;
+      back.sender = message.target;
+      back.target = BridgeTalk.appSpecifier;
+      back.body = String(body);
+      message[handler](back);
+    }
+    var methods = {
+      send: function (timeout) {
+        if (!here(this.target)) {
+          // (Only who waits for the answer hears why.)
+          if (timeout > 0) answer(this, "onError", "Error", "ERROR: TARGET COULD NOT BE LAUNCHED");
+          return false;
+        }
+        var result;
+        try { result = BridgeTalk.onReceive(this); } catch (e) { answer(this, "onError", "Error", e.message); return true; }
+        answer(this, "onResult", "Result", result === undefined ? "" : result);
+        return true;
+      },
+      sendResult: function () { return false; },
+      pump: function () { return false; },
+      toString: function () { return "[object BridgeTalk]"; }
+    };
+    for (var name in methods) Object.defineProperty(BridgeTalk.prototype, name, { value: methods[name], writable: true });
+    __lib.named(BridgeTalk.prototype, "BridgeTalk");
+    var own = {
+      appName: "aftereffects", appVersion: parseInt(app.version, 10) + ".0", appInfo: "", appInstance: "", appStatus: "IDLE"
+    };
+    own.appSpecifier = own.appName + "-" + own.appVersion;
+    for (name in own) Object.defineProperty(BridgeTalk, name, { value: own[name], enumerable: true });
+    Object.defineProperty(BridgeTalk, "appLocale", { get: function () { return app.isoLanguage; }, enumerable: true });
+    var calls = {
+      onReceive: function (message) { return (0, eval)(message.body); },
+      isRunning: here, isInstalled: here, launch: here,
+      getSpecifier: function (name) { return here(name) ? BridgeTalk.appSpecifier : null; },
+      getDisplayName: function (name) { return here(name) ? "Adobe After Effects" : null; },
+      getAppPath: function () { return ""; },
+      getTargets: function () { return []; },
+      getStatus: function (name) { return name === undefined || here(name) ? "IDLE" : "ISNOTINSTALLED"; },
+      ping: function (name) { return here(name) ? "" : "ISNOTINSTALLED"; },
+      bringToFront: function (name) { if (here(name)) app.activate(); },
+      loadAppScript: function () { return false; },
+      updateConnectorCache: function () {},
+      pump: function () { return false; }
+    };
+    for (name in calls) Object.defineProperty(BridgeTalk, name, { value: calls[name], writable: name === "onReceive", enumerable: name === "onReceive" });
+  })();
+  g.BridgeTalk = BridgeTalk;
   g.FolderItem = FolderItem;
   g.AVItem = AVItem;
   g.FootageItem = FootageItem;
@@ -2932,6 +3668,55 @@
   g.Property = Property;
   g.PropertyGroup = PropertyGroup;
   g.MaskPropertyGroup = MaskPropertyGroup;
+  g.ItemCollection = ItemCollection;
+  g.LayerCollection = LayerCollection;
+  // Classes of AE that nothing here is of (as in AE: no property is a PropertyBase).
+  ["PropertyBase", "ThreeDModelLayer", "View", "ViewOptions"].forEach(function (name) {
+    if (!g[name]) g[name] = function () { throw new TypeError(name + " is not a constructor"); };
+  });
+  // What scripts are told their class is: `x.reflect.name`, `x.__class__` and
+  // `Object.prototype.toString.call(x)` (AE 26.2.1).
+  var classes = {
+    Application: Application, Project: Project, FolderItem: FolderItem, FootageItem: FootageItem, CompItem: CompItem,
+    ItemCollection: ItemCollection, LayerCollection: LayerCollection, AVLayer: AVLayer, TextLayer: TextLayer,
+    ShapeLayer: ShapeLayer, CameraLayer: CameraLayer, LightLayer: LightLayer, Property: Property,
+    PropertyGroup: PropertyGroup, MaskPropertyGroup: MaskPropertyGroup, SolidSource: SolidSource, FileSource: FileSource,
+    PlaceholderSource: PlaceholderSource, KeyframeEase: KeyframeEase, Shape: Shape, TextDocument: TextDocument,
+    MarkerValue: MarkerValue, Viewer: Viewer, Layer: Layer,
+  };
+  for (var c in classes) __lib.named(classes[c].prototype, c);
+  // ExtendScript compares the stream for ==, the wrapper for ===.
+  // Match names and attribute keys survive renaming and reordering.
+  if (__lib.identity) {
+    __lib.identity(Property.prototype, "_a", "_p");
+    __lib.identity(PropertyGroup.prototype, "_m", "_path", "_parent");
+    __lib.identity(MaskPropertyGroup.prototype, "_m", "_path", "_parent");
+  }
+  // Whether an object is still in the project. AE has two of them (26.2.1): `isValid` is
+  // about its own objects, and says yes to numbers and texts; `Object.isValid` says yes to
+  // any object and no to those.
+  function there(o) {
+    var part = o instanceof Property || o instanceof PropertyGroup;
+    if ("_removed" in o && o._removed === retired) return false;
+    if (part && generation && o._live !== generation && expired(o)) return false;
+    if (!(part || o instanceof Layer || o instanceof Item)) return true;
+    var path = part && typeof o._path === "string" ? o._path : o._p;
+    if (typeof path === "string" && path !== "/" && H("nameOf", { path: path }) === null) return false;
+    return !part || !o._parent || there(o._parent);
+  }
+  function isObject(o) { return o !== null && (typeof o === "object" || typeof o === "function"); }
+  g.isValid = function (o) {
+    if (!arguments.length)
+      throw new Error("After Effects error: Unable to call \u201cisValid\u201d because the call requires 1 parameter.");
+    if (!isObject(o)) return o !== null && o !== undefined;
+    // keyValue returns a plain record, valid independently of its key.
+    if (Object.getPrototypeOf(o) === markerRecord) return true;
+    var own = /^\[object (Object|Array|Function|Error|Date|RegExp|Math|Boolean|Number|String|global)\]$/;
+    return !own.test(Object.prototype.toString.call(o)) && there(o);
+  };
+  Object.defineProperty(Object, "isValid", {
+    configurable: true, writable: true, value: function (o) { return isObject(o) && there(o); }
+  });
   // QuickJS does not provide ExtendScript's source form of an object.
   if (typeof Object.prototype.toSource === "undefined") {
     var toSource = function () { return g.uneval(Object(this)); };
@@ -2978,8 +3763,6 @@
     });
   };
   g.alert = function (msg) { H("alert", { text: String(msg) }); };
-  // ExtendScript's clearOutput(): empties the run's console log.
-  g.clearOutput = function () { H("clearOutput"); };
   // No modal questions during a run: confirm answers "no", prompt the default.
   g.confirm = function (msg) { H("log", { text: "confirm: " + String(msg) + " → false" }); return false; };
   g.prompt = function (msg, def) { return def === undefined ? null : def; };
@@ -3013,8 +3796,12 @@
       return g.$.evalFile(relative && name ? new g.File(name).parent.fsName + "/" + path : path);
     },
   };
-  Object.assign(__lib, { group: group, namedGroup: namedGroup, item: mkItem });
+  Object.assign(__lib, {
+    group: group, namedGroup: namedGroup, item: mkItem, hide: hide, cachedRead: cachedRead, rename: rename,
+    keyless: keyless, valueless: valueless, retire: retire, invalid: invalid,
+  });
   g.bae = {
+    SECOND: 705600000,
     get version() { return H("context").version; },
     copyLayersToComp: function (layers, comp) {
       return H("copyLayersToComp", {layers: layers, comp: comp});

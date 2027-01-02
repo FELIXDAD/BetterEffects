@@ -59,6 +59,9 @@ fn text(s: &str) -> Value {
 /// A host method, after the output `$.write` left (so the log keeps the
 /// order things happened in).
 fn call_host(vm: &mut Vm, method: &str, args: Json) -> Result<Json, String> {
+    if method == "alert" {
+        vm.before_alert();
+    }
     flush_output(vm)?;
     send(vm, method, args)
 }
@@ -367,7 +370,17 @@ fn new_engine(bridge: Bridge, interrupt: Arc<AtomicBool>) -> Result<Engine, Stri
         .map_err(|err| format!("script prelude: {}", describe(&err, None)))?;
     if interactive {
         e.run_host(
+            // The desktop AE host supplies Array.indexOf. In the standalone
+            // engine it remains absent. Keep strict identity and skip holes.
             "globalThis.__interactive = true;
+             Object.defineProperty(Array.prototype, 'indexOf', { configurable: true, writable: true,
+               value: function (item) {
+                 var n = this.length >>> 0, i = Number(arguments[1]) || 0;
+                 i = i < 0 ? Math.max(0, n + Math.ceil(i)) : Math.floor(i);
+                 for (; i < n; ++i) if (i in this && this[i] === item) return i;
+                 return -1;
+               }
+             });
              globalThis.confirm = function (m, d, t) { return __scriptQuestion('confirm', m, d, t); };
              globalThis.prompt = function (m, d, t) { return __scriptQuestion('prompt', m, d, t); };",
             "bae-host.js",
@@ -379,6 +392,7 @@ fn new_engine(bridge: Bridge, interrupt: Arc<AtomicBool>) -> Result<Engine, Stri
 
 /// An error as the QuickJS path words it: `TypeError at line 3: …`.
 fn describe(err: &ScriptError, stopped_after: Option<Duration>) -> String {
+    PLACE.set(place(err).filter(|_| stopped_after.is_none()));
     if let Some(limit) = stopped_after {
         return format!(
             "the script was stopped after {:.1} seconds",
@@ -394,6 +408,37 @@ fn describe(err: &ScriptError, stopped_after: Option<Duration>) -> String {
     } else {
         format!("{name}: {message}")
     }
+}
+
+thread_local! {
+    /// Where the last error of this thread was ([`crate::ScriptReport::error_at`]).
+    static PLACE: std::cell::Cell<Option<String>> = const { std::cell::Cell::new(None) };
+}
+
+/// Where the error was that ended this thread's last run, once.
+pub(crate) fn last_place() -> Option<String> {
+    PLACE.take()
+}
+
+/// The file's name, the line and what is in it. (Not of a JSXBIN script: its text is hidden on
+/// purpose.)
+fn place(err: &ScriptError) -> Option<String> {
+    const LONGEST: usize = 200;
+    if err.line == 0 || err.jsxbin {
+        return None;
+    }
+    let path = std::path::Path::new(&err.file);
+    let name = path.file_name()?.to_string_lossy();
+    let text = std::fs::read(path).ok()?;
+    let text = String::from_utf8_lossy(&text);
+    if crate::jsxbin::is_jsxbin(&text) {
+        return None;
+    }
+    // (AE's own line ends: a file of an old Mac has only returns.)
+    let lines = text.replace("\r\n", "\n").replace('\r', "\n");
+    let line = lines.lines().nth(err.line as usize - 1)?.trim();
+    let line: String = line.chars().take(LONGEST).collect();
+    Some(format!("{name}:{}: {line}", err.line))
 }
 
 /// The run's end: its result as JSON (objects give null, as the QuickJS
@@ -484,18 +529,34 @@ pub(crate) fn interactive(
     }
     e.vm.begin(limit.map(|limit| Instant::now() + limit));
     refresh_locale(&mut e.vm)?;
-    let (r, dock) = match source {
+    let began = Instant::now();
+    let (r, dock, name) = match source {
         InteractiveSource::Panel(program) => {
             let (path, source) = program.source()?;
+            let name = crate::script_file::name(&path);
             let dock = e
                 .run_host("var __dock = new Panel(); __dock", "bae-host.js")
                 .map_err(|err| describe(&err, None))?;
-            (e.run_with_this(&source, &path, dock), true)
+            (e.run_with_this(&source, &path, dock), true, name)
         }
         InteractiveSource::Text(source, file) => {
-            (e.run(&source, file.as_deref().unwrap_or("script")), false)
+            let name = file.as_deref().and_then(crate::script_file::name);
+            let r = e.run(&source, file.as_deref().unwrap_or("script"));
+            (r, false, name)
         }
     };
+    // (Where one stopped that never came to its end is seen from what is not said.)
+    if let Some(name) = name {
+        let ([parsed, compiled], all) = (e.took, began.elapsed());
+        let how = if r.is_ok() {
+            "ran"
+        } else {
+            "ended with an error"
+        };
+        tracing::info!(
+            "script {name}: parsed in {parsed:.0?}, compiled in {compiled:.0?}, {how} after {all:.0?}"
+        );
+    }
     let dock = if dock { "__dock" } else { "null" };
     let r = match r {
         r if !attended => r,
@@ -524,7 +585,11 @@ pub(crate) fn interactive(
 /// A persistent session ([`crate::ScriptSessions`]): each source runs in
 /// the same engine, one after another; each ends with
 /// [`Request::Done`].
-pub(crate) fn session(code: Receiver<String>, requests: SyncSender<Request>, limit: Duration) {
+pub(crate) fn session(
+    code: Receiver<(String, bool)>,
+    requests: SyncSender<Request>,
+    limit: Duration,
+) {
     let bridge = Bridge::Channel {
         requests: requests.clone(),
         runs: 0,
@@ -540,7 +605,8 @@ pub(crate) fn session(code: Receiver<String>, requests: SyncSender<Request>, lim
             return;
         }
     };
-    for source in code {
+    e.vm.track_access_errors();
+    for (source, for_plugin) in code {
         e.vm.begin(Some(Instant::now() + limit));
         // A new run: the host code's caches start over.
         if let Bridge::Channel { runs, .. } = self::bridge(&mut e.vm) {
@@ -548,8 +614,37 @@ pub(crate) fn session(code: Receiver<String>, requests: SyncSender<Request>, lim
         }
         let result = refresh_locale(&mut e.vm).and_then(|()| {
             let r = e.run(&source, "script");
+            if let Err(err) = &r
+                && !for_plugin
+                && !matches!(err.file.as_str(), "script" | "bae-host.js")
+                && let Some(name) = crate::script_file::name(&err.file)
+            {
+                let _ = requests.send(Request::Source(name));
+            }
+            if for_plugin {
+                match &r {
+                    Ok(Value::Null | Value::Undefined) => {
+                        flush_output(&mut e.vm)?;
+                        let text = if matches!(r, Ok(Value::Null)) {
+                            "null"
+                        } else {
+                            "undefined"
+                        };
+                        return Ok(Json::String(text.into()));
+                    }
+                    Err(err) if !e.vm.is_halted() => {
+                        flush_output(&mut e.vm)?;
+                        let message = err.message.strip_prefix("Error: ").unwrap_or(&err.message);
+                        return Err(format!("Uncaught JavaScript exception: {message}"));
+                    }
+                    _ => {}
+                }
+            }
             finish(&mut e, r, Some(limit), false)
         });
+        if let Some(at) = e.vm.access_errors() {
+            let _ = requests.send(Request::Location(at));
+        }
         if requests.send(Request::Done(result)).is_err() {
             return;
         }

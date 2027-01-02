@@ -16,7 +16,8 @@ pub(crate) struct Preview {
     pub layout: TextLayout,
     /// Raster pixels per layer pixel.
     scale: f32,
-    image: OnceLock<Image>,
+    /// Unset while queued. A finished raster with no ink must hide the fallback.
+    image: OnceLock<Option<Image>>,
     /// The image shown before this one, until this one is ready.
     fallback: Option<Image>,
 }
@@ -39,19 +40,23 @@ pub(crate) fn start_worker(init_fonts: impl FnOnce() + Send + 'static) {
                         continue;
                     };
                     let scale = f64::from(preview.scale);
-                    if let Some((b, image)) =
-                        bae_text::render::preview_image(&preview.layout, scale)
-                    {
-                        let size = [usize::from(image.width()), usize::from(image.height())];
-                        let pixels = egui::ColorImage::from_rgba_premultiplied(
-                            size,
-                            image.data_as_u8_slice(),
-                        );
-                        let texture =
-                            ctx.load_texture("text preview", pixels, egui::TextureOptions::LINEAR);
-                        let _ = preview.image.set((texture, [b.x0, b.y0, b.x1, b.y1]));
-                        ctx.request_repaint();
-                    }
+                    let image = bae_text::render::preview_image(&preview.layout, scale).map(
+                        |(b, image)| {
+                            let size = [usize::from(image.width()), usize::from(image.height())];
+                            let pixels = egui::ColorImage::from_rgba_premultiplied(
+                                size,
+                                image.data_as_u8_slice(),
+                            );
+                            let texture = ctx.load_texture(
+                                "text preview",
+                                pixels,
+                                egui::TextureOptions::LINEAR,
+                            );
+                            (texture, [b.x0, b.y0, b.x1, b.y1])
+                        },
+                    );
+                    let _ = preview.image.set(image);
+                    ctx.request_repaint();
                 }
             });
         send
@@ -89,12 +94,17 @@ impl Preview {
                     painter
                         .ctx()
                         .request_repaint_after(std::time::Duration::from_millis(25));
-                    return previous;
+                    return previous.filter(|_| !doc.text.is_empty());
                 };
                 layout
             }
         };
-        let fallback = previous.and_then(|p| p.image.get().cloned().or_else(|| p.fallback.clone()));
+        let raster = raster && !layout.runs.is_empty();
+        let fallback = if raster {
+            previous.as_ref().and_then(|p| p.visible_image()).cloned()
+        } else {
+            None
+        };
         let preview = Arc::new(Self {
             doc: doc.clone(),
             layout,
@@ -111,8 +121,18 @@ impl Preview {
         Some(preview)
     }
 
+    pub(crate) fn document(&self) -> &TextDocument {
+        &self.doc
+    }
+
+    fn visible_image(&self) -> Option<&Image> {
+        self.image
+            .get()
+            .map_or(self.fallback.as_ref(), Option::as_ref)
+    }
+
     pub fn shape(&self, screen: impl Fn([f64; 2]) -> Pos2, alpha: f32) -> Shape {
-        let Some((texture, [x0, y0, x1, y1])) = self.image.get().or(self.fallback.as_ref()) else {
+        let Some((texture, [x0, y0, x1, y1])) = self.visible_image() else {
             return Shape::Noop;
         };
         let mut mesh = egui::Mesh::with_texture(texture.id());

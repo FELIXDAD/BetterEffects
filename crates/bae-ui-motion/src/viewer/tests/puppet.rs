@@ -2,6 +2,133 @@
 
 use super::*;
 
+/// The same density and pins used different topology in 0.2.14. A new
+/// effect has a separate triangle count. An old document acquires that
+/// field only with the first density edit, and loses it on undo.
+#[test]
+fn an_old_puppet_keeps_every_triangle_until_density_is_edited() {
+    use bae_anim::puppet::{Rig, grid, pins};
+    use bae_effects::effects::puppet::{DENSITY, rig};
+    use bae_model::{Project, Time};
+    // Use the same parameter defaults as the application, even when run alone.
+    let mut builder = bae_app::AppBuilder::new();
+    builder.add_module(bae_effects::EffectsModule);
+    let _app = builder.build();
+    let mut h = H::new();
+    let solid = h.solid([200., 200.], [320., 180.]);
+    h.run("puppet.add_pin", json!({"layer":solid,"at":[100.,100.]}));
+    let effect = bae_motion::puppet::effect_on(&h.stage, &solid).unwrap();
+    assert_eq!(h.value(&effect, "param:0008"), Some(Value::Float(50.)));
+    h.run("attr.clear", json!({"path":effect,"attr":"param:0008"}));
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("Old.bae");
+    Project::from_stage(h.stage).save_as(&old).unwrap();
+    h.stage = Project::open(&old).unwrap().stage;
+    let mesh = |h: &H| {
+        let c = bae_anim::evaluate_comp(&h.stage, &h.comp, Time::ZERO).unwrap();
+        let e = &c.layer(&solid).unwrap().effects[0];
+        let pins = pins(&e.children);
+        let density = e.param(DENSITY).and_then(Value::as_f64).unwrap();
+        let actual = rig(
+            &pins,
+            bae_render::IRect::new(0, 0, 200, 200),
+            |id| e.param(id),
+            density,
+            3.,
+        );
+        let original = Rig::new(grid(DVec2::splat(-4.5), DVec2::splat(204.5), 10.), &pins);
+        (actual, original)
+    };
+    let (before, original) = mesh(&h);
+    assert_eq!(before.mesh.tris.len(), 392);
+    assert_eq!(before.mesh.tris, original.mesh.tris);
+    assert_eq!(before.mesh.rest, original.mesh.rest);
+    // The Advanced mesh is present, but the file has no explicit triangle count.
+    let doc = bae_interop_ae::export::export(&h.stage, &Default::default());
+    let aep = bae_interop_ae::aep::encode(&doc, &|name: &str| {
+        bae_effects::registries::definition(name)
+            .as_deref()
+            .cloned()
+    })
+    .unwrap();
+    let has = |name: &[u8]| aep.windows(name.len()).any(|w| w == name);
+    assert!(has(b"ADBE FreePin3 Mesh Group"));
+    assert!(!has(b"ADBE FreePin3 Mesh Tri Count"));
+    let change = |h: &mut H, density| {
+        h.run("attr.set_many",json!({"edits":[{"path":effect,"attr":"param:0005","time":0,"value":Value::Float(density)}]}));
+    };
+    change(&mut h, 10.);
+    assert_eq!(h.value(&effect, "param:0008"), None);
+    change(&mut h, 9.);
+    assert_eq!(h.value(&effect, "param:0008"), Some(Value::Float(50.)));
+    change(&mut h, 10.);
+    let (after, _) = mesh(&h);
+    assert!((177..=239).contains(&after.mesh.tris.len()));
+    h.stage.undo(&h.author).unwrap();
+    h.stage.undo(&h.author).unwrap();
+    assert_eq!(h.value(&effect, "param:0008"), None);
+    assert_eq!(mesh(&h).0.mesh.tris, original.mesh.tris);
+
+    // The Legacy engine exposes the old density as 35 triangles per unit.
+    h.run(
+        "attr.set",
+        json!({"path":effect,"attr":"param:0001","value":Value::Int(1)}),
+    );
+    h.run(
+        "attr.set_expression",
+        json!({
+            "path": solid, "attr": "transform:position",
+            "source": "[effect(1).arap.mesh(1).triangles.value, value[1]]"
+        }),
+    );
+    let shown =
+        bae_anim::evaluate_attribute(&h.stage, &solid, "transform:position", Time::ZERO).unwrap();
+    assert_eq!(shown, Value::Vec3([350., 180., 0.]));
+}
+
+#[test]
+fn puppet_pins_can_be_grabbed_nine_screen_points_from_the_centre() {
+    let mut h = H::new();
+    let solid = h.solid([200.0, 100.0], [320.0, 180.0]);
+    h.select(&[&solid]);
+    h.frame(Vec::new(), Modifiers::NONE);
+    h.tools().lock().set(Tool::PuppetPosition);
+    let first = h.click(320.0, 180.0, Modifiers::NONE);
+    h.apply(&first);
+    let centre = h.screen(320.0, 180.0);
+    let press = centre + egui::vec2(9.0, 0.0);
+    h.move_to(press, Modifiers::NONE, Vec::new());
+    let pressed = h.pointer_button(press, true, Modifiers::NONE);
+    assert!(
+        h.shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Circle(c)
+        if c.center.distance(centre) < 0.1 && c.stroke.width >= 1.0
+            && bae_ui::theme::adjust(c.stroke.color, bae_ui::theme::Appearance::Light).r() < 60
+            && c.stroke.color.a() == 255)),
+        "the pin needs a dark edge even in Light"
+    );
+    assert!(
+        h.shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Circle(c)
+        if c.center.distance(centre) < 0.1 && c.stroke.color == egui::Color32::YELLOW
+            && c.stroke.width == 2.0 && 2.0 * c.radius + c.stroke.width == 10.0))
+    );
+    assert!(
+        pressed.invocations.is_empty(),
+        "a near press must not add another pin"
+    );
+    let release = press + egui::vec2(0.0, 20.0);
+    h.move_to(release, Modifiers::NONE, Vec::new());
+    let moved = h.pointer_button(release, false, Modifiers::NONE);
+    assert_eq!(moved.invocations.len(), 1);
+    assert_ne!(moved.invocations[0].id, "puppet.add_pin");
+    h.apply(&moved);
+    let effects = bae_motion::effect::effects_of(&h.stage, &solid);
+    assert_eq!(bae_motion::puppet::pins_of(&h.stage, &effects[0]).len(), 1);
+}
+
 #[test]
 fn puppet_pins_are_added_on_a_click_and_dragged_in_one_step() {
     let mut h = H::new();
@@ -18,6 +145,11 @@ fn puppet_pins_are_added_on_a_click_and_dragged_in_one_step() {
     let pins = bae_motion::puppet::pins_of(&h.stage, &effects[0]);
     assert_eq!(pins.len(), 1);
     let pin = pins[0].clone();
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert_eq!(
+        h.session().lock().selected_groups,
+        [format!("{solid}#{pin}")]
+    );
     // Layer pixels: the solid's centre.
     assert!(close(vec2v(h.value(&pin, "rest")), [100.0, 50.0]));
     // A second pin on the same effect.
@@ -52,19 +184,20 @@ fn puppet_pins_are_added_on_a_click_and_dragged_in_one_step() {
     };
     let fx = crate::props::effect_nodes(&h.stage, &solid);
     let (_, fx_children) = labels(&fx[0]);
-    let (mesh, mesh_children) = labels(fx_children.last().unwrap());
+    // (Its Compositing Options are after it.)
+    let (mesh, mesh_children) = labels(&fx_children[fx_children.len() - 2]);
     assert_eq!(mesh, "Mesh 1");
     let names: Vec<String> = mesh_children.iter().map(|n| labels(n).0).collect();
     assert_eq!(names, ["Density", "Expansion", "Deform"]);
     let (deform, pin_rows) = labels(&mesh_children[2]);
     assert_eq!(deform, "Deform");
-    let (first, props) = labels(&pin_rows[0]);
+    let (first, props) = labels(&pin_rows[1]);
     assert_eq!(first, "Puppet Pin 1");
     let names: Vec<String> = props.iter().map(|n| labels(n).0).collect();
     assert_eq!(names, ["Pin Type", "Position"]);
     // Shift adds the second pin; a drag moves both; Delete removes both in
     // one step (the effect stays).
-    let second = bae_motion::puppet::pins_of(&h.stage, &effects[0])[1].clone();
+    let second = bae_motion::puppet::pins_of(&h.stage, &effects[0])[0].clone();
     let pin_at = |h: &H, p: &PrimPath| {
         let ev = bae_anim::evaluate_comp(&h.stage, &h.comp, bae_model::Time::ZERO).unwrap();
         let v = ev.layer(&solid).unwrap().effects[0]
@@ -186,12 +319,16 @@ fn a_marquee_selects_puppet_pins() {
         "no pin added: {:?}",
         r.invocations
     );
-    assert_eq!(deleted(&mut h), json!([pins[0]]));
+    assert_eq!(
+        h.session().lock().selected_props,
+        [(pins[1].clone(), "position".to_owned())]
+    );
+    assert_eq!(deleted(&mut h), json!([pins[1]]));
     // Shift: a marquee around the other pin adds it to the selected one.
     h.click(260.0, 160.0, Modifiers::NONE);
     h.drag_to((440.0, 250.0), (360.0, 190.0), Modifiers::SHIFT);
     h.release((360.0, 190.0), Modifiers::SHIFT);
-    assert_eq!(deleted(&mut h), json!([pins[0], pins[1]]));
+    assert_eq!(deleted(&mut h), json!([pins[1], pins[0]]));
 }
 
 /// Cmd/Ctrl-dragging a pin records its motion (AE): the comp time runs on
@@ -262,14 +399,14 @@ fn a_pin_goes_on_the_mesh_as_it_is() {
     let effect = bae_motion::effect::effects_of(&h.stage, &solid)[0].clone();
     let pins = bae_motion::puppet::pins_of(&h.stage, &effect);
     assert_eq!(pins.len(), 2);
-    let rest = vec2v(h.value(&pins[1], "rest"));
+    let rest = vec2v(h.value(&pins[0], "rest"));
     assert!(
         (rest[0] - 160.0).abs() < 1e-6 && (rest[1] - 30.0).abs() < 1e-6,
         "{rest:?}"
     );
     let ev = bae_anim::evaluate_comp(&h.stage, &h.comp, bae_model::Time::ZERO).unwrap();
     let pins = bae_anim::puppet::pins(&ev.layer(&solid).unwrap().effects[0].children);
-    let by = pins[1].position - pins[1].rest;
+    let by = pins[0].position - pins[0].rest;
     assert!((by.x - 120.0).abs() < 1e-6 && by.y.abs() < 1e-6, "{by}");
     // Where the layer was, with the other one behind.
     let r = h.click(240.0, 160.0, Modifiers::NONE);
@@ -353,8 +490,8 @@ fn pins_are_selected_with_alt_and_select_all() {
     let pins = bae_motion::puppet::pins_of(&h.stage, &effect);
     assert_eq!(pins.len(), 4);
     // An Overlap pin does something from the start, as in AE.
-    assert_eq!(h.value(&pins[3], "in_front"), Some(Value::Float(50.0)));
-    assert_eq!(h.value(&pins[3], "extent"), Some(Value::Float(15.0)));
+    assert_eq!(h.value(&pins[0], "in_front"), Some(Value::Float(50.0)));
+    assert_eq!(h.value(&pins[0], "extent"), Some(Value::Float(15.0)));
     h.tools().lock().set(Tool::PuppetPosition);
     let row = |p: &PrimPath| format!("{solid}#{p}");
     let [a, b] = [h.screen(235.0, 145.0), h.screen(340.0, 215.0)];
@@ -364,12 +501,12 @@ fn pins_are_selected_with_alt_and_select_all() {
     h.move_to(b, Modifiers::ALT, Vec::new());
     h.pointer_button(b, false, Modifiers::ALT);
     let rows = |h: &H| h.session().lock().selected_groups.clone();
-    assert_eq!(rows(&h), [row(&pins[0]), row(&pins[1]), row(&pins[3])]);
+    assert_eq!(rows(&h), [row(&pins[0]), row(&pins[2]), row(&pins[3])]);
     // One pin, then all like it.
     h.click(250.0, 160.0, Modifiers::NONE);
-    assert_eq!(rows(&h), [row(&pins[0])]);
+    assert_eq!(rows(&h), [row(&pins[3])]);
     h.action_with(crate::actions::ids::SELECT_ALL, json!({}));
-    assert_eq!(rows(&h), [row(&pins[0]), row(&pins[1]), row(&pins[2])]);
+    assert_eq!(rows(&h), [row(&pins[1]), row(&pins[2]), row(&pins[3])]);
     assert_eq!(
         h.session().lock().selected_layers,
         std::slice::from_ref(&solid)
@@ -404,7 +541,7 @@ fn recording_moves_all_selected_pins() {
     let effect = bae_motion::effect::effects_of(&h.stage, &solid)[0].clone();
     for (pin, x) in bae_motion::puppet::pins_of(&h.stage, &effect)
         .iter()
-        .zip([40.0, 160.0])
+        .zip([160.0, 40.0])
     {
         let spec = query::attr_spec(&h.stage, pin, "position").unwrap();
         let (_, last) = spec.keyframes.iter().next_back().unwrap();
@@ -460,14 +597,16 @@ fn pins_show_with_other_tools_while_the_effect_is_selected() {
     h.apply(&r);
     let effect = bae_motion::effect::effects_of(&h.stage, &solid)[0].clone();
     let pin = bae_motion::puppet::pins_of(&h.stage, &effect)[0].clone();
+    // Let the new pin become selected, then leave only the layer selected.
+    h.frame(Vec::new(), Modifiers::NONE);
+    h.session().lock().selected_groups.clear();
     h.tools().lock().set(Tool::Selection);
     let at = h.screen(320.0, 180.0);
     let shown = |h: &mut H| {
         h.frame(Vec::new(), Modifiers::NONE);
         h.shapes.iter().any(|s| match &s.shape {
             egui::Shape::Circle(c) => {
-                c.center.distance(at) < 1.0
-                    && c.stroke.color == egui::Color32::from_rgb(250, 215, 40)
+                c.center.distance(at) < 1.0 && c.stroke.color == egui::Color32::YELLOW
             }
             _ => false,
         })
@@ -503,6 +642,8 @@ fn a_selected_pin_shows_its_motion_path() {
         .unwrap();
     h.tools().lock().set(Tool::Selection);
     h.frame(Vec::new(), Modifiers::NONE);
+    h.session().lock().selected_groups.clear();
+    h.frame(Vec::new(), Modifiers::NONE);
     assert!(h.viewer.motion_path.last.keys.is_empty(), "not selected");
     h.session().lock().selected_groups = vec![format!("{solid}#{pin}")];
     h.frame(Vec::new(), Modifiers::NONE);
@@ -525,4 +666,71 @@ fn a_selected_pin_shows_its_motion_path() {
         (moved[0] - 150.0).abs() < 0.5 && (moved[1] - 70.0).abs() < 0.5,
         "{moved:?}"
     );
+}
+
+/// With the Selection tool (V), visible puppet pins can be dragged directly
+/// while dragging away from pins still moves the layer without adding pins.
+#[test]
+fn selection_tool_drags_visible_puppet_pins_without_moving_layer() {
+    let mut h = H::new();
+    let solid = h.solid([200.0, 100.0], [320.0, 180.0]);
+    h.select(&[&solid]);
+    h.frame(Vec::new(), Modifiers::NONE);
+    h.tools().lock().set(Tool::PuppetPosition);
+    let r = h.click(320.0, 180.0, Modifiers::NONE);
+    h.apply(&r);
+    let effect = bae_motion::effect::effects_of(&h.stage, &solid)[0].clone();
+    let pin = bae_motion::puppet::pins_of(&h.stage, &effect)[0].clone();
+
+    // Switch to Selection tool with the Puppet effect selected so the pin shows.
+    h.session().lock().selected_groups = vec![format!("{solid}#{effect}")];
+    h.tools().lock().set(Tool::Selection);
+    h.frame(Vec::new(), Modifiers::NONE);
+
+    // Drag the pin: moves the pin, leaves the layer position untouched.
+    h.drag_to((320.0, 180.0), (350.0, 200.0), Modifiers::NONE);
+    let r = h.release((350.0, 200.0), Modifiers::NONE);
+    assert_eq!(r.invocations.len(), 1, "{:?}", r.invocations);
+    assert_eq!(r.invocations[0].id, "attr.set_many");
+    h.apply(&r);
+
+    let ev = bae_anim::evaluate_comp(&h.stage, &h.comp, bae_model::Time::ZERO).unwrap();
+    let layer = ev.layer(&solid).unwrap();
+    assert!(
+        close(
+            [layer.transform.position.x, layer.transform.position.y],
+            [320.0, 180.0],
+        ),
+        "dragging a pin must not move the layer: {:?}",
+        layer.transform.position
+    );
+    let moved = layer.effects[0]
+        .children
+        .iter()
+        .find(|c| c.path == pin)
+        .and_then(|c| c.get("position").cloned());
+    assert!(
+        close(vec2v(moved), [130.0, 70.0]),
+        "pin should move by drag delta"
+    );
+
+    // Drag away from the pin: normal layer move, no new pins added.
+    let offset = 12.0 / f64::from(h.viewer.last_view.unwrap().scale);
+    h.drag_to(
+        (350.0 + offset, 200.0),
+        (370.0 + offset, 200.0),
+        Modifiers::NONE,
+    );
+    let r = h.release((370.0 + offset, 200.0), Modifiers::NONE);
+    assert!(!r.invocations.is_empty());
+    assert!(
+        r.invocations.iter().all(|inv| inv.id != "puppet.add_pin"),
+        "Selection tool must not add puppet pins: {:?}",
+        r.invocations
+    );
+    h.apply(&r);
+    assert_eq!(bae_motion::puppet::pins_of(&h.stage, &effect).len(), 1);
+    let ev = bae_anim::evaluate_comp(&h.stage, &h.comp, bae_model::Time::ZERO).unwrap();
+    let pos = ev.layer(&solid).unwrap().transform.position;
+    assert!(close([pos.x, pos.y], [340.0, 180.0]), "{pos:?}");
 }

@@ -121,8 +121,32 @@ pub(crate) fn value(
     first: &mut bool,
     width: f32,
 ) -> Response {
+    value_with(
+        ui,
+        value,
+        range,
+        decimals,
+        unit,
+        label,
+        first,
+        width,
+        bae_ui::widgets::eval,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn value_with(
+    ui: &mut Ui,
+    value: &mut f64,
+    range: std::ops::RangeInclusive<f64>,
+    decimals: usize,
+    unit: &str,
+    label: &str,
+    first: &mut bool,
+    width: f32,
+    parse: fn(&str) -> Option<f64>,
+) -> Response {
     let display = move |v: f64| trimmed(v, decimals);
-    let parse = |t: &str| bae_ui::widgets::eval(t);
     ui.add(
         HotNumber::new(value)
             .range(range)

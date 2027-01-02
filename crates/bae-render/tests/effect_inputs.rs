@@ -24,6 +24,73 @@ fn p(s: &str) -> PrimPath {
     PrimPath::new(s).unwrap()
 }
 
+/// A plug-in can ask about its input before asking for the scene's optional
+/// facts or keyframes. Its own keyed control does not animate the solid.
+#[test]
+fn still_lights_checks_the_layer_through_its_parents() {
+    use bae_render::eval::EvaluatorFrames;
+    use bae_render::fixture::SceneBuilder;
+    use bae_render::{CompEvaluator, MockEvaluator};
+
+    let mut b = SceneBuilder::new();
+    let comp = b
+        .comp(
+            "still",
+            320,
+            180,
+            bae_model::FrameRate::FPS_25,
+            Time::from_seconds(10.0),
+        )
+        .unwrap();
+    let layer = b
+        .solid_layer(
+            &comp,
+            "owner",
+            [0.24, 0.41, 0.66, 1.0],
+            [320, 180],
+            [0.0; 2],
+        )
+        .unwrap();
+    b.prim(&format!("{layer}/effects"), "Folder").unwrap();
+    let fx = b.prim(&format!("{layer}/effects/probe"), "Effect").unwrap();
+    b.set(&fx, "match_name", Value::String("BAE Still Lights".into()))
+        .unwrap();
+    let slider = bae_model::effect::param_attr(2);
+    b.key(&fx, &slider, Time::ZERO, Value::Float(1.0)).unwrap();
+    let fixed = |b: &SceneBuilder| {
+        let mut evaluator = MockEvaluator::new(None);
+        let c = evaluator
+            .evaluate(b.stage(), &comp, Time::from_seconds(8.0))
+            .unwrap();
+        let frames = EvaluatorFrames {
+            stage: b.stage(),
+            evaluator: &mut evaluator,
+        };
+        let layers = bae_render::graph::scene_layers(&c, Some(&frames), LayerDetail::Placement);
+        let owner = layers.iter().find(|l| l.path == layer).unwrap();
+        assert!(owner.solid_source);
+        assert_eq!(frames.parameter_keys(&fx, &[]).len(), 1);
+        owner.fixed_layer
+    };
+    assert!(fixed(&b));
+    let parent = b.layer(&comp, "parent", "null", None).unwrap();
+    let root = b.layer(&comp, "root", "null", None).unwrap();
+    b.set(&layer, "parent", Value::PrimRef(parent.clone()))
+        .unwrap();
+    b.set(&parent, "parent", Value::PrimRef(root.clone()))
+        .unwrap();
+    assert!(fixed(&b));
+    b.key(&root, "transform:rotation", Time::ZERO, Value::Float(0.0))
+        .unwrap();
+    assert!(!fixed(&b));
+    let other = b.layer(&comp, "other", "null", None).unwrap();
+    b.set(&parent, "parent", Value::PrimRef(other.clone()))
+        .unwrap();
+    assert!(fixed(&b));
+    b.expression(&other, "transform:rotation", "time").unwrap();
+    assert!(!fixed(&b));
+}
+
 fn def(match_name: &str) -> EffectDef {
     EffectDef {
         match_name: match_name.into(),
@@ -37,7 +104,7 @@ fn def(match_name: &str) -> EffectDef {
 }
 
 /// Test effect: outputs the image it asked for. Param 1: layer, 2: stage
-/// (0 source, 1 masks, 2 effects & masks), 3: time offset in seconds, 4: read
+/// (0 source, 1 masks, 2 effects & masks, 3 before this effect), 3: time offset in seconds, 4: read
 /// all of its own masks instead.
 struct Read(EffectDef);
 
@@ -48,6 +115,20 @@ fn dependency(params: &EffectParams<'_>) -> Option<LayerDependency> {
     let stage = match params.popup(2) {
         Some(1) => LayerStage::Masks,
         Some(2) => LayerStage::EffectsAndMasks,
+        Some(4) => LayerStage::Checkout(Box::new(bae_render::effect::LayerCheckout {
+            comp: Some(p("/comps/inside")),
+            before: None,
+            full: false,
+        })),
+        Some(5) => LayerStage::Checkout(Box::new(bae_render::effect::LayerCheckout {
+            comp: None,
+            before: None,
+            full: true,
+        })),
+        Some(3) => LayerStage::BeforeEffect {
+            effect: params.effect.path.clone(),
+            native_motion_blur: true,
+        },
         _ => LayerStage::Source,
     };
     let offset = params.float(3).unwrap_or(0.0);
@@ -91,6 +172,27 @@ impl Effect for Read {
     }
 }
 
+/// Clears `out` to `color`.
+fn fill(ctx: &mut EncodeContext<'_>, out: &GpuImage, color: wgpu::Color) {
+    ctx.encoder()
+        .begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("test.fill"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &out.view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(color),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+}
+
 /// Full-surface effect that draws white once its pipeline is ready.
 struct White(EffectDef);
 
@@ -119,23 +221,7 @@ impl Effect for White {
             IRect::new(px(roi.x0), px(roi.y0), px(roi.x1), px(roi.y1)),
             s,
         )?;
-        ctx.encoder()
-            .begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("test.white"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &out.view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
+        fill(ctx, &out, wgpu::Color::WHITE);
         Ok(out)
     }
 }
@@ -180,6 +266,23 @@ fn solid(name: &str, color: [f32; 4]) -> RenderLayer {
             height: 32,
         },
     )
+}
+
+/// Shape layers: an opaque card.
+struct Cards;
+
+impl bae_render::source::SourceProvider for Cards {
+    fn id(&self) -> &str {
+        bae_render::anim::SHAPE_PROVIDER
+    }
+
+    fn source(
+        &self,
+        content: &bae_render::CustomContent,
+    ) -> Result<Arc<dyn bae_render::LayerSource>, RenderError> {
+        let size = content.size.unwrap();
+        Ok(Arc::new(bae_render::bars::ColorBars::new(size, None)))
+    }
 }
 
 /// A mask over the left half of a layer.
@@ -326,6 +429,95 @@ fn a_whole_surface_is_shared_by_the_tiles() {
     assert_eq!(renders.load(std::sync::atomic::Ordering::Relaxed), 1);
 }
 
+/// Text and shapes are read where they are in the comp, at every stage, before their
+/// time and hidden or not (AE 26.2.1); a solid is read as it is.
+#[test]
+fn a_shape_is_read_where_it_is_in_the_comp() {
+    let Some(gpu) = gpu() else { return };
+    let mut r = renderer(gpu);
+    r.providers_mut().register(Arc::new(Cards));
+    let mut comp = scene(RED, read("a", 0, 0.0, false));
+    // 24 by 24 pixels, from 36 on: over the right point only.
+    let a = &mut comp.layers[1];
+    a.content = LayerContent::Custom(bae_render::CustomContent {
+        provider: bae_render::anim::SHAPE_PROVIDER.into(),
+        prim: a.path.clone(),
+        size: Some([24, 24]),
+        hash: 7,
+        data: Arc::new(()),
+    });
+    a.transform = glam::DAffine2::from_translation(glam::DVec2::new(36.0, 4.0));
+    a.active = false;
+    let alpha = |r: &mut Renderer, comp: &RenderComp| pixel(r, comp, None).map(|p| p[3]);
+    // Its source: the mask (over its left 32 pixels, inverted: over all of it) is not on.
+    comp.layers[1].masks[0].inverted = true;
+    assert_eq!(alpha(&mut r, &comp), [0, 255]);
+    comp.layers[0].effects = vec![read("a", 1, 0.0, false)];
+    assert_eq!(alpha(&mut r, &comp), [0, 0]);
+    comp.layers[1].masks[0].inverted = false;
+    assert_eq!(alpha(&mut r, &comp), [0, 255]);
+    comp.layers[0].effects = vec![read("a", 2, 0.0, false)];
+    assert_eq!(alpha(&mut r, &comp), [0, 255]);
+}
+
+#[test]
+fn the_checkout_can_receive_all_texels_while_the_viewer_is_at_half_size() {
+    struct Size(EffectDef, Arc<std::sync::Mutex<Vec<[u32; 2]>>>);
+    impl Effect for Size {
+        fn def(&self) -> &EffectDef {
+            &self.0
+        }
+        fn layer_dependencies(&self, params: &EffectParams<'_>) -> Vec<LayerDependency> {
+            dependency(params).into_iter().collect()
+        }
+        fn render(
+            &self,
+            ctx: &mut EncodeContext<'_>,
+            params: &EffectParams<'_>,
+            input: &GpuImage,
+            _: IRect,
+        ) -> Result<GpuImage, RenderError> {
+            let frame = ctx.effect_layer(&dependency(params).unwrap()).unwrap();
+            self.1.lock().unwrap().push(frame.texel_size());
+            Ok(input.clone())
+        }
+    }
+    let Some(gpu) = gpu() else { return };
+    let mut r = Renderer::new(gpu);
+    let sizes = Arc::new(std::sync::Mutex::new(Vec::new()));
+    r.effects_mut()
+        .register(Arc::new(Size(def("test.read"), sizes.clone())));
+    let request = RenderRequest {
+        resolution: bae_render::Resolution::Half,
+        ..RenderRequest::full()
+    };
+    let mut comp = scene(RED, read("a", 5, 0., false));
+    comp.layers[1].masks.clear();
+    let frame = r.render_frame(&comp, &request).unwrap();
+    assert_eq!(frame.image.texel_size(), [32, 16]);
+    assert_eq!(*sizes.lock().unwrap(), [[64, 32]]);
+    println!("full checkout 64x32 in a 32x16 preview");
+}
+
+#[test]
+fn an_effect_can_read_the_hidden_layer_in_a_nested_comp_at_its_own_time() {
+    let Some(gpu) = gpu() else { return };
+    let mut r = renderer(gpu);
+    let mut inner = RenderComp::new(p("/comps/inside"), 64, 32);
+    inner.time = Time::from_seconds(1.);
+    let mut card = solid("card", RED);
+    card.path = p("/comps/inside/layers/card");
+    card.visible = false;
+    let mut effect = read("a", 4, 1., false);
+    effect.params[0].1 = Value::PrimRef(card.path.clone());
+    inner.layers.push(card);
+    let mut outer = scene([0., 1., 0., 1.], effect);
+    outer.layers[1].content = LayerContent::Comp(Arc::new(inner));
+    let samples = pixel(&mut r, &outer, None);
+    assert_eq!(samples, [[255, 0, 0, 255]; 2]);
+    println!("red at both samples inside the hidden precomp");
+}
+
 #[test]
 fn stages_follow_ae_layer_popup() {
     let Some(gpu) = gpu() else { return };
@@ -372,6 +564,86 @@ fn circular_references_fall_back_to_masks() {
     assert!(frame.warnings.iter().any(|w| w.contains("circular")));
 }
 
+/// `read` of all of layer `layer`, by an effect of layer `by`, with AE's menu beside it.
+fn read_all(by: &str, layer: &str) -> RenderEffect {
+    let mut effect = read(layer, 2, 0.0, false);
+    effect.path = p(&format!("/comps/main/layers/{by}/effects/read"));
+    let menu = bae_model::effect::layer_stage_id(1);
+    effect.params.push((menu, Value::Int(3)));
+    effect
+}
+
+/// Two layers that read each other with their effects each get the other with its masks
+/// alone (AE 26.2.1), not with some of its effects.
+#[test]
+fn a_loop_gives_the_layers_without_their_effects() {
+    let Some(gpu) = gpu() else { return };
+    let mut r = renderer(gpu);
+    let mut comp = scene(RED, read_all("b", "a"));
+    let white = RenderEffect {
+        path: p("/comps/main/layers/a/effects/white"),
+        effect: "test.white".into(),
+        enabled: true,
+        params: Vec::new(),
+    };
+    comp.layers[1].effects = vec![read_all("a", "b"), white];
+    let [l, rt] = pixel(&mut r, &comp, None);
+    assert_eq!((l, rt[3]), ([255, 0, 0, 255], 0));
+    // It is no loop when the other reads this one's source.
+    let source = read("b", 0, 0.0, false).params;
+    comp.layers[1].effects[0].params = source;
+    assert_eq!(pixel(&mut r, &comp, None), [[255; 4]; 2]);
+}
+
+/// AE 26.2.1: an adjustment layer read by another layer's effect is its solid with its
+/// masks, never with its effects; one whose own effect is set to it is what is below it.
+#[test]
+fn an_adjustment_layer_is_read_without_its_effects() {
+    let Some(gpu) = gpu() else { return };
+    let mut r = renderer(gpu);
+    let mut comp = scene(RED, read_all("b", "a"));
+    comp.layers[1].adjustment = true;
+    comp.layers[1].effects = vec![RenderEffect {
+        path: p("/comps/main/layers/a/effects/white"),
+        effect: "test.white".into(),
+        enabled: true,
+        params: Vec::new(),
+    }];
+    let [l, rt] = pixel(&mut r, &comp, None);
+    assert_eq!((l, rt[3]), ([255, 0, 0, 255], 0));
+
+    const GREEN: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
+    for stage in 0..3 {
+        let mut comp = RenderComp::new(p("/comps/main"), 64, 32);
+        let mut top = solid("b", RED);
+        top.adjustment = true;
+        let mut white = read("b", stage, 0.0, false);
+        white.path = p("/comps/main/layers/b/effects/white");
+        white.effect = "test.white".into();
+        top.effects = vec![white, read("b", stage, 0.0, false)];
+        comp.layers = vec![top, solid("a", GREEN)];
+        assert_eq!(pixel(&mut r, &comp, None), [[0, 255, 0, 255]; 2], "{stage}");
+    }
+}
+
+/// A null draws nothing, and is its solid for an effect that is set to it (AE 26.2.1).
+#[test]
+fn a_null_is_read_as_its_solid() {
+    let Some(gpu) = gpu() else { return };
+    let mut r = renderer(gpu);
+    let mut comp = scene(RED, read("a", 0, 0.0, false));
+    let solid = std::mem::take(&mut comp.layers[1].content);
+    comp.layers[1].read_as = Some(Box::new(solid));
+    assert_eq!(pixel(&mut r, &comp, None), [[255, 0, 0, 255]; 2]);
+    comp.layers[0].effects = vec![read("a", 1, 0.0, false)];
+    let [l, rt] = pixel(&mut r, &comp, None);
+    assert_eq!((l, rt[3]), ([255, 0, 0, 255], 0));
+    // Seen in the comp it is still nothing.
+    comp.layers.remove(0);
+    comp.layers[0].visible = true;
+    assert_eq!(pixel(&mut r, &comp, None).map(|p| p[3]), [0, 0]);
+}
+
 #[test]
 fn mask_coverage_reaches_the_effect() {
     let Some(gpu) = gpu() else { return };
@@ -396,6 +668,139 @@ impl CompFrames for Later {
         comp.time = time;
         Ok(Some(comp))
     }
+}
+
+/// Frames in which a layer goes on before its in point and after its out point.
+struct GoesOn(RenderComp);
+
+impl CompFrames for GoesOn {
+    fn comp_at(&mut self, _: &PrimPath, _: Time) -> Result<Option<RenderComp>, RenderError> {
+        Ok(None)
+    }
+
+    fn comp_beyond(
+        &mut self,
+        _: &PrimPath,
+        _: Time,
+        layer: &PrimPath,
+    ) -> Result<Option<RenderComp>, RenderError> {
+        assert_eq!(layer.name(), "a");
+        Ok(Some(self.0.clone()))
+    }
+}
+
+/// A layer that is over, or has not begun, is read all the same (AE 26.2.1).
+#[test]
+fn a_layer_is_read_outside_its_time() {
+    let Some(gpu) = gpu() else { return };
+    let mut r = renderer(gpu);
+    let all = scene(RED, read("a", 0, 0.0, false));
+    let mut over = all.clone();
+    over.layers[1].active = false;
+    over.layers[1].content = LayerContent::None;
+    let read = pixel(&mut r, &over, Some(&mut GoesOn(all)));
+    assert_eq!(read, [[255, 0, 0, 255]; 2]);
+}
+
+/// Adjustment layers over a grey that gets brighter, each with an effect that shows what is
+/// below its layer a second later.
+fn waits(count: usize, time: Time) -> RenderComp {
+    let mut comp = RenderComp::new(p("/comps/main"), 64, 32);
+    comp.time = time;
+    let level = time.as_seconds() as f32 / 32.0;
+    comp.layers = (0..count)
+        .map(|i| {
+            let name = format!("wait{i}");
+            let mut layer = solid(&name, [1.0; 4]);
+            layer.adjustment = true;
+            layer.effects = vec![RenderEffect {
+                path: p(&format!("/comps/main/layers/{name}/effects/read")),
+                ..read(&name, 3, 1.0, false)
+            }];
+            layer
+        })
+        .chain([solid("grey", [level, level, level, 1.0])])
+        .collect();
+    comp
+}
+
+struct Waits(usize, Vec<Time>);
+
+impl CompFrames for Waits {
+    fn comp_at(&mut self, _: &PrimPath, time: Time) -> Result<Option<RenderComp>, RenderError> {
+        self.1.push(time);
+        Ok(Some(waits(self.0, time)))
+    }
+}
+
+/// AE 26.2.1: an effect can see the backdrop past the adjustment layer's
+/// out point. The backdrop itself still changes with the requested time.
+#[test]
+fn an_adjustment_reads_the_backdrop_past_its_out_point() {
+    struct Trimmed;
+    impl CompFrames for Trimmed {
+        fn comp_at(&mut self, _: &PrimPath, time: Time) -> Result<Option<RenderComp>, RenderError> {
+            let mut comp = waits(1, time);
+            comp.layers[0].out_point = Time::from_seconds(0.5);
+            Ok(Some(comp))
+        }
+    }
+    let Some(gpu) = gpu() else { return };
+    let mut r = renderer(gpu);
+    let mut comp = waits(1, Time::ZERO);
+    comp.layers[0].out_point = Time::from_seconds(0.5);
+    for shown in pixel(&mut r, &comp, Some(&mut Trimmed)) {
+        assert!(shown[0].abs_diff(8) <= 1 && shown[3] == 255, "{shown:?}");
+    }
+}
+
+/// What is below an adjustment layer at another time is planned once, however many above it
+/// come by it: else each layer more would double the work, and 24 never end.
+#[test]
+fn a_stack_that_reads_other_times_is_planned_once() {
+    let Some(gpu) = gpu() else { return };
+    let mut r = renderer(gpu);
+    let count = 24;
+    let mut frames = Waits(count, Vec::new());
+    let [left, right] = pixel(&mut r, &waits(count, Time::ZERO), Some(&mut frames));
+    let level = (count as f32 / 32.0 * 255.0).round() as u8;
+    for shown in [left, right] {
+        assert!(
+            shown[0].abs_diff(level) <= 1 && shown[3] == 255,
+            "{shown:?}"
+        );
+    }
+    assert_eq!(frames.1.len(), count);
+}
+
+/// [`Later`], noting the times it is asked for.
+#[derive(Default)]
+struct Noted(Vec<Time>);
+
+impl CompFrames for Noted {
+    fn comp_at(&mut self, comp: &PrimPath, time: Time) -> Result<Option<RenderComp>, RenderError> {
+        self.0.push(time);
+        Later.comp_at(comp, time)
+    }
+}
+
+/// However many effects of a frame read another time, the comp is evaluated there once.
+#[test]
+fn another_time_is_evaluated_once_a_frame() {
+    let Some(gpu) = gpu() else { return };
+    let mut r = renderer(gpu);
+    let mut comp = scene(RED, read("a", 0, 1.0, false));
+    comp.layers[0].effects = (0..12)
+        .map(|i| RenderEffect {
+            path: p(&format!("/comps/main/layers/b/effects/read{i}")),
+            ..read("a", i % 3, 1.0 + (i / 6) as f64, false)
+        })
+        .collect();
+    let mut frames = Noted::default();
+    let [l, _] = pixel(&mut r, &comp, Some(&mut frames));
+    assert_eq!(l, [0, 255, 0, 255]);
+    let seconds: Vec<f64> = frames.0.iter().map(|t| t.as_seconds()).collect();
+    assert_eq!(seconds, [1.0, 2.0]);
 }
 
 #[test]
@@ -835,6 +1240,26 @@ impl Effect for Reads {
     }
 }
 
+/// Says how often it was drawn.
+struct Counts(EffectDef, Arc<std::sync::atomic::AtomicUsize>);
+
+impl Effect for Counts {
+    fn def(&self) -> &EffectDef {
+        &self.0
+    }
+
+    fn render(
+        &self,
+        _ctx: &mut EncodeContext<'_>,
+        _params: &EffectParams<'_>,
+        input: &GpuImage,
+        _output_roi: IRect,
+    ) -> Result<GpuImage, RenderError> {
+        self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(input.clone())
+    }
+}
+
 /// A layer that stands still, or changes its colour and moves in every frame.
 struct Coming {
     changes: bool,
@@ -842,6 +1267,8 @@ struct Coming {
     matte: bool,
     /// [`Reads`] follows.
     read: bool,
+    /// [`Counts`] comes before.
+    count: bool,
     next: Vec<Time>,
 }
 
@@ -868,6 +1295,15 @@ impl Coming {
                 shape: rect_path(0.0, 0.0, 40.0 + time.as_seconds(), 32.0),
                 ..left_half("b")
             }];
+        }
+        if self.count {
+            let count = RenderEffect {
+                path: p("/comps/main/layers/b/effects/counts"),
+                effect: "test.counts".into(),
+                enabled: true,
+                params: Vec::new(),
+            };
+            comp.layers[0].effects.insert(0, count);
         }
         if self.read {
             comp.layers[0].effects.push(RenderEffect {
@@ -932,6 +1368,7 @@ fn frames_started_ahead_are_not_part_of_the_picture() {
                 changes,
                 matte,
                 read,
+                count: false,
                 next: vec![second(n + 1), second(n + 2)],
             };
             let comp = coming.at(second(n));
@@ -941,4 +1378,212 @@ fn frames_started_ahead_are_not_part_of_the_picture() {
         assert_eq!(seen.0, rendered, "changes: {changes}");
         assert_eq!(seen.1[..2], [second(2), second(3)]);
     }
+}
+
+/// What an effect starts coming frames with is drawn once, though each of the next frames
+/// reads it again: in playback, too, which else keeps only what stays the same.
+#[test]
+fn what_the_next_frames_read_is_drawn_once() {
+    let Some(gpu) = gpu() else { return };
+    let second = |n: u32| Time::from_seconds(f64::from(n));
+    for playback in [true, false] {
+        let mut r = renderer(Arc::clone(&gpu));
+        r.set_continuous_preview(playback);
+        let (seen, drawn) = (Arc::default(), Arc::default());
+        let starts = Starts(def("test.starts"), seen, Default::default());
+        r.effects_mut().register(Arc::new(starts));
+        let counts = Counts(def("test.counts"), Arc::clone(&drawn));
+        r.effects_mut().register(Arc::new(counts));
+        // (Times of their own: renderers of one GPU share what they keep. Later it has left.)
+        let first = if playback { 1 } else { 9 };
+        for n in first..first + 6 {
+            let mut coming = Coming {
+                changes: true,
+                matte: false,
+                read: false,
+                count: true,
+                next: vec![second(n + 1), second(n + 2)],
+            };
+            let comp = coming.at(second(n));
+            pixel(&mut r, &comp, Some(&mut coming));
+        }
+        let drawn = drawn.load(std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(drawn, 6 + 2, "playback: {playback}");
+    }
+}
+
+/// Shows a part of its input: as wide as parameter 1 says, as tall as the time does.
+struct Crop(EffectDef, Arc<std::sync::atomic::AtomicUsize>);
+
+impl Effect for Crop {
+    fn def(&self) -> &EffectDef {
+        &self.0
+    }
+
+    fn varies_with_time(&self, _params: &EffectParams<'_>) -> bool {
+        true
+    }
+
+    fn render(
+        &self,
+        ctx: &mut EncodeContext<'_>,
+        params: &EffectParams<'_>,
+        input: &GpuImage,
+        _output_roi: IRect,
+    ) -> Result<GpuImage, RenderError> {
+        self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let out = ctx.allocate(input.rect, input.pixel_scale)?;
+        let [w, h] = input.texel_size();
+        let wide = (f64::from(w) * params.float(1).unwrap()).round() as u32;
+        let tall = h / 4 + params.time.as_seconds() as u32 % 8 * h / 16;
+        fill(ctx, &out, wgpu::Color::TRANSPARENT);
+        ctx.encoder().copy_texture_to_texture(
+            input.texture.as_image_copy(),
+            out.texture.as_image_copy(),
+            wgpu::Extent3d {
+                width: wide.clamp(1, w),
+                height: tall.clamp(1, h),
+                depth_or_array_layers: 1,
+            },
+        );
+        Ok(out)
+    }
+}
+
+/// Starts the frames that come next, as a plug-in with several processes does.
+struct Ahead(EffectDef);
+
+impl Effect for Ahead {
+    fn def(&self) -> &EffectDef {
+        &self.0
+    }
+
+    fn starts_ahead(&self, params: &EffectParams<'_>) -> Vec<(Time, LayerDependency)> {
+        let (layer, effect) = (p("/comps/main/layers/b"), &params.effect.path);
+        let before = |t: &Time| LayerDependency::before_effect(layer.clone(), *t, effect.clone());
+        params.ahead.iter().map(|t| (*t, before(t))).collect()
+    }
+
+    fn render(
+        &self,
+        _ctx: &mut EncodeContext<'_>,
+        _params: &EffectParams<'_>,
+        input: &GpuImage,
+        _output_roi: IRect,
+    ) -> Result<GpuImage, RenderError> {
+        Ok(input.clone())
+    }
+}
+
+/// A layer that changes in every frame, with a parameter and a picture that are edited.
+#[derive(Clone)]
+struct Edited {
+    wide: f64,
+    red: f32,
+    next: Vec<Time>,
+}
+
+impl CompFrames for Edited {
+    fn comp_at(&mut self, _comp: &PrimPath, time: Time) -> Result<Option<RenderComp>, RenderError> {
+        let effect = |name: &str, params| RenderEffect {
+            path: p(&format!("/comps/main/layers/b/effects/{name}")),
+            effect: format!("test.{name}"),
+            enabled: true,
+            params,
+        };
+        let seconds = time.as_seconds();
+        let wide = Value::Float(self.wide + seconds % 4.0 / 16.0);
+        let mut comp = scene(RED, effect("ahead", Vec::new()));
+        comp.layers[0].content = solid("b", [self.red, seconds as f32 / 256.0, 1.0, 1.0]).content;
+        comp.layers[0]
+            .effects
+            .insert(0, effect("crop", vec![(1, wide)]));
+        comp.time = time;
+        Ok(Some(comp))
+    }
+
+    fn next_times(&self) -> &[Time] {
+        &self.next
+    }
+}
+
+/// What is kept for the next frames is only taken for the same picture: playback goes on from
+/// the same time at once after a parameter was changed, the layer shows something else, both
+/// were undone, and at another resolution and depth. Each frame is the one drawn anew.
+#[test]
+fn what_is_kept_for_the_next_frames_is_what_they_would_draw() {
+    use bae_render::{BitDepth, RendererConfig, Resolution, WorkFormat};
+    let Some(gpu) = gpu() else { return };
+    let second = |n: u32| Time::from_seconds(f64::from(n));
+    let renderer = |layer_cache| {
+        let config = RendererConfig {
+            frame_cache_bytes: 0,
+            layer_cache,
+            ..RendererConfig::default()
+        };
+        let mut r = Renderer::with_config(Arc::clone(&gpu), config);
+        let drawn = Arc::<std::sync::atomic::AtomicUsize>::default();
+        let crop = Crop(def("test.crop"), Arc::clone(&drawn));
+        r.effects_mut().register(Arc::new(crop));
+        r.effects_mut().register(Arc::new(Ahead(def("test.ahead"))));
+        (r, drawn)
+    };
+    let (mut playback, drawn) = renderer(true);
+    playback.set_continuous_preview(true);
+    let (mut anew, _) = renderer(false);
+    let as_it_was = Edited {
+        wide: 0.25,
+        red: 0.5,
+        next: Vec::new(),
+    };
+    let wider = Edited {
+        wide: 0.5,
+        ..as_it_was.clone()
+    };
+    let redder = Edited {
+        red: 1.0,
+        ..as_it_was.clone()
+    };
+    let (eight, float) = (WorkFormat::Rgba16Float, WorkFormat::Rgba32Float);
+    let mut seen = std::collections::HashSet::new();
+    for (depth, format, resolution) in [
+        (BitDepth::Bpc8, eight, Resolution::Full),
+        (BitDepth::Bpc8, eight, Resolution::Half),
+        (BitDepth::Float32, float, Resolution::Full),
+        (BitDepth::Bpc8, eight, Resolution::Full),
+    ] {
+        let request = RenderRequest {
+            depth,
+            format,
+            resolution,
+            ..RenderRequest::default()
+        };
+        for (edit, edited) in [&as_it_was, &wider, &redder, &as_it_was]
+            .into_iter()
+            .enumerate()
+        {
+            let before = drawn.load(std::sync::atomic::Ordering::Relaxed);
+            for n in 60..64 {
+                let mut frames = Edited {
+                    next: vec![second(n + 1), second(n + 2)],
+                    ..edited.clone()
+                };
+                let comp = frames.comp_at(&p("/comps/main"), second(n));
+                let comp = comp.unwrap().unwrap();
+                let mut picture = |r: &mut Renderer| {
+                    let frame = r.render_frame_with(&comp, &request, Some(&mut frames));
+                    let read = r.read_rgba8(&frame.unwrap(), OutputAlpha::Premultiplied);
+                    read.unwrap().data
+                };
+                let (kept, new) = (picture(&mut playback), picture(&mut anew));
+                assert!(kept == new, "{request:?}, edit {edit}, {n} s");
+                seen.insert(new);
+            }
+            // (Four frames, and two that come.)
+            let drawn = drawn.load(std::sync::atomic::Ordering::Relaxed) - before;
+            assert!(drawn <= 6, "{request:?}, edit {edit}: drawn {drawn} times");
+        }
+    }
+    // They are not the same all the time: each frame of an edit at each resolution.
+    assert!(seen.len() >= 4 * 3 * 2, "{}", seen.len());
 }

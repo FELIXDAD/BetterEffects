@@ -126,6 +126,12 @@ pub enum NoticeKind {
     /// The plugin process took more memory than there is room for and was stopped; the
     /// detail says how much.
     TooMuchMemory,
+    /// An effect took too long when it was drawn for the first time ([`crate::trial`]).
+    TooSlow,
+    /// The plugin has something to tell the user: the detail.
+    Says,
+    /// The plugin crashed while it made motion blur of its own, and draws without now.
+    NoOwnBlur,
 }
 
 /// A message about a plugin for the user.
@@ -148,28 +154,45 @@ impl Notice {
             NoticeKind::Crashed => "crashed and will be restarted",
             NoticeKind::Disabled => "stopped working and was disabled for this session",
             NoticeKind::TooMuchMemory => "took too much memory and was stopped",
+            NoticeKind::TooSlow => "is too slow for this graphics card and was switched off",
+            NoticeKind::Says => "says",
+            NoticeKind::NoOwnBlur => {
+                "stopped while it drew motion blur of its own, and goes on without"
+            }
         };
         format!("Plugin {} {what}: {}", self.plugin, self.detail)
     }
 }
 
-/// Notices waiting for the UI (shared by the host and every native plugin).
+#[derive(Debug, Default)]
+struct PendingNotices {
+    pending: Vec<Notice>,
+    /// Keep these across UI drains, including restarts of a plug-in runner.
+    reported: BTreeSet<(String, String)>,
+}
+
+/// Notices waiting for the UI (shared by the host and its plugins).
 #[derive(Clone, Debug, Default)]
-pub struct Notices(Arc<Mutex<Vec<Notice>>>);
+pub struct Notices(Arc<Mutex<PendingNotices>>);
 
 impl Notices {
     /// Posts a notice (also logged).
     pub fn post(&self, notice: Notice) {
         tracing::warn!("{}", notice.text());
         let mut list = self.0.lock();
-        if list.len() < 64 {
-            list.push(notice);
+        if list.pending.len() < 64
+            && (notice.kind != NoticeKind::RenderFailed
+                || list
+                    .reported
+                    .insert((notice.plugin.clone(), notice.detail.clone())))
+        {
+            list.pending.push(notice);
         }
     }
 
     /// Takes the pending notices.
     pub fn take(&self) -> Vec<Notice> {
-        std::mem::take(&mut *self.0.lock())
+        std::mem::take(&mut self.0.lock().pending)
     }
 }
 
@@ -369,12 +392,11 @@ enum Backend {
 /// A native library of one plugin, in or out of process, with its health.
 pub struct NativePlugin {
     id: String,
+    file_version: u64,
     backend: Backend,
     info: LibraryInfo,
     disabled: AtomicBool,
     notices: Notices,
-    /// Render errors already reported (one notice per distinct message).
-    reported: Mutex<BTreeSet<String>>,
 }
 
 impl std::fmt::Debug for NativePlugin {
@@ -445,12 +467,7 @@ impl NativePlugin {
             CallError::Status { status, .. } if *status == BAE_ERR_PANIC => {
                 (NoticeKind::Disabled, true)
             }
-            CallError::Status { .. } | CallError::Failed(_) => {
-                if !self.reported.lock().insert(detail.clone()) {
-                    return;
-                }
-                (NoticeKind::RenderFailed, false)
-            }
+            CallError::Status { .. } | CallError::Failed(_) => (NoticeKind::RenderFailed, false),
         };
         if disable && self.disabled.swap(true, Ordering::Relaxed) {
             return;
@@ -504,11 +521,11 @@ pub fn load_plugin(
     check_exports(manifest, &info).map_err(err)?;
     Ok(Arc::new(NativePlugin {
         id: id.to_owned(),
+        file_version: bae_render::effect::file_variant(&path),
         backend,
         info,
         disabled: AtomicBool::new(false),
         notices: notices.clone(),
-        reported: Mutex::new(BTreeSet::new()),
     }))
 }
 
@@ -1131,6 +1148,10 @@ const UNBOUNDED: IRect = IRect {
 };
 
 impl Effect for NativeEffect {
+    fn variant(&self) -> u64 {
+        self.plugin.file_version
+    }
+
     fn def(&self) -> &EffectDef {
         &self.def
     }
@@ -1238,6 +1259,33 @@ pub fn effects_of<'a>(
 #[cfg(test)]
 mod query_tests {
     use super::*;
+
+    #[test]
+    fn repeated_render_errors_are_announced_once_per_plugin() {
+        let notices = Notices::default();
+        let failed = |plugin: &str, detail: &str| Notice {
+            kind: NoticeKind::RenderFailed,
+            plugin: plugin.into(),
+            detail: detail.into(),
+        };
+        let first = failed("A", "512");
+        notices.post(first.clone());
+        notices.post(first.clone());
+        assert_eq!(notices.take(), std::slice::from_ref(&first));
+        notices.clone().post(first);
+        let different = [failed("B", "512"), failed("A", "513")];
+        for notice in &different {
+            notices.post(notice.clone());
+        }
+        assert_eq!(notices.take(), different);
+        let message = Notice {
+            kind: NoticeKind::Says,
+            ..failed("A", "512")
+        };
+        notices.post(message.clone());
+        notices.post(message.clone());
+        assert_eq!(notices.take(), [message.clone(), message]);
+    }
 
     #[test]
     fn a_full_checkout_can_serve_the_same_frame_but_not_a_crop_or_new_time() {

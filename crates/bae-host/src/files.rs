@@ -262,8 +262,7 @@ pub fn with_project_extension(path: PathBuf) -> PathBuf {
 }
 
 /// Under the list of what an AE project cannot have.
-pub const WITHOUT_QUESTION: &str =
-    "Save anyway, without these? They stay in the open project until it is closed.";
+pub const WITHOUT_QUESTION: &str = "Save without these items?";
 /// Under the list of what BAE did not read of an AE project.
 pub const UNREAD_QUESTION: &str = "Save anyway, without these?";
 
@@ -287,7 +286,7 @@ pub fn save_error(path: &Path, error: &anyhow::Error) -> String {
         )
     });
     if let Some(refused) = refused {
-        reason = refused.text.clone();
+        reason = format!("{}\n\n{}", path.display(), refused.text);
     } else if files_gone {
         reason = tr(FILES_GONE).replace("{file}", &path.display().to_string());
     } else if replaced {

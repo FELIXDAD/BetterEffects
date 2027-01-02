@@ -124,6 +124,7 @@ pub struct CreateOrbitNullParams {
 
 impl Command for CreateOrbitNull {
     type Params = CreateOrbitNullParams;
+    bae_model::read_command_params!(CreateOrbitNullParams { cameras, time = default });
     type Output = LayersOutput;
     const ID: &'static str = "camera.create_orbit_null";
     const TITLE: &'static str = "Create Orbit Null";
@@ -199,6 +200,7 @@ pub struct ControlLightParams {
 
 impl Command for ControlLightWithCamera {
     type Params = ControlLightParams;
+    bae_model::read_command_params!(ControlLightParams { lights, time = default });
     type Output = LayersOutput;
     const ID: &'static str = "light.control_with_camera";
     const TITLE: &'static str = "Control Light with Camera";
@@ -245,7 +247,7 @@ impl Command for ControlLightWithCamera {
             if let Some(parent) = parent_of(tx, light) {
                 set(tx, &camera, "parent", Value::PrimRef(parent))?;
             }
-            set(tx, light, "name", Value::String(light_name.clone()))?;
+            crate::rename::rename(tx, light, &light_name)?;
             let cam = quoted(&camera_name);
             let mut edits = vec![
                 (

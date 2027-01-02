@@ -7,6 +7,32 @@ use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
 use super::*;
 
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_about_names_the_installed_version_and_platform() {
+    let mut h = gui();
+    h.state_mut().invoke(Invocation::new(ids::ABOUT));
+    settle(&mut h);
+    assert!(h.state().workspace.preferences_open());
+    assert!(find_text(&h, bae_platform::VERSION).is_some());
+    assert!(find_text(&h, "Linux · macOS · Windows").is_some());
+    assert!(
+        find_text(
+            &h,
+            "Free, open-source software for motion graphics and compositing."
+        )
+        .is_some()
+    );
+    assert!(
+        find_text(
+            &h,
+            "Open .aep projects. Native AE plug-ins cannot run on Linux."
+        )
+        .is_some()
+    );
+    assert!(bae_aex::unused(None).is_empty());
+}
+
 fn open_general(h: &mut Ui) {
     key(h, Modifiers::COMMAND | Modifiers::ALT, Key::Semicolon);
     settle(h);
@@ -52,9 +78,22 @@ fn shortcut_opens_startup_repair_ok_applies_levels_of_undo() {
     assert_eq!(undos, 2);
 }
 
+/// Linux registers projects with the desktop at install time.
+#[cfg(target_os = "linux")]
+#[test]
+fn file_association_waits_for_the_default_app() {
+    let mut h = gui();
+    open_general(&mut h);
+    h.get_by_label("Show Preferences in Folder");
+    for label in ["File Association", "Set to BAE", "Restore to After Effects"] {
+        assert!(h.query_by_label(label).is_none(), "{label}");
+    }
+}
+
 /// Startup & Repair ends with BAE's File Association group: opening
 /// Preferences asks the shell for the default app of After Effects projects,
 /// the buttons wait greyed for the answer, then show it (#866).
+#[cfg(any(windows, target_os = "macos"))]
 #[test]
 fn file_association_waits_for_the_default_app() {
     use crate::file_association::{AepDefault, SET_BAE};
@@ -104,12 +143,15 @@ fn folders_are_listed_and_buttons_are_for_the_row_chosen() {
         found,
         whose,
     };
-    h.state_mut().workspace.set_folders(&[
+    let folders = [
         folder("/own", Whose::Bae, None),
         folder("/ae", Whose::AfterEffects, Some(12)),
         folder("/mine", Whose::Added, Some(3)),
-    ]);
+    ];
+    h.state_mut().workspace.set_folders(&folders);
     settle(&mut h);
+    h.get_by_label("Manage Installed Plug-ins...");
+    assert!(h.query_by_label("Plug-ins Not Loaded").is_none());
     let greyed = |h: &Ui, label: &str| h.get_by_label(label).accesskit_node().is_disabled();
     assert!(greyed(&h, "Remove") && greyed(&h, "Open Folder"));
     h.get_by_label_contains("/ae, ").click();
@@ -306,6 +348,84 @@ fn language_switches_without_restart() {
     h.get_by_label("Cancel").click();
     settle(&mut h);
     assert_eq!(bae_ui::i18n::lang(), bae_ui::Lang::Zh);
+}
+
+#[test]
+fn language_pack_survives_menu_refresh_and_restart() {
+    if !in_child(
+        "acceptance::settings::language_pack_survives_menu_refresh_and_restart",
+        &[("BAE_LANG", "zh")],
+    ) {
+        return;
+    }
+    crate::i18n::init_from_env();
+    let mut h = gui();
+    let spaces = h.state_mut().app.registry::<bae_ui::WorkspacePreset>();
+    let maps = h.state_mut().app.registry::<bae_ui::Keymap>();
+    let prefs = h.state().prefs.clone();
+    let italian = bae_ui::data::Entry {
+        id: "data:org.example.language.studio".into(),
+        kind: "language".into(),
+        name: "Italiano".into(),
+        category: "it".into(),
+        path: Default::default(),
+        payload: bae_ui::data::language(br#"{"Window":"Finestra"}"#).unwrap(),
+    };
+    let refresh = || {
+        bae_ui_motion::data::publish(vec![italian.clone()], &spaces, &maps, &prefs);
+    };
+    refresh();
+    assert_eq!(bae_ui::tr("Window"), "窗口");
+    for accept in [false, true] {
+        h.state_mut().workspace.show_settings(Some("appearance"));
+        settle(&mut h);
+        h.state_mut()
+            .workspace
+            .settings_dialog()
+            .set(keys::LANGUAGE, italian.id.as_str());
+        settle(&mut h);
+        assert_eq!(prefs.current().str(keys::LANGUAGE), "system");
+        assert_eq!(bae_ui::tr("Window"), "Finestra");
+        // The shell asks the market to refresh localized names before the next frame.
+        let menu = bae_ui::i18n::language_key();
+        refresh();
+        assert_eq!(
+            bae_ui::tr("Window"),
+            "Finestra",
+            "menu refresh discarded the preview"
+        );
+        assert_eq!(bae_ui::i18n::language_key(), menu, "repeated refresh");
+        h.get_by_label(if accept { "OK" } else { "Cancel" }).click();
+        settle(&mut h);
+        refresh();
+        assert_eq!(
+            bae_ui::tr("Window"),
+            if accept { "Finestra" } else { "窗口" }
+        );
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("preferences.json");
+    let (disk, _) = bae_prefs::PrefsStore::open(&file);
+    disk.set((*prefs.current()).clone()).unwrap();
+    let (reopened, _) = bae_prefs::PrefsStore::open(&file);
+    let saved = reopened.current();
+    assert_eq!(saved.str(keys::LANGUAGE), italian.id);
+    bae_ui_motion::data::publish(Vec::new(), &spaces, &maps, &reopened);
+    crate::i18n::init_for_plugins(saved.str(keys::LANGUAGE));
+    bae_ui_motion::data::publish(vec![italian.clone()], &spaces, &maps, &reopened);
+    crate::i18n::init_from_env();
+    crate::i18n::apply_setting(saved.str(keys::LANGUAGE));
+    assert_eq!(bae_ui::tr("Window"), "Finestra");
+    let menu = bae_ui::i18n::language_key();
+    let mut updated = italian;
+    updated.payload = bae_ui::data::language(br#"{"Window":"Finestra nuova"}"#).unwrap();
+    bae_ui_motion::data::publish(vec![updated], &spaces, &maps, &reopened);
+    assert_ne!(bae_ui::i18n::language_key(), menu);
+    assert_eq!(bae_ui::tr("Window"), "Finestra nuova");
+    let menu = bae_ui::i18n::language_key();
+    crate::i18n::apply_setting("en");
+    assert_ne!(bae_ui::i18n::language_key(), menu);
+    assert_eq!(bae_ui::tr("Window"), "Window");
 }
 
 #[test]

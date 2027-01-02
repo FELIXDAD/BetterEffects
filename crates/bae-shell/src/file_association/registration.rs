@@ -121,7 +121,33 @@ pub fn register(registry: &impl Registry, exe: &Path) -> std::io::Result<bool> {
     let files = register_project_files(registry, exe, &command)?;
     let folders = register_project_folders(registry, exe, &command)?;
     let ae = register_ae_projects(registry, exe, &command)?;
-    Ok(files || folders || ae)
+    let invites = register_invitations(registry, exe)?;
+    Ok(files || folders || ae || invites)
+}
+
+/// Register only the bae: protocol. Treat everything after -- as data,
+/// even if another application passes a malformed URL with extra arguments.
+fn register_invitations(registry: &impl Registry, exe: &Path) -> std::io::Result<bool> {
+    let class = r"Software\Classes\bae";
+    let open = r"Software\Classes\bae\shell\open\command";
+    if registry
+        .get(open, "")
+        .as_deref()
+        .and_then(program)
+        .is_some_and(|p| !named_bae(p))
+    {
+        return Ok(false);
+    }
+    let command = format!(r#""{}" -- "%1""#, exe.display());
+    if !writes(registry, open, exe, &command, || {
+        registry.get(class, "URL Protocol").as_deref() == Some("")
+    }) {
+        return Ok(false);
+    }
+    registry.set(class, "", "URL:BAE Invitation")?;
+    registry.set(class, "URL Protocol", "")?;
+    registry.set(open, "", &command)?;
+    Ok(true)
 }
 
 /// Whether this BAE writes the class whose `shell\<verb>\command` is `open`
@@ -351,7 +377,23 @@ mod tests {
         registry.command(&format!(r"{class}\shell\{verb}\command"))
     }
 
-    /// The first start registers everything; the next one writes nothing.
+    #[test]
+    fn registers_the_bae_url_without_reassigning_a_project_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let me = exe(tmp.path(), "BAE test", "bae.exe", 100);
+        let registry = Fake::default();
+        register(&registry, &me).unwrap();
+        assert_eq!(
+            registry
+                .get(r"Software\Classes\bae", "URL Protocol")
+                .as_deref(),
+            Some("")
+        );
+        let handler = registry.command(r"bae\shell\open\command").unwrap();
+        assert_eq!(handler, format!(r#""{}" -- "%1""#, me.display()));
+        assert_eq!(opens(&registry), Some(command(&me)));
+    }
+
     #[test]
     fn the_first_start_registers_and_the_next_writes_nothing() {
         let tmp = tempfile::tempdir().unwrap();

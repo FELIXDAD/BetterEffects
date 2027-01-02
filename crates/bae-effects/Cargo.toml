@@ -18,6 +18,7 @@ roxmltree = "0.21.2"
 glam.workspace = true
 kurbo.workspace = true
 bae-app.workspace = true
+bae-catalog.workspace = true
 bae-color.workspace = true
 bae-gpu.workspace = true
 bae-i18n.workspace = true

@@ -1,14 +1,22 @@
 //! The UI layer shared by the window and the headless smoke test: the egui
 //! renderer on the shared device and the `bae-ui` workbench.
 
+pub(crate) mod about;
+mod card_memory;
 pub(crate) mod clear_cache;
 pub(crate) mod crash_repair;
+pub(crate) mod downloads;
 mod follow;
 mod home;
+pub(crate) mod performance;
 mod renderer;
+pub(crate) mod step_notice;
 mod workspace;
 
 pub use renderer::{UiOutput, UiRenderer};
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) use workspace::AUDIO_HARDWARE;
+pub(crate) use workspace::STAYED;
 #[cfg(test)]
 pub use workspace::ShortcutRow;
 #[cfg(test)]

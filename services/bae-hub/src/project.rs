@@ -3,8 +3,8 @@
 //!
 //! The directory uses the shared-folder format of `bae-sync` (`docs/spec/sync.md`
 //! §4): the hub is client `hub` and appends to `updates/<doc>/hub.log`, compacted
-//! into a snapshot when it grows, unless that snapshot is larger than a log
-//! record (`ProjectStatus::not_compacted`: the log keeps growing). On start the
+//! into a snapshot for small logs only. Large logs keep their independent
+//! update records instead of encoding a full snapshot on upload. On start the
 //! relay reads it back through the same transport, so loading, saving and crash
 //! repair are `bae-sync`'s code.
 //! Like any shared-folder peer it is written at most every few hundred
@@ -40,6 +40,10 @@ use crate::error::HubError;
 
 /// The hub's own client ID: in its `Hello`s and as the name of its logs.
 pub const HUB_CLIENT: &str = "hub";
+
+// Unit tests exercise the standalone diagnostic messages. The desktop
+// integration tests build the library without the standalone feature.
+const ADMIN_REPORTS: bool = cfg!(any(feature = "standalone", test));
 
 /// How long loading the project directory may take before connections are
 /// accepted anyway (they then upload what the hub has not read yet; harmless).
@@ -242,6 +246,10 @@ impl Project {
         self.status.lock().expect("status lock").clone()
     }
 
+    pub fn idle_since(&self) -> Option<Instant> {
+        self.status.lock().expect("status lock").idle_since
+    }
+
     /// The relay thread is still running.
     pub fn is_running(&self) -> bool {
         self.thread
@@ -301,10 +309,16 @@ fn hub_client() -> ClientId {
     ClientId::new(HUB_CLIENT).expect("valid client ID")
 }
 
+// Half the target update size: import one large frame before reading
+// another. Keep the same headroom for optional compaction so a segmented
+// upload does not freeze a second copy of the live document into tables.
+const LARGE_UPDATE: usize = 4 << 20;
+
 /// Settings of the project directory's `DirTransport`.
 fn store_dir_config() -> DirConfig {
     DirConfig {
         poll_interval: STORE_POLL,
+        compact_max_bytes: LARGE_UPDATE,
         watch: false,
         // The cleanup of departed clients (spec 4.7) is off by default. A
         // project directory of the hub normally holds only the hub's own logs,
@@ -390,8 +404,21 @@ impl StoreNotes {
         };
         self.link(handle);
         self.seen = Some((handle, seq));
-        self.warn_not_saved(project, &notes);
-        self.update(project, notes);
+        // The desktop has no administrative API. Keep store failure signals,
+        // without collecting document names or formatting diagnostics for it.
+        if ADMIN_REPORTS {
+            self.warn_not_saved(project, &notes);
+            self.update(project, notes);
+        } else {
+            if self.not_saved.is_empty() && !notes.not_written.is_empty() {
+                tracing::warn!("some shared edits could not be saved");
+            }
+            if self.not_compacted.is_empty() && !notes.not_compacted.is_empty() {
+                tracing::warn!("some shared edits could not be compacted");
+            }
+            self.not_saved = notes.not_written;
+            self.not_compacted = notes.not_compacted;
+        }
     }
 
     /// The project directory's link `handle` closed, and its notes `after`
@@ -653,6 +680,7 @@ fn size(n: usize) -> String {
 fn client_config(relay: &Relay, max_backlog: usize) -> SessionConfig {
     let mut config = relay.peer_config();
     config.max_backlog = Some(max_backlog);
+    config.receive_bytes_per_pump = LARGE_UPDATE as u64;
     config
 }
 
@@ -830,7 +858,9 @@ impl RelayThread {
     }
 
     fn serve(self, mut relay: Relay, mut store: Option<PeerHandle>, mut notes: StoreNotes) {
-        let mut peers: BTreeMap<PeerHandle, PeerInfo> = BTreeMap::new();
+        // Relay assigns increasing handles. Keep the same order as its peer
+        // vector without a second tree of per-connection metadata.
+        let mut peers: Vec<(PeerHandle, PeerInfo)> = Vec::new();
         let mut retry_store_at: Option<Instant> = None;
         let mut idle_since = Some(Instant::now());
         let (mut received, mut sent) = (0u64, 0u64);
@@ -862,12 +892,10 @@ impl RelayThread {
                         tracing::info!(
                             project = %self.id,
                             peer = ?handle,
-                            addr = %info.addr,
-                            token = %info.token,
                             access = info.access.as_str(),
                             "client connected"
                         );
-                        peers.insert(handle, info);
+                        peers.push((handle, info));
                         let _ = reply.send(handle);
                         connected = true;
                     }
@@ -883,8 +911,9 @@ impl RelayThread {
             for (handle, e) in out.disconnected {
                 if Some(handle) == store {
                     self.store_failed(&e, &mut store, &mut retry_store_at);
-                } else if let Some(info) = peers.remove(&handle) {
-                    tracing::info!(project = %self.id, peer = ?handle, addr = %info.addr, reason = %e, "client disconnected");
+                } else if let Some(i) = peers.iter().position(|p| p.0 == handle) {
+                    peers.remove(i);
+                    tracing::info!(project = %self.id, peer = ?handle, "client disconnected");
                 }
             }
             notes.check(&self.id, &relay, store);
@@ -949,23 +978,27 @@ impl RelayThread {
         // its last edits and closed at the same moment would otherwise take
         // the hub's closing frame for the answer to its own and report the
         // edits as delivered, while nothing read them.
-        let closing: Vec<PeerHandle> = (peers.keys().copied())
+        let mut closing: Vec<PeerHandle> = peers
+            .iter()
+            .map(|p| p.0)
             .filter(|h| relay.start_closing(*h))
             .collect();
         let deadline = Instant::now() + CLIENTS_CLOSE_WAIT;
-        while peers.keys().any(|h| closing.contains(h)) && Instant::now() < deadline {
+        while !closing.is_empty() && Instant::now() < deadline {
             let out = relay.pump();
             self.log_skipped(out.errors, &peers);
             for (handle, e) in out.disconnected {
                 if Some(handle) == store {
                     self.store_failed(&e, &mut store, &mut retry_store_at);
-                } else if let Some(info) = peers.remove(&handle) {
-                    tracing::info!(project = %self.id, peer = ?handle, addr = %info.addr, reason = %e, "client disconnected");
+                } else if let Some(i) = peers.iter().position(|p| p.0 == handle) {
+                    peers.remove(i);
+                    closing.retain(|h| *h != handle);
+                    tracing::info!(project = %self.id, peer = ?handle, "client disconnected");
                 }
             }
             std::thread::sleep(self.ticks.active);
         }
-        let silent = peers.keys().filter(|h| closing.contains(h)).count();
+        let silent = closing.len();
         if silent > 0 {
             tracing::info!(project = %self.id, clients = silent, "clients did not answer the hub going away in time");
         }
@@ -989,8 +1022,12 @@ impl RelayThread {
         if let Some(handle) = store
             && let Some((closed, after)) = relay.close_peer_with_notes(handle)
         {
-            notes.closed(&self.id, handle, &after);
-            self.report_closed(&relay, closed, &after);
+            if ADMIN_REPORTS {
+                notes.closed(&self.id, handle, &after);
+                self.report_closed(&relay, closed, &after);
+            } else if closed.is_err() {
+                tracing::error!("the last shared edits may not be saved");
+            }
         }
         drop(relay);
         tracing::info!(project = %self.id, "project closed");
@@ -1008,10 +1045,16 @@ impl RelayThread {
     fn log_skipped(
         &self,
         errors: impl IntoIterator<Item = (PeerHandle, SyncError)>,
-        peers: &BTreeMap<PeerHandle, PeerInfo>,
+        peers: &[(PeerHandle, PeerInfo)],
     ) {
+        if !ADMIN_REPORTS {
+            if errors.into_iter().next().is_some() {
+                tracing::warn!("could not send a shared update");
+            }
+            return;
+        }
         for (handle, e) in errors {
-            let info = peers.get(&handle);
+            let info = peers.iter().find(|p| p.0 == handle).map(|p| &p.1);
             match &e {
                 SyncError::MessageTooLarge {
                     doc: Some(doc),
@@ -1021,7 +1064,6 @@ impl RelayThread {
                     tracing::warn!(
                         project = %self.id,
                         peer = ?handle,
-                        addr = ?info.map(|i| i.addr),
                         error = %e,
                         "a document does not fit in one message to this client; it is not \
                          sent to it until the client has more of it from elsewhere or \
@@ -1039,7 +1081,6 @@ impl RelayThread {
                     tracing::warn!(
                         project = %self.id,
                         peer = ?handle,
-                        addr = ?info.map(|i| i.addr),
                         error = %e,
                         "a collaborator's presence (a very long selection) does not fit in \
                          one message to this client; it is not shown to it until a smaller \
@@ -1128,13 +1169,18 @@ impl RelayThread {
     fn publish_status(
         &self,
         relay: &Relay,
-        peers: &BTreeMap<PeerHandle, PeerInfo>,
+        peers: &[(PeerHandle, PeerInfo)],
         store: Option<PeerHandle>,
         notes: &StoreNotes,
         idle_since: Option<Instant>,
         received: u64,
         sent: u64,
     ) {
+        // Only the idle timeout needs a status field in the desktop host.
+        if !ADMIN_REPORTS {
+            self.status.lock().expect("status lock").idle_since = idle_since;
+            return;
+        }
         let clients: BTreeMap<PeerHandle, Option<ClientId>> = relay.peers().into_iter().collect();
         let status = ProjectStatus {
             peers: peers
@@ -1172,6 +1218,89 @@ mod tests {
     use std::fs;
 
     use super::*;
+
+    #[test]
+    fn hub_imports_a_large_frame_before_reading_the_next() {
+        use bae_sync::{MemDocs, MemoryTransport, Message, SyncSession};
+
+        let mut session = SyncSession::new(client_config(&Relay::new(hub_client()), 16 << 20));
+        let mut source = MemDocs::new();
+        let mut docs = MemDocs::new();
+        let (mut client, mut link) = MemoryTransport::pair();
+        let keys = ["root", "anim/a"].map(|s| DocKey::parse(s).unwrap());
+        for key in &keys {
+            source.load(key.clone(), &base()).unwrap();
+            let d = source.get(key).unwrap();
+            d.get_map("m").insert("large", "a".repeat(5 << 20)).unwrap();
+            d.commit();
+            client
+                .send(Message::Updates {
+                    doc: key.clone(),
+                    version: d.oplog_vv(),
+                    data: source.export_updates(key, &Default::default()).unwrap(),
+                })
+                .unwrap();
+        }
+        for key in &keys {
+            let out = session.pump(&mut docs, &mut link).unwrap();
+            assert!(out.errors.is_empty());
+            assert_eq!(out.received, 1);
+            assert_eq!(docs.version(key), source.version(key));
+        }
+    }
+
+    #[test]
+    fn hub_skips_large_automatic_snapshots_but_still_repairs_a_lost_log() {
+        use bae_sync::{MemDocs, Message};
+
+        let temp = tempfile::tempdir().unwrap();
+        let mut store = DirTransport::open(temp.path(), hub_client(), store_dir_config()).unwrap();
+        while store.recv().unwrap().is_some() {}
+        let key = DocKey::parse("root").unwrap();
+        let mut source = MemDocs::new();
+        source.load(key.clone(), &base()).unwrap();
+        let d = source.get(&key).unwrap();
+        let update = |size, before| {
+            d.get_map("m").insert("value", "x".repeat(size)).unwrap();
+            d.commit();
+            Message::Updates {
+                doc: key.clone(),
+                version: d.oplog_vv(),
+                data: source.export_updates(&key, &before).unwrap(),
+            }
+        };
+        // A small log can still ask. By the time the worker answers the
+        // live document may have grown well past the compaction budget.
+        // The first record sets the baseline. Only an append can request compaction.
+        store.send(update(50, Default::default())).unwrap();
+        store.send(update(2 << 20, d.oplog_vv())).unwrap();
+        assert!(matches!(
+            store.recv().unwrap(),
+            Some(Message::SnapshotRequest { .. })
+        ));
+        assert!(!store.send_snapshot_of(&key, d));
+        let large = update(6 << 20, d.oplog_vv());
+        assert!(store.send_snapshot_of(&key, d));
+        store.send(large).unwrap();
+        assert!(store.recv().unwrap().is_none());
+        assert_eq!(store.stats().records_written, 3);
+        fs::remove_file(store.log_path(&key)).unwrap();
+        store.send(update(100, d.oplog_vv())).unwrap();
+        assert!(matches!(
+            store.recv().unwrap(),
+            Some(Message::SnapshotRequest { .. })
+        ));
+        assert!(!store.send_snapshot_of(&key, d));
+        store
+            .send(Message::Snapshot {
+                doc: key.clone(),
+                version: d.oplog_vv(),
+                data: source.export_snapshot(&key).unwrap(),
+            })
+            .unwrap();
+        assert!(store.log_path(&key).exists());
+        assert!(store.not_written().is_empty());
+    }
 
     #[test]
     fn project_ids() {
@@ -1345,12 +1474,10 @@ mod tests {
     fn the_too_large_warning_says_what_helps() {
         let check = |hub_max_mib: u64| {
             let mut c = HubConfig::new(".");
-            c.apply_file(
-                crate::config::FileConfig::parse(&format!(
-                    "[limits]\nmax_message_mib = {hub_max_mib}"
-                ))
-                .unwrap(),
-            );
+            c.limits.max_message = (hub_max_mib as usize) << 20;
+            c.limits.max_incoming = c.limits.max_message;
+            c.limits.max_unsent =
+                HubLimits::max_unsent_for(c.limits.max_message, c.limits.max_backlog);
             c.validate().is_ok()
         };
         let layer = DocKey::parse("anim/a").unwrap();
@@ -2327,8 +2454,8 @@ mod tests {
 
     /// Which side logs a layer that does not fit in one message (what
     /// deploy/README.md and the README tell admins). The hub warns when it
-    /// holds a layer it cannot send to a client: grown in edits that each
-    /// fit, a newcomer lacks all of them. A client whose own edit does not
+    /// holds an indivisible edit larger than the newcomer's limit, not
+    /// when just the sum is too large. A client whose own edit does not
     /// fit skips it and reports it itself: nothing reaches the hub, which
     /// logs nothing.
     #[test]
@@ -2387,14 +2514,16 @@ mod tests {
             pump_until(&mut clients, "a note", |c| c[1].has_all_of(&c[0], "anim/a"));
         }
         clients.push(TestClient::join(&project, "late", &base, LIMIT));
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while !log.text().contains("does not fit") {
-            assert!(Instant::now() < deadline, "no warning");
-            for c in &mut clients {
-                c.pump();
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        }
+        pump_until(&mut clients, "the segmented layer", |c| {
+            c[2].has_all_of(&c[0], "anim/a")
+        });
+        assert_eq!(log.text(), "", "the notes fit in separate frames");
+        // Even one of the notes cannot fit on this link.
+        clients.push(TestClient::join(&project, "narrow", &base, LIMIT / 4));
+        let layer = DocKey::parse("anim/a").unwrap();
+        pump_until(&mut clients, "the warning and the missing layer", |c| {
+            log.text().contains("does not fit") && c[3].session.behind(&c[3].docs).contains(&layer)
+        });
         project.shutdown();
         let text = log.text();
         assert_eq!(text.lines().count(), 1, "{text}");
@@ -2404,10 +2533,8 @@ mod tests {
                 && text.contains("for document anim/a"),
             "{text}"
         );
-        // The hint knows what this client said it takes (`PeerInfo`): as
-        // little as the hub sends, so raising the hub's alone does not help.
-        assert!(text.contains("only raising both"), "{text}");
-        assert!(!clients[2].has_all_of(&clients[0], "anim/a"));
+        assert!(text.contains("the client takes at most 16 KiB"), "{text}");
+        assert!(!clients[3].has_all_of(&clients[0], "anim/a"));
         assert!(clients.iter().all(|c| c.too_large.len() <= 1));
     }
 

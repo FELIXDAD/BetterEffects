@@ -619,7 +619,6 @@ field	AEGP_SoundDataFormat		encoding
 field	AEGP_SoundDataFormat		bytes_per_sampleL
 field	AEGP_SoundDataFormat		num_channelsL
 suite	AE Plugin Helper Suite	1	PF_GetCurrentTool
-suite	AE Plugin Helper Suite2	2	*
 suite	AEGP Artisan Util Suite	1	AEGP_GetGlobalContextFromInstanceContext
 suite	AEGP Artisan Util Suite	1	AEGP_GetInstanceContextFromRenderContext
 suite	AEGP Artisan Util Suite	1	AEGP_GetInstanceContextFromQueryContext
@@ -2855,6 +2854,8 @@ suite	AEGP Register Suite	6	AEGP_RegisterIdleHook
 suite	AEGP Register Suite	6	AEGP_RegisterTracker
 suite	AEGP Register Suite	6	AEGP_RegisterInteractiveArtisan
 suite	AEGP Register Suite	6	AEGP_RegisterPresetLocalizationString
+suite	AEGP Register Suite	7	*
+suite	AEGP Register Suite	8	*
 suite	AEGP Render Asyc Manager Suite	1	AEGP_CheckoutOrRender_ItemFrame_AsyncManager
 suite	AEGP Render Asyc Manager Suite	1	AEGP_CheckoutOrRender_LayerFrame_AsyncManager
 suite	AEGP Render Options Suite	1	AEGP_NewFromItem
@@ -3401,7 +3402,6 @@ suite	AEGP World Suite	3	AEGP_FastBlur
 suite	AEGP World Suite	3	AEGP_NewPlatformWorld
 suite	AEGP World Suite	3	AEGP_DisposePlatformWorld
 suite	AEGP World Suite	3	AEGP_NewReferenceFromPlatformWorld
-suite	DRAWBOT Surface Suite	2	*
 suite	PF AE Adv App Suite	1	PF_SetProjectDirty
 suite	PF AE Adv App Suite	1	PF_SaveProject
 suite	PF AE Adv App Suite	1	PF_SaveBackgroundState
@@ -3483,6 +3483,7 @@ suite	PF AE App Suite	7	PF_GetMouse
 suite	PF AE App Suite	7	PF_InvalidateRect
 suite	PF AE App Suite	7	PF_ConvertLocalToGlobal
 suite	PF AE App Suite	7	PF_GetColorAtGlobalPoint
+suite	PF ANSI Suite	2	*
 suite	PF AngleParamSuite	1	PF_GetFloatingPointValueFromAngleDef
 suite	PF Background Frame Suite	1	AddSupportedBackgroundTransferMode
 suite	PF Background Frame Suite	1	GetBackgroundFrame
@@ -3579,13 +3580,11 @@ suite	PF ColorFloat Suite	1	Hue
 suite	PF ColorFloat Suite	1	Lightness
 suite	PF ColorFloat Suite	1	Saturation
 suite	PF ColorParamSuite	1	PF_GetFloatingPointColorFromColorDef
-suite	PF Effect Custom UI Overlay Theme Suite	1	*
 suite	PF Effect Custom UI Suite	1	PF_GetDrawingReference
 suite	PF Effect Custom UI Suite	2	PF_GetDrawingReference
 suite	PF Effect Custom UI Suite	2	PF_GetContextAsyncManager
 suite	PF Effect Sequence Data Suite	1	PF_GetConstSequenceData
 suite	PF Effect UI Suite	1	PF_SetOptionsButtonName
-suite	PF Fill Matte Suite	1	*
 suite	PF Fill Matte Suite	2	fill
 suite	PF Fill Matte Suite	2	fill16
 suite	PF Fill Matte Suite	2	fill_float
@@ -3608,7 +3607,6 @@ suite	PF GPU Device Suite	1	DisposeGPUWorld
 suite	PF GPU Device Suite	1	GetGPUWorldData
 suite	PF GPU Device Suite	1	GetGPUWorldSize
 suite	PF GPU Device Suite	1	GetGPUWorldDeviceIndex
-suite	PF Handle Suite	1	*
 suite	PF Handle Suite	2	host_new_handle
 suite	PF Handle Suite	2	host_lock_handle
 suite	PF Handle Suite	2	host_unlock_handle
@@ -3746,6 +3744,22 @@ suite	PF World Transform Suite	1	copy
 suite	PF World Transform Suite	1	copy_hq
 suite	PF World Transform Suite	1	transfer_rect
 suite	PF World Transform Suite	1	transform_world
+suite	Premiere Memory Manager Suite	4	ReserveMemory
+suite	Premiere Memory Manager Suite	4	GetMemoryManagerSize
+suite	Premiere Memory Manager Suite	4	AddBlock
+suite	Premiere Memory Manager Suite	4	TouchBlock
+suite	Premiere Memory Manager Suite	4	RemoveBlock
+suite	Premiere Memory Manager Suite	4	NewPtrClear
+suite	Premiere Memory Manager Suite	4	NewPtr
+suite	Premiere Memory Manager Suite	4	GetPtrSize
+suite	Premiere Memory Manager Suite	4	SetPtrSize
+suite	Premiere Memory Manager Suite	4	NewHandle
+suite	Premiere Memory Manager Suite	4	NewHandleClear
+suite	Premiere Memory Manager Suite	4	PrDisposePtr
+suite	Premiere Memory Manager Suite	4	DisposeHandle
+suite	Premiere Memory Manager Suite	4	SetHandleSize
+suite	Premiere Memory Manager Suite	4	GetHandleSize
+suite	Premiere Memory Manager Suite	4	AdjustReservedMemorySize
 suite	SP Basic Suite	4	AcquireSuite
 suite	SP Basic Suite	4	ReleaseSuite
 suite	SP Basic Suite	4	IsEqual
@@ -3753,6 +3767,16 @@ suite	SP Basic Suite	4	AllocateBlock
 suite	SP Basic Suite	4	FreeBlock
 suite	SP Basic Suite	4	ReallocateBlock
 suite	SP Basic Suite	4	Undefined
+suite	AEGP Artisan Util Suite	2	AEGP_GetGlobalContextFromInstanceContext
+suite	AEGP Artisan Util Suite	2	AEGP_GetInstanceContextFromRenderContext
+suite	AEGP Artisan Util Suite	2	AEGP_GetInstanceContextFromQueryContext
+suite	AEGP Artisan Util Suite	2	AEGP_GetGlobalData
+suite	AEGP Artisan Util Suite	2	AEGP_GetInstanceData
+suite	AEGP Artisan Util Suite	2	AEGP_GetRenderData
+suite	AEGP Text Layer Suite	2	AEGP_GetNewTextOutlines
+suite	AEGP Text Layer Suite	2	AEGP_DisposeTextOutlines
+suite	AEGP Text Layer Suite	2	AEGP_GetNumTextOutlines
+suite	AEGP Text Layer Suite	2	AEGP_GetIndexedTextOutline
 suite	PF AE Channel Suite	1	PF_GetLayerChannelCount
 suite	PF AE Channel Suite	1	PF_GetLayerChannelIndexedRefAndDesc
 suite	PF AE Channel Suite	1	PF_GetLayerChannelTypedRefAndDesc
@@ -3816,6 +3840,17 @@ suite	PF iterateFloat Suite	2	iterate_origin_non_clip_src
 suite	AE Plugin Helper Suite2	1	PF_ParseClipboard
 suite	AE Plugin Helper Suite2	1	PF_SetCurrentExtendedTool
 suite	AE Plugin Helper Suite2	1	PF_GetCurrentExtendedTool
+suite	AE Plugin Helper Suite2	2	PF_ParseClipboard
+suite	AE Plugin Helper Suite2	2	PF_SetCurrentExtendedTool
+suite	AE Plugin Helper Suite2	2	PF_GetCurrentExtendedTool
+suite	PF Effect Custom UI Overlay Theme Suite	1	PF_GetPreferredForegroundColor
+suite	PF Effect Custom UI Overlay Theme Suite	1	PF_GetPreferredShadowColor
+suite	PF Effect Custom UI Overlay Theme Suite	1	PF_GetPreferredStrokeWidth
+suite	PF Effect Custom UI Overlay Theme Suite	1	PF_GetPreferredVertexSize
+suite	PF Effect Custom UI Overlay Theme Suite	1	PF_GetPreferredShadowOffset
+suite	PF Effect Custom UI Overlay Theme Suite	1	PF_StrokePath
+suite	PF Effect Custom UI Overlay Theme Suite	1	PF_FillPath
+suite	PF Effect Custom UI Overlay Theme Suite	1	PF_FillVertex
 suite	AEGP Mask Suite	1	PF_MaskWorldWithPath
 suite	AEGP Sound Data Suite	1	AEGP_NewSoundData
 suite	AEGP Sound Data Suite	1	AEGP_DisposeSoundData
@@ -3855,6 +3890,23 @@ suite	DRAWBOT Surface Suite	1	SetAntiAliasPolicy
 suite	DRAWBOT Surface Suite	1	GetAntiAliasPolicy
 suite	DRAWBOT Surface Suite	1	Flush
 suite	DRAWBOT Surface Suite	1	GetTransformToScreenScale
+suite	DRAWBOT Surface Suite	2	PushStateStack
+suite	DRAWBOT Surface Suite	2	PopStateStack
+suite	DRAWBOT Surface Suite	2	PaintRect
+suite	DRAWBOT Surface Suite	2	FillPath
+suite	DRAWBOT Surface Suite	2	StrokePath
+suite	DRAWBOT Surface Suite	2	Clip
+suite	DRAWBOT Surface Suite	2	GetClipBounds
+suite	DRAWBOT Surface Suite	2	IsWithinClipBounds
+suite	DRAWBOT Surface Suite	2	Transform
+suite	DRAWBOT Surface Suite	2	DrawString
+suite	DRAWBOT Surface Suite	2	DrawImage
+suite	DRAWBOT Surface Suite	2	SetInterpolationPolicy
+suite	DRAWBOT Surface Suite	2	GetInterpolationPolicy
+suite	DRAWBOT Surface Suite	2	SetAntiAliasPolicy
+suite	DRAWBOT Surface Suite	2	GetAntiAliasPolicy
+suite	DRAWBOT Surface Suite	2	Flush
+suite	DRAWBOT Surface Suite	2	GetTransformToScreenScale
 suite	DRAWBOT Path Suite	1	MoveTo
 suite	DRAWBOT Path Suite	1	LineTo
 suite	DRAWBOT Path Suite	1	BezierTo

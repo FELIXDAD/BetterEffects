@@ -98,7 +98,7 @@ impl PackageReader {
         let mut zip = zip_in(&file, &path)?;
         let mut entries = BTreeMap::new();
         for i in 0..zip.len() {
-            let entry = zip.by_index(i)?;
+            let entry = bae_model::project::zip_entry(&mut zip, i)?;
             if entry.is_dir() {
                 continue;
             }

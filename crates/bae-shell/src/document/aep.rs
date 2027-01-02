@@ -3,6 +3,7 @@
 //! together. Both advance only after a successful replacement.
 use super::{AssetLocator, Document, OpenedProject, Project};
 use anyhow::Context as _;
+use bae_host::{aep::Saving, view::ViewState};
 use bae_interop_ae::{EffectLookup, ImportReport};
 use std::path::Path;
 
@@ -49,8 +50,29 @@ impl Document {
     /// Writes the project as the AE project `path`; what to tell the user of
     /// it besides ([`Document::take_save_notes`]).
     pub(super) fn write_aep(&self, path: &Path) -> anyhow::Result<(AepSource, Vec<String>)> {
-        let (base_dir, source) = (self.project.base_dir(), self.aep.as_ref());
-        bae_host::aep::write_aep(self.stage(), base_dir, source, self.ae_without, path)
+        let view = ViewState::saved_in(&self.project.manifest);
+        let (what, source) = (self.saving(view.as_ref()), self.aep.as_deref());
+        bae_host::aep::write_aep(what, source, self.ae_without, path)
+    }
+
+    /// Writes a copy for the older After Effects `to` at `path`; what to tell the
+    /// user of it besides.
+    pub(super) fn write_older_copy(
+        &self,
+        path: &Path,
+        to: bae_interop_ae::aep::Older,
+    ) -> anyhow::Result<Vec<String>> {
+        let view = ViewState::saved_in(&self.project.manifest);
+        let (what, source) = (self.saving(view.as_ref()), self.aep.as_deref());
+        bae_host::aep::write_older_copy(what, source, self.ae_without, path, to)
+    }
+
+    fn saving<'a>(&'a self, view: Option<&'a ViewState>) -> Saving<'a> {
+        Saving {
+            stage: self.stage(),
+            base_dir: self.project.base_dir(),
+            view,
+        }
     }
 }
 
@@ -62,6 +84,37 @@ mod tests {
     use bae_interop_ae::{aep, export};
     use bae_ui::Invocation;
     use serde_json::json;
+
+    #[test]
+    fn aep_saves_on_the_worker_and_later_edits_stay_dirty() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Scene.aep");
+        let mut doc = Document::new(None);
+        bae_motion::register_commands(&mut doc.commands);
+        doc.save_on_worker(std::sync::Arc::new(|| {}));
+        let add = |doc: &mut Document, name: &str| {
+            let create = Invocation::with_params("comp.create", json!({"name": name}));
+            assert!(matches!(doc.run(&create), Outcome::Changed));
+        };
+        let count = || {
+            let mut opened = Document::new(None);
+            opened.open(&path).unwrap();
+            bae_motion::query::comps(opened.stage()).len()
+        };
+        add(&mut doc, "First");
+        doc.save_as(&path).unwrap();
+        assert!(doc.is_saving());
+        add(&mut doc, "Second");
+        doc.wait_save().unwrap().result.unwrap();
+        assert_eq!(doc.location(), Some(path.as_path()));
+        assert!(doc.is_dirty());
+        assert_eq!(count(), 1);
+        doc.save().unwrap();
+        assert!(doc.is_saving());
+        doc.wait_save().unwrap().result.unwrap();
+        assert!(!doc.is_dirty());
+        assert_eq!(count(), 2);
+    }
 
     #[test]
     fn new_solid_save_copy_and_format_switch() {

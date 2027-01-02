@@ -13,6 +13,8 @@ type Reply = Result<Value, String>;
 pub(crate) enum Request {
     Host(String, Value, mpsc::SyncSender<(Reply, Versions)>),
     Display(Value),
+    Location(String),
+    Source(String),
     Done(Reply),
 }
 
@@ -91,6 +93,8 @@ pub struct ScriptWindow {
     pub script: Arc<str>,
     /// When it began to wait, or to run ([`Self::is_running`]).
     pub since: Instant,
+    /// The undo step it is at: a menu command it runs joins it.
+    pub step: UndoGroup,
 }
 
 impl ScriptWindow {
@@ -103,6 +107,7 @@ impl ScriptWindow {
 
 /// A script between two parts of it.
 struct Waiting {
+    file: Option<String>,
     worker: Worker,
     window: ScriptWindow,
     undo: RunUndo,
@@ -113,7 +118,7 @@ struct Waiting {
     later: Vec<Value>,
 }
 
-/// What a script that let the window draw goes on with.
+/// What a script that let the window draw, or waited for a menu command, goes on with.
 struct Unfinished {
     report: crate::ScriptReport,
     output_bytes: usize,
@@ -164,6 +169,35 @@ pub struct ScriptWindows(Arc<Mutex<Sessions>>);
 impl ScriptWindows {
     pub fn register_panel(&self, id: String, program: Arc<crate::PanelProgram>) {
         self.0.lock().unwrap().programs.insert(id, program);
+    }
+
+    /// A panel keeps its menu key if the preferred installation changes.
+    pub fn panel_uses(&self, id: &str, file: &std::path::Path) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .programs
+            .get(id)
+            .is_some_and(|p| p.path == file)
+    }
+
+    /// Uninstallation ends the script, including any pending app.scheduleTask calls.
+    pub fn remove_installed_script(&self, panel: &str, file: &std::path::Path) {
+        let mut sessions = self.0.lock().unwrap();
+        sessions.programs.remove(panel);
+        let ended: Vec<_> = sessions
+            .pending
+            .extract_if(.., |_, run| {
+                run.window.panel.as_deref() == Some(panel)
+                    || run
+                        .file
+                        .as_deref()
+                        .is_some_and(|path| std::path::Path::new(path) == file)
+            })
+            .collect();
+        // Dropping a worker also releases its task scope, which takes other locks.
+        drop(sessions);
+        drop(ended);
     }
 
     /// Compile installed panel files on the application's warm-up thread.
@@ -292,6 +326,7 @@ impl ScriptWindows {
                 let _ = requests.send(Request::Done(result));
             })
             .map_err(|e| e.to_string())?;
+        let undo = RunUndo::new();
         let window = ScriptWindow {
             id,
             panel,
@@ -300,6 +335,7 @@ impl ScriptWindows {
             images: Arc::default(),
             script: state.report.name.as_str().into(),
             since: Instant::now(),
+            step: undo.group,
         };
         let worker = Worker {
             events: send,
@@ -307,12 +343,14 @@ impl ScriptWindows {
             scope: state.scope.clone(),
             stop,
         };
+        let file = state.file.clone();
         self.segment(
             state,
             Waiting {
+                file,
                 worker,
                 window,
-                undo: RunUndo::new(),
+                undo,
                 limit,
                 unfinished: None,
                 later: Vec::new(),
@@ -367,6 +405,7 @@ impl ScriptWindows {
         let kind = script.window.tree["type"].as_str();
         if !matches!(kind, Some("dialog" | "application")) && script.undo.state.depth == 0 {
             script.undo = RunUndo::new();
+            script.window.step = script.undo.group;
         }
         if kind != Some("application") {
             script.window.behind = Some(script.window.tree.clone());
@@ -387,6 +426,7 @@ impl ScriptWindows {
         state.scope = script.worker.scope.clone();
         state.window = Some(script.window.id);
         state.tx.join_undo_group(script.undo.group);
+        state.step = Some(script.undo.group);
         state.undo = script.undo.state;
         let start = Instant::now();
         let (mut part, mut quiet) = (ALONE, ALONE);
@@ -433,6 +473,8 @@ impl ScriptWindows {
             };
             match request {
                 Request::Done(Err(error)) if error == STOPPED => return Ok(Value::Null),
+                Request::Source(name) => state.report.name = name,
+                Request::Location(at) => state.report.error_at = Some(at),
                 Request::Done(result) => return result,
                 Request::Host(method, args, reply) => {
                     let result = host::call(state, &method, &args);
@@ -452,6 +494,9 @@ impl ScriptWindows {
                         return Err(format!("{told}{TOO_MANY_TASKS}"));
                     }
                     let window = &mut script.window;
+                    if error.is_some() && window.panel.is_some() {
+                        state.report.name = window.script.to_string();
+                    }
                     if let Some(Value::Object(new)) =
                         tree.as_object_mut().and_then(|t| t.remove("images"))
                         && !new.is_empty()
@@ -466,9 +511,29 @@ impl ScriptWindows {
                     if tree["type"] != "application" {
                         window.behind = None;
                     }
+                    let menu = tree["args"]["id"].as_u64();
+                    let menu = menu.filter(|_| state.waits && tree["op"] == "menu");
                     window.tree = Arc::new(tree);
                     window.since = Instant::now();
                     script.undo.state = state.undo;
+                    // Whoever runs this does it now; the report is told at the script's end.
+                    if let Some(menu) = menu {
+                        let so_far = crate::ScriptReport {
+                            name: state.report.name.clone(),
+                            waits: Some(crate::Waits {
+                                menu,
+                                window: Some(window.id),
+                                step: script.undo.group,
+                            }),
+                            ..Default::default()
+                        };
+                        script.unfinished = Some(Unfinished {
+                            report: std::mem::replace(&mut state.report, so_far),
+                            output_bytes: state.output_bytes,
+                            versions: state.versions(),
+                            at: Instant::now(),
+                        });
+                    }
                     self.wait(script);
                     return error.map_or(Ok(json!(null)), Err);
                 }

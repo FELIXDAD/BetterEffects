@@ -6,12 +6,13 @@
 //! Spacebar with the panel focused plays the footage here, with its own sound
 //! (AE: the preview plays in the focused viewer).
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use bae_gpu::GpuContext;
 use bae_gpu::viewport::{ViewportTextureId, ViewportTextureRegistry};
 use bae_gpu::wgpu;
-use bae_model::{FrameRate, PrimPath, Stage, Time, Value};
+use bae_model::{FrameRate, PrimPath, Stage, Time, TimeRange, Value};
 use bae_render::{
     FootageRef, LayerContent, OutputAlpha, RenderComp, RenderLayer, RenderPurpose, RenderRequest,
     Renderer, RendererConfig,
@@ -24,8 +25,9 @@ use egui::{Align2, Color32, Rect, Sense, Stroke, Ui, pos2, vec2};
 use crate::common;
 use crate::session::SharedSession;
 
-/// Height of the time ruler and of the bottom bar.
+/// Height of the time ruler, of the row with the in and out point, and of the bottom bar.
 const RULER: f32 = 22.0;
+const EDIT: f32 = 24.0;
 const BAR: f32 = 24.0;
 
 /// What the panel knows about the footage it shows.
@@ -66,7 +68,7 @@ impl Footage {
             },
             duration,
             marks: bae_motion::query::footage_range(stage, asset, duration.unwrap_or(Time::ZERO)),
-            start_frame: match get("timecode:start_frame") {
+            start_frame: match get("timecode:override").or_else(|| get("timecode:start_frame")) {
                 Some(Value::Int(n)) => n.max(0) as u64,
                 _ => 0,
             },
@@ -85,6 +87,62 @@ impl Footage {
             .map(|s| s.color.map(|v| v as f32))
     }
 
+    /// A comp of its size with nothing but it at `time`, read from `file`.
+    fn picture(&self, stage: &Stage, time: Time, file: Option<PathBuf>) -> Option<RenderComp> {
+        let view = stage.prim(&self.asset)?;
+        let [w, h] = self.size;
+        let mut comp = RenderComp::new(self.asset.clone(), w.max(1), h.max(1));
+        let content = match self.solid_color(stage) {
+            Some(color) => LayerContent::Solid {
+                color,
+                width: w.max(1),
+                height: h.max(1),
+            },
+            None => LayerContent::Footage(FootageRef {
+                asset: self.asset.clone(),
+                name: bae_render::input::item_name(&view),
+                file_revision: bae_model::asset::file_revision(&view),
+
+                psd_layer: bae_model::psd::LayerImage::from_asset(&view),
+                file,
+                size: (w > 0 && h > 0).then_some([w, h]),
+                source_time: bae_model::asset::picture_time(&view, time),
+                alphabetical: view
+                    .value("sequence:pattern")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|s| s.starts_with("*.")),
+                range: bae_model::asset::sequence_range(&view),
+                sequence: (self.kind == "sequence").then(|| self.rate()),
+                // The footage panel shows source frames as they are.
+                blend: None,
+                pass: bae_render::input::InPass::of(&view, time),
+                proxy_of: None,
+                color: bae_render::input::FootageColor::of(stage, &self.asset),
+            }),
+        };
+        let mut layer = RenderLayer::new(self.asset.clone(), content);
+        layer.resolve_photoshop_mask(stage);
+        if let Ok(path) = self.asset.child(bae_model::layer_styles::PRIM)
+            && let Some(style) = stage.prim(&path)
+        {
+            let params = style
+                .attr_names()
+                .into_iter()
+                .filter_map(|key| {
+                    Some((bae_model::effect::param_id(key)?, style.value(key)?.clone()))
+                })
+                .collect();
+            layer.effects.push(bae_render::RenderEffect {
+                path: path.clone(),
+                effect: bae_model::layer_styles::RENDER_ID.into(),
+                enabled: true,
+                params,
+            });
+        }
+        comp.layers.push(layer);
+        Some(comp)
+    }
+
     /// A movie or sequence (has a time ruler).
     fn timed(&self) -> bool {
         self.duration.is_some_and(|d| d > Time::ZERO)
@@ -93,6 +151,33 @@ impl Footage {
     fn rate(&self) -> FrameRate {
         self.frame_rate.unwrap_or(FrameRate::FPS_30)
     }
+
+    fn timecode(&self, style: crate::common::TimeStyle, t: Time, duration: bool) -> String {
+        let rate = self
+            .frame_rate
+            .unwrap_or_else(|| FrameRate::from_fps(f64::from(style.base)));
+        let start = if style.zero_media {
+            0
+        } else {
+            self.start_frame as i64
+        };
+        style.format(
+            rate.as_f64(),
+            rate.time_to_frame(t),
+            (!duration).then_some(start),
+            self.drop_frame,
+        )
+    }
+}
+
+/// A comp of the footage `asset`'s size with nothing but it at `time`, read from `file`.
+pub(crate) fn picture(
+    stage: &Stage,
+    asset: &PrimPath,
+    time: Time,
+    file: Option<PathBuf>,
+) -> Option<RenderComp> {
+    Footage::of(stage, asset)?.picture(stage, time, file)
 }
 
 /// The renderer and the published frame.
@@ -150,58 +235,8 @@ impl Gpu {
             bae_gpu::stopped_submissions(),
         );
         if self.last.as_ref() != Some(&key) {
-            let view = stage.prim(&footage.asset)?;
             let file = snapshot.files.get(&footage.asset).cloned();
-            let [w, h] = footage.size;
-            let mut comp = RenderComp::new(footage.asset.clone(), w.max(1), h.max(1));
-            let content = match footage.solid_color(stage) {
-                Some(color) => LayerContent::Solid {
-                    color,
-                    width: w.max(1),
-                    height: h.max(1),
-                },
-                None => LayerContent::Footage(FootageRef {
-                    asset: footage.asset.clone(),
-                    name: bae_render::input::item_name(&view),
-                    file_revision: bae_model::asset::file_revision(&view),
-
-                    psd_layer: bae_model::psd::LayerImage::from_asset(&view),
-                    file,
-                    size: (w > 0 && h > 0).then_some([w, h]),
-                    source_time: bae_model::asset::picture_time(&view, time),
-                    alphabetical: view
-                        .value("sequence:pattern")
-                        .and_then(|v| v.as_str())
-                        .is_some_and(|s| s.starts_with("*.")),
-                    range: bae_model::asset::sequence_range(&view),
-                    sequence: (footage.kind == "sequence").then(|| footage.rate()),
-                    // The footage panel shows source frames as they are.
-                    blend: None,
-                    pass: bae_render::input::InPass::of(&view, time),
-                    proxy_of: None,
-                    color: bae_render::input::FootageColor::of(stage, &footage.asset),
-                }),
-            };
-            let mut layer = RenderLayer::new(footage.asset.clone(), content);
-            layer.resolve_photoshop_mask(stage);
-            if let Ok(path) = footage.asset.child(bae_model::layer_styles::PRIM)
-                && let Some(style) = stage.prim(&path)
-            {
-                let params = style
-                    .attr_names()
-                    .into_iter()
-                    .filter_map(|key| {
-                        Some((bae_model::effect::param_id(key)?, style.value(key)?.clone()))
-                    })
-                    .collect();
-                layer.effects.push(bae_render::RenderEffect {
-                    path: path.clone(),
-                    effect: bae_model::layer_styles::RENDER_ID.into(),
-                    enabled: true,
-                    params,
-                });
-            }
-            comp.layers.push(layer);
+            let comp = footage.picture(stage, time, file)?;
             let request = RenderRequest {
                 purpose: RenderPurpose::Preview,
                 ..RenderRequest::full()
@@ -233,6 +268,7 @@ impl Drop for Gpu {
 
 /// Registers the panel (`MotionUiModule::build`).
 pub(crate) fn register(app: &mut bae_app::AppBuilder) {
+    bae_ui::i18n::register_table!(ZH);
     crate::register_panel(
         app,
         "footage",
@@ -259,6 +295,11 @@ pub struct FootagePanel {
     shown: Option<PrimPath>,
     /// Playing here (Spacebar with the panel focused).
     playing: Option<Playing>,
+    /// The in or the out point is dragged in the ruler, or both.
+    marks: Option<MarksDrag>,
+    /// The buttons under the ruler, where they were drawn.
+    #[cfg(test)]
+    pub(crate) buttons: Vec<Rect>,
     /// Rulers, guides and their drags (Choose Grid and Guide Options).
     rulers: crate::viewer::guides::Rulers,
     /// AE's viewer lock: the footage a locked panel keeps showing.
@@ -266,9 +307,71 @@ pub struct FootagePanel {
     pinned: Option<PrimPath>,
 }
 
+/// What of the ruler's colored part is dragged.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Part {
+    In,
+    Out,
+    All,
+    /// Nothing any more, until it is let go: Esc.
+    GivenBack,
+}
+
+/// A drag of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct MarksDrag {
+    part: Part,
+    /// Where it was taken.
+    from: Time,
+    /// The in and out point that gives.
+    marks: (Time, Time),
+}
+
+/// Where the times of the footage are on the ruler.
+struct RulerAxis {
+    left: f32,
+    per_point: f64,
+    rate: FrameRate,
+    duration: Time,
+    /// The last frame's.
+    last: Time,
+}
+
+impl RulerAxis {
+    fn new(r: Rect, f: &Footage) -> Self {
+        let duration = f.duration.unwrap_or(Time::ZERO);
+        let rate = f.rate();
+        let width = f64::from((r.width() - 20.0).max(1.0));
+        RulerAxis {
+            left: r.left() + 10.0,
+            per_point: (duration.0 as f64 / width).max(1.0),
+            rate,
+            duration,
+            last: rate.frame_to_time(rate.time_to_frame(duration).max(1) - 1),
+        }
+    }
+
+    fn x(&self, t: Time) -> f32 {
+        self.left + (t.0 as f64 / self.per_point) as f32
+    }
+
+    /// The beginning of the frame nearest to `x`.
+    fn at(&self, x: f32) -> Time {
+        let t = f64::from(x - self.left) * self.per_point;
+        let frame = t / self.rate.frame_to_time(1).0.max(1) as f64;
+        let t = self.rate.frame_to_time(frame.round() as i64);
+        t.clamp(Time::ZERO, self.duration)
+    }
+
+    fn is_whole(&self, marks: (Time, Time)) -> bool {
+        marks.0 <= Time::ZERO && marks.1 >= self.duration
+    }
+}
+
 struct Playing {
     started: std::time::Instant,
     from: Time,
+    range: TimeRange,
     repeat: bool,
 }
 
@@ -295,24 +398,26 @@ impl FootagePanel {
         Some(gpu)
     }
 
-    /// Spacebar: play the footage from the current time (from the start when
-    /// at its end), with its sound; the composition stops.
+    /// Spacebar: play the footage from the in to the out point, with its sound, as the
+    /// Preview panel says: from the current time, and it from there where it is outside
+    /// (AE); the composition stops.
     fn play(&mut self, cx: &PanelContext<'_>, f: &Footage) {
         let session = common::session(cx.resources);
         let mut s = session.lock();
         s.stop();
-        let duration = f.duration.unwrap_or(Time::ZERO);
-        let from = if self.time + f.rate().frame_to_time(1) >= duration {
-            Time::ZERO
-        } else {
-            self.time
-        };
-        let repeat = s.preview.profiles[crate::session::PreviewShortcut::Space as usize].repeat;
-        s.sound_footage(cx, &f.asset, from, duration, repeat);
+        let options = &s.preview.profiles[crate::session::PreviewShortcut::Space as usize];
+        let (duration, frame) = (f.duration.unwrap_or(Time::ZERO), f.rate().frame_to_time(1));
+        let marks = TimeRange::new(f.marks.0, f.marks.1);
+        let range =
+            (options.range).within(marks, (duration, frame), self.time, options.from_current);
+        let from = options.start(range, frame, self.time);
+        let repeat = options.repeat;
+        s.sound_footage(cx, &f.asset, from, range, repeat);
         self.time = from;
         self.playing = Some(Playing {
             started: std::time::Instant::now(),
             from,
+            range,
             repeat,
         });
     }
@@ -335,11 +440,12 @@ impl FootagePanel {
             return;
         }
         let mut t = play.from + Time::from_seconds(play.started.elapsed().as_secs_f64());
-        if t >= duration {
+        let range = play.range;
+        if t >= range.end {
             if play.repeat {
-                t = Time(t.0 % duration.0);
+                t = range.start + Time((t - range.start).0 % range.duration().0.max(1));
             } else {
-                self.time = duration - f.rate().frame_to_time(1);
+                self.time = range.end - f.rate().frame_to_time(1);
                 self.stop(session);
                 return;
             }
@@ -360,22 +466,55 @@ impl FootagePanel {
     }
 }
 
+#[cfg(test)]
+impl FootagePanel {
+    /// Where the indicator is, and what plays.
+    pub(crate) fn plays(&self) -> (Time, Option<TimeRange>) {
+        (self.time, self.playing.as_ref().map(|p| p.range))
+    }
+
+    /// It began to play `by` earlier.
+    pub(crate) fn play_on(&mut self, by: std::time::Duration) {
+        let playing = self.playing.as_mut().unwrap();
+        playing.started = playing.started.checked_sub(by).unwrap();
+    }
+}
+
 impl Panel for FootagePanel {
     fn menu(&mut self, ui: &mut Ui, _: &mut PanelContext<'_>) {
         self.display.menu(ui);
     }
 
     fn on_action(&mut self, action: &Invocation, cx: &mut PanelContext<'_>) -> bool {
-        if action.id != crate::actions::ids::PLAY {
+        use crate::actions::ids;
+        let id = action.id.as_str();
+        // CPanoProjFootage owns these keys. Even a still must not trim a
+        // selected timeline layer behind the focused Footage panel.
+        if !matches!(
+            id,
+            ids::PLAY | ids::TRIM_IN | ids::TRIM_OUT | ids::GO_IN | ids::GO_OUT | ids::STEP
+        ) {
             return false;
         }
-        // A still has nothing to play (AE).
-        if let Some(f) = self.footage(cx).filter(Footage::timed) {
-            if self.playing.is_some() {
-                self.stop(&common::session(cx.resources));
-            } else {
-                self.play(cx, &f);
+        let Some(f) = self.footage(cx).filter(Footage::timed) else {
+            return true;
+        };
+        let playing = self.playing.is_some();
+        self.stop(&common::session(cx.resources));
+        let (first, end) = f.marks;
+        let frame = f.rate().frame_to_time(1);
+        match id {
+            ids::PLAY if !playing => self.play(cx, &f),
+            ids::TRIM_IN if self.time < end => set_marks(cx, &f, (self.time, end)),
+            ids::TRIM_OUT if self.time >= first => set_marks(cx, &f, (first, self.time + frame)),
+            ids::GO_IN => self.time = first,
+            ids::GO_OUT => self.time = (end - frame).max(first),
+            ids::STEP => {
+                let by = action.params["frames"].as_i64().unwrap_or(1);
+                let last = (f.duration.unwrap_or_default() - frame).max(Time::ZERO);
+                self.time = (self.time + f.rate().frame_to_time(by)).clamp(Time::ZERO, last);
             }
+            _ => {}
         }
         true
     }
@@ -421,19 +560,25 @@ impl Panel for FootagePanel {
             self.stop(&session);
             self.shown = footage.as_ref().map(|f| f.asset.clone());
             self.time = Time::ZERO;
+            self.marks = None;
         }
         if let Some(f) = &footage {
             self.advance(ui, &session, f);
         }
         let timed = footage.as_ref().is_some_and(Footage::timed);
-        let bottom = BAR + if timed { RULER } else { 0.0 };
+        let bottom = BAR + if timed { RULER + EDIT } else { 0.0 };
         let view = Rect::from_min_max(full.min, pos2(full.max.x, full.max.y - bottom));
         if timed && let Some(f) = &footage {
             let ruler =
                 Rect::from_min_size(pos2(full.min.x, view.max.y), vec2(full.width(), RULER));
-            if self.ruler(ui, ruler, f) {
+            if self.ruler(ui, cx, ruler, f) {
                 self.stop(&session);
             }
+            let row = Rect::from_min_size(ruler.left_bottom(), vec2(full.width(), EDIT));
+            let buttons = self.edit_row(ui, cx, row, f);
+            #[cfg(test)]
+            self.buttons.clone_from(&buttons);
+            drop(buttons);
         }
         // Choose Grid and Guide Options: this viewer's own; guides belong to
         // the footage item.
@@ -458,6 +603,15 @@ impl Panel for FootagePanel {
             {
                 let [w, h] = f.size.map(|v| v.max(1) as f32);
                 let w = w * self.display.aspect(stage, Some(&f.asset));
+                if let Some(feed) = cx.resources.get::<crate::transmit::Feed>() {
+                    feed.offer(
+                        cx,
+                        self.gpu.as_ref().map(|g| g.id),
+                        w / h,
+                        [0.0, 0.0, 1.0, 1.0],
+                        None,
+                    );
+                }
                 // Fit (AE's default magnification for the Footage panel), never
                 // above 100 %.
                 let scale = ((view.width() - 20.0) / w)
@@ -516,72 +670,288 @@ impl Panel for FootagePanel {
 }
 
 impl FootagePanel {
-    /// AE's time ruler: the footage's duration with the current-time indicator,
-    /// click or drag to move it.
+    /// AE's time ruler: the footage's duration with the current-time indicator, click or drag to
+    /// move it. What lies between the in and the out point has the footage's label color: its
+    /// ends are dragged alone, the grip in its middle takes all of it along (AE 26.2.1).
     /// Returns whether the pointer moved the time (that stops playback).
-    fn ruler(&mut self, ui: &Ui, r: Rect, f: &Footage) -> bool {
+    fn ruler(&mut self, ui: &Ui, cx: &mut PanelContext<'_>, r: Rect, f: &Footage) -> bool {
         let resp = ui.interact(r, ui.id().with("footage-ruler"), Sense::click_and_drag());
+        let axis = RulerAxis::new(r, f);
+        let moved = self.drag_ruler(ui, cx, &resp, &axis, f);
+        self.paint_ruler(ui, cx, r, &axis, f);
+        moved
+    }
+
+    fn drag_ruler(
+        &mut self,
+        ui: &Ui,
+        cx: &mut PanelContext<'_>,
+        resp: &egui::Response,
+        axis: &RulerAxis,
+        f: &Footage,
+    ) -> bool {
+        let (first, end) = f.marks;
+        let near = |p: egui::Pos2, x: f32, by: f32| (p.x - x).abs() <= by;
+        // At open the time indicator and the In point coincide. Take the
+        // indicator by its triangle, the bracket by its grip below it.
+        let part = |p: egui::Pos2| {
+            let middle = (axis.x(first) + axis.x(end)) / 2.0;
+            if p.y <= resp.rect.top() + 7. && near(p, axis.x(self.time), 5.0) {
+                None
+            } else if near(p, axis.x(first), 5.0) {
+                Some(Part::In)
+            } else if near(p, axis.x(end), 5.0) {
+                Some(Part::Out)
+            } else {
+                (!axis.is_whole(f.marks) && near(p, middle, 8.0)).then_some(Part::All)
+            }
+        };
+        let over = resp.hover_pos().is_some_and(|p| part(p).is_some());
+        if self.marks.is_some() || over {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
+        let at = resp.interact_pointer_pos();
+        if resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed()) {
+            self.marks = at.and_then(|p| {
+                Some(MarksDrag {
+                    part: part(p)?,
+                    from: axis.at(p.x),
+                    marks: f.marks,
+                })
+            });
+        }
+        let Some(drag) = &mut self.marks else {
+            let held = resp.clicked() || ui.input(|i| i.pointer.primary_down());
+            let Some(at) = at.filter(|_| held) else {
+                return false;
+            };
+            self.time = axis.at(at.x).min(axis.last);
+            return true;
+        };
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            drag.part = Part::GivenBack;
+        }
+        if let Some(at) = at {
+            let frame = f.rate().frame_to_time(1);
+            let by = axis.at(at.x) - drag.from;
+            let last = axis.duration.max(first + frame);
+            drag.marks = match drag.part {
+                Part::In => (
+                    (first + by).clamp(Time::ZERO, (end - frame).max(Time::ZERO)),
+                    end,
+                ),
+                Part::Out => (first, (end + by).clamp(first + frame, last)),
+                Part::All => {
+                    let by = by.clamp(Time::ZERO - first, (axis.duration - end).max(Time::ZERO));
+                    (first + by, end + by)
+                }
+                Part::GivenBack => f.marks,
+            };
+        }
+        if !ui.input(|i| i.pointer.primary_down()) {
+            let marks = drag.marks;
+            self.marks = None;
+            set_marks(cx, f, marks);
+        }
+        false
+    }
+
+    fn paint_ruler(&self, ui: &Ui, cx: &PanelContext<'_>, r: Rect, axis: &RulerAxis, f: &Footage) {
         let p = ui.painter_at(r);
         p.rect_filled(r, 0.0, color::PANEL);
-        let track = r.shrink2(vec2(10.0, 4.0));
+        let marks = self.shown_marks(f);
+        let part = Rect::from_x_y_ranges(
+            axis.x(marks.0)..=axis.x(marks.1),
+            (r.top() + 2.0)..=(r.bottom() - 2.0),
+        );
+        let prefs = crate::prefs::current(cx.resources);
+        let label = crate::actions::label_of(cx.stage, &f.asset).clamp(0, 16);
+        let tint = bae_ui::settings::label_color(&prefs, usize::try_from(label).unwrap_or(0));
+        p.rect_filled(part, 0.0, tint);
+        // Labels about 50 points apart, as in the Timeline.
+        use crate::timeline::header::{ruler_label, ruler_step};
         let rate = f.rate();
-        let duration = f.duration.unwrap_or(Time::ZERO);
-        let last = rate.time_to_frame(duration).max(1) - 1;
-        let xpos = |t: Time| {
-            track.left()
-                + track.width() * (t.as_seconds() / duration.as_seconds()).clamp(0.0, 1.0) as f32
-        };
-        p.rect_filled(
-            Rect::from_min_max(
-                pos2(xpos(f.marks.0), track.bottom() - 3.0),
-                pos2(xpos(f.marks.1), track.bottom()),
-            ),
-            0.0,
-            color::ACCENT_DIM,
-        );
-        let moved = if let Some(pos) = resp.interact_pointer_pos() {
-            let t = ((pos.x - track.left()) / track.width()).clamp(0.0, 1.0);
-            let frame = (t * last as f32).round() as i64;
-            self.time = rate.frame_to_time(frame);
-            true
-        } else {
-            false
-        };
-        // Ticks: one per second.
-        let seconds = duration.as_seconds().max(0.0);
-        let step = (seconds / 20.0).ceil().max(1.0);
-        let mut s = 0.0;
-        while s <= seconds {
-            let x = track.left() + (s / seconds.max(1e-9)) as f32 * track.width();
-            p.line_segment(
-                [pos2(x, track.bottom() - 5.0), pos2(x, track.bottom())],
-                Stroke::new(1.0, color::TEXT_DIM),
+        let step = ruler_step(axis.per_point, rate, 48.0);
+        let frames = rate.time_to_frame(axis.duration);
+        for n in (0..=frames).step_by(usize::try_from(step).unwrap_or(1).max(1)) {
+            let x = axis.x(rate.frame_to_time(n));
+            let ink = match part.x_range().contains(x) {
+                true => Color32::BLACK,
+                false => color::TEXT,
+            };
+            p.vline(
+                x,
+                (part.bottom() - 4.0)..=part.bottom(),
+                Stroke::new(1.0, ink),
             );
-            s += step;
+            p.text(
+                pos2(x, part.center().y - 1.0),
+                Align2::CENTER_CENTER,
+                ruler_label(n, rate, step),
+                theme::small(),
+                ink,
+            );
         }
-        let frame = rate.time_to_frame(self.time).clamp(0, last);
-        let x = track.left() + frame as f32 / last.max(1) as f32 * track.width();
-        p.line_segment(
-            [pos2(x, r.top()), pos2(x, r.bottom())],
-            Stroke::new(1.0, color::ACCENT),
-        );
+        for (x, dx) in [(part.left(), 4.), (part.right(), -4.)] {
+            let at = pos2(x, part.bottom() - 1.);
+            p.line_segment([at - vec2(0., 8.), at], Stroke::new(2., color::TEXT_STRONG));
+            p.line_segment([at, at + vec2(dx, 0.)], Stroke::new(2., color::TEXT_STRONG));
+        }
+        if !axis.is_whole(marks) {
+            for k in 0..4_u8 {
+                p.vline(
+                    part.center().x - 4.5 + 3.0 * f32::from(k),
+                    (part.top() + 4.0)..=(part.bottom() - 4.0),
+                    Stroke::new(1.0, Color32::from_black_alpha(120)),
+                );
+            }
+        }
+        let head = axis.x(self.time);
+        p.vline(head, r.y_range(), Stroke::new(1.0, color::ACCENT));
         p.add(egui::Shape::convex_polygon(
             vec![
-                pos2(x - 5.0, r.top()),
-                pos2(x + 5.0, r.top()),
-                pos2(x, r.top() + 6.0),
+                pos2(head - 5.0, r.top()),
+                pos2(head + 5.0, r.top()),
+                pos2(head, r.top() + 6.0),
             ],
             color::ACCENT,
             Stroke::NONE,
         ));
-        moved
+    }
+
+    /// The in and out point as they are, or as they are being dragged.
+    fn shown_marks(&self, f: &Footage) -> (Time, Time) {
+        self.marks.map_or(f.marks, |drag| drag.marks)
+    }
+
+    /// Under the ruler: the in and out point with the buttons that set them to the current time,
+    /// how long that is, and the two that put it into the comp that is open.
+    /// Returns where the buttons are.
+    fn edit_row(&self, ui: &Ui, cx: &mut PanelContext<'_>, r: Rect, f: &Footage) -> Vec<Rect> {
+        const BUTTON: f32 = 20.0;
+        ui.painter_at(r).rect_filled(r, 0.0, color::PANEL);
+        let frame = f.rate().frame_to_time(1);
+        let (first, end) = self.shown_marks(f);
+        let style = crate::common::TimeStyle::read(cx.stage);
+        let times = [
+            f.timecode(style, first, false),
+            f.timecode(style, (end - frame).max(first), false),
+        ];
+        let long = format!("Δ {}", f.timecode(style, end - first, true));
+        let width = |ui: &Ui, text: &str| {
+            let p = ui.painter();
+            let galley = p.layout_no_wrap(text.to_owned(), theme::body(), color::TEXT);
+            galley.size().x.ceil() + 14.0
+        };
+        let time_w = width(ui, &times[0]).max(width(ui, &times[1]));
+        let long_w = width(ui, &long);
+        // Prefer visible action names. Only the narrowest panels need icons alone.
+        let labels = [
+            "Set In Point",
+            "Set Out Point",
+            "Ripple Insert Edit",
+            "Overlay Edit",
+        ];
+        let mut widths = labels.map(|name| width(ui, tr(name)).max(BUTTON));
+        let named = widths.iter().sum::<f32>() + 24. <= r.width();
+        if !named {
+            widths.fill(BUTTON);
+        }
+        let least = widths.iter().sum::<f32>() + 12.;
+        let room = r.width() - 12.0 - least;
+        let with_times = room >= 2.0 * time_w;
+        let with_long = room >= 2.0 * time_w + long_w;
+        let used = least
+            + if with_times { 2.0 * time_w } else { 0.0 }
+            + if with_long { long_w } else { 0.0 };
+        let mut buttons = Vec::with_capacity(4);
+        let mut left = (r.center().x - used / 2.0).max(r.left() + 6.0).floor();
+        let mut next = |w: f32| {
+            let slot = Rect::from_min_size(pos2(left, r.center().y - 10.0), vec2(w, 20.0));
+            left += w;
+            slot
+        };
+        let text = |ui: &Ui, slot: Rect, text: &str| {
+            let at = pos2(slot.left() + 6.0, slot.center().y);
+            let p = ui.painter_at(r);
+            p.text(at, Align2::LEFT_CENTER, text, theme::body(), color::TEXT);
+        };
+        let set = [
+            (
+                "{",
+                "Set In Point to Current Time",
+                (self.time, end),
+                &times[0],
+            ),
+            (
+                "}",
+                "Set Out Point to Current Time",
+                (first, self.time + frame),
+                &times[1],
+            ),
+        ];
+        for (glyph, name, marks, shown) in set {
+            let i = buttons.len();
+            let slot = next(widths[i]);
+            buttons.push(slot);
+            let on = marks.0 < marks.1;
+            let resp = well(ui, slot, name, on).on_hover_text(format!("{}\n{shown}", tr(name)));
+            let ink = bae_ui::widgets::field_frame(ui.painter(), slot, resp.hovered(), on);
+            let at = slot.center() - vec2(0.0, 1.0);
+            let p = ui.painter();
+            p.text(
+                at,
+                Align2::CENTER_CENTER,
+                if named { tr(labels[i]) } else { glyph },
+                theme::body(),
+                ink,
+            );
+            if resp.clicked() {
+                set_marks(cx, f, marks);
+            }
+            if with_times {
+                text(ui, next(time_w), shown);
+            }
+        }
+        if with_long {
+            text(ui, next(long_w), &long);
+        }
+        next(8.0);
+        let session = common::session(cx.resources);
+        let into = edit_target(cx.stage, &session);
+        for (ripple, name) in [(true, labels[2]), (false, labels[3])] {
+            let slot = next(widths[buttons.len()]);
+            buttons.push(slot);
+            let on = into.is_some();
+            let resp = well(ui, slot, name, on).on_hover_text(tr(name));
+            let ink = bae_ui::widgets::field_frame(ui.painter(), slot, resp.hovered(), on);
+            if named {
+                ui.painter().text(
+                    slot.center(),
+                    Align2::CENTER_CENTER,
+                    tr(name),
+                    theme::body(),
+                    ink,
+                );
+            } else {
+                edit_icon(ui.painter(), slot, ripple, ink);
+            }
+            next(4.0 * f32::from(u8::from(ripple)));
+            if resp.clicked()
+                && let Some(comp) = &into
+            {
+                let room = ripple.then(|| end - first);
+                crate::project::edit_into(cx, &session, comp, &f.asset, room, name);
+            }
+        }
+        buttons
     }
 
     /// The bottom bar: magnification and, for movies, the current time.
     fn bar(
         &self,
         ui: &mut Ui,
-        cx: &mut PanelContext<'_>,
+        cx: &PanelContext<'_>,
         r: Rect,
         f: Option<&Footage>,
         zoom: Option<f32>,
@@ -598,7 +968,7 @@ impl FootagePanel {
                 ))
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
-        crate::viewer::guides::options_button(&mut grid, opts, false);
+        crate::viewer::guides::options_button(&mut grid, opts, None);
         let font = theme::body();
         let y = r.center().y;
         let zoom = zoom.map_or_else(
@@ -613,74 +983,104 @@ impl FootagePanel {
             color::TEXT,
         );
         if let Some(f) = f.filter(|f| f.timed()) {
-            let rate = f.rate();
-            let frame = f
-                .start_frame
-                .saturating_add(rate.time_to_frame(self.time).max(0) as u64);
-            // As AE and the rest of BAE write it: 0:00:00:00, drop frame 0;00;00;00.
-            let code = bae_ui::widgets::TimeFormat::timecode_drop(rate.as_f64(), f.drop_frame)
-                .format(i64::try_from(frame).unwrap_or(i64::MAX));
             p.text(
                 pos2(r.left() + 84.0, y),
                 Align2::LEFT_CENTER,
-                code,
+                f.timecode(crate::common::TimeStyle::read(cx.stage), self.time, false),
                 font.clone(),
                 color::ACCENT,
             );
-            let mut controls = ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(Rect::from_min_max(
-                        pos2((r.left() + 162.0).min(r.right()), r.top()),
-                        r.max,
-                    ))
-                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
-            );
-            let step = rate.frame_to_time(1);
-            let (first, end) = f.marks;
-            for (button, tip, attr, value, enabled, shown) in [
-                (
-                    "{",
-                    "Set In Point to Current Time",
-                    "footage:in",
-                    self.time,
-                    self.time < end,
-                    first,
-                ),
-                (
-                    "}",
-                    "Set Out Point to Current Time",
-                    "footage:out",
-                    (self.time + step).min(f.duration.unwrap_or(end)),
-                    self.time >= first,
-                    (end - step).max(first),
-                ),
-            ] {
-                if controls
-                    .add_enabled(enabled, egui::Button::new(button).small())
-                    .labeled(egui::WidgetType::Button, tr(tip))
-                    .on_hover_text(tr(tip))
-                    .clicked()
-                {
-                    cx.invoke_with("attr.set", serde_json::json!({"path": f.asset, "attr": attr, "value": Value::Time(value)}));
-                }
-                controls.small(bae_ui::widgets::timecode(
-                    rate.time_to_frame(shown),
-                    rate.as_f64(),
-                ));
-            }
         }
-        if let Some(f) = f.filter(|f| !f.timed() || r.width() >= 460.0) {
-            let info = format!("{} × {}", f.size[0], f.size[1]);
-            p.text(
-                pos2(r.right() - 8.0, y),
-                Align2::RIGHT_CENTER,
-                info,
-                font,
-                color::TEXT_DIM,
-            );
+        // Where the two edits of the row above go; then how large it is, where there is room.
+        let mut right = r.right() - 8.0;
+        let session = common::session(cx.resources);
+        let timed = f.is_some_and(Footage::timed);
+        let into = timed.then(|| edit_target(cx.stage, &session)).flatten();
+        let into = into.map(|comp| {
+            let name = bae_motion::query::display_name_of(cx.stage, &comp);
+            tr("Edit Target: {name}").replace("{name}", &name)
+        });
+        let size = f.map(|f| format!("{} × {}", f.size[0], f.size[1]));
+        // (The current time ends about there.)
+        let least = r.left() + if timed { 170.0 } else { 80.0 };
+        for (text, ink) in [(into, color::TEXT), (size, color::TEXT_DIM)] {
+            let Some(text) = text else { continue };
+            let galley = p.layout_no_wrap(text, font.clone(), ink);
+            let left = right - galley.size().x;
+            if left < least {
+                break;
+            }
+            p.galley(pos2(left, y - galley.size().y / 2.0), galley, ink);
+            right = left - 16.0;
         }
     }
 }
+
+/// The comp that Ripple Insert and Overlay Edit put footage into: the one in front.
+fn edit_target(stage: &Stage, session: &SharedSession) -> Option<PrimPath> {
+    let comp = session.lock().active_comp.clone();
+    comp.filter(|comp| bae_motion::query::comp_info(stage, comp).is_some())
+}
+
+/// Sets the in and the out point (exclusive), what of them is another, as one step.
+fn set_marks(cx: &mut PanelContext<'_>, f: &Footage, marks: (Time, Time)) {
+    let title = match (marks.0 != f.marks.0, marks.1 != f.marks.1) {
+        (false, false) => return,
+        (true, false) => "Set In Point",
+        (false, true) => "Set Out Point",
+        (true, true) => "Move In and Out Points",
+    };
+    cx.one_step_named(title, |cx| {
+        for (attr, is, was) in [
+            ("footage:in", marks.0, f.marks.0),
+            ("footage:out", marks.1, f.marks.1),
+        ] {
+            if is != was {
+                let value = Value::Time(is);
+                let params = serde_json::json!({"path": f.asset, "attr": attr, "value": value});
+                cx.invoke_with("attr.set", params);
+            }
+        }
+    });
+}
+
+/// A button of the row under the ruler.
+fn well(ui: &Ui, slot: Rect, name: &str, on: bool) -> egui::Response {
+    let sense = if on { Sense::click() } else { Sense::hover() };
+    ui.interact(slot, ui.id().with(name), sense)
+        .labeled(egui::WidgetType::Button, tr(name))
+}
+
+/// A layer that comes down onto others, or (`ripple`) between two that make room.
+fn edit_icon(p: &egui::Painter, slot: Rect, ripple: bool, ink: Color32) {
+    let at = |x: f32, y: f32| slot.center() + vec2(x, y);
+    let block = |a: egui::Pos2, b: egui::Pos2| p.rect_filled(Rect::from_two_pos(a, b), 0.5, ink);
+    let point = |corners: [egui::Pos2; 3]| {
+        let shape = egui::Shape::convex_polygon(corners.to_vec(), ink, Stroke::NONE);
+        p.add(shape);
+    };
+    block(at(-2.5, -7.0), at(2.5, -3.0));
+    point([at(-2.5, -1.5), at(2.5, -1.5), at(0.0, 1.0)]);
+    if ripple {
+        block(at(-7.5, 2.5), at(-2.5, 6.0));
+        block(at(2.5, 2.5), at(5.0, 6.0));
+        point([at(5.5, 1.5), at(8.0, 4.25), at(5.5, 7.0)]);
+    } else {
+        block(at(-7.5, 2.5), at(7.5, 6.0));
+    }
+}
+
+/// Chinese (AE 26.2.1's words).
+pub(crate) const ZH: &[(&str, &str)] = &[
+    ("Ripple Insert Edit", "波纹插入编辑"),
+    ("Overlay Edit", "叠加编辑"),
+    // (The command behind the first one, in Keyboard Shortcuts.)
+    ("Insert Time", "插入时间"),
+    ("Edit Target: {name}", "编辑目标: {name}"),
+    ("Set In Point", "设置入点"),
+    ("Set Out Point", "设置出点"),
+    ("Move In and Out Points", "移动入点和出点"),
+];
 
 /// A data footage item in the Footage panel: CSV / TSV as a table (header
 /// first), JSON and mgJSON as their text.

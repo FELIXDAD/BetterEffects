@@ -7,18 +7,19 @@
 //! on the next frame. Three crashes within a minute disable the effect for
 //! the session, as AE does.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bae_aex_host::caps::EffectCaps;
 use bae_aex_host::ipc::{
-    Animation, CompInfo, CompLayer, Depth, Frame, FrameContext, FrameLayout, FrameMemory,
-    FrameTime, IDENTITY, Kept, LayerDetail, LayerInfo, LayerKind, LayerRender, LayerTime, MaskPath,
-    NestedComp, OtherFrame, ParamCurve, ParamKey, ParamKeys, PreRendered, Rect, Runner,
-    RunnerError, Sound, SoundAsk,
+    Animation, CompInfo, CompLayer, DefaultCamera, Depth, Frame, FrameContext, FrameLayout,
+    FrameMemory, FrameTime, IDENTITY, Kept, LayerDetail, LayerInfo, LayerKind, LayerRender,
+    LayerTime, MaskPath, NestedComp, OtherFrame, ParamCurve, ParamKey, ParamKeys, PluginScript,
+    PreRendered, Rect, Runner, RunnerError, Sound, SoundAsk,
 };
+use bae_aex_host::layers::CompList;
 use bae_aex_host::params::{ParamDescriptor, ParamKind, ParamValue};
 use bae_aex_host::turns::Turns;
 use bae_gpu::wgpu;
@@ -26,7 +27,7 @@ use bae_model::{EffectDef, PrimPath, Time, Value};
 use bae_platform::memory::Swing;
 use bae_plugin::{Notice, NoticeKind, Notices};
 use bae_render::effect::MaskSelect;
-use bae_render::effect::{EffectScene, LayerDependency, LayerStage};
+use bae_render::effect::{EffectScene, LayerDependency, LayerStage, SceneLayer};
 use bae_render::source::texels_for;
 use bae_render::{Effect, EffectParams, EncodeContext, GpuImage, IRect, ImageAlpha, RenderError};
 use parking_lot::Mutex;
@@ -38,7 +39,15 @@ use crate::several::{CHEAP, Dearer, Of, Span, TRIAL, place, size_of};
 pub mod dialog;
 pub mod drawn;
 mod excess;
+mod hearing;
+mod idle;
+mod moments;
+mod own_blur;
+pub mod scene;
 pub mod scripts;
+
+pub use hearing::hear;
+pub use idle::idle;
 
 /// How much memory the plug-in took that a failed effect's `message` says was stopped for
 /// that, its layer drawn without it.
@@ -65,6 +74,7 @@ macro_rules! timing {
 pub struct Plugin {
     /// The plug-in file.
     pub path: PathBuf,
+    file_version: u64,
     /// Which of its effects.
     pub effect: u32,
     /// Its display name (notices).
@@ -97,6 +107,8 @@ pub struct Plugin {
     rests: Arc<std::sync::atomic::AtomicU64>,
     /// That runner's process (0: none yet).
     pid: std::sync::atomic::AtomicU32,
+    /// [`Self::draws_off_the_card`] when it was last looked at.
+    off_card: std::sync::atomic::AtomicBool,
     /// The most any runner of its held.
     peak: Arc<std::sync::atomic::AtomicU64>,
     /// The most a runner of its held in a frame, with the frame's pixels, which
@@ -113,6 +125,9 @@ pub struct Plugin {
     writes_input: std::sync::atomic::AtomicBool,
     /// What it took too much memory for: it does not draw that again.
     excess: excess::Known,
+    idles: idle::Idles,
+    /// Whether it is told of motion blur.
+    own_blur: own_blur::OwnBlur,
 }
 
 /// A runner's frame memory as a GPU buffer, and which memory it is.
@@ -128,7 +143,9 @@ struct State {
     /// The runner's plug-in asked for idle time (AEGP idle hooks).
     idle: bool,
     /// The active comp and project stamp its idle hooks last saw.
-    idled: Option<(Option<u32>, u64)>,
+    idled: Option<idle::Seen>,
+    /// How many times in a row they did not come to an end.
+    idle_failures: u8,
     /// When the runner last rendered or answered (it is stopped after
     /// [`OWN_IDLE`] without).
     used: Option<Instant>,
@@ -173,49 +190,6 @@ const ONCE_MORE: &str = "the plug-in renders the frame once more, with more memo
 /// The plug-ins of the registered effects (for idle time).
 static PLUGINS: Mutex<Vec<std::sync::Weak<AexEffect>>> = Mutex::new(Vec::new());
 
-/// Idle time for registered plug-ins (AEGP idle hooks): those whose runner
-/// asked for it get it when the active comp or the project changed since
-/// they last had it. A plug-in busy rendering gets it on a later call, so
-/// this never waits for a render. `script` runs the scripts their hooks ask
-/// for (AEGP_ExecuteScript): the plug-in's name and the source, giving the
-/// result as text or the error, and the project's stamp after it. The scripts plug-ins
-/// run while they are used ([`scripts`]) run here too.
-pub fn idle(
-    active_comp: Option<&bae_render::effect::CompFacts>,
-    stamp: u64,
-    script: &mut dyn FnMut(&str, &str) -> bae_aex_host::ipc::ScriptOutcome,
-) {
-    scripts::serve(script);
-    let info = active_comp.map(|c| comp_info(c, 1.0));
-    let comp = info.as_ref().map(|c| c.id);
-    let plugins: Vec<Arc<Plugin>> = PLUGINS
-        .lock()
-        .iter()
-        .filter_map(std::sync::Weak::upgrade)
-        .map(|effect| effect.plugin.clone())
-        .collect();
-    for plugin in plugins {
-        let Some(mut state) = plugin.state.try_lock() else {
-            continue;
-        };
-        if !state.idle || state.idled == Some((comp, stamp)) {
-            continue;
-        }
-        let Some(runner) = state.runner.as_mut().filter(|r| r.alive()) else {
-            continue;
-        };
-        match runner.idle(info.as_ref(), stamp, &mut |source| {
-            script(&plugin.name, source)
-        }) {
-            Ok(after) => state.idled = Some((comp, after)),
-            Err(e) => {
-                tracing::warn!("{}: idle time: {e}", plugin.name);
-                state.idled = Some((comp, stamp));
-            }
-        }
-    }
-}
-
 /// Frames of an MFR-safe plug-in rendered ahead of their time (export, RAM
 /// preview), each in a runner of its own while BAE goes on.
 #[derive(Default)]
@@ -245,7 +219,8 @@ struct Ahead {
 
 /// A frame rendered ahead: which, how, and its rendering.
 struct AheadFrame {
-    effect: PrimPath,
+    /// Cleared on a seek. Even if the user seeks back, the old output is stale.
+    effect: Option<PrimPath>,
     /// Comp time.
     time: Time,
     values: Vec<ParamValue>,
@@ -270,9 +245,10 @@ struct AheadFrame {
 /// output still in the runner's frame memory until the frame is taken.
 /// The times it asked for values at, if it did not get one ([`Runner::take_asked`]).
 /// And when it was rendered.
+/// (What it asked for at other times: values, and the comp.)
 type Rendered = (
     Option<(Runner, MemoryBuffer)>,
-    Result<Vec<f64>, String>,
+    Result<[Vec<f64>; 2], String>,
     Option<Span>,
 );
 
@@ -332,7 +308,7 @@ pub(crate) struct WarmUp {
     at: FrameTime,
     values: Vec<ParamValue>,
     frame: Frame,
-    comp: Vec<CompLayer>,
+    comp: CompList,
     context: FrameContext,
 }
 
@@ -358,6 +334,13 @@ impl WarmUp {
             let _ = runner.forget(WARM_UP_INSTANCE);
         }
     }
+}
+
+/// Whether an effect draws the ramp, which is in no comp. One that asks for the camera and the
+/// lights expects a scene: its process is started, and draws first when a frame is wanted.
+/// (Element 3D ended with a message nobody saw. Yukk1o, #3175.)
+fn draws_without_a_scene(caps: &EffectCaps) -> bool {
+    !caps.uses_3d_camera && !caps.uses_3d_lights
 }
 
 /// The frame an effect's own runner warms up with before a viewer asks for
@@ -400,7 +383,7 @@ fn default_warm_up(params: usize) -> WarmUp {
             },
             linear: false,
         },
-        comp: Vec::new(),
+        comp: CompList::default(),
         context: FrameContext::default(),
     }
 }
@@ -461,7 +444,8 @@ enum Warmed {
 /// Plug-ins waiting to warm their own runner up, in the order they were
 /// asked for, and whether the thread doing it runs.
 struct WarmUpQueue {
-    plugins: Vec<(std::sync::Weak<Plugin>, WarmUp)>,
+    /// (Without a frame: only started.)
+    plugins: Vec<(std::sync::Weak<Plugin>, Option<WarmUp>)>,
     /// Threads warming up ([`warm_up_threads`]).
     running: usize,
 }
@@ -489,6 +473,13 @@ fn warm_up_threads(available: Option<u64>) -> usize {
 /// The system has [`WARM_UP_ROOM`] free for another runner (or does not
 /// tell).
 fn room_for_runner() -> bool {
+    #[cfg(windows)]
+    {
+        use bae_platform::memory::{COMMIT_ROOM, available_with_commit};
+        available_with_commit()
+            .is_none_or(|(free, commit)| free >= WARM_UP_ROOM && commit >= COMMIT_ROOM)
+    }
+    #[cfg(not(windows))]
     free_for_runners().is_none_or(|free| free >= WARM_UP_ROOM)
 }
 
@@ -510,7 +501,7 @@ fn warm_up_queued() {
         };
         let (plugin, warm) = next;
         if let Some(plugin) = plugin.upgrade() {
-            plugin.warm_own(&warm, room);
+            plugin.warm_own(warm.as_ref(), room);
             plugin
                 .queued
                 .store(false, std::sync::atomic::Ordering::Release);
@@ -555,6 +546,19 @@ const OWN_IDLE_CROWDED: Duration = Duration::from_secs(10);
 /// [`OWN_IDLE`] when a plug-in needs the room at once ([`make_room`]).
 const OWN_IDLE_NEEDED: Duration = Duration::from_secs(2);
 
+/// How long an effect's own runner has to be unused before the memory of a frame with many
+/// pictures goes ([`Plugin::rest`]).
+const REST: Duration = Duration::from_secs(3);
+
+/// The longest [`REST`] of a runner whose frames come far apart.
+const LONGEST_REST: Duration = Duration::from_secs(15);
+
+/// Frame memory a runner keeps while nothing uses it: a 4K frame's input and output with 32
+/// bits per channel, so that an ordinary frame after a pause takes as long as any other. A
+/// simulation that starts late reads two hundred pictures of its layer, 7 GB of them at 4K,
+/// and the viewer may then show that frame for an hour.
+const KEPT_AT_REST: usize = 256 << 20;
+
 /// How long a plug-in the card had no memory for is not started again.
 const FULL_CARD_WAIT: Duration = Duration::from_secs(30);
 
@@ -572,7 +576,8 @@ fn card_is_full() -> bool {
 /// Runners that render ahead are started one after another, whichever plug-in's, each only
 /// while the graphics card has room ([`card_has_room`]), not all at once. Many plug-ins use the card
 /// without a word to BAE (Sapphire with CUDA), so every one of them is taken for such a
-/// plug-in. On Windows: the driver of a card of 24 GB, of which a renderer held 20, was
+/// plug-in, unless its own process has nothing of the card after a frame
+/// ([`Plugin::draws_off_the_card`]). On Windows: the driver of a card of 24 GB, of which a renderer held 20, was
 /// reset when seven started at the same moment, and the computer stood still. (A Mac's
 /// graphics memory is the system's, which is looked at for each.)
 const ONE_BY_ONE: bool = cfg!(windows);
@@ -588,17 +593,47 @@ const CARD_WAIT: Duration = Duration::from_secs(10);
 /// programs and the runners there leave of it. The first answer takes Windows 0.1 s: not
 /// for the render thread.
 fn card_has_room() -> bool {
-    let total = bae_render::effect::graphics_card_total();
-    let fits = |total| room_on_card(total, bae_platform::memory::graphics_card_used());
-    total.is_none_or(fits)
+    let Some(total) = bae_render::effect::graphics_card_total() else {
+        return true;
+    };
+    let fits = room_on_card(total, bae_platform::memory::graphics_card_used());
+    // (A larger card has room, unless another program holds most of it.)
+    if !fits && total < 16 << 30 {
+        // So much more that what BAE draws meanwhile does not take it again.
+        bae_render::effect::leave_on_card(least_left(total) + (1 << 28));
+    }
+    // (BAE is over what it may have there: it gives that back first.)
+    fits && (total >= 16 << 30 || !bae_render::effect::card_is_tight())
 }
 
 /// The same for a card of `total` bytes of which so many are `used`: a quarter of it stays
-/// free, and at least 4 GiB. One that has no memory of its own to speak of uses the
+/// free, and at least [`LEAST_LEFT`]. One that has no memory of its own to speak of uses the
 /// system's; of a real one nobody can say anything about, none.
 fn room_on_card(total: u64, used: Option<u64>) -> bool {
     let left = |used| total.saturating_sub(used);
-    total < 2 << 30 || used.is_some_and(|used| left(used) >= (total / 4).max(4 << 30))
+    total < 2 << 30 || used.is_some_and(|used| left(used) >= least_left(total))
+}
+
+fn least_left(total: u64) -> u64 {
+    (total / 4).max(LEAST_LEFT)
+}
+
+/// With so much left, what one more runner takes does not bring the card below
+/// [`CARD_ROOM`], where they are stopped again. (It was 4 GiB. A card of 8 with a desktop,
+/// a browser and BAE on it never has that left: every plug-in drew one frame after another
+/// there, all the time.)
+const LEAST_LEFT: u64 = CARD_ROOM + (1 << 29);
+
+/// Less of the graphics card than this has a process that draws without it: Windows counts
+/// a few MB for one that only has a window.
+const OFF_THE_CARD: u64 = 32 << 20;
+
+/// Whether the process `pid` has nothing of the graphics card, of whose memory `users` have
+/// so much each. Nobody at all: Windows does not tell.
+fn is_off_the_card(users: &[(u32, u64)], pid: u32) -> bool {
+    let holds = |&(user, bytes): &(u32, u64)| (user == pid).then_some(bytes);
+    let holds = users.iter().find_map(holds).unwrap_or(0);
+    pid != 0 && !users.is_empty() && holds < OFF_THE_CARD
 }
 
 /// Whose turn it is to start a runner rendering ahead ([`ONE_BY_ONE`]).
@@ -748,6 +783,7 @@ fn start_reclaimer() {
         .spawn(|| {
             loop {
                 std::thread::sleep(RECLAIM_EVERY);
+                crate::stay::check_menu_usage();
                 reclaim_idle(Instant::now());
             }
         });
@@ -759,6 +795,17 @@ fn start_reclaimer() {
 /// Stops the registered plug-ins' runners idle too long
 /// ([`Plugin::reclaim`]).
 fn reclaim_idle(now: Instant) {
+    for plugin in plugins_open() {
+        plugin.rest(now);
+    }
+    #[cfg(windows)]
+    if bae_platform::memory::available_with_commit()
+        .is_some_and(|(_, left)| left < bae_platform::memory::COMMIT_ROOM)
+    {
+        for plugin in plugins_open() {
+            drop(plugin.stop_idle(now, &AHEAD_SLOTS, OWN_IDLE_NEEDED, OWN_IDLE_NEEDED));
+        }
+    }
     let room = room_for_runner();
     let left = card_left();
     let full = left.is_some_and(|left| left < CARD_ROOM);
@@ -856,7 +903,7 @@ fn in_the_way(plugins: &[Arc<Plugin>], but: &Plugin, now: Instant, slots: &Slots
 
 /// Stops the runners nothing uses, without waiting for them; whether there were any
 /// ([`bae_aex_host::memory::make_room_with`]).
-fn give_memory_back() -> bool {
+pub fn give_memory_back() -> bool {
     let (now, idle) = (Instant::now(), OWN_IDLE_NEEDED);
     let plugins = plugins_open();
     let stop = |p: &Arc<Plugin>| p.stop_idle(now, &AHEAD_SLOTS, idle, idle);
@@ -872,7 +919,7 @@ fn give_memory_back() -> bool {
 pub const RUNNERS_ENV: &str = "BAE_AEX_RUNNERS";
 
 /// Runners an MFR-safe plug-in renders frames in at once: half the cores,
-/// one per 2 GiB of memory, at most eight, with the frames in flight (input
+/// one per 2 GiB of memory, at most eight ([`bae_gpu::level`]), with the frames in flight (input
 /// and output, `frame_bytes` each) in 1/16 of memory; as far as there is room
 /// for what they hold ([`room_for`]). Without a known memory size, one. (CC Particle
 /// World at 1080p on 12 cores: 135 ms a frame in one, 45 in four, 35 in six.)
@@ -888,7 +935,20 @@ fn pool_size(frame_bytes: usize) -> usize {
     let memory = bae_platform::memory::total_bytes().unwrap_or(0);
     let by_memory = (memory >> 31) as usize;
     let by_frames = (memory / 16 / frame_bytes.max(1) as u64) as usize;
-    cores.min(by_memory).min(by_frames).clamp(1, 8)
+    let most = bae_gpu::level::now().plug_in_processes;
+    cores.min(by_memory).min(by_frames).clamp(1, most.max(1))
+}
+
+/// The processes plug-ins draw in now.
+pub fn processes() -> Vec<u32> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let own = plugins_open().into_iter().map(|p| p.pid.load(Relaxed));
+    let ahead = AHEAD_RUNNERS.lock();
+    let ahead = ahead.iter().map(|runner| runner.pid.load(Relaxed));
+    let all = own
+        .chain(ahead)
+        .filter(|pid| ![0, NO_PROCESS].contains(pid));
+    all.collect()
 }
 
 /// Memory the runners of all effects hold that are not for rendering ahead.
@@ -952,15 +1012,31 @@ const NO_PROCESS: u32 = u32::MAX;
 /// frames some give most of it back. Those that render ahead all work at once, effects'
 /// own ones one after another.
 fn taken_again() -> u64 {
+    pending_except(None)
+}
+
+/// Count a starting runner only once: at the final check it is already
+/// registered, but will be charged separately at its most recent size.
+fn pending_except(starting: Option<&std::sync::atomic::AtomicU32>) -> u64 {
     use std::sync::atomic::Ordering::Relaxed;
     let own = |p: &Arc<Plugin>| p.holds.load(Relaxed).saturating_sub(p.rests.load(Relaxed));
     let mut takes = plugins_open().iter().map(own).max().unwrap_or(0);
     AHEAD_RUNNERS.lock().retain(|runner| {
+        if starting.is_some_and(|pid| std::ptr::eq(pid, runner.pid.as_ref())) {
+            return true;
+        }
         let holds = match runner.pid.load(Relaxed) {
             0 => Some(0),
             NO_PROCESS => None,
             pid => bae_platform::process::memory_of_pid(pid),
         };
+        // A sibling may still be drawing its first, largest frame. All
+        // runners of the effect share this peak.
+        if starting.is_some()
+            && let Some(now) = holds
+        {
+            runner.peak.fetch_max(now, Relaxed);
+        }
         takes += holds.map_or(0, |now| runner.peak.load(Relaxed).saturating_sub(now));
         holds.is_some()
     });
@@ -1021,6 +1097,11 @@ fn room_at_work(each: u64, free: Option<u64>, taken_again: u64) -> usize {
     free.map_or(usize::MAX, |free| left(free) as usize)
 }
 
+#[cfg(any(windows, test))]
+fn leaves_commit(left: u64, reserve: u64, charge: u64, other: u64) -> bool {
+    left.saturating_sub(reserve).saturating_sub(other) >= charge.max(64 << 20)
+}
+
 /// Runners rendering ahead a plug-in has whatever they hold, while the system
 /// has memory: one per 8 GiB, at most four (Deep Glow 2 at 4K holds 1.2 GB).
 fn few_runners() -> usize {
@@ -1029,6 +1110,23 @@ fn few_runners() -> usize {
 }
 
 impl Plugin {
+    /// Whether it draws with the processor alone: how full the graphics card is does not
+    /// matter for its runners then. Asked once its own has rendered a frame. Takes Windows
+    /// tens of milliseconds: not for the render thread.
+    fn draws_off_the_card(&self) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        let users = bae_platform::memory::graphics_card_users();
+        let off = is_off_the_card(&users, self.pid.load(Relaxed));
+        self.off_card.store(off, Relaxed);
+        off
+    }
+
+    /// Whether its runners that render ahead have to go because the card is full.
+    fn card_is_too_full(&self) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        CARD_FULL.load(Relaxed) && !self.off_card.load(Relaxed)
+    }
+
     /// Looks at what its `runner` held in the frame of `frame_bytes` it rendered.
     fn weigh(&self, runner: &Runner, frame_bytes: usize) {
         let held = runner.measure(bae_platform::process::most_memory);
@@ -1056,7 +1154,7 @@ impl Plugin {
         let others = ahead.runners.saturating_sub(ahead.leaving.len());
         let too_much = held > ahead_budget() && others > few_runners();
         let short = |free| free < LEAVE_FREE || free < taken_again();
-        let card = CARD_FULL.load(std::sync::atomic::Ordering::Relaxed);
+        let card = self.card_is_too_full();
         if too_much || card || free.is_some_and(short) {
             tracing::debug!("{}: a runner leaves, memory is short", self.name);
             let (pid, order) = (runner.0.pid(), std::sync::atomic::Ordering::Relaxed);
@@ -1077,7 +1175,15 @@ impl Plugin {
         match_name: String,
         learned: Arc<crate::learned::Learned>,
     ) -> Self {
+        use LayerDetail as Detail;
+        let looks = [Detail::Facts, Detail::Trees, Detail::Keys, Detail::Effects];
+        if looks.iter().any(|what| learned.layers(&match_name, *what)) {
+            bae_render::effect::known_to_look_around(&match_name);
+        }
         Plugin {
+            file_version: bae_aex_host::binary::library(&path)
+                .as_deref()
+                .map_or(0, bae_render::effect::file_variant),
             path,
             effect,
             name,
@@ -1097,6 +1203,7 @@ impl Plugin {
             holds: Default::default(),
             rests: Default::default(),
             pid: Default::default(),
+            off_card: Default::default(),
             peak: Default::default(),
             weighs: Default::default(),
             with: Default::default(),
@@ -1104,16 +1211,30 @@ impl Plugin {
             dearer: Default::default(),
             writes_input: Default::default(),
             excess: Default::default(),
+            idles: Default::default(),
+            own_blur: Default::default(),
         }
     }
 
-    /// Starts a runner for it.
+    /// Starts a runner for it, whose windows nobody sees.
     pub(crate) fn start_runner(&self) -> Result<Runner, RunnerError> {
+        self.started(Runner::start_for)
+    }
+
+    /// Starts one for what the user clicked on.
+    pub(crate) fn start_runner_for_user(&self) -> Result<Runner, RunnerError> {
+        self.started(Runner::start_for_user)
+    }
+
+    fn started(
+        &self,
+        start: fn(&std::path::Path, &std::path::Path) -> Result<Runner, RunnerError>,
+    ) -> Result<Runner, RunnerError> {
         // Of runners whose first frames follow one another at once, every
         // fourth takes 2 s more (on Windows 30 s were seen); with 100 ms
         // between them none does.
         static SAPPHIRE: Turns = Turns::new(Duration::from_millis(100));
-        let mut runner = Runner::start_for(&self.runner_exe, &self.path)?;
+        let mut runner = start(&self.runner_exe, &self.path)?;
         if self.match_name.starts_with("S_") {
             runner.starts_alone(&SAPPHIRE);
         }
@@ -1137,6 +1258,7 @@ impl Plugin {
             LayerDetail::Effects => &self.calls_effects,
         };
         seen.store(true, std::sync::atomic::Ordering::Relaxed);
+        bae_render::effect::looks_around_from_now(&self.match_name);
         self.learned.learn_layers(&self.match_name, what);
     }
 
@@ -1166,7 +1288,32 @@ impl Plugin {
             &mut crate::input_reuse::LastInput,
         ) -> Result<T, RunnerError>,
     ) -> Result<T, String> {
-        let mut state = self.state.lock();
+        self.with_locked(self.state_for_a_frame()?, call)
+    }
+
+    fn output_slot(
+        &self,
+        ctx: &mut EncodeContext<'_>,
+    ) -> Result<parking_lot::MutexGuard<'_, State>, String> {
+        available_slot(ctx, |allow_switch| {
+            let state = self.state_for_a_frame()?;
+            Ok(state
+                .runner
+                .as_ref()
+                .is_none_or(|r| r.can_write_output(allow_switch))
+                .then_some(state))
+        })
+    }
+
+    fn with_locked<T>(
+        &self,
+        mut state: parking_lot::MutexGuard<'_, State>,
+        call: impl FnOnce(
+            &mut Runner,
+            &mut MemoryBuffer,
+            &mut crate::input_reuse::LastInput,
+        ) -> Result<T, RunnerError>,
+    ) -> Result<T, String> {
         if state.disabled {
             return Err("disabled".into());
         }
@@ -1186,8 +1333,9 @@ impl Plugin {
         self.note_memory(runner);
         match result {
             Ok(v) => Ok(v),
+            Err(RunnerError::Failed(why)) if why == idle::BUSY => Err(why),
             // Not the plug-in's fault: no crash counted, nobody told.
-            Err(e @ (RunnerError::Abandoned | RunnerError::CudaCrashed)) => {
+            Err(e @ (RunnerError::Abandoned | RunnerError::CudaCrashed | RunnerError::Unseen)) => {
                 tracing::debug!("{}: {e}", self.name);
                 state.runner = None;
                 state.memory = None;
@@ -1212,6 +1360,17 @@ impl Plugin {
                     tracing::info!("{}: {why}; the frame once more", self.name);
                     return Err(ONCE_MORE.into());
                 }
+                let hung = RunnerError::Crashed(why.clone()).timed_out();
+                if self.own_blur.crashed(hung) {
+                    // (It is dealt with: it does not count towards switching it off.)
+                    state.crashes.pop();
+                    let how = match self.own_blur.withholds() {
+                        true => " without its motion blur",
+                        false => "",
+                    };
+                    tracing::info!("{}: {why}; once more{how}", self.name);
+                    return Err(ONCE_MORE.into());
+                }
                 if state.crashes.len() >= MAX_CRASHES {
                     state.disabled = true;
                     self.notice(NoticeKind::Disabled, why.clone());
@@ -1230,7 +1389,7 @@ impl Plugin {
             Err(e @ (RunnerError::NeedsTimes | RunnerError::NeedsSounds(_))) => Err(e.to_string()),
             // No fault: FMT Metallic Paint does until its idle hook has made
             // the layer it needs. The frame is without the effect all the same.
-            Err(e @ RunnerError::Cancelled) => Err(e.to_string()),
+            Err(e @ (RunnerError::Cancelled | RunnerError::Superseded)) => Err(e.to_string()),
             Err(e) => {
                 let now = Instant::now();
                 let lately = |t: Instant| now.duration_since(t) < CRASH_WINDOW;
@@ -1278,7 +1437,7 @@ impl Plugin {
         // What it says or does for want of the graphics card's memory differs with
         // every plug-in: any of it once more, with room and without CUDA.
         if let Err(e) = &loaded
-            && (make_room(self) || matches!(e, RunnerError::CudaCrashed))
+            && (matches!(e, RunnerError::CudaCrashed | RunnerError::Unseen) || make_room(self))
         {
             tracing::info!("{}: {e}; it starts once more", self.name);
             runner = self.start_runner().map_err(|e| e.to_string())?;
@@ -1288,6 +1447,14 @@ impl Plugin {
         match loaded {
             Ok(info) => {
                 (state.idle, state.idled) = (info.idle, None);
+                if !info.commands.is_empty() {
+                    crate::stay::effect_commands(
+                        &self.path,
+                        self.effect,
+                        &self.match_name,
+                        info.commands,
+                    );
+                }
                 timing!(
                     "{}: runner started and loaded in {}",
                     self.name,
@@ -1344,7 +1511,7 @@ impl Plugin {
     /// [`warm_up_queued`]), each only while the system has
     /// [`WARM_UP_ROOM`] free. Does nothing for a plug-in whose runner is up,
     /// that is queued already, or that is disabled.
-    pub(crate) fn prepare(self: &Arc<Self>, warm: impl FnOnce() -> WarmUp) {
+    pub(crate) fn prepare(self: &Arc<Self>, warm: impl FnOnce() -> Option<WarmUp>) {
         use std::sync::atomic::Ordering;
         if self.queued.swap(true, Ordering::AcqRel) {
             return;
@@ -1383,7 +1550,7 @@ impl Plugin {
 
     /// [`Self::prepare`]'s work on the warm-up thread. A plug-in busy
     /// rendering is skipped: that render starts its runner itself.
-    fn warm_own(&self, warm: &WarmUp, room: impl Fn() -> bool) -> Warmed {
+    fn warm_own(&self, warm: Option<&WarmUp>, room: impl Fn() -> bool) -> Warmed {
         if !room() {
             timing!("{}: no runner warm-up, memory is short", self.name);
             return Warmed::NoRoom;
@@ -1400,7 +1567,7 @@ impl Plugin {
             return Warmed::Failed;
         }
         let loaded = Instant::now();
-        if let Some(runner) = state.runner.as_mut() {
+        if let (Some(runner), Some(warm)) = (state.runner.as_mut(), warm) {
             warm.run(runner);
         }
         state.note_use(Instant::now());
@@ -1466,12 +1633,44 @@ impl Plugin {
             (_, true) => OWN_IDLE,
             _ => OWN_IDLE_SHORT,
         };
-        let card = CARD_FULL.load(std::sync::atomic::Ordering::Relaxed);
+        let card = self.card_is_too_full();
         let ahead_idle = match room && !card {
             true => AHEAD_IDLE,
             false => AHEAD_IDLE_SHORT,
         };
         self.stop_idle(now, slots, own_idle, ahead_idle)
+    }
+
+    /// The memory of a frame with many pictures goes once its own runner is not used for a
+    /// while, long before the runner itself does.
+    fn rest(&self, now: Instant) {
+        // (One that is held works.)
+        let Some(mut state) = self.state.try_lock() else {
+            return;
+        };
+        let state = &mut *state;
+        let rest = (2 * state.gaps[0]).clamp(REST, LONGEST_REST);
+        let rests = |t| now.saturating_duration_since(t) >= rest;
+        if !state.used.is_some_and(rests) {
+            return;
+        }
+        let Some(runner) = &mut state.runner else {
+            return;
+        };
+        let bytes = runner.frame_memory_len();
+        if bytes <= KEPT_AT_REST {
+            return;
+        }
+        state.memory = None;
+        match runner.give_frame_memory_back() {
+            Ok(()) => timing!(
+                "{}: {} MiB of frame memory given back",
+                self.name,
+                bytes >> 20
+            ),
+            // (The next frame finds that out, too.)
+            Err(e) => tracing::debug!("{}: giving frame memory back: {e}", self.name),
+        }
     }
 
     /// When its own runner last rendered or answered; none without one, and while it
@@ -1545,6 +1744,23 @@ impl Plugin {
         stopped
     }
 
+    /// The driver's memory query can take time. Recheck commit afterwards,
+    /// even for CPU-only effects, using what this effect actually committed.
+    #[cfg(windows)]
+    fn commit_fits(&self, starting: &std::sync::atomic::AtomicU32) -> bool {
+        use bae_platform::memory::{COMMIT_ROOM, available_with_commit};
+        use std::sync::atomic::Ordering::Relaxed;
+        let owned = bae_platform::process::memory_of_pid(self.pid.load(Relaxed)).unwrap_or(0);
+        let other = pending_except(Some(starting));
+        let charge = self
+            .weighs
+            .load(Relaxed)
+            .max(owned)
+            .max(self.peak.load(Relaxed));
+        available_with_commit()
+            .is_none_or(|(_, left)| leaves_commit(left, COMMIT_ROOM, charge, other))
+    }
+
     /// Starts the runners frames are rendered ahead in, up to `pool`, each
     /// on a thread of its own, all at once: a runner that is not ready yet
     /// takes no frame, and the render thread never waits for one to start.
@@ -1601,7 +1817,13 @@ impl Plugin {
                 .spawn({
                     let turn = turn.take();
                     move || {
-                        let room = || !ONE_BY_ONE || card_has_room();
+                        let room = || {
+                            let card =
+                                !ONE_BY_ONE || plugin.draws_off_the_card() || card_has_room();
+                            #[cfg(windows)]
+                            let card = card && plugin.commit_fits(&process);
+                            card
+                        };
                         plugin.start_ahead_runner(&warm, &process, room, turn);
                     }
                 });
@@ -1640,7 +1862,7 @@ impl Plugin {
         };
         if !room() {
             tracing::info!(
-                "{}: no other process, the graphics card has little left",
+                "{}: no other process, graphics memory or system commit is low",
                 self.name
             );
             process.store(NO_PROCESS, Relaxed);
@@ -1712,10 +1934,15 @@ impl Plugin {
     /// `wanted` (comp times), counting them.
     fn drop_unwanted(&self, effect: &PrimPath, wanted: &[Time]) {
         let mut ahead = self.ahead.lock();
-        let (stale, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut ahead.frames)
-            .into_iter()
-            .partition(|f| f.effect == *effect && !wanted.contains(&f.time));
-        ahead.frames = keep;
+        let stale: Vec<_> = ahead
+            .frames
+            .extract_if(.., |f| {
+                if f.effect.as_ref() == Some(effect) && !wanted.contains(&f.time) {
+                    f.effect = None;
+                }
+                f.effect.is_none() && f.job.is_finished()
+            })
+            .collect();
         for f in stale {
             let runner = f.job.join().map_or(None, |(r, ..)| r);
             Self::give_back(&mut ahead, runner);
@@ -1736,6 +1963,8 @@ pub struct AexEffect {
     pub(crate) def: EffectDef,
     plugin: std::sync::Arc<Plugin>,
     params: Vec<ParamDescriptor>,
+    /// Positions in the immutable descriptor list, distinct from AE parameter IDs.
+    layer_slots: Box<[usize]>,
     caps: EffectCaps,
     pub(crate) options_button: Option<String>,
     /// BAE's own of it.
@@ -1754,6 +1983,8 @@ pub struct AexEffect {
     values_off: Mutex<HashMap<PrimPath, Vec<f64>>>,
     /// The same of a small frame before the first ([`Self::try_values`]).
     values_off_first: Mutex<Vec<f64>>,
+    /// What it asked about its comp at other times ([`Effect::scene_times`]).
+    moments: Mutex<moments::Moments>,
     /// Frames planned again for that, and how often ([`Self::again_with_values`]).
     values_again: Mutex<HashMap<(PrimPath, Time), u32>>,
     /// It read a layer at another time while it drew, without SmartFX and without having
@@ -1769,6 +2000,7 @@ pub struct AexEffect {
     asked_comps: Mutex<std::collections::HashSet<(PrimPath, Time)>>,
     /// It was tried for them once ([`Self::try_values`]).
     values_tried: std::sync::atomic::AtomicBool,
+    failures: Mutex<Repeated>,
 }
 
 /// What BAE draws in the place of a plug-in's effect, for the effects that use
@@ -1838,12 +2070,62 @@ impl Own {
     }
 }
 
+/// Consecutive plug-in errors per instance, even with animated settings.
+/// A timeout, cancellation or crash is never a repeatable settings error.
+#[derive(Default)]
+struct Repeated(HashMap<PrimPath, (u64, String, u8)>);
+impl Repeated {
+    fn note(&mut self, params: &EffectParams<'_>, failure: Option<&RunnerError>) -> bool {
+        let path = &params.effect.path;
+        let Some(RunnerError::Failed(why)) = failure else {
+            if !self.0.is_empty() {
+                self.0.remove(path);
+            }
+            return false;
+        };
+        if let Some((project, previous, n)) = self.0.get_mut(path)
+            && *project == params.document
+            && previous == why
+        {
+            *n = n.saturating_add(1);
+            return *n >= 3;
+        }
+        if self.0.len() >= 64 {
+            self.0.clear();
+        }
+        self.0
+            .insert(path.clone(), (params.document, why.clone(), 1));
+        false
+    }
+}
+
 impl AexEffect {
+    /// A frame snapshot may still own the old implementation after removal.
+    /// It must not receive idle callbacks or reappear through Preferences.
+    pub(crate) fn retire(
+        registries: &bae_plugin::AppEffectRegistries,
+        names: &std::collections::BTreeSet<String>,
+    ) {
+        PLUGINS.lock().retain(|weak| {
+            weak.upgrade().is_some_and(|effect| {
+                !names.contains(&effect.def.match_name)
+                    || effect
+                        .registries
+                        .as_ref()
+                        .is_none_or(|r| !Arc::ptr_eq(&r.effects, &registries.effects))
+            })
+        });
+    }
+
     /// Registered effects receive idle time and interactive selectors.
     pub(crate) fn track(effect: &Arc<Self>) {
         let mut plugins = PLUGINS.lock();
         plugins.retain(|p| p.strong_count() > 0);
         plugins.push(Arc::downgrade(effect));
+        if effect.changes_sound() {
+            let makes = effect.caps.audio.synthesizes;
+            bae_model::effect::note_sound_effect(&effect.def.match_name, makes);
+        }
     }
 
     /// The effect `def` (parameters `params`) rendered by `plugin`.
@@ -1856,6 +2138,11 @@ impl AexEffect {
         AexEffect {
             def,
             plugin,
+            layer_slots: params
+                .iter()
+                .enumerate()
+                .filter_map(|(slot, p)| matches!(p.kind, ParamKind::Layer { .. }).then_some(slot))
+                .collect(),
             params,
             caps,
             options_button: None,
@@ -1865,6 +2152,7 @@ impl AexEffect {
             gave_up: Default::default(),
             new_state: Default::default(),
             values_off: Mutex::default(),
+            moments: Mutex::default(),
             values_off_first: Mutex::default(),
             values_again: Mutex::default(),
             read_times: Default::default(),
@@ -1873,6 +2161,7 @@ impl AexEffect {
             listens: Default::default(),
             asked_comps: Default::default(),
             values_tried: Default::default(),
+            failures: Default::default(),
         }
     }
 
@@ -1882,6 +2171,15 @@ impl AexEffect {
         let Some(registries) = &self.registries else {
             return;
         };
+        let id = bae_render::effect::registry_id(&self.def.match_name);
+        if !registries.effects.get(&id).is_some_and(|current| {
+            std::ptr::eq(
+                Arc::as_ptr(&current).cast::<()>(),
+                std::ptr::from_ref(self).cast(),
+            )
+        }) {
+            return;
+        }
         let mut effect = Self::new(
             self.def.clone(),
             self.plugin.clone(),
@@ -1894,7 +2192,6 @@ impl AexEffect {
         effect.registries = Some(registries.clone());
         let effect = Arc::new(effect);
         Self::track(&effect);
-        let id = bae_render::effect::registry_id(&self.def.match_name);
         let owner = bae_app::Owner::plugin(crate::catalog::OWNER);
         if let Err(e) = registries.effects.replace(owner, id.as_ref(), effect) {
             tracing::warn!("{id}: {e}");
@@ -1904,6 +2201,19 @@ impl AexEffect {
     /// Whether an expression drives one of its parameters.
     fn has_expression(params: &EffectParams<'_>) -> bool {
         params.parameter_keys.iter().any(|k| k.expression.is_some())
+    }
+
+    /// A first request for layer data can come while planning dependencies or
+    /// the input region too. The runner learned what to send. Discard the plan
+    /// that used our fallback and let it ask again with that data.
+    fn without_answer(&self, why: &str, layers: &[SceneLayer]) {
+        if asked_for_layers(why, layers) {
+            self.plugin
+                .misplaced
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        } else if why != idle::BUSY {
+            tracing::warn!("{}: {why}", self.def.name);
+        }
     }
 
     /// Before the first frame with an expression: where the plug-in asks for
@@ -1922,9 +2232,16 @@ impl AexEffect {
             trial.run(runner);
             Ok(runner.take_asked())
         });
-        if let Ok(asked) = asked {
-            let now = params.time.as_seconds();
-            *self.values_off_first.lock() = asked.iter().map(|t| t - now).collect();
+        match asked {
+            Ok(asked) => {
+                let now = params.time.as_seconds();
+                *self.values_off_first.lock() = asked.iter().map(|t| t - now).collect();
+            }
+            Err(e) if e == idle::BUSY => {
+                self.values_tried
+                    .store(false, std::sync::atomic::Ordering::Relaxed);
+            }
+            Err(_) => {}
         }
     }
 
@@ -2006,18 +2323,87 @@ impl AexEffect {
     /// What the plug-in is told besides values and pixels: its parameters
     /// over time, its comp and its layer's masks.
     fn context(&self, params: &EffectParams<'_>) -> FrameContext {
+        let own = Self::own_place(params);
         FrameContext {
             animation: self.animation(params),
+            fixed_layer: own.is_some_and(|(layer, _)| layer.fixed_layer),
             comp: params.comp.map(|c| comp_info(c, params.scale)),
             masks: masks(params),
             same: Vec::new(),
+            solid_sources: self
+                .layer_inputs(params.effect)
+                .filter_map(|(p, path)| {
+                    (Self::stage_of(params, p) == LayerStage::Source
+                        && params
+                            .comp_layers
+                            .iter()
+                            .any(|l| l.solid_source && &l.path == path))
+                    .then_some(p.index)
+                })
+                .collect(),
+            apart: self.own_layers(params).iter().map(|(i, _)| *i).collect(),
             kept: Self::kept(params),
-            shutter: (params.motion_blur).then_some([params.shutter_angle, params.shutter_phase]),
+            shutter: {
+                let shutter = [params.shutter_angle, params.shutter_phase];
+                self.plugin
+                    .own_blur
+                    .told(params.motion_blur.then_some(shutter))
+            },
             sounds: Vec::new(),
             ahead: false,
-            place: Self::own_place(params).map(|(_, place)| place),
+            place: own.map(|(_, place)| place),
             beside: Self::beside(params),
+            ocio: params.ocio.map(ocio_names),
+            masks_move: params.masks_move,
+            moments: params
+                .moments
+                .iter()
+                .map(|m| self.moment(params, m))
+                .collect(),
+            // Of what an effect before drew around the layer AE 26.2.1 names all, whatever
+            // part shows; of a layer with a mask only what that leaves, which is what it gets.
+            all: (params.input_all)
+                .filter(|all| {
+                    let layer = Self::whole_input(params);
+                    let grown = || all.intersect(&layer) != *all;
+                    self.goes_by_all() && (params.layer_adjustment || grown())
+                })
+                .map(|all| [all.x0, all.y0, all.x1, all.y1]),
         }
+    }
+
+    /// The comp at another time, for a plug-in that asked about it.
+    fn moment(
+        &self,
+        params: &EffectParams<'_>,
+        m: &bae_render::effect::Moment,
+    ) -> bae_aex_host::ipc::Moment {
+        let mut layers = self.comp_layers(params, &m.layers, true);
+        for l in &mut layers {
+            // (They are of all times, and the frame's own has them.)
+            (l.keys, l.definitions) = (None, Vec::new());
+        }
+        bae_aex_host::ipc::Moment {
+            time: m.time.as_seconds(),
+            layers,
+            masks: (1..).zip(&m.masks).map(mask_path).collect(),
+        }
+    }
+
+    /// Whether the frame is to be planned again: its plug-in asked what the comp is at
+    /// `times`, and was told of the frame's. After some tries the frame stays, and says so.
+    fn again_with_moments(&self, params: &EffectParams<'_>, times: &[f64]) -> bool {
+        let now = params.comp_time.as_seconds();
+        let mut moments = self.moments.lock();
+        moments
+            .again(&params.effect.path, now, times)
+            .unwrap_or_else(|| {
+                let why = "it asked what the comp is at other times in every try: \
+                           some of it is as in the frame";
+                tracing::warn!("{}: {why}", self.def.name);
+                bae_render::effect::effect_failed(&self.def.name, why);
+                false
+            })
     }
 
     /// The effect's layer in its comp, and which of the layer's effects it is.
@@ -2076,7 +2462,7 @@ impl AexEffect {
     /// What the plug-in keeps of the effect besides its parameters.
     fn kept(params: &EffectParams<'_>) -> Kept {
         match params.value(bae_model::effect::STATE_PARAM) {
-            Some(Value::Bytes(data)) => Kept::new(data.clone()),
+            Some(Value::Bytes(data)) => Kept::new(data.to_vec()),
             _ => Kept::default(),
         }
     }
@@ -2231,15 +2617,17 @@ impl AexEffect {
     fn layer_inputs<'a>(
         &'a self,
         effect: &'a bae_render::RenderEffect,
-    ) -> impl Iterator<Item = (u32, &'a PrimPath)> {
-        let own = effect.path.parent().and_then(|p| p.parent());
-        self.params
+    ) -> impl Iterator<Item = (&'a ParamDescriptor, &'a PrimPath)> {
+        let own = if self.layer_slots.is_empty() {
+            None
+        } else {
+            effect.path.parent().and_then(|p| p.parent())
+        };
+        self.layer_slots
             .iter()
-            .filter(|p| matches!(p.kind, ParamKind::Layer { .. }))
+            .map(move |&slot| &self.params[slot])
             .filter_map(move |p| match effect.param(p.disk_id.0) {
-                Some(Value::PrimRef(layer)) if Some(layer) != own.as_ref() => {
-                    Some((p.index, layer))
-                }
+                Some(Value::PrimRef(layer)) if Some(layer) != own.as_ref() => Some((p, layer)),
                 _ => None,
             })
     }
@@ -2265,18 +2653,70 @@ impl AexEffect {
         crate::sound::listen(params, asks, layer_of, again)
     }
 
+    /// The menu beside a layer parameter selects the processing stage.
+    /// AE defaults to the unprocessed source.
+    fn stage_of(params: &EffectParams<'_>, param: &ParamDescriptor) -> LayerStage {
+        let menu = bae_model::effect::layer_stage_id(param.disk_id.0);
+        match params.popup(menu) {
+            Some(2) => LayerStage::Masks,
+            Some(3) => LayerStage::EffectsAndMasks,
+            _ => LayerStage::Source,
+        }
+    }
+
     fn param_layers(&self, params: &EffectParams<'_>) -> Vec<(u32, LayerDependency)> {
         self.layer_inputs(params.effect)
-            .map(|(index, layer)| {
+            .map(|(p, layer)| {
                 (
-                    index,
+                    p.index,
                     LayerDependency {
                         layer: layer.clone(),
                         time: params.comp_time,
-                        stage: LayerStage::EffectsAndMasks,
+                        stage: Self::stage_of(params, p),
                     },
                 )
             })
+            .collect()
+    }
+
+    /// The layer parameters on the effect's own layer that get another picture than its
+    /// input: the layer as the menu beside them says, never with effects (AE 26.2.1).
+    fn own_layers(&self, params: &EffectParams<'_>) -> Vec<(u32, LayerDependency)> {
+        if self.layer_slots.is_empty() {
+            return Vec::new();
+        }
+        let effect = params.effect;
+        let Some(own) = effect.path.parent().and_then(|p| p.parent()) else {
+            return Vec::new();
+        };
+        let after_others = Self::own_place(params).is_some_and(|(_, place)| place > 0);
+        let masked = params
+            .mask_paths
+            .iter()
+            .any(|m| m.mode != bae_render::MaskMode::None);
+        if !after_others && (!masked || params.layer_adjustment) {
+            return Vec::new();
+        }
+        let is_own = |p: &&ParamDescriptor| match (&p.kind, effect.param(p.disk_id.0)) {
+            (ParamKind::Layer { .. }, Some(Value::PrimRef(layer))) => *layer == own,
+            (ParamKind::Layer { default_self }, None) => *default_self,
+            _ => false,
+        };
+        let gets = self
+            .layer_slots
+            .iter()
+            .map(|&slot| &self.params[slot])
+            .filter(is_own)
+            .map(|p| {
+                let stage = Self::stage_of(params, p);
+                let dep = LayerDependency {
+                    layer: own.clone(),
+                    time: params.comp_time,
+                    stage,
+                };
+                (p.index, dep)
+            });
+        gets.filter(|(_, d)| after_others || d.stage == LayerStage::Source)
             .collect()
     }
 
@@ -2438,87 +2878,89 @@ impl AexEffect {
     /// The layers of the effect's comp, as AEGP's layer queries see them;
     /// `placed`: with where they are (not for a frame rendered ahead of a plug-in that never
     /// asked about layers: they are as now).
-    fn comp(&self, params: &EffectParams<'_>, placed: bool) -> Vec<CompLayer> {
-        self.comp_layers(params, params.comp_layers, placed)
+    fn comp(&self, params: &EffectParams<'_>, placed: bool) -> CompList {
+        let time = params.comp_time.as_seconds();
+        let new = || {
+            let layers = self.comp_layers(params, params.comp_layers, placed);
+            CompList::new(layers, time)
+        };
+        let Some(table) = params.comp_table else {
+            return new();
+        };
+        let registries = self.registries.as_ref();
+        let of = (
+            registries.map_or(0, |r| Arc::as_ptr(&r.definitions) as usize),
+            placed,
+            params.comp_time,
+            params.scale.to_bits(),
+        );
+        let mut lists = LISTS.lock();
+        let same =
+            |(other, of_other, _): &(Arc<[_]>, _, _)| Arc::ptr_eq(other, table) && *of_other == of;
+        if let Some((_, _, list)) = lists.iter().rev().find(|l| same(l)) {
+            return list.clone();
+        }
+        drop(lists);
+        let list = new();
+        lists = LISTS.lock();
+        if lists.len() == LISTS_KEPT {
+            lists.pop_front();
+        }
+        lists.push_back((table.clone(), of, list.clone()));
+        list
     }
 
     /// [`Self::comp`] of the `layers` of a comp.
     fn comp_layers(
         &self,
         params: &EffectParams<'_>,
-        layers: &[bae_render::effect::SceneLayer],
+        layers: &[SceneLayer],
         placed: bool,
     ) -> Vec<CompLayer> {
-        let one = |l: &bae_render::effect::SceneLayer| {
-            let mut definitions = Vec::new();
-            let tree = l.tree.as_deref().map(|t| {
-                let kind = l.facts.as_deref().map_or("", |f| f.kind.as_str());
-                let definition = |name: &str| {
-                    let registry = &self.registries.as_ref()?.definitions;
-                    registry.get(&bae_render::effect::registry_id(name))
-                };
-                let id = |layer: &PrimPath| ae_layer_id(layers, layer);
-                let (tree, effects) = crate::tree::stream_tree(kind, t, &definition, &id);
-                definitions = effects;
-                Arc::new(tree)
-            });
-            CompLayer {
-                id: l.ae_id.unwrap_or_else(|| layer_id(&l.path)),
-                start: l.start_time.as_seconds(),
-                in_point: l.in_point.as_seconds(),
-                out_point: l.out_point.as_seconds(),
-                stretch: l.time_scale,
-                adjustment: l.adjustment,
-                three_d: l.three_d,
-                kind: match l.facts.as_deref().map(|f| f.kind.as_str()) {
-                    Some("camera") => LayerKind::Camera,
-                    Some("light") => LayerKind::Light,
-                    _ => kind_of(l.kind),
-                },
-                to_world: placed.then(|| l.world.to_cols_array_2d()),
-                effects: l.effects.iter().map(|(_, e)| e.clone()).collect(),
-                streams: l.properties.iter().filter_map(layer_stream).collect(),
-                keys: l.curves.as_deref().map(key_set),
-                facts: l.facts.as_deref().map(|f| layer_facts(layers, l, f)),
-                tree,
-                definitions,
-                text_outlines: l
-                    .text_outlines
-                    .iter()
-                    .flat_map(|paths| paths.iter().map(crate::tree::outline))
-                    .collect(),
-                nested: l.nested.as_ref().map(|n| NestedComp {
-                    info: comp_info(&n.comp, params.scale),
-                    time: n.time.as_seconds(),
-                    layers: self.comp_layers(params, &n.layers, placed),
-                }),
-            }
-        };
-        layers.iter().map(one).collect()
+        told_layers(self.registries.as_ref(), params.scale, layers, placed)
     }
 
     /// What BAE renders for a layer render the plug-in asks for: the
     /// layer with its masks and first effects at that comp time. Nothing for a
     /// collapsed comp without effects (AE 26.2.1 has no pixels for it).
     fn render_dependency(params: &EffectParams<'_>, r: LayerRender) -> Option<LayerDependency> {
-        let layer = params
-            .comp_layers
-            .iter()
-            .find(|l| l.ae_id.unwrap_or_else(|| layer_id(&l.path)) == r.layer)?;
-        let stage = match layer.effects.get(r.effects as usize) {
-            Some((effect, _)) => LayerStage::BeforeEffect {
-                effect: effect.clone(),
-                native_motion_blur: true,
-            },
-            None => {
-                let shows_comp = |f: &bae_render::effect::LayerFacts| {
-                    f.collapse && f.source.as_ref().is_some_and(|s| s.kind == "comp")
-                };
-                if layer.effects.is_empty() && layer.facts.as_deref().is_some_and(shows_comp) {
-                    return None;
-                }
-                LayerStage::Rendered
+        fn find(layers: &[SceneLayer], id: u32) -> Option<(&SceneLayer, Option<&PrimPath>)> {
+            if let Some(layer) = layers
+                .iter()
+                .find(|l| l.ae_id.unwrap_or_else(|| layer_id(&l.path)) == id)
+            {
+                return Some((layer, None));
             }
+            layers.iter().find_map(|l| {
+                let comp = l.nested.as_ref()?;
+                let (layer, inside) = find(&comp.layers, id)?;
+                Some((layer, inside.or(Some(&comp.comp.path))))
+            })
+        }
+        let (layer, nested) = find(params.comp_layers, r.layer)?;
+        if layer.effects.is_empty()
+            && layer
+                .facts
+                .as_deref()
+                .is_some_and(|f| f.collapse && f.source.as_ref().is_some_and(|s| s.kind == "comp"))
+        {
+            return None;
+        }
+        let before = layer
+            .effects
+            .get(r.effects as usize)
+            .map(|(p, _)| p.clone());
+        let stage = if nested.is_some() || r.full {
+            LayerStage::Checkout(Box::new(bae_render::effect::LayerCheckout {
+                comp: nested.cloned(),
+                before,
+                full: r.full,
+            }))
+        } else {
+            before.map_or(LayerStage::Rendered, |effect| LayerStage::BeforeEffect {
+                effect,
+                native_motion_blur: true,
+            })
         };
         Some(LayerDependency {
             layer: layer.path.clone(),
@@ -2538,15 +2980,25 @@ impl AexEffect {
             params.comp_time.as_seconds()
                 + (t.seconds() - params.time.as_seconds()) * params.layer_time_scale,
         );
+        self.layer_at_comp_time(params, param, time)
+    }
+
+    /// Editors have already mapped the checkout to the composition clock.
+    fn layer_at_comp_time(
+        &self,
+        params: &EffectParams<'_>,
+        param: u32,
+        time: Time,
+    ) -> Option<LayerDependency> {
         if param == 0 {
             let layer = params.effect.path.parent()?.parent()?;
             let effect = params.effect.path.clone();
             return Some(LayerDependency::before_effect(layer, time, effect));
         }
-        let (_, now) = self
-            .param_layers(params)
-            .into_iter()
-            .find(|(p, _)| *p == param)?;
+        let mut layers = self.param_layers(params).into_iter();
+        let mut own = self.own_layers(params).into_iter();
+        let (_, now) =
+            (layers.find(|(p, _)| *p == param)).or_else(|| own.find(|(p, _)| *p == param))?;
         Some(LayerDependency { time, ..now })
     }
 
@@ -2595,7 +3047,7 @@ impl AexEffect {
                 !ahead
                     .frames
                     .iter()
-                    .any(|f| f.effect == params.effect.path && f.time == **t)
+                    .any(|f| f.effect.as_ref() == Some(&params.effect.path) && f.time == **t)
             })
             .copied()
             .collect()
@@ -2662,7 +3114,10 @@ impl AexEffect {
             }
             None => {
                 let ahead = plugin.ahead.lock();
-                let beside = ahead.frames.iter().any(|f| f.effect == of.effect);
+                let beside = ahead
+                    .frames
+                    .iter()
+                    .any(|f| f.effect.as_ref() == Some(&of.effect));
                 drop(ahead);
                 let mut trial = TRIAL.lock();
                 if beside {
@@ -2704,6 +3159,8 @@ impl AexEffect {
             && !params.ahead.is_empty()
             && params.translated_values.is_none()
             && self.layer_inputs(params.effect).next().is_none()
+            // Nor the comp at other times.
+            && !self.moments.lock().any(&params.effect.path)
             // Nor other values of parameters with expressions.
             && (!Self::has_expression(params)
                 || self.learned_values(&params.effect.path).is_empty())
@@ -2827,6 +3284,9 @@ impl AexEffect {
                 comp_layers: then
                     .and_then(|then| then.layers.as_deref())
                     .unwrap_or(params.comp_layers),
+                comp_table: then
+                    .and_then(|then| then.layers.as_ref())
+                    .or(params.comp_table),
                 ..*params
             };
             // Whether it can be told what the layers are then, the camera too.
@@ -2881,14 +3341,18 @@ impl AexEffect {
                 break;
             };
             let layout = FrameLayout::new(&frame, &[]);
-            let (frames, frame_memory) =
-                match memory_buffer(ctx, &mut runner, &mut memory, layout.len) {
-                    Ok(b) => b,
-                    Err(e) => {
-                        Plugin::give_back(&mut self.plugin.ahead.lock(), Some((runner, memory)));
-                        return Err(e.to_string());
-                    }
-                };
+            let (frames, frame_memory) = match available_slot(ctx, |allow_switch| {
+                Ok(runner.can_write_output(allow_switch).then_some(()))
+            })
+            .map_err(RunnerError::Failed)
+            .and_then(|()| memory_buffer(ctx, &mut runner, &mut memory, layout.len))
+            {
+                Ok(b) => b,
+                Err(e) => {
+                    Plugin::give_back(&mut self.plugin.ahead.lock(), Some((runner, memory)));
+                    return Err(e.to_string());
+                }
+            };
             let alpha = (image.alpha, params.hidden_colors);
             passes.to_ae(
                 ctx.gpu,
@@ -2940,7 +3404,11 @@ impl AexEffect {
             (comp, context),
         ) in started
         {
-            frames.deliver(ctx.gpu, frame_memory, 0..layout.output.start)?;
+            frames.deliver(
+                ctx.gpu,
+                frame_memory,
+                std::iter::once(0..layout.output.start),
+            )?;
             let job_values = values.clone();
             let (kept, masks) = (context.kept.id, context.masks.clone());
             let document = (!context.ahead).then_some(params.document);
@@ -2948,14 +3416,14 @@ impl AexEffect {
                 let began = Instant::now();
                 let result = runner
                     .render_in_place(seed, at, &job_values, frame, &[], &comp, &context)
-                    .map(|()| runner.take_asked())
+                    .map(|()| [runner.take_asked(), runner.take_moments()])
                     .map_err(|e| e.to_string());
                 let span = (began, Instant::now());
                 let runner = runner.alive().then_some((runner, memory));
                 (runner, result, Some(span))
             });
             self.plugin.ahead.lock().frames.push(AheadFrame {
-                effect: params.effect.path.clone(),
+                effect: Some(params.effect.path.clone()),
                 time: t,
                 values,
                 kept,
@@ -2983,14 +3451,18 @@ impl AexEffect {
         out: IRect,
     ) -> Result<Option<GpuImage>, String> {
         let mut ahead = self.plugin.ahead.lock();
-        let Some(i) = ahead
-            .frames
-            .iter()
-            .position(|f| f.effect == params.effect.path && f.time == params.comp_time)
-        else {
+        let Some(i) = ahead.frames.iter().position(|f| {
+            f.effect.as_ref() == Some(&params.effect.path) && f.time == params.comp_time
+        }) else {
             return Ok(None);
         };
+        if bae_render::is_interactive_thread() && !ahead.frames[i].job.is_finished() {
+            bae_gpu::warm_up::request_redraw();
+            return Err(idle::BUSY.into());
+        }
         let f = ahead.frames.swap_remove(i);
+        // A worker can wait for this frame without stopping other frames being planned.
+        drop(ahead);
         let (runner, result, span) = f
             .job
             .join()
@@ -3010,9 +3482,17 @@ impl AexEffect {
         };
         let why = match &result {
             Err(e) => format!("the plug-in failed: {e}"),
-            Ok(asked) if !asked.is_empty() => {
+            Ok([asked, _]) if !asked.is_empty() => {
                 self.learn_values(&params.effect.path, params.time.as_seconds(), asked);
                 "it asked for parameters at other times".into()
+            }
+            Ok([_, moments]) if !moments.is_empty() => {
+                self.moments.lock().note(
+                    &params.effect.path,
+                    params.comp_time.as_seconds(),
+                    moments,
+                );
+                "it asked what the comp is at other times".into()
             }
             Ok(_) if f.values != values || f.kept != Self::kept(params).id => {
                 "its parameters changed".into()
@@ -3038,8 +3518,9 @@ impl AexEffect {
         let mut runner = runner;
         let frames = runner.as_mut().and_then(|(r, m)| {
             let frames = m.as_ref().map(|(_, b)| b.clone())?;
-            Some((frames, r.frame_memory(0).ok()?))
+            Some((frames, (r.frame_memory(0).ok()?, r.hold_frame())))
         });
+        let mut ahead = self.plugin.ahead.lock();
         let taken = match (result, frames) {
             (Ok(_), Some((frames, frame_memory))) if why.is_empty() => {
                 ahead.used += 1;
@@ -3111,18 +3592,36 @@ impl AexEffect {
     fn world(&self, params: &EffectParams<'_>, image: &GpuImage) -> ([i32; 2], [u32; 2]) {
         let (origin, size) = (Self::origin(image), image.texel_size());
         let on_grid = (image.pixel_scale * params.scale - 1.0).abs() < 1e-9;
-        let whole = params.input_rect.filter(|_| on_grid);
-        let Some(whole) = whole.filter(|_| self.draws_beyond_masks()) else {
-            return (origin, size);
-        };
         let [w, h] = size.map(|v| v as i32);
-        let all = whole.union(&IRect::new(
-            origin[0],
-            origin[1],
-            origin[0] + w,
-            origin[1] + h,
-        ));
+        let there = IRect::new(origin[0], origin[1], origin[0] + w, origin[1] + h);
+        let whole = params.input_rect.filter(|_| self.draws_beyond_masks());
+        let all = match whole {
+            _ if !on_grid => return (origin, size),
+            Some(whole) => whole.union(&there),
+            None => self.with_layer(params, there),
+        };
         ([all.x0, all.y0], all.size())
+    }
+
+    /// What a plug-in without SmartFX gets where its input covers `input`, both in the layer's
+    /// pixels at the render scale: AE 26.2.1 hands it all of the layer, too, where an effect
+    /// before moved the picture away from it (Transform; a shadow alone), and it draws on that.
+    /// (After Basic 3D it gets just what that draws; here the same as after the others.)
+    fn with_layer(&self, params: &EffectParams<'_>, input: IRect) -> IRect {
+        // (Of a shape or text it gets the comp, and what masks leave of a layer in all of it:
+        // the runner sees to that.)
+        let layer = match params.layer_kind {
+            bae_render::effect::LayerKind::Av if !self.caps.smart_render => params.layer_bounds,
+            _ => return input,
+        };
+        let at = |v: i32| f64::from(v) * params.scale;
+        let layer = IRect::new(
+            at(layer.x0).floor() as i32,
+            at(layer.y0).floor() as i32,
+            at(layer.x1).ceil() as i32,
+            at(layer.y1).ceil() as i32,
+        );
+        with_layer(layer, input)
     }
 
     /// Where `image` starts in AE's layer pixels.
@@ -3138,7 +3637,7 @@ impl AexEffect {
         &self,
         ctx: &mut EncodeContext<'_>,
         frames: &FrameBuffers,
-        memory: FrameMemory,
+        (memory, hold): (FrameMemory, bae_aex_host::ipc::FrameHold),
         at: u64,
         depth: Depth,
         out: IRect,
@@ -3166,6 +3665,9 @@ impl AexEffect {
             &image.texture,
             [0, 0],
         );
+        // The direct buffer aliases this mapping. The staged upload and
+        // conversion also have to finish before the same buffers are reused.
+        ctx.encoder().on_submitted_work_done(move || drop(hold));
         image.alpha = ImageAlpha::Premultiplied;
         Ok(image)
     }
@@ -3176,6 +3678,7 @@ impl AexEffect {
         params: &EffectParams<'_>,
         input: &GpuImage,
         output_roi: IRect,
+        stable: &mut bool,
     ) -> Result<GpuImage, String> {
         let texels = input.texel_size();
         if texels.contains(&0) || output_roi.is_empty() {
@@ -3302,7 +3805,7 @@ impl AexEffect {
                 }
             }
         }
-        let meta: Vec<OtherFrame> = others.iter().map(|(o, _)| *o).collect();
+        let mut meta: Vec<OtherFrame> = others.iter().map(|(o, _)| *o).collect();
         let layout = FrameLayout::new(&frame, &meta);
         if let Some(why) = too_large(layout.len, free_for_runners()) {
             return Err(why);
@@ -3322,7 +3825,8 @@ impl AexEffect {
                 .writes_input
                 .load(std::sync::atomic::Ordering::Relaxed);
         let plugin = &self.plugin;
-        let (frames, frame_memory, asked) = plugin.with_served_input(|runner, memory, last| {
+        let slot = plugin.output_slot(ctx)?;
+        let (frames, frame_memory, asked) = plugin.with_locked(slot, |runner, memory, last| {
             steps[0] = Instant::now();
             let (frames, frame_memory) = memory_buffer(ctx, runner, memory, layout.len)?;
             // The same input as the frame memory holds (dragging a
@@ -3338,11 +3842,14 @@ impl AexEffect {
                     depth,
                     size: [w, h],
                     alpha: input.alpha,
+                    hidden_colors: params.hidden_colors,
                     from: from_texel(origin, input),
                 });
-            let kept = key.as_ref().is_some_and(|k| last.holds(k));
+            // Leave no stale identities on a failed conversion or render.
+            let previous = std::mem::take(last);
+            let held = key.as_ref().and_then(|k| previous.sample_for(k));
+            let kept = held.is_some();
             if !kept {
-                last.forget();
                 // The frame's pixels into the frame memory, on the GPU; the
                 // plug-in renders once they are there.
                 passes.to_ae(
@@ -3357,7 +3864,51 @@ impl AexEffect {
                     layout.input.start as u64,
                 );
             }
-            for ((o, image), r) in others.iter().zip(&layout.others) {
+            // Only reorder checkouts looked up by time. Render requests
+            // and aliases can refer to a particular position in this list.
+            let mut times = Vec::new();
+            if !writes_input && context.same.is_empty() {
+                for ((o, image), r) in others.iter().zip(&layout.others) {
+                    let Some(image) = image else { break };
+                    let Some(content) = image.content_key() else {
+                        break;
+                    };
+                    if o.param != 0 || o.render.is_some() {
+                        break;
+                    }
+                    times.push(crate::input_reuse::InputKey {
+                        content,
+                        runner: runner.pid(),
+                        memory: frame_memory.id,
+                        at: (r.start, r.end),
+                        depth,
+                        size: [o.width, o.height],
+                        alpha: image.alpha,
+                        hidden_colors: params.hidden_colors,
+                        from: [0, 0],
+                    });
+                }
+                if times.len() != others.len() {
+                    times.clear();
+                }
+            }
+            previous.align(&mut times, |a, b| {
+                others.swap(a, b);
+                meta.swap(a, b);
+            });
+            let mut spans = Vec::new();
+            let mut start = if kept { layout.input.end } else { 0 };
+            for (i, ((o, image), r)) in others.iter().zip(&layout.others).enumerate() {
+                if times.get(i).is_some_and(|k| previous.holds(k)) {
+                    if start < r.start {
+                        spans.push(start..r.start);
+                    }
+                    start = layout
+                        .others
+                        .get(i + 1)
+                        .map_or(layout.output.start, |next| next.start);
+                    continue;
+                }
                 let Some(image) = image else { continue };
                 // (Its own layer at other times.)
                 let hidden = params.hidden_colors && o.param == 0 && o.render.is_none();
@@ -3373,15 +3924,22 @@ impl AexEffect {
                     r.start as u64,
                 );
             }
-            let written = match kept {
-                true => layout.input.end..layout.output.start,
-                false => 0..layout.output.start,
-            };
-            frames.record_written(ctx.encoder(), written.clone());
-            flush(ctx).map_err(RunnerError::Failed)?;
-            frames
-                .deliver(ctx.gpu, frame_memory, written)
-                .map_err(RunnerError::Failed)?;
+            // One submission and one map even for disjoint dirty regions.
+            let written = spans
+                .iter()
+                .cloned()
+                .chain(std::iter::once(start..layout.output.start))
+                .filter(|r| !r.is_empty());
+            // Reused inputs have no GPU writes for the plug-in to wait for.
+            if written.clone().next().is_some() {
+                for range in written.clone() {
+                    frames.record_written(ctx.encoder(), range);
+                }
+                flush(ctx).map_err(RunnerError::Failed)?;
+                frames
+                    .deliver(ctx.gpu, frame_memory, written)
+                    .map_err(RunnerError::Failed)?;
+            }
             // What its rows held as the plug-in got it, to see after whether
             // it wrote into it.
             let row_bytes = depth.row_bytes(w);
@@ -3394,8 +3952,24 @@ impl AexEffect {
                     h as usize,
                 )
             };
-            if let (Some(key), false) = (key, kept) {
-                last.hold(key, sample());
+            let mut next = crate::input_reuse::LastInput::default();
+            if let Some(key) = key {
+                next.hold(key, held.unwrap_or_else(sample));
+            }
+            // SAFETY: the keys describe the disjoint regions of this
+            // layout in the same frame memory, outside the runner call.
+            let sample_time = |k: &crate::input_reuse::InputKey| unsafe {
+                crate::input_reuse::sample(
+                    frame_memory.ptr.add(k.at.0),
+                    k.depth.row_bytes(k.size[0]),
+                    k.size[1] as usize,
+                )
+            };
+            for k in times {
+                next.hold(
+                    k,
+                    previous.sample_for(&k).unwrap_or_else(|| sample_time(&k)),
+                );
             }
             steps[1] = Instant::now();
             let mut rounds = 0;
@@ -3404,6 +3978,7 @@ impl AexEffect {
             {
                 // It drew with silence: again, with what it listens to.
                 let RunnerError::NeedsSounds(asks) = &e else {
+                    *stable = self.failures.lock().note(params, Some(&e));
                     return Err(e);
                 };
                 self.listens
@@ -3416,7 +3991,8 @@ impl AexEffect {
                 self.listening.lock().note(&params.effect.path, asks, now);
                 context.sounds.extend(self.listen(params, asks)?);
             }
-            if key.is_some() && !last.unchanged(sample()) {
+            self.failures.lock().note(params, None);
+            if (key.is_some() && !next.unchanged(sample())) || !next.times_unchanged(sample_time) {
                 self.plugin
                     .writes_input
                     .store(true, std::sync::atomic::Ordering::Relaxed);
@@ -3424,6 +4000,8 @@ impl AexEffect {
                     "{}: the plug-in writes into its input: it is written every frame",
                     self.def.name
                 );
+            } else {
+                *last = next;
             }
             let asked = runner.take_asked();
             let unheard = runner.take_unheard();
@@ -3433,10 +4011,20 @@ impl AexEffect {
             }
             self.plugin.weigh(runner, layout.len);
             steps[2] = Instant::now();
-            Ok((frames, frame_memory, asked))
+            Ok((
+                frames,
+                (frame_memory, runner.hold_frame()),
+                (asked, runner.take_moments()),
+            ))
         })?;
         self.note_own(ctx.gpu, params, (steps[1], steps[2]));
-        if self.again_with_values(params, &asked) {
+        if self.plugin.own_blur.drew() {
+            let detail = "it is not told of the composition's motion blur";
+            self.plugin.notice(NoticeKind::NoOwnBlur, detail.into());
+        }
+        let (asked, moments) = asked;
+        let again = self.again_with_values(params, &asked);
+        if self.again_with_moments(params, &moments) || again {
             return Err(MORE_VALUES.into());
         }
         let image = self.read_output(
@@ -3475,6 +4063,20 @@ impl AexEffect {
     }
 }
 
+/// What makes a list of layers another one than the table it is of: whose effects are known in
+/// it, whether it has their places, its time and the resolution.
+type ListOf = (usize, bool, Time, u64);
+
+/// A table, what makes the list another one, and the list.
+type Made = (Arc<[SceneLayer]>, ListOf, CompList);
+
+/// The lists of layers made lately, with the tables they are of: every plug-in of a frame gets
+/// the same one ([`AexEffect::comp`]).
+static LISTS: Mutex<VecDeque<Made>> = Mutex::new(VecDeque::new());
+
+/// A frame has a few: its own, and those of the frames that come next.
+const LISTS_KEPT: usize = 12;
+
 /// Milliseconds since `t`, for [`timing!`].
 fn ms(t: Instant) -> String {
     ms_between(t, Instant::now())
@@ -3490,14 +4092,7 @@ fn ms_between(a: Instant, b: Instant) -> String {
 /// Submits what `ctx` recorded so far and waits for the GPU to finish it
 /// (before the plug-in reads what the GPU wrote).
 fn flush(ctx: &mut EncodeContext<'_>) -> Result<(), String> {
-    let fresh = ctx
-        .gpu
-        .device()
-        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("bae.aex-effect"),
-        });
-    let recorded = ctx.replace_encoder(fresh);
-    let index = ctx.gpu.queue().submit([recorded.finish()]);
+    let index = submit(ctx);
     ctx.gpu
         .device()
         .poll(wgpu::PollType::Wait {
@@ -3506,6 +4101,17 @@ fn flush(ctx: &mut EncodeContext<'_>) -> Result<(), String> {
         })
         .map(drop)
         .map_err(|e| format!("waiting for the GPU: {e}"))
+}
+
+fn submit(ctx: &mut EncodeContext<'_>) -> wgpu::SubmissionIndex {
+    let fresh = ctx
+        .gpu
+        .device()
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("bae.aex-effect"),
+        });
+    let recorded = ctx.replace_encoder(fresh);
+    ctx.gpu.queue().submit([recorded.finish()])
 }
 
 /// The times (seconds) a plug-in asks for before it renders the frame at
@@ -3549,6 +4155,42 @@ fn too_large(len: usize, free: Option<u64>) -> Option<String> {
     })
 }
 
+/// Submit this renderer's own pending reads, then wait without the runner lock.
+/// Each renderer must be able to get here to submit its part of the frame.
+fn available_slot<T>(
+    ctx: &mut EncodeContext<'_>,
+    mut take: impl FnMut(bool) -> Result<Option<T>, String>,
+) -> Result<T, String> {
+    if let Some(slot) = take(false)? {
+        return Ok(slot);
+    }
+    // The previous reader is often this encoder. Wait for this submission
+    // without holding the runner, so its mapping and input key can stay.
+    let index = submit(ctx);
+    let limit = Duration::from_secs(2);
+    let deadline = Instant::now() + limit;
+    let device = ctx.gpu.device();
+    match device.poll(wgpu::PollType::Wait {
+        submission_index: Some(index),
+        timeout: Some(limit),
+    }) {
+        Ok(_) | Err(wgpu::PollError::Timeout) => {}
+        Err(e) => return Err(e.to_string()),
+    }
+    loop {
+        if let Some(slot) = take(true)? {
+            return Ok(slot);
+        }
+        if Instant::now() >= deadline {
+            return Err(idle::BUSY.into());
+        }
+        device
+            .poll(wgpu::PollType::Poll)
+            .map_err(|e| e.to_string())?;
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 /// The runner's frame memory, at least `len` bytes, and its buffers on the
 /// GPU (made again with the memory). Before the memory is made anew, the
 /// GPU finishes what reads the old one.
@@ -3586,15 +4228,21 @@ fn kind_of(kind: bae_render::effect::LayerKind) -> LayerKind {
 /// meaning, its value in AE's units; `None` for properties AE has no layer
 /// stream for.
 fn layer_stream(p: &bae_render::effect::LayerProperty) -> Option<bae_aex_host::ipc::LayerStream> {
+    use bae_interop_ae::mapping::Conv;
     let which = layer_stream_of(p.attr)?;
-    let value = bae_aex_host::ipc::stream_numbers(&p.value)?;
+    // (After Effects has Audio Levels the other way round.)
+    let numbers = |v: &Value| match p.attr {
+        "audio:levels" => bae_aex_host::ipc::stream_numbers(&Conv::Sides.export(v)?),
+        _ => bae_aex_host::ipc::stream_numbers(v),
+    };
+    let value = numbers(&p.value)?;
     Some(bae_aex_host::ipc::LayerStream {
         which,
         value,
         animated: p.animated,
         expression: (p.expression.as_ref()).map(|e| bae_aex_host::ipc::StreamExpression {
             source: e.source.to_string(),
-            value: (e.value.as_ref()).and_then(bae_aex_host::ipc::stream_numbers),
+            value: (e.value.as_ref()).and_then(numbers),
         }),
     })
 }
@@ -3662,12 +4310,23 @@ fn layer_stream_of(attr: &str) -> Option<i32> {
 /// document and gone with it.
 fn key_set(curves: &bae_render::effect::LayerCurves) -> bae_aex_host::keys::KeySet {
     use bae_aex_host::keys::{KeySet, StreamKeys};
+    use bae_interop_ae::mapping::Conv;
     let make = || -> Arc<[StreamKeys]> {
-        let marker = |at: &Time| (*at, bae_model::Keyframe::linear(Value::Float(0.0)));
+        let marker = |m: &bae_render::effect::MarkerFacts| {
+            let text = serde_json::to_string(&ae_marker(m)).unwrap_or_default();
+            (m.time, bae_model::Keyframe::linear(Value::String(text)))
+        };
         let own = curves.curves.iter().filter_map(|c| {
+            let sides = |(t, k): &(_, bae_model::Keyframe)| {
+                let value = Conv::Sides.export(&k.value)?;
+                Some((*t, Conv::Sides.key(k, value)))
+            };
             Some(StreamKeys {
                 which: layer_stream_of(c.attr)?,
-                keys: c.keys.clone(),
+                keys: match c.attr {
+                    "audio:levels" => c.keys.iter().filter_map(sides).collect(),
+                    _ => c.keys.clone(),
+                },
                 spatial: c.spatial,
             })
         });
@@ -3683,6 +4342,66 @@ fn key_set(curves: &bae_render::effect::LayerCurves) -> bae_aex_host::keys::KeyS
         id: curves.hash(),
         streams: Some(streams),
     }
+}
+
+/// The `layers` of a comp as AEGP's layer queries see them; `placed`: with where they are.
+/// `registries`: what the effects on them are; `scale`: of the frame.
+fn told_layers(
+    registries: Option<&bae_plugin::AppEffectRegistries>,
+    scale: f64,
+    layers: &[SceneLayer],
+    placed: bool,
+) -> Vec<CompLayer> {
+    let one = |l: &SceneLayer| {
+        let mut definitions = Vec::new();
+        let tree = l.tree.as_deref().map(|t| {
+            let kind = l.facts.as_deref().map_or("", |f| f.kind.as_str());
+            let definition = |name: &str| {
+                let registry = &registries?.definitions;
+                registry.get(&bae_render::effect::registry_id(name))
+            };
+            let id = |layer: &PrimPath| ae_layer_id(layers, layer);
+            let (tree, effects) = crate::tree::stream_tree(kind, t, &definition, &id);
+            definitions = effects;
+            Arc::new(tree)
+        });
+        CompLayer {
+            id: l.ae_id.unwrap_or_else(|| layer_id(&l.path)),
+            start: l.start_time.as_seconds(),
+            in_point: l.in_point.as_seconds(),
+            out_point: l.out_point.as_seconds(),
+            stretch: l.time_scale,
+            adjustment: l.adjustment,
+            three_d: l.three_d,
+            kind: match l.facts.as_deref().map(|f| f.kind.as_str()) {
+                Some("camera") => LayerKind::Camera,
+                Some("light") => LayerKind::Light,
+                // (Where nothing of it is drawn, its content does not say.)
+                Some("text") => LayerKind::Text,
+                Some("shape") => LayerKind::Shape,
+                None if l.sound => LayerKind::Sound,
+                _ => kind_of(l.kind),
+            },
+            to_world: placed.then(|| l.world.to_cols_array_2d()),
+            effects: l.effects.iter().map(|(_, e)| e.clone()).collect(),
+            streams: l.properties.iter().filter_map(layer_stream).collect(),
+            keys: l.curves.as_deref().map(key_set),
+            facts: l.facts.as_deref().map(|f| layer_facts(layers, l, f)),
+            tree,
+            definitions,
+            text_outlines: l
+                .text_outlines
+                .iter()
+                .flat_map(|paths| paths.iter().map(crate::tree::outline))
+                .collect(),
+            nested: l.nested.as_ref().map(|n| NestedComp {
+                info: comp_info(&n.comp, scale),
+                time: n.time.as_seconds(),
+                layers: told_layers(registries, scale, &n.layers, placed),
+            }),
+        }
+    };
+    layers.iter().map(one).collect()
 }
 
 /// The layer's masks. Their numbers: AE's are 1, 2, … on every layer, and plug-ins keep
@@ -3740,6 +4459,30 @@ fn mask_path((id, m): (u32, &bae_render::RenderMask)) -> MaskPath {
     }
 }
 
+/// A marker as AE's marker values have it.
+fn ae_marker(m: &bae_render::effect::MarkerFacts) -> bae_aex_host::ipc::Marker {
+    let named = |(name, value): &(String, String)| {
+        let name = bae_interop_ae::names::decode_segment(name)?.match_name;
+        Some((name, value.clone()))
+    };
+    let texts = [
+        &m.comment,
+        &m.chapter,
+        &m.url,
+        &m.frame_target,
+        &m.cue_point_name,
+    ];
+    bae_aex_host::ipc::Marker {
+        time: m.time,
+        duration: [m.duration.flicks(), Time::FLICKS_PER_SECOND],
+        texts: texts.map(String::clone),
+        parameters: m.parameters.iter().filter_map(named).collect(),
+        label: m.label as i32,
+        navigation: !m.event,
+        protected: m.protected,
+    }
+}
+
 /// A comp as AEGP's comp queries see it, rendered at `scale`.
 pub fn comp_info(c: &bae_render::effect::CompFacts, scale: f64) -> CompInfo {
     CompInfo {
@@ -3764,16 +4507,58 @@ pub fn comp_info(c: &bae_render::effect::CompFacts, scale: f64) -> CompInfo {
         preserve_frame_rate: c.preserve_frame_rate,
         label: c.label as i32,
         comment: c.comment.clone(),
+        default_camera: c.default_camera.map(|c| DefaultCamera {
+            to_world: c.world_matrix.to_cols_array_2d(),
+            zoom: c.zoom,
+            point_of_interest: c.point_of_interest.to_array(),
+            two_node: c.two_node,
+            depth_of_field: c.depth_of_field,
+            focus_distance: c.focus_distance,
+            aperture: c.aperture,
+            blur_level: c.blur_level,
+        }),
         downsample: (1.0 / scale).round().max(1.0) as u32,
         project: c.project.as_ref().map(|p| p.to_string_lossy().into_owned()),
+        display: bae_aex_host::ipc::TimeDisplay {
+            frames: c.in_frames,
+            drop_frame: c.drop_frame,
+        },
+        markers: c.markers.iter().map(ae_marker).collect(),
+        colors: c.working_space.as_ref().and_then(working_colors),
     }
+}
+
+/// A working space as an ICC profile says it: its colours under a white of D50.
+fn working_colors(
+    (name, space): &(String, bae_color::ColorSpace),
+) -> Option<bae_aex_host::ipc::WorkingColors> {
+    use bae_aex_host::ipc::{ToneCurve, WorkingColors};
+    use bae_color::{Adaptation, TransferFunction as Curve, math, primaries::white};
+    let gamut = space.gamut()?;
+    let adapted = Adaptation::Bradford.matrix(gamut.white, white::D50);
+    let xyz = math::mul(&adapted, &gamut.rgb_to_xyz());
+    Some(WorkingColors {
+        name: name.clone(),
+        colorants: [0, 1, 2].map(|c| xyz.map(|row| row[c])),
+        curve: match space.transfer()? {
+            Curve::Linear => ToneCurve::Power(1.0),
+            Curve::Gamma(g) => ToneCurve::Power(g),
+            Curve::Srgb => ToneCurve::Srgb,
+            curve => ToneCurve::Points(
+                (0..256)
+                    .map(|i| curve.decode(f64::from(i) / 255.0).clamp(0.0, 1.0) * 65535.0)
+                    .map(|v| v.round() as u16)
+                    .collect(),
+            ),
+        },
+    })
 }
 
 /// AE's units of time in a comp at `rate`: how many are a second, and how many
 /// a frame, as its projects have them (`cdta`) and plug-ins see them (AE 26.2.1
 /// at eighteen rates). Particles are born at random by them: CC Particle World's
 /// are AE's own with these, and others with one a frame.
-fn ae_time_base(rate: bae_model::FrameRate) -> [u32; 2] {
+pub(crate) fn ae_time_base(rate: bae_model::FrameRate) -> [u32; 2] {
     let (mut num, mut den) = (u64::from(rate.num.max(1)), u64::from(rate.den.max(1)));
     if den % 1001 == 0 {
         // 29.97 is just that in AE.
@@ -3814,21 +4599,53 @@ fn ae_layer_id(layers: &[bae_render::effect::SceneLayer], layer: &PrimPath) -> u
         .unwrap_or_else(|| layer_id(layer))
 }
 
+fn ocio_names(project: &bae_color::OcioProject) -> bae_aex_host::ipc::OcioNames {
+    bae_aex_host::ipc::OcioNames {
+        configuration: project.configuration.clone(),
+        file: bae_color::ocio::file_of(&project.configuration),
+        working: project.working.clone(),
+    }
+}
+
 /// Why a frame is planned again with more values ([`AexEffect::again_with_values`]).
 const MORE_VALUES: &str = "the plug-in asks for an animated parameter at more times";
 
+/// An obsolete preview can still arrive during a scrub. Only a complete
+/// picture may replace the previous one or become a reusable cache entry.
+fn stopped_frame<T: Clone>(reason: String, input: &T) -> Result<T, RenderError> {
+    if bae_render::effect::frame_wanted().is_some() {
+        Err(RenderError::Unfinished(reason))
+    } else {
+        Ok(input.clone())
+    }
+}
+
 /// Whether the frame failed (`e`) only for what BAE did not say of its
-/// `layers`, and can, or because CUDA crashed: planned again, it comes.
+/// `layers`, and can, or because CUDA crashed or the user is to see a window of its:
+/// planned again, it comes.
 fn asked_more(e: &str, layers: &[bae_render::effect::SceneLayer]) -> bool {
     let again = [
+        RunnerError::Abandoned,
         RunnerError::NeedsTimes,
         RunnerError::CudaCrashed,
+        RunnerError::Unseen,
         RunnerError::NeedsSounds(Vec::new()),
     ];
     e == ONCE_MORE
         || e == MORE_VALUES
         || again.iter().any(|a| e == a.to_string())
         || asked_for_layers(e, layers)
+}
+
+/// `input` and `layer`; `input` alone where it lies in the layer, or so far from it that there
+/// would be little but emptiness.
+fn with_layer(layer: IRect, input: IRect) -> IRect {
+    let all = input.union(&layer);
+    let empty = input.is_empty() || layer.is_empty();
+    if empty || all == layer || all.area() > 4 * (input.area() + layer.area()) {
+        return input;
+    }
+    all
 }
 
 /// The texel of `image` that is the first of a world which starts at `origin`.
@@ -3897,7 +4714,25 @@ fn layer_facts(
             has_audio: s.has_audio,
             label: s.label as i32,
             comment: s.comment.clone(),
+            footage: s.footage.as_ref().map(footage),
         }),
+        light: f.light.as_ref().map(|(kind, source)| {
+            let source = source.as_ref().map(|path| ae_layer_id(layers, path));
+            (kind.clone(), source)
+        }),
+    }
+}
+
+/// What footage is made of, for AE's Footage suite.
+fn footage(f: &bae_render::effect::FootageFacts) -> bae_aex_host::ipc::Footage {
+    bae_aex_host::ipc::Footage {
+        file: f.file.clone(),
+        color: f.color,
+        rates: f.rates.map(|r| r.map_or(0.0, |r| r.as_f64())),
+        alpha: f.alpha.clone(),
+        inverted: f.inverted,
+        matte: f.matte.map(|v| (v * 255.0).round() as u8),
+        loops: f.loops.round() as i32,
     }
 }
 
@@ -3959,6 +4794,11 @@ impl Effect for AexEffect {
         &self.def
     }
 
+    /// (One that is only about sound is not asked for a picture: AE.)
+    fn renders_pixels(&self) -> bool {
+        !self.caps.audio.effect_only
+    }
+
     /// BAE's own once the plug-in failed, also where the effects were taken from
     /// the registry before (an export).
     fn resolve_alias(
@@ -3991,9 +4831,10 @@ impl Effect for AexEffect {
         self.resolve_alias(instance)
     }
 
-    /// The frames BAE draws are other ones.
     fn variant(&self) -> u64 {
-        u64::from(self.ours.is_some())
+        // A built-in taking the plug-in's place is also a different picture.
+        let substitute = self.ours.as_ref().map(|ours| ours.effect.variant());
+        self.plugin.file_version ^ substitute.map_or(0, |v| v.wrapping_add(1))
     }
 
     /// Starts and warms up the plug-in's own runner in the background.
@@ -4001,7 +4842,9 @@ impl Effect for AexEffect {
         if self.ours.as_ref().is_some_and(|ours| !ours.plugin_too) {
             return;
         }
-        self.plugin.prepare(|| default_warm_up(self.params.len()));
+        let draws = draws_without_a_scene(&self.caps);
+        self.plugin
+            .prepare(|| draws.then(|| default_warm_up(self.params.len())));
     }
 
     /// Its frames wait on its runner for as long as the plug-in works.
@@ -4041,15 +4884,25 @@ impl Effect for AexEffect {
             return (self.varies_with_time(params), 0);
         }
         let of = Said::of(params);
-        let said = self.said.lock();
-        let said = said.iter().find(|s| s.of == of);
-        let (varies, mixed) = said.map_or((true, 0), |s| (s.varies, s.mixed.unwrap_or(0)));
+        let said = || {
+            let said = self.said.lock();
+            let said = said.iter().find(|s| s.of == of);
+            said.map(|s| (s.varies, s.mixed.unwrap_or(0)))
+        };
+        // Not known yet, it would be another picture than the same one in the next frame,
+        // when it is. (It is asked this before it draws anyway, and its answer is kept.)
+        let said = said().or_else(|| {
+            let _ = self.pre_render(params, Self::whole_input(params), None);
+            said()
+        });
+        let (varies, mixed) = said.unwrap_or((true, 0));
         (varies || self.moves(params), mixed)
     }
 
     /// Effects say what they cover (SMART_PRE_RENDER, or FRAME_SETUP), in the same
     /// layer pixels at the render scale as BAE's bounds.
     fn output_bounds(&self, params: &EffectParams<'_>, input: IRect) -> IRect {
+        let input = self.with_layer(params, input);
         if !self.says_size() || input.is_empty() {
             return input;
         }
@@ -4065,10 +4918,7 @@ impl Effect for AexEffect {
             // The render fails the same way and passes its input through, or by then BAE
             // knows what the plug-in asks for.
             Err(e) => {
-                tracing::warn!("{}: {e}", self.def.name);
-                if asked_for_layers(&e, params.comp_layers) {
-                    self.plugin.misplaced.store(true, Relaxed);
-                }
+                self.without_answer(&e, params.comp_layers);
                 input
             }
         }
@@ -4096,6 +4946,17 @@ impl Effect for AexEffect {
     /// Pixel Sorter sorts and S_FilmEffect grains just what it is asked for.
     fn beyond_seen(&self) -> f64 {
         0.1
+    }
+
+    /// A SmartFX plug-in is told how large the layer is and gets what it asked for of it.
+    fn goes_by_all(&self) -> bool {
+        self.caps.smart_render
+    }
+
+    /// Of what is below an adjustment layer a SmartFX plug-in is told all, and gets what it asks
+    /// for; an older one gets the comp (AE 26.2.1).
+    fn reads_beyond_comp(&self) -> bool {
+        self.caps.smart_render
     }
 
     /// Plug-ins may ask where their layer is (AEGP_GetLayerToWorldXform):
@@ -4168,18 +5029,19 @@ impl Effect for AexEffect {
         }
         let input = Self::whole_input(params);
         let mut layers: Vec<LayerDependency> = match self.pre_render(params, input, None) {
-            Ok(p) => p
-                .times
-                .into_iter()
-                .filter_map(|t| self.layer_at(params, t))
-                .chain(
-                    p.renders
-                        .into_iter()
-                        .filter_map(|r| Self::render_dependency(params, r)),
-                )
-                .collect(),
+            Ok(p) => {
+                // (It may be any layer of the comp.)
+                if !p.renders.is_empty() {
+                    bae_render::effect::looks_around_from_now(&self.plugin.match_name);
+                }
+                let times = p.times.into_iter().filter_map(|t| self.layer_at(params, t));
+                let renders = p.renders.into_iter();
+                times
+                    .chain(renders.filter_map(|r| Self::render_dependency(params, r)))
+                    .collect()
+            }
             Err(e) => {
-                tracing::warn!("{}: {e}", self.def.name);
+                self.without_answer(&e, params.comp_layers);
                 Vec::new()
             }
         };
@@ -4220,6 +5082,12 @@ impl Effect for AexEffect {
         times
     }
 
+    fn scene_times(&self, params: &EffectParams<'_>) -> Vec<Time> {
+        let moments = self.moments.lock();
+        let times = moments.of(&params.effect.path, params.comp_time.as_seconds());
+        times.into_iter().map(Time::from_seconds).collect()
+    }
+
     /// What of its input a SmartFX plug-in checks out for `output`
     /// (SMART_PRE_RENDER): only that is rendered for it. Others get their
     /// whole input, as in AE.
@@ -4234,7 +5102,7 @@ impl Effect for AexEffect {
             }
             Ok(_) => available,
             Err(e) => {
-                tracing::warn!("{}: {e}", self.def.name);
+                self.without_answer(&e, params.comp_layers);
                 available
             }
         }
@@ -4253,6 +5121,7 @@ impl Effect for AexEffect {
         {
             return own.effect.item().render(ctx, params, input, output_roi);
         }
+        self.plugin.planned_with_it()?;
         // (Drawn where it was thought to be, it would be cut off there.)
         let misplaced = &self.plugin.misplaced;
         if misplaced.swap(false, std::sync::atomic::Ordering::Relaxed) {
@@ -4261,10 +5130,16 @@ impl Effect for AexEffect {
             return Err(RenderError::Unfinished(why));
         }
         let excess = &self.plugin.excess;
+        let mut stable = false;
         match excess.keep_from(params, input.rect, || {
-            self.render_cpu(ctx, params, input, output_roi)
+            self.render_cpu(ctx, params, input, output_roi, &mut stable)
         }) {
-            Ok(image) => Ok(image),
+            Ok(image) => {
+                if params.motion_blur && self.plugin.own_blur.withholds() {
+                    bae_render::effect::effect_without_own_blur(params, &self.def.name);
+                }
+                Ok(image)
+            }
             // From now on frames come with what it asked for: this one again,
             // too, not without the effect.
             Err(e) if asked_more(&e, params.comp_layers) => {
@@ -4275,14 +5150,19 @@ impl Effect for AexEffect {
                 bae_gpu::warm_up::request_redraw();
                 Err(RenderError::Unfinished(e))
             }
+            // Keep the previous picture until the plug-in is free.
+            Err(e) if e == idle::BUSY => {
+                let _ = self.plugin.planned_with_it();
+                Err(RenderError::Unfinished(e))
+            }
             Err(e) => {
-                tracing::warn!("{}: {e}", self.def.name);
-                // The frame shows the layer without the effect: an export
-                // says so. A frame given up because nobody wanted it any
-                // more is not a failure.
-                if e == RunnerError::Abandoned.to_string() {
-                    return Ok(input.clone());
+                // A forced stop retries via asked_more above. A superseded
+                // preview must not disable the plug-in or replace a good frame.
+                if e == RunnerError::Superseded.to_string() {
+                    return stopped_frame(e, input);
                 }
+                tracing::warn!("{}: {e}", self.def.name);
+                // The frame shows the layer without the effect: an export says so.
                 let own = self.own.as_ref();
                 let asks = [
                     LayerDetail::Facts,
@@ -4292,13 +5172,18 @@ impl Effect for AexEffect {
                 ];
                 let asks = asks.map(|what| RunnerError::NeedsLayers(what).to_string());
                 let own = own.filter(|_| !asks.contains(&e));
+                let report = if stable || e == "disabled" {
+                    bae_render::effect::effect_unavailable
+                } else {
+                    bae_render::effect::effect_failed
+                };
                 let Some(own) = own else {
-                    bae_render::effect::effect_failed(&self.def.name, &e);
+                    report(&self.def.name, &e);
                     return Ok(input.clone());
                 };
                 // (It does not look like the plug-in's.)
                 let instead = format!("{e}; {OWN_INSTEAD}");
-                bae_render::effect::effect_failed(&self.def.name, &instead);
+                report(&self.def.name, &instead);
                 if !self
                     .gave_up
                     .swap(true, std::sync::atomic::Ordering::Relaxed)
@@ -4315,6 +5200,27 @@ impl Effect for AexEffect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What AE 26.2.1 hands a plug-in without SmartFX of a layer of 640 x 360, by where the
+    /// effect before it draws: Transform, a shadow alone, Motion Tile beyond the layer.
+    #[test]
+    fn a_picture_moved_off_its_layer_comes_with_the_layer() {
+        let r = |[x0, y0, x1, y1]: [i32; 4]| IRect::new(x0, y0, x1, y1);
+        let given = |drawn| with_layer(r([0, 0, 640, 360]), r(drawn));
+        assert_eq!(given([98, 48, 742, 412]), r([0, 0, 742, 412]));
+        assert_eq!(given([36, 36, 717, 437]), r([0, 0, 717, 437]));
+        assert_eq!(given([-160, -90, 800, 450]), r([-160, -90, 800, 450]));
+        // Transform again: larger, turned, half as large and moved, and all of it off the layer.
+        assert_eq!(given([-163, -93, 803, 453]), r([-163, -93, 803, 453]));
+        assert_eq!(given([-50, -139, 690, 499]), r([-50, -139, 690, 499]));
+        assert_eq!(given([339, 169, 661, 351]), r([0, 0, 661, 360]));
+        assert_eq!(given([778, -2, 1422, 362]), r([0, -2, 1422, 362]));
+        // What masks leave stays (the runner says that the rest is empty), and so does what is
+        // far away, for the memory it would take.
+        for alone in [[100, 50, 300, 200], [9000, 0, 9640, 360], [0; 4]] {
+            assert_eq!(given(alone), r(alone));
+        }
+    }
 
     /// The first frame a plug-in reads layers' properties in is rendered again
     /// with them, once: never without end when there are none to send.
@@ -4338,6 +5244,7 @@ mod tests {
         assert!(asked_more(&facts, &layers) && asked_more(&trees, &layers));
         assert!(!asked_more("SMART_RENDER failed (512)", &layers));
         assert!(asked_more(&RunnerError::NeedsTimes.to_string(), &[]));
+        assert!(asked_more(&RunnerError::Abandoned.to_string(), &[]));
         layers[0].facts = Some(Arc::default());
         assert!(!asked_more(&facts, &layers) && asked_more(&trees, &layers));
         let keys = RunnerError::NeedsLayers(LayerDetail::Keys).to_string();
@@ -4351,6 +5258,74 @@ mod tests {
         }));
         assert!(!asked_more(&trees, &layers));
         assert!(!asked_more(&trees, &[]));
+    }
+
+    /// A request discards one plan. A frame already carrying these facts must survive.
+    #[test]
+    fn pre_render_replans_only_once_for_the_same_layer_facts() {
+        use bae_render::effect::{LayerDetail as Detail, LayerFacts};
+        use std::sync::atomic::Ordering::Relaxed;
+
+        struct Frames;
+        impl bae_render::graph::CompFrames for Frames {
+            fn comp_at(
+                &mut self,
+                _: &PrimPath,
+                _: Time,
+            ) -> Result<Option<bae_render::RenderComp>, RenderError> {
+                Ok(None)
+            }
+            fn ae_id(&self, _: &PrimPath) -> Option<u32> {
+                Some(7)
+            }
+            fn layer_facts(&self, _: &PrimPath) -> Option<LayerFacts> {
+                Some(LayerFacts {
+                    name: "First".into(),
+                    solo: true,
+                    ..LayerFacts::default()
+                })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("learned.json");
+        let mut plugin = unstartable("PlanningFacts");
+        Arc::get_mut(&mut plugin).unwrap().learned =
+            Arc::new(crate::learned::Learned::load(cache.clone()));
+        plugin.state.lock().runner = Some(stand_in());
+        let effect = AexEffect::new(
+            slot_def(),
+            plugin.clone(),
+            Vec::new(),
+            EffectCaps::default(),
+        );
+        let comp = slot_comp(1);
+        let plan = || bae_render::graph::scene_layers(&comp, Some(&Frames), effect.layer_detail());
+        let first = plan();
+        assert_eq!(effect.layer_detail(), Detail::Placement);
+        assert!(first[0].facts.is_none());
+
+        // The first pre-render asked for more than the placement it got.
+        let why = plugin
+            .with_runner::<()>(|_| Err(RunnerError::NeedsLayers(LayerDetail::Facts)))
+            .unwrap_err();
+        effect.without_answer(&why, &first);
+        assert!(plugin.misplaced.swap(false, Relaxed));
+        assert_eq!(effect.layer_detail(), Detail::Facts);
+        let next = plan();
+        let sent = told_layers(None, 1.0, &next, true);
+        let facts = sent[0].facts.as_ref().unwrap();
+        assert_eq!(facts.name, "First");
+        assert!(facts.solo);
+        assert!(
+            crate::learned::Learned::load(cache).layers(&plugin.match_name, LayerDetail::Facts)
+        );
+
+        // No endless retry when data is already there or impossible to obtain.
+        effect.without_answer(&why, &next);
+        effect.without_answer(&why, &[]);
+        effect.without_answer("SMART_PRE_RENDER failed (512)", &first);
+        assert!(!plugin.misplaced.load(Relaxed));
     }
 
     /// A layer's keyframes are made ready for runners once, and go with the state of the
@@ -4399,6 +5374,71 @@ mod tests {
         #[cfg(not(windows))]
         let program = std::path::Path::new("/bin/cat");
         Runner::start(program).unwrap()
+    }
+
+    #[test]
+    fn slow_plugin_does_not_hold_up_interactive_planning() {
+        let plugin = unstartable("Planning");
+        let (ready, held) = std::sync::mpsc::channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        let rendering = plugin.clone();
+        let job = std::thread::spawn(move || {
+            let _state = rendering.state.lock();
+            ready.send(()).unwrap();
+            wait.recv_timeout(Duration::from_millis(500))
+        });
+        held.recv().unwrap();
+        bae_render::set_interactive_thread(true);
+        let start = Instant::now();
+        let deferred = plugin.state_for_a_frame().is_err();
+        eprintln!("interactive planning: {:?}", start.elapsed());
+        let again = plugin.planned_with_it();
+        bae_render::set_interactive_thread(false);
+        let _ = release.send(());
+        assert!(job.join().unwrap().is_ok());
+        assert!(deferred && matches!(again, Err(RenderError::Unfinished(_))));
+        assert!(plugin.state_for_a_frame().is_ok());
+    }
+
+    #[test]
+    fn slow_plugin_can_finish_an_unwanted_frame_after_a_seek() {
+        let plugin = unstartable("Seeking");
+        let effect = PrimPath::new("/comp/layers/solid/effects/fx").unwrap();
+        let (release, wait) = std::sync::mpsc::channel();
+        let runner = stand_in();
+        let job = std::thread::spawn(move || {
+            let _ = wait.recv_timeout(Duration::from_millis(500));
+            (Some((runner, None)), Ok(Default::default()), None)
+        });
+        plugin.ahead.lock().runners = 1;
+        plugin.ahead.lock().frames.push(AheadFrame {
+            effect: Some(effect.clone()),
+            time: Time::ZERO,
+            values: Vec::new(),
+            kept: 0,
+            masks: Vec::new(),
+            document: None,
+            frame: default_warm_up(0).frame,
+            output: IRect::new(0, 0, 1, 1),
+            at: 0,
+            job,
+            started: Instant::now(),
+        });
+        let start = Instant::now();
+        plugin.drop_unwanted(&effect, &[]);
+        eprintln!("seek: {:?}", start.elapsed());
+        release.send(()).unwrap();
+        // Going back must not bring a frame from before the seek back to life.
+        while !plugin.ahead.lock().frames[0].job.is_finished() {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::yield_now();
+        }
+        plugin.drop_unwanted(&effect, &[Time::ZERO]);
+        let ahead = plugin.ahead.lock();
+        assert_eq!(
+            (ahead.frames.len(), ahead.idle.len(), ahead.discarded),
+            (0, 1, 1)
+        );
     }
 
     /// Memory is taken while it fits under the cap (the first runner
@@ -4505,6 +5545,16 @@ mod tests {
         assert_eq!(for_runners(7 * gb, 7 * gb), 7 * gb);
     }
 
+    #[test]
+    fn new_runner_leaves_commit_for_the_pending_frames() {
+        let gb = 1u64 << 30;
+        let fits = |left| leaves_commit(left, 3 * gb, 2 * gb, gb);
+        assert!(fits(6 * gb));
+        assert!(!fits(6 * gb - 1));
+        assert!(!fits(0));
+        assert!(fits(8 * gb));
+    }
+
     /// A plug-in starts only as many runners to render ahead as the memory
     /// the others left allows: none, and its frames render in its own
     /// runner.
@@ -4590,12 +5640,26 @@ mod tests {
             [20., 18.5, 10., 3.].map(|u| room(24., u)),
             [false, false, true, true]
         );
-        assert_eq!([5., 3.].map(|u| room(8., u)), [false, true]);
-        assert_eq!([1., 0.5].map(|u| room(4., u)), [false, false]);
+        // A card of 8 GB with a desktop, a browser and BAE on it has 3 left.
+        assert_eq!([6.5, 5., 3.].map(|u| room(8., u)), [false, true, true]);
+        assert_eq!([10., 9.5, 8.5].map(|u| room(12., u)), [false, false, true]);
+        assert_eq!([3., 2.5, 1.5].map(|u| room(4., u)), [false, false, true]);
         // Windows does not say.
         assert!(!room_on_card(gb(24.), None));
         // Graphics in the processor use the system's memory, which is looked at too.
         assert!(room_on_card(128 << 20, Some(100 << 20)) && room_on_card(128 << 20, None));
+    }
+
+    /// A plug-in that draws with the processor alone does not wait for the card.
+    #[test]
+    fn a_process_without_any_of_the_card_is_told_apart() {
+        let users = [(7, 900 << 20), (8, 3 << 20)];
+        assert_eq!(
+            [7, 8, 9].map(|pid| is_off_the_card(&users, pid)),
+            [false, true, true]
+        );
+        // It has not started, or Windows does not say who has what.
+        assert!(!is_off_the_card(&users, 0) && !is_off_the_card(&[], 9));
     }
 
     /// One start at a time, whichever plug-in's, and a pause after it.
@@ -4740,13 +5804,13 @@ mod tests {
             );
             ahead.runners = 3;
             let job = std::thread::spawn(|| -> Rendered {
-                (Some((stand_in(), None)), Ok(Vec::new()), None)
+                (Some((stand_in(), None)), Ok(Default::default()), None)
             });
             while !job.is_finished() {
                 std::thread::sleep(Duration::from_millis(5));
             }
             ahead.frames.push(AheadFrame {
-                effect: PrimPath::new("/comp/layers/solid/effects/fx").unwrap(),
+                effect: Some(PrimPath::new("/comp/layers/solid/effects/fx").unwrap()),
                 time: Time::ZERO,
                 values: Vec::new(),
                 kept: 0,
@@ -5058,9 +6122,18 @@ mod tests {
         let ours = drawn(&theirs);
         assert!(ours.is_some());
         assert!(drawn(&def("Other")).is_none());
+        // Only the currently registered instance may replace itself.
+        let id = bae_render::effect::registry_id("TEST Deep Glow").into_owned();
+        let first = Arc::new(first);
+        effects
+            .register_arc(
+                bae_app::Owner::plugin(crate::catalog::OWNER),
+                id.as_str(),
+                first.clone(),
+            )
+            .unwrap();
         first.again(ours);
 
-        let id = bae_render::effect::registry_id("TEST Deep Glow").into_owned();
         let now = || effects.get(&id).unwrap();
         let instance = |params| bae_render::RenderEffect {
             path: PrimPath::new("/comp/layers/solid/effects/glow").unwrap(),
@@ -5168,6 +6241,307 @@ mod tests {
         let frame = 200_000;
         let seconds = f64::from(frame) * 1001.0 / 30000.0;
         assert_eq!(at([30000, 1001], 1.0, seconds), (frame * 800, 800, 23976));
+    }
+
+    /// The memory of a frame with many pictures goes some seconds after the last frame, while
+    /// the runner stays; that of an ordinary frame stays with it.
+    #[test]
+    fn a_runner_at_rest_gives_the_memory_of_many_pictures_back() {
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let plugin = unstartable("Simulation");
+        let mut runner = stand_in();
+        runner.frame_memory(KEPT_AT_REST).unwrap();
+        plugin.state.lock().runner = Some(runner);
+        plugin.state.lock().note_use(t0);
+        let held = |now| {
+            plugin.rest(now);
+            let state = plugin.state.lock();
+            state.runner.as_ref().unwrap().frame_memory_len()
+        };
+        assert_eq!(held(at(1000)), KEPT_AT_REST);
+        let many = 300 << 20;
+        let grow = || {
+            let mut state = plugin.state.lock();
+            state.runner.as_mut().unwrap().frame_memory(many).unwrap();
+        };
+        grow();
+        assert_eq!(held(at(2)), many);
+        assert_eq!(held(at(3)), 0);
+        // Frames that take their time come later.
+        grow();
+        plugin.state.lock().note_use(at(6));
+        assert_eq!((held(at(17)), held(at(18))), (many, 0));
+        // One that works is left alone.
+        grow();
+        let working = plugin.state.lock();
+        plugin.rest(at(1000));
+        assert_eq!(working.runner.as_ref().unwrap().frame_memory_len(), many);
+    }
+
+    fn slot_comp(layers: usize) -> bae_render::RenderComp {
+        use bae_render::{LayerContent, RenderComp, RenderEffect, RenderLayer};
+        let mut c = RenderComp::new(PrimPath::new("/comps/slots").unwrap(), 16, 16);
+        for i in 0..layers {
+            let path = format!("/comps/slots/layers/l{i}");
+            let mut l = RenderLayer::new(
+                PrimPath::new(&path).unwrap(),
+                LayerContent::Solid {
+                    color: [0.5, 0.1, 0., 0.5],
+                    width: 16,
+                    height: 16,
+                },
+            );
+            l.effects.push(RenderEffect {
+                path: PrimPath::new(&format!("{path}/effects/copy")).unwrap(),
+                effect: "TEST Slots".into(),
+                enabled: true,
+                params: Vec::new(),
+            });
+            c.layers.push(l);
+        }
+        c
+    }
+
+    fn slot_def() -> EffectDef {
+        EffectDef {
+            match_name: "TEST Slots".into(),
+            name: "Slots".into(),
+            category: String::new(),
+            plugin: None,
+            params: Vec::new(),
+            thread_safe: false,
+            gpu: false,
+        }
+    }
+
+    #[test]
+    fn still_lights_only_the_owning_layer_can_confirm_the_state() {
+        let comp = slot_comp(2);
+        let mut layers = bae_render::graph::scene_layers(
+            &comp,
+            None,
+            bae_render::effect::LayerDetail::Placement,
+        );
+        let effect = AexEffect::new(
+            slot_def(),
+            unstartable("Slots"),
+            vec![],
+            EffectCaps::default(),
+        );
+        let context = |layers: &[SceneLayer]| {
+            let p = EffectParams {
+                comp_layers: layers,
+                document: 100,
+                ..EffectParams::new(&comp.layers[1].effects[0])
+            };
+            let bytes = serde_json::to_vec(&effect.context(&p).silent()).unwrap();
+            serde_json::from_slice::<FrameContext>(&bytes).unwrap()
+        };
+        assert!(!context(&[]).fixed_layer);
+        layers[0].fixed_layer = true;
+        assert!(!context(&layers).fixed_layer);
+        layers[1].fixed_layer = true;
+        let c = context(&layers);
+        assert_eq!(c.place, Some(0));
+        assert!(c.fixed_layer);
+    }
+
+    #[test]
+    fn disabled_plugin_reuses_the_second_pass() {
+        let Some(gpu) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        let mut r = bae_render::Renderer::new(gpu);
+        let plugin = unstartable("Slots");
+        plugin.state.lock().disabled = true;
+        r.effects_mut().register(Arc::new(AexEffect::new(
+            slot_def(),
+            plugin,
+            Vec::new(),
+            EffectCaps::default(),
+        )));
+        let c = slot_comp(1);
+        let first = r.render_frame(&c, &Default::default()).unwrap();
+        assert!(!first.retry_effect && !first.incomplete);
+        assert!(
+            first
+                .effect_failures
+                .iter()
+                .any(|e| e.message == "disabled")
+        );
+        assert!(r.render_frame(&c, &Default::default()).unwrap().from_cache);
+    }
+
+    // Keep the output busy across layers, including commands not yet submitted.
+    fn draw_slots(layers: usize, count: i64, clients: usize) {
+        use bae_render::{RenderPurpose, RenderRequest, Renderer, RendererConfig};
+        struct Slow(EffectDef, Arc<Plugin>, std::sync::atomic::AtomicUsize, bool);
+        impl Effect for Slow {
+            fn def(&self) -> &EffectDef {
+                &self.0
+            }
+            fn render(
+                &self,
+                ctx: &mut EncodeContext<'_>,
+                _: &EffectParams<'_>,
+                input: &GpuImage,
+                _: IRect,
+            ) -> Result<GpuImage, RenderError> {
+                let mut state = self.1.output_slot(ctx).unwrap();
+                let State { runner, memory, .. } = &mut *state;
+                let runner = runner.as_mut().unwrap();
+                let previous = memory.as_ref().map(|(id, _)| *id);
+                let (_, current) = memory_buffer(ctx, runner, memory, 4096).unwrap();
+                if self.3
+                    && let Some(id) = previous
+                {
+                    assert_eq!(id, current.id, "single renderer remapped its own input");
+                }
+                let hold = runner.hold_frame();
+                ctx.encoder().on_submitted_work_done(move || {
+                    std::thread::sleep(Duration::from_millis(1));
+                    drop(hold);
+                });
+                self.2.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                Ok(input.clone())
+            }
+        }
+        // Another test polling a shared device can take our completion
+        // callback and still hold the frame while our own wait returns.
+        // Reserve one queue for this group, not one per renderer. The
+        // three-client case still submits concurrently on that queue.
+        static DEVICE: Mutex<Option<Arc<bae_gpu::GpuContext>>> = Mutex::new(None);
+        let mut device = DEVICE.lock();
+        if device.is_none() {
+            let desc = bae_gpu::GpuContextDescriptor::default().with_env();
+            match bae_gpu::GpuContext::new_headless(desc) {
+                Ok(gpu) => *device = Some(gpu),
+                Err(e @ bae_gpu::GpuError::NoAdapter { .. })
+                    if std::env::var_os(bae_gpu::testing::REQUIRE_GPU_ENV)
+                        .is_none_or(|v| v != "1") =>
+                {
+                    eprintln!("skipping GPU test: {e}");
+                    return;
+                }
+                Err(e) => panic!("GPU context creation failed: {e}"),
+            }
+        }
+        let gpu = device.as_ref().unwrap().clone();
+        let plugin = unstartable("Slots");
+        plugin.state.lock().runner = Some(stand_in());
+        let effect = Arc::new(Slow(slot_def(), plugin, Default::default(), clients == 1));
+        let ready = std::sync::Barrier::new(clients);
+        std::thread::scope(|scope| {
+            for client in 0..clients {
+                let (effect, gpu, ready) = (&effect, &gpu, &ready);
+                scope.spawn(move || {
+                    let mut r = Renderer::with_config(
+                        gpu.clone(),
+                        RendererConfig {
+                            frame_cache_bytes: 0,
+                            layer_cache: false,
+                            batch: true,
+                            ..Default::default()
+                        },
+                    );
+
+                    r.effects_mut().register(effect.clone());
+                    let mut c = slot_comp(layers);
+                    ready.wait();
+                    let started = Instant::now();
+                    for t in 0..count {
+                        c.time = Time::from_flicks(t);
+                        let f = r
+                            .render_frame(
+                                &c,
+                                &RenderRequest {
+                                    purpose: if client == 0 {
+                                        RenderPurpose::Final
+                                    } else {
+                                        RenderPurpose::Preview
+                                    },
+                                    ..Default::default()
+                                },
+                            )
+                            .unwrap();
+                        assert!(!f.incomplete && f.effect_failures.is_empty());
+                    }
+                    if clients > 1 {
+                        assert!(started.elapsed() < Duration::from_secs(2));
+                    }
+                });
+            }
+        });
+        assert_eq!(
+            effect.2.load(std::sync::atomic::Ordering::Relaxed),
+            clients * layers * count as usize
+        );
+    }
+
+    #[test]
+    fn three_renderers_submit_before_waiting() {
+        draw_slots(2, 1, 3);
+    }
+
+    #[test]
+    fn only_identical_consecutive_plugin_errors_settle() {
+        let mut c = slot_comp(1);
+        let fx = &mut c.layers[0].effects[0];
+        let mut repeated = Repeated::default();
+        let error = RunnerError::Failed("SMART_RENDER failed (515)".into());
+        let note = |r: &mut Repeated, fx: &bae_render::RenderEffect| {
+            r.note(&EffectParams::new(fx), Some(&error))
+        };
+        for i in 1..=3 {
+            fx.params = vec![(1, Value::Vec2([i as f64, 0.0]))];
+            assert_eq!(note(&mut repeated, fx), i == 3);
+        }
+        assert!(!repeated.note(
+            &EffectParams::new(fx),
+            Some(&RunnerError::Failed("another error".into()))
+        ));
+        assert!(!repeated.note(
+            &EffectParams::new(fx),
+            Some(&RunnerError::Crashed("timeout".into()))
+        ));
+        assert!(!note(&mut repeated, fx));
+        assert!(!repeated.note(&EffectParams::new(fx), None));
+        assert!(!note(&mut repeated, fx));
+    }
+
+    #[test]
+    fn five_layers_share_one_runner() {
+        draw_slots(5, 1, 1);
+    }
+
+    #[test]
+    fn slow_gpu_finishes_sixty_exports() {
+        draw_slots(1, 60, 1);
+    }
+
+    #[test]
+    fn a_borrowed_output_stays_with_its_reader() {
+        let mut runner = stand_in();
+        let first = runner.frame_memory(1024).unwrap();
+        let red = runner.hold_frame();
+        let second = runner.frame_memory(1024).unwrap();
+        assert_ne!(first.ptr, second.ptr);
+        assert_ne!(first.id, second.id);
+        let green = runner.hold_frame();
+        assert!(!runner.can_write_output(true));
+        drop(red);
+        assert!(!runner.can_write_output(false));
+        assert!(runner.can_write_output(true));
+        let third = runner.frame_memory(1024).unwrap();
+        assert_eq!(first.ptr, third.ptr);
+        assert_ne!(first.id, third.id, "old input keys must miss");
+        drop(green);
+        drop(runner.hold_frame());
+        assert_eq!(runner.frame_memory(1024).unwrap().id, third.id);
+        assert_eq!(runner.frame_memory_len(), first.len + second.len);
+        runner.give_frame_memory_back().unwrap();
+        assert_eq!(runner.frame_memory_len(), 0);
     }
 
     /// Frame memory for a frame with many layers does not stay for one with
@@ -5376,7 +6750,7 @@ mod tests {
         };
         let keys = |hold: bool| {
             let key = |time: f64, value: u8| {
-                let mut keyframe = Keyframe::linear(bae_model::Value::Bytes(vec![value]));
+                let mut keyframe = Keyframe::linear(bae_model::Value::Bytes(vec![value].into()));
                 if hold {
                     keyframe.interp_out = Interpolation::Hold;
                 }
@@ -5444,6 +6818,7 @@ mod tests {
                     input: None,
                     renders: Vec::new(),
                     values_at: Vec::new(),
+                    moments_at: Vec::new(),
                     varies,
                     mixed,
                     whole: false,
@@ -5557,6 +6932,85 @@ mod tests {
         );
     }
 
+    #[test]
+    fn cached_layer_slots_follow_the_binding_and_keep_the_plugin_index() {
+        use bae_aex_host::params::{DiskId, ParamName};
+        let param = |index: u32, kind| ParamDescriptor {
+            index,
+            disk_id: DiskId(index + 100),
+            former_id: None,
+            name: ParamName::new(format!("p{index}")).unwrap(),
+            kind,
+            flags: Default::default(),
+            ui: Default::default(),
+            custom_ui_size: None,
+        };
+        let def = EffectDef {
+            match_name: "TEST Slots".into(),
+            name: "Slots".into(),
+            category: String::new(),
+            plugin: None,
+            params: Vec::new(),
+            thread_safe: false,
+            gpu: false,
+        };
+        let descriptors = vec![
+            param(
+                1,
+                ParamKind::Checkbox {
+                    default: false,
+                    label: String::new(),
+                },
+            ),
+            param(
+                7,
+                ParamKind::Layer {
+                    default_self: false,
+                },
+            ),
+            param(9, ParamKind::Layer { default_self: true }),
+        ];
+        let fx = AexEffect::new(
+            def,
+            unstartable("Slots"),
+            descriptors,
+            EffectCaps::default(),
+        );
+        let layer = PrimPath::new("/comp/layers/other").unwrap();
+        let own = PrimPath::new("/comp/layers/solid").unwrap();
+        let mut instance = bae_render::RenderEffect {
+            path: PrimPath::new("/comp/layers/solid/effects/slots").unwrap(),
+            effect: "TEST Slots".into(),
+            enabled: true,
+            params: vec![
+                (107, Value::PrimRef(layer.clone())),
+                (109, Value::PrimRef(own)),
+            ],
+        };
+        let inputs = |instance: &bae_render::RenderEffect| {
+            fx.param_layers(&EffectParams::new(instance))
+                .into_iter()
+                .map(|(i, d)| (i, d.layer, d.stage))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(inputs(&instance), [(7, layer.clone(), LayerStage::Source)]);
+        let time = Time::from_seconds(1.2);
+        for (choice, stage) in [(2, LayerStage::Masks), (3, LayerStage::EffectsAndMasks)] {
+            instance
+                .params
+                .push((bae_model::effect::layer_stage_id(107), Value::Int(choice)));
+            let params = EffectParams::new(&instance);
+            let dep = fx.layer_at_comp_time(&params, 7, time).unwrap();
+            assert_eq!(dep.layer, layer);
+            assert_eq!(dep.stage, stage);
+            assert_eq!(dep.time, time);
+            assert!(fx.layer_at_comp_time(&params, 107, time).is_none());
+            instance.params.pop();
+        }
+        instance.params = vec![(109, Value::PrimRef(layer.clone()))];
+        assert_eq!(inputs(&instance), [(9, layer, LayerStage::Source)]);
+    }
+
     /// The comp's shutter only for a layer that is motion blurred.
     #[test]
     fn a_blurred_layers_plug_in_is_told_the_shutter() {
@@ -5628,6 +7082,45 @@ mod tests {
         assert!(state.crashes.is_empty());
     }
 
+    #[test]
+    fn the_ramp_is_not_for_those_that_want_a_scene() {
+        for (camera, lights) in [(false, false), (true, false), (false, true), (true, true)] {
+            let caps = EffectCaps {
+                uses_3d_camera: camera,
+                uses_3d_lights: lights,
+                ..EffectCaps::default()
+            };
+            assert_eq!(draws_without_a_scene(&caps), !(camera || lights));
+        }
+    }
+
+    #[test]
+    fn an_obsolete_preview_is_unfinished_even_after_a_forced_stop() {
+        for error in [RunnerError::Abandoned, RunnerError::Superseded] {
+            let result = bae_render::effect::with_frame_wanted(Arc::new(|| false), || {
+                stopped_frame(error.to_string(), &42)
+            });
+            assert!(matches!(result, Err(RenderError::Unfinished(_))));
+            assert_eq!(stopped_frame(error.to_string(), &42).unwrap(), 42);
+        }
+    }
+
+    #[test]
+    fn a_cooperative_stop_keeps_the_runner() {
+        let plugin = unstartable("Superseded");
+        let runner = stand_in();
+        let pid = runner.pid();
+        plugin.state.lock().runner = Some(runner);
+        let err = plugin
+            .with_runner(|_| Err::<(), _>(RunnerError::Superseded))
+            .unwrap_err();
+        assert_eq!(err, RunnerError::Superseded.to_string());
+        let state = plugin.state.lock();
+        assert_eq!(state.runner.as_ref().unwrap().pid(), pid);
+        assert!(state.crashes.is_empty());
+        assert!(!state.disabled);
+    }
+
     /// Three plug-ins warm up at once while twice the room a runner needs is
     /// free, one at a time below that or when the memory is unknown.
     #[test]
@@ -5647,17 +7140,17 @@ mod tests {
         let plugin = unstartable("Room");
         let warm = default_warm_up(3);
         assert_eq!(warm.values.len(), 3);
-        assert_eq!(plugin.warm_own(&warm, || false), Warmed::NoRoom);
+        assert_eq!(plugin.warm_own(Some(&warm), || false), Warmed::NoRoom);
         {
             let _rendering = plugin.state.lock();
-            assert_eq!(plugin.warm_own(&warm, || true), Warmed::Busy);
+            assert_eq!(plugin.warm_own(Some(&warm), || true), Warmed::Busy);
         }
-        assert_eq!(plugin.warm_own(&warm, || true), Warmed::Failed);
+        assert_eq!(plugin.warm_own(Some(&warm), || true), Warmed::Failed);
         // A runner that does not start is not a plug-in that does not load:
         // the effect is not disabled for it.
         assert!(!plugin.state.lock().disabled);
         plugin.state.lock().disabled = true;
-        assert_eq!(plugin.warm_own(&warm, || true), Warmed::Ready);
+        assert_eq!(plugin.warm_own(Some(&warm), || true), Warmed::Ready);
     }
 
     /// Plug-ins asked to get ready are queued once each, warmed up one
@@ -5674,7 +7167,7 @@ mod tests {
         let made = std::sync::atomic::AtomicUsize::new(0);
         let warm = || {
             made.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            default_warm_up(0)
+            Some(default_warm_up(0))
         };
         for p in &plugins {
             p.prepare(warm);

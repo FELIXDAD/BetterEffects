@@ -1,10 +1,12 @@
 //! AE's expression error banner along the bottom of the Composition panel:
 //! "This project contains expression errors: error 1 of 2", the message, arrows
-//! through the errors, expand and close.
+//! through the errors, expand and close. And a line of ours about characters of a text that
+//! are missing in the picture.
 
 use bae_anim::AttrError;
 use bae_model::Stage;
 use bae_motion::query;
+use bae_render::UndrawnText;
 use bae_ui::Accessible as _;
 use bae_ui::icons::{self, Icon};
 use bae_ui::theme;
@@ -22,8 +24,8 @@ const INK: Color32 = Color32::from_rgb(0x1d, 0x1d, 0x1d);
 pub(super) struct Banner {
     index: usize,
     expanded: bool,
-    /// Closed for these errors: shown again when they change.
-    closed: Option<Vec<AttrError>>,
+    /// A dismissal lasts only through the current edit, in this project.
+    closed: Option<((u64, u64, u64), Vec<AttrError>)>,
 }
 
 /// AE's line for an error: property, layer and comp, the message and how AE
@@ -42,16 +44,14 @@ pub(crate) fn describe(stage: &Stage, e: &AttrError) -> String {
             .map_or(0, |i| i + 1),
         _ => 0,
     };
-    let three_d = layer
-        .as_ref()
-        .is_some_and(|l| crate::common::is_3d(stage, l));
+    let detail = Diagnostic::new(stage, e);
     let name = |p: Option<&bae_model::PrimPath>| {
         p.map(|p| query::display_name_of(stage, p))
             .unwrap_or_default()
     };
     let body = e.message.strip_prefix("Error: ").unwrap_or(&e.message);
     let reference = REFERENCES.iter().any(|t| arguments(t, body).is_some());
-    let head = match (e.line, reference) {
+    let head = match (detail.line, reference) {
         (Some(line), false) => tr(
             "Error at line {line} in property \u{2018}{prop}\u{2019} of layer {index} (\u{2018}{layer}\u{2019}) in comp \u{2018}{comp}\u{2019}.",
         )
@@ -66,10 +66,7 @@ pub(crate) fn describe(stage: &Stage, e: &AttrError) -> String {
         }
     };
     let head = head
-        .replace(
-            "{prop}",
-            tr(&crate::common::attr_label(None, &e.attr, three_d)),
-        )
+        .replace("{prop}", &property(stage, e))
         .replace("{index}", &index.to_string())
         .replace("{layer}", &name(layer.as_ref()))
         .replace("{comp}", &name(comp.as_ref()));
@@ -82,9 +79,113 @@ pub(crate) fn describe(stage: &Stage, e: &AttrError) -> String {
     } else {
         format!(
             "{head} {}{}",
-            message(&e.message),
+            detail.message,
             tr(", an expression was disabled as a result of an error.")
         )
+    }
+}
+
+/// The layer an error is in and its property: “Title” ▸ Position.
+fn place(stage: &Stage, e: &AttrError) -> String {
+    let layer = query::owning_layer(stage, &e.prim);
+    let name = layer.map(|l| query::display_name_of(stage, &l));
+    format!("“{}” ▸ {}", name.unwrap_or_default(), property(stage, e))
+}
+
+fn property(stage: &Stage, e: &AttrError) -> String {
+    if bae_model::effect::param_id(&e.attr).is_some()
+        && let Some(effect) = stage
+            .prim(&e.prim)
+            .and_then(|v| query::static_value(&v, "match_name"))
+    {
+        let controls = crate::effects::instance_controls(stage, &e.prim);
+        let label = crate::props::effect_param_label(
+            effect.as_str().unwrap_or_default(),
+            &e.attr,
+            controls.as_deref(),
+        );
+        return format!(
+            "{} ▸ {}",
+            crate::effects::instance_name(stage, &e.prim),
+            tr(&label)
+        );
+    }
+    let three_d =
+        query::owning_layer(stage, &e.prim).is_some_and(|l| crate::common::is_3d(stage, &l));
+    tr(&crate::common::attr_label(None, &e.attr, three_d)).to_owned()
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Diagnostic {
+    pub(crate) line: Option<u32>,
+    pub(crate) message: String,
+}
+
+impl Diagnostic {
+    pub(crate) fn new(stage: &Stage, e: &AttrError) -> Self {
+        // The engine stores 2D transforms as Vec3. Describe the component
+        // count shown in the property row, leaving the scripting API alone.
+        let two = e
+            .message
+            .contains("expression result must be of dimension 3,")
+            && matches!(
+                e.attr.as_str(),
+                "transform:position" | "transform:anchor_point" | "transform:scale"
+            )
+            && !crate::common::is_3d(stage, &e.prim);
+        let message = if two {
+            message(&e.message.replace("dimension 3,", "dimension 2,"))
+        } else {
+            message(&e.message)
+        };
+        // Conversion to the property's type happens after execution, so
+        // there may be no stack frame. Point at the final expression.
+        let line = e.line.or_else(|| {
+            let source = &query::attr_spec(stage, &e.prim, &e.attr)?
+                .expression
+                .as_ref()?
+                .source;
+            Some(source.trim_end().lines().count().max(1) as u32)
+        });
+        Self { line, message }
+    }
+
+    pub(crate) fn label(&self) -> String {
+        match self.line {
+            Some(n) => tr("Line {line}: {message}")
+                .replace("{line}", &n.to_string())
+                .replace("{message}", &self.message),
+            None => self.message.clone(),
+        }
+    }
+}
+
+pub(crate) fn warning(
+    ui: &Ui,
+    cx: &mut PanelContext<'_>,
+    session: &SharedSession,
+    rect: Rect,
+    name: &str,
+    e: &AttrError,
+) {
+    let stage = cx.stage;
+    icons::paint(ui.painter(), rect, Icon::Alert, YELLOW);
+    let what = tr("Indicates there is an error in the expression applied to this property.");
+    let label = Diagnostic::new(stage, e).label();
+    if ui
+        .interact(
+            rect,
+            ui.id().with(("expression-warning", &e.prim, &e.attr)),
+            Sense::click(),
+        )
+        .labeled(
+            egui::WidgetType::Button,
+            &bae_ui::a11y::context(&[name, what, &label]),
+        )
+        .on_hover_text(format!("{}\n{label}", place(stage, e)))
+        .clicked()
+    {
+        crate::reveal::go_to_error(cx, session, e);
     }
 }
 
@@ -129,11 +230,77 @@ pub(crate) const MESSAGES: &[&str] = &[
     "Bad argument",
     // (Not AE's words: an endless loop, `bae_anim`'s `expr/limit.rs`.)
     "The expression does not come to an end (an endless loop?)",
+    "expression result must be of dimension {a}, not {b}",
+    "Expression result is undefined",
+    "Expression result must be a number or an array",
+    "Expression result is not a finite number",
+    "Expression result must be a number, not the string {a}",
+    "unknown justification: {a}",
+    "unknown lineOrientation: {a}",
+    "Path must have at least one point",
+    "Layer-space transforms require a 2D or 3D point or vector",
+    "Footage is not a data file",
+    "dataValue: the data path must be an array of indices",
+    "masterProperty() index out of range",
+    "Property {a} is missing or does not exist",
+    "{a} does not allow a second argument when argument 1 is \"CONTINUE\"",
+    "Currency code is required with currency style.",
+    "maximumFractionDigits value is out of range.",
+    "{a} is not defined",
+    "{a} is not a function or its return value is not iterable",
+    "{a} is not a function",
+    "{a} is not iterable (cannot read property {b})",
+    "{a} is not iterable",
+    "cannot read property '{a}' of {b}",
+    "Spread syntax requires ...iterable[Symbol.iterator] to be a function",
+    "unterminated comment",
+    "unterminated string",
+    "unterminated template literal",
+    "unterminated regular expression",
+    "unexpected character '{a}'",
+    "expected '{a}', found {b}",
+    "expected identifier, found {a}",
+    "expected property name, found {a}",
+    "expected 'case' or 'default'",
+    "expected ':' in object literal",
+    "expected '{a}'",
+    "unterminated switch",
+    "missing '}'",
+    "expected function name",
+    "expected class name",
+    "unexpected {a} in class body",
+    "unexpected {a} in object literal",
+    "unexpected {a}",
+    "Expected: {a}",
+    "Variable expected",
+    "{a} redeclared",
+    "Illegal use of reserved word",
+    "{a} does not have a value",
+    "Syntax error",
+    "Bad digit in number",
+    "composition is not available",
+    "layer index out of range",
+    "property {a} does not exist",
+    "not a path property",
+    "the path has no points",
+    "style is only available on Source Text",
 ];
 
-/// An evaluation message in the UI language ("Error: " stays, as in AE).
+/// Translate engine errors and parser tokens, preserving user-supplied names and messages.
 pub(crate) fn message(text: &str) -> String {
-    let (prefix, body) = text.split_at(if text.starts_with("Error: ") { 7 } else { 0 });
+    if bae_ui::i18n::lang() == bae_ui::i18n::Lang::En {
+        return text.to_owned();
+    }
+    let (prefix, body) = [
+        "Error: ",
+        "SyntaxError: ",
+        "ReferenceError: ",
+        "TypeError: ",
+        "RangeError: ",
+    ]
+    .into_iter()
+    .find_map(|p| text.strip_prefix(p).map(|body| (tr(p), body)))
+    .unwrap_or(("", text));
     REFERENCES
         .iter()
         .chain(MESSAGES)
@@ -142,11 +309,22 @@ pub(crate) fn message(text: &str) -> String {
             let translated = args
                 .iter()
                 .fold(tr(template).to_owned(), |t, (key, value)| {
+                    let token =
+                        template.starts_with("expected ") || template.starts_with("unexpected ");
+                    let value = match *value {
+                        "end of expression" | "string" | "template literal"
+                        | "regular expression"
+                            if token =>
+                        {
+                            tr(value)
+                        }
+                        _ => *value,
+                    };
                     t.replace(key, value)
                 });
             Some(format!("{prefix}{translated}"))
         })
-        .unwrap_or_else(|| text.to_owned())
+        .unwrap_or_else(|| format!("{prefix}{body}"))
 }
 
 /// The values of `template`'s placeholders when `text` is an instance of it.
@@ -159,7 +337,7 @@ fn arguments<'a>(template: &'static str, text: &'a str) -> Option<Vec<(&'static 
         template = &template[open + 3..];
         let literal = &template[..template.find('{').unwrap_or(template.len())];
         let end = if literal.len() == template.len() {
-            text.len().checked_sub(literal.len())?
+            text.strip_suffix(literal)?.len()
         } else {
             text.find(literal)?
         };
@@ -170,27 +348,39 @@ fn arguments<'a>(template: &'static str, text: &'a str) -> Option<Vec<(&'static 
 }
 
 impl Banner {
-    /// Draw the banner at the bottom of `area` when the comp has errors.
+    /// Draw the banner at the bottom of `area` when the comp has errors; how high it is.
     pub(super) fn ui(
         &mut self,
         ui: &mut Ui,
-        cx: &PanelContext<'_>,
+        cx: &mut PanelContext<'_>,
         session: &SharedSession,
         area: Rect,
-    ) {
-        let errors = session.lock().expr_errors.clone();
-        if errors.is_empty()
-            || self.closed.as_ref() == Some(&errors)
+    ) -> f32 {
+        let s = session.lock();
+        if s.expr_errors.is_empty() {
+            self.closed = None;
+            return 0.0;
+        }
+        let edit = (
+            s.project,
+            cx.stage.revision(),
+            s.expression_checks.confirmed,
+        );
+        let errors = s.expr_errors.clone();
+        drop(s);
+        if self
+            .closed
+            .as_ref()
+            .is_some_and(|(key, old)| *key == edit && *old == errors)
             || !crate::prefs::current(cx.resources)
                 .bool("scripting_expressions.show_expression_error_warning_banner")
         {
-            return;
+            return 0.0;
         }
         self.closed = None;
         self.index = self.index.min(errors.len() - 1);
         let text = describe(cx.stage, &errors[self.index]);
-        // Collapsed AE shows the count only; expanded, the error on one line
-        // cut at the panel's edge.
+        // Keep the actionable part visible even when the count is clipped.
         let lines = if self.expanded { 2 } else { 1 };
         let rect = Rect::from_min_max(
             pos2(area.left(), area.bottom() - ROW * lines as f32),
@@ -214,45 +404,138 @@ impl Banner {
             icons::paint(ui.painter(), r.shrink(2.0), icon, INK);
             resp.on_hover_text(tr(label)).clicked()
         };
-        if errors.len() > 1 {
-            if button(ui, x + 9.0, Icon::ChevronLeft, "Previous Error", "prev") {
-                self.index = (self.index + errors.len() - 1) % errors.len();
-            }
-            if button(ui, x + 29.0, Icon::ChevronRight, "Next Error", "next") {
-                self.index = (self.index + 1) % errors.len();
-            }
-            x += 42.0;
-        }
+        let error = errors[self.index].clone();
         let count = tr("This project contains expression errors: error {n} of {count}")
             .replace("{n}", &(self.index + 1).to_string())
             .replace("{count}", &errors.len().to_string());
-        let right = rect.right() - 50.0;
-        let galley = ui.painter().layout(
-            if self.expanded {
-                format!("{count}\n{text}")
-            } else {
-                count.clone()
-            },
-            theme::body(),
-            INK,
-            f32::INFINITY,
-        );
-        let clip = Rect::from_min_max(pos2(x, rect.top()), pos2(right, rect.bottom()));
-        ui.painter()
-            .with_clip_rect(clip)
-            .galley(pos2(x, rect.top() + 4.0), galley, INK);
-        ui.interact(clip, ui.id().with("expr_banner_text"), Sense::hover())
-            .labeled(egui::WidgetType::Label, &format!("{count} {text}"));
+        // At the right, as in AE 26.2.1: close, then the way to the error between the arrows,
+        // then what opens the bar.
+        let at = |i: usize| rect.right() - 12.0 - 20.0 * i as f32;
         let expand = if self.expanded {
             Icon::ChevronDown
         } else {
             Icon::ChevronRight
         };
-        if button(ui, right + 14.0, expand, "Expand or Collapse", "expand") {
+        if button(ui, at(0), expand, "Expand or Collapse", "expand") {
             self.expanded = !self.expanded;
         }
-        if button(ui, right + 36.0, Icon::Close, "Close", "close") {
-            self.closed = Some(errors);
+        let several = errors.len() > 1;
+        if several && button(ui, at(1), Icon::ChevronRight, "Next Error", "next") {
+            self.index = (self.index + 1) % errors.len();
+        }
+        let find = at(1 + usize::from(several));
+        if button(ui, find, Icon::Search, "Reveal Expression Error", "find") {
+            crate::reveal::go_to_error(cx, session, &error);
+        }
+        if several && button(ui, at(3), Icon::ChevronLeft, "Previous Error", "prev") {
+            self.index = (self.index + errors.len() - 1) % errors.len();
+        }
+        let close = find - 20.0 * (1.5 + f32::from(u8::from(several)));
+        if button(ui, close, Icon::Close, "Close", "close") {
+            self.closed = Some((edit, errors));
+        }
+        // Where it is on the first line, all of it on the second; cut off with dots, whole beside
+        // the pointer.
+        let clip = Rect::from_min_max(pos2(x, rect.top()), pos2(close - 14.0, rect.bottom()));
+        let summary = tr("{place}, {diagnostic}")
+            .replace("{place}", &place(cx.stage, &error))
+            .replace("{diagnostic}", &Diagnostic::new(cx.stage, &error).label());
+        let first = format!("{summary}   {count}");
+        let second = self.expanded.then(|| text.clone());
+        for (i, line) in std::iter::once(first).chain(second).enumerate() {
+            let mut job = egui::text::LayoutJob::simple_singleline(line, theme::body(), INK);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(clip.width().max(0.0));
+            let galley = ui.painter().layout_job(job);
+            let top = rect.top() + 4.0 + ROW * i as f32;
+            ui.painter().galley(pos2(x, top), galley, INK);
+        }
+        if ui
+            .interact(clip, ui.id().with("expr_banner_text"), Sense::click())
+            .labeled(
+                egui::WidgetType::Button,
+                &format!("{summary} {count} {text}"),
+            )
+            .on_hover_text(format!("{summary}\n{text}"))
+            .clicked()
+        {
+            self.expanded = !self.expanded;
+            ui.ctx().request_repaint();
+        }
+        rect.height()
+    }
+}
+
+/// The line about characters of the comp's texts that are missing in the picture: their font
+/// has nothing to draw them with. (AE has no such line.)
+#[derive(Default)]
+pub(super) struct MissingText {
+    /// Closed for these: shown again when they change.
+    closed: Option<Vec<UndrawnText>>,
+    /// What it says.
+    #[cfg(test)]
+    pub(super) said: Option<String>,
+}
+
+impl MissingText {
+    /// Draws it at the bottom of `area`, `lifted` points higher.
+    pub(super) fn ui(
+        &mut self,
+        ui: &Ui,
+        stage: &Stage,
+        comp: &bae_anim::EvaluatedComp,
+        area: Rect,
+        lifted: f32,
+    ) {
+        #[cfg(test)]
+        {
+            self.said = None;
+        }
+        let texts = comp.layers.iter().filter(|l| l.text.is_some());
+        let missing: Vec<UndrawnText> = texts
+            .flat_map(|l| bae_render::undrawn_text(&l.path))
+            .collect();
+        if missing.is_empty() || self.closed.as_ref() == Some(&missing) {
+            return;
+        }
+        self.closed = None;
+        let mut lines = missing
+            .iter()
+            .map(|text| crate::render_queue::undrawn_text(stage, text));
+        let mut line = lines.next().unwrap_or_default();
+        let all = lines.fold(line.clone(), |all, line| all + "\n" + &line);
+        if missing.len() > 1 {
+            line += &format!("  +{}", missing.len() - 1);
+        }
+        let bottom = area.bottom() - lifted;
+        let rect = Rect::from_min_max(pos2(area.left(), bottom - ROW), pos2(area.right(), bottom));
+        ui.painter().rect_filled(rect, 0.0, YELLOW);
+        let icon =
+            Rect::from_center_size(pos2(rect.left() + 14.0, rect.center().y), vec2(16.0, 16.0));
+        icons::paint(ui.painter(), icon, Icon::Alert, INK);
+        let clip = Rect::from_min_max(
+            pos2(icon.right() + 6.0, rect.top()),
+            pos2(rect.right() - 28.0, rect.bottom()),
+        );
+        let painter = ui.painter().with_clip_rect(clip);
+        let at = pos2(clip.left(), rect.top() + 4.0);
+        painter.text(at, egui::Align2::LEFT_TOP, &line, theme::body(), INK);
+        ui.interact(clip, ui.id().with("missing_text"), Sense::hover())
+            .labeled(egui::WidgetType::Label, &all)
+            .on_hover_text(&all);
+        let close = pos2(rect.right() - 14.0, rect.center().y);
+        let close = Rect::from_center_size(close, vec2(18.0, 18.0));
+        let clicked = ui
+            .interact(close, ui.id().with("missing_text_close"), Sense::click())
+            .labeled(egui::WidgetType::Button, tr("Close"))
+            .on_hover_text(tr("Close"))
+            .clicked();
+        icons::paint(ui.painter(), close.shrink(2.0), Icon::Close, INK);
+        #[cfg(test)]
+        {
+            self.said = Some(all);
+        }
+        if clicked {
+            self.closed = Some(missing);
         }
     }
 }

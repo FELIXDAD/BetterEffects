@@ -8,6 +8,71 @@ use super::*;
 use bae_media::{ItemSound, Waveform, conform::ConformedAudio, source_id_for};
 use std::sync::Arc;
 
+/// Audio Levels and the waveform share the timing the bar will commit.
+/// A slip also changes the local times of the unselected level keys.
+pub(super) struct Preview {
+    pub layer: PrimPath,
+    pub timing: bae_anim::LayerTiming,
+    pub slip: bool,
+    pub levels: Option<bae_anim::Curve>,
+}
+
+impl TimelinePanel {
+    pub(super) fn prepare_audio(
+        &mut self,
+        stage: &Stage,
+        info: &CompInfo,
+        session: &SharedSession,
+        layer: &PrimPath,
+    ) {
+        if self.bar_audio.as_ref().is_some_and(|p| p.layer == *layer) {
+            return;
+        }
+        self.bar_audio = None;
+        if self.bar_plan.is_none_or(|p| p.delta == Time::ZERO) {
+            return;
+        }
+        // Live Update controls the viewer, not the timeline. When it is off,
+        // calculate the bar edits only if a sound row actually needs them.
+        if !self.display.live && self.waveforms.local_edits.is_none() {
+            self.waveforms.local_edits = Some(self.bar_preview(stage, info, session));
+        }
+        let s = session.lock();
+        let edits = match &self.waveforms.local_edits {
+            Some(local) => local,
+            None => match &s.key_preview {
+                Some(p) if p.owner == "bars" => &p.specs,
+                _ => return,
+            },
+        };
+        let mut timing = None;
+        let mut levels = None;
+        for edit in edits.iter().filter(|e| e.prim == *layer) {
+            let t = timing.get_or_insert_with(|| query::layer_timing(stage, layer));
+            use bae_model::Value;
+            match (edit.attr.as_str(), &edit.spec.value) {
+                ("start_time", Some(Value::Time(v))) => t.start_time = *v,
+                ("in_point", Some(Value::Time(v))) => t.in_point = *v,
+                ("out_point", Some(Value::Time(v))) => t.out_point = *v,
+                ("stretch", Some(Value::Float(v))) => t.stretch = *v,
+                (common::LEVELS, _) => levels = Some(&edit.spec),
+                _ => {}
+            }
+        }
+        if let Some(timing) = timing {
+            self.bar_audio = Some(Preview {
+                layer: layer.clone(),
+                timing,
+                slip: matches!(self.drag, Some(Drag::Slip { .. })),
+                levels: stage.prim(layer).and_then(|v| {
+                    let spec = levels.or_else(|| v.attr(common::LEVELS))?;
+                    bae_anim::curve_of(&v, common::LEVELS, spec)
+                }),
+            });
+        }
+    }
+}
+
 const CHECK_INTERVAL: Duration = Duration::from_secs(2);
 const RETRY_INTERVAL: Duration = Duration::from_secs(5);
 
@@ -21,6 +86,46 @@ enum PeakUpdate {
     Unchanged,
     Decoded(u64, Vec<Waveform>),
     Unavailable,
+}
+
+/// How far above its line a sample is drawn, of the most there is room for: AE
+/// draws the square root (26.2.1: a peak of 0.1 is 12 pixels of 38 high, one of
+/// 0.5 is 27), so that quiet sound is seen too.
+fn drawn(sample: f32) -> f32 {
+    sample.abs().min(1.0).sqrt().copysign(sample)
+}
+
+/// The waveform row's color: the layer's label, a fifth of the way to white (AE).
+pub(super) fn tint(stage: &Stage, layer: &PrimPath) -> egui::Color32 {
+    let label = stage
+        .prim(layer)
+        .and_then(|l| query::static_value(&l, "label"))
+        .and_then(|v| v.as_f64());
+    let color = theme::label_color(label.unwrap_or_default() as usize);
+    color.lerp_to_gamma(egui::Color32::WHITE, 0.2)
+}
+
+/// What the Audio Levels of `layer` make of a sample of either side at a layer time: the
+/// keyframes too, as they are heard.
+fn gains<'a>(
+    stage: &Stage,
+    layer: &PrimPath,
+    preview: Option<&'a Preview>,
+) -> impl Fn(Time) -> [f32; 2] + use<'a> {
+    let view = stage.prim(layer);
+    let levels = |value: Option<&bae_model::Value>| match value {
+        Some(bae_model::Value::Vec2(db)) => db.map(bae_media::mix::db_gain),
+        _ => [1.0; 2],
+    };
+    let fixed = levels(view.as_ref().and_then(|v| v.value(common::LEVELS)));
+    let curve = view.filter(|_| preview.is_none()).and_then(|v| {
+        let spec = v.attr(common::LEVELS)?;
+        bae_anim::curve_of(&v, common::LEVELS, spec)
+    });
+    move |t| match preview.and_then(|a| a.levels.as_ref()).or(curve.as_ref()) {
+        Some(curve) => levels(Some(&curve.sample(t))),
+        None => fixed,
+    }
 }
 
 fn check_file(path: &Path, previous: Option<u64>, cache: Option<&ConformedAudio>) -> PeakUpdate {
@@ -82,6 +187,7 @@ impl Cached {
 #[derive(Default)]
 pub(crate) struct Waveforms {
     pub(super) cache: Option<Arc<ConformedAudio>>,
+    pub(super) local_edits: Option<Vec<bae_anim::AttrOverride>>,
     files: HashMap<PathBuf, Cached>,
     worker: Option<Worker>,
 }
@@ -114,7 +220,7 @@ impl Waveforms {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn draw(
+    pub(super) fn draw(
         &mut self,
         ui: &Ui,
         stage: &Stage,
@@ -123,7 +229,15 @@ impl Waveforms {
         rect: Rect,
         tint: egui::Color32,
         rectified: bool,
+        preview: Option<&Preview>,
     ) {
+        // AE 26.2.1: nothing is drawn of a layer whose sound is off.
+        let on = stage
+            .prim(layer)
+            .and_then(|l| l.value("audio_enabled")?.as_bool());
+        if on == Some(false) {
+            return;
+        }
         let files = crate::footage_status::FootageStatus::shared(ui.ctx()).latest();
         let Some(asset) = bae_media::audio::layer_footage(stage, layer) else {
             return;
@@ -133,9 +247,17 @@ impl Waveforms {
             return;
         };
         let sound = ItemSound::of(&asset);
-        let levels = self.levels(ui.ctx(), file, Instant::now());
+        // A drag only reads the cached peak pyramid. Defer file checks
+        // until release, even if a long drag spans the check interval.
+        let levels = if preview.is_some()
+            && let Some((_, peaks)) = self.files.get(&file).and_then(|entry| entry.peaks.as_ref())
+        {
+            peaks.as_slice()
+        } else {
+            self.levels(ui.ctx(), file, Instant::now())
+        };
         let Some(fine) = levels.first() else { return };
-        let timing = query::layer_timing(stage, layer);
+        let timing = preview.map_or_else(|| query::layer_timing(stage, layer), |p| p.timing);
         let start = rect
             .left()
             .max(axis.x(timing.in_point.min(timing.out_point)))
@@ -145,6 +267,7 @@ impl Waveforms {
             .min(axis.x(timing.in_point.max(timing.out_point)))
             .ceil() as i32;
         let at = |x| timing.layer_time(axis.t(x));
+        let gains = gains(stage, layer, preview);
         let seconds_per_point = (at(start as f32 + 1.0) - at(start as f32))
             .as_seconds()
             .abs();
@@ -166,6 +289,7 @@ impl Waveforms {
             let ranges = sound
                 .times(a.min(b), a.max(b))
                 .map(|(a, b)| wave.bucket_range(a, b));
+            let gain = gains(a);
             for ch in 0..channels {
                 let (mut lo, mut hi) = (0.0_f32, 0.0_f32);
                 for i in ranges.iter().flat_map(Clone::clone) {
@@ -173,16 +297,24 @@ impl Waveforms {
                     lo = lo.min(peak[0]);
                     hi = hi.max(peak[1]);
                 }
-                let mid = rect.top() + height * (ch as f32 + 0.5);
+                // As loud as it is played (AE 26.2.1).
+                let gain = gain[ch.min(1)];
+                let (lo, hi) = (drawn(lo * gain), drawn(hi * gain));
+                // Two points stay free under each channel (AE).
+                let (above, room) = (rect.top() + height * ch as f32, height - 2.0);
                 let (top, bottom) = if rectified {
-                    let bottom = mid + height * 0.47;
-                    (bottom - hi.max(-lo) * height * 0.94, bottom)
+                    (above + room * (1.0 - hi.max(-lo)), above + room)
                 } else {
-                    (mid - hi * height * 0.47, mid - lo * height * 0.47)
+                    let half = room * 0.5;
+                    (above + half * (1.0 - hi), above + half * (1.0 - lo))
                 };
                 let x = x as f32;
                 mesh.add_colored_rect(
-                    Rect::from_min_max(egui::pos2(x - 0.5, top), egui::pos2(x + 0.5, bottom + 1.0)),
+                    // (Silence is a line.)
+                    Rect::from_min_max(
+                        egui::pos2(x, top.min(bottom - 1.0)),
+                        egui::pos2(x + 1.0, bottom),
+                    ),
                     tint,
                 );
             }

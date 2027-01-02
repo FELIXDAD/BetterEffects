@@ -118,7 +118,8 @@ impl Reader {
                 transport_keys: (kind == 0
                     && path.extension().and_then(|s| s.to_str()).is_some_and(|e| {
                         [
-                            "ts", "mts", "m2ts", "mpg", "mpeg", "vob", "m1v", "m2v", "h263", "263",
+                            "ts", "mts", "m2ts", "m2t", "mpg", "mpeg", "vob", "m1v", "m2v", "h263",
+                            "263",
                         ]
                         .iter()
                         .any(|s| s.eq_ignore_ascii_case(e))
@@ -270,6 +271,17 @@ impl Reader {
                 .into_owned()
         }
     }
+    #[cfg(target_os = "linux")]
+    pub fn is_adts(&self) -> bool {
+        // SAFETY: the open input holds a static demuxer with a terminated name.
+        // Look at the actual format even if the file has been renamed.
+        unsafe {
+            (*self.fmt)
+                .input
+                .as_ref()
+                .is_some_and(|input| !input.name.is_null() && CStr::from_ptr(input.name) == c"aac")
+        }
+    }
     pub fn duration(&self, s: &Stream) -> Option<f64> {
         if s.duration > 0 && s.time_base.valid() {
             return Some(s.duration as f64 * s.time_base.seconds());
@@ -303,6 +315,21 @@ impl Reader {
                 .filter_map(|i| self.audio_info(&**(*self.fmt).streams.add(i)))
                 .collect()
         }
+    }
+    /// How much later this stream begins than the first picture, in seconds (before it:
+    /// negative); 0 in a file without one.
+    pub fn after_picture(&self) -> f64 {
+        let begins = |s: &Stream| match s.start {
+            NOPTS => 0.0,
+            start => start as f64 * s.time_base.seconds(),
+        };
+        // SAFETY: the streams and their parameters are owned by the open input.
+        let picture = unsafe {
+            (0..(*self.fmt).count as usize)
+                .map(|i| &**(*self.fmt).streams.add(i))
+                .find(|s| s.time_base.valid() && s.params.as_ref().is_some_and(|p| p.kind == 0))
+        };
+        picture.map_or(0.0, |picture| begins(self.stream()) - begins(picture))
     }
     fn start(&self) -> i64 {
         let t = self.stream().start;
@@ -433,6 +460,18 @@ impl Image {
     pub fn frame(&self) -> &Frame {
         // SAFETY: the owner is borrowed until the last use of this reference.
         unsafe { &*self.frame }
+    }
+    /// The same picture once more.
+    pub fn again(&self) -> Result<Self, MediaError> {
+        // SAFETY: a new header with references of its own to the buffers of this one.
+        let frame = unsafe { (self.api.av_frame_clone)(self.frame) };
+        if frame.is_null() {
+            return Err(MediaError::Unsupported("frame allocation failed".into()));
+        }
+        Ok(Self {
+            api: self.api,
+            frame,
+        })
     }
     pub fn download(&mut self) -> Result<(), MediaError> {
         if matches!(self.frame().format, CUDA | VIDEOTOOLBOX) {

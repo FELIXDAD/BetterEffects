@@ -85,8 +85,10 @@ const SOLID_ICON: &[crate::context_menu::Entry] = {
         Off("License..."),
         Off(if cfg!(target_os = "macos") {
             "Reveal in Finder"
-        } else {
+        } else if cfg!(windows) {
             "Reveal in Explorer"
+        } else {
+            "Show in Folder"
         }),
         Off("Reveal in Bridge"),
         Sub("Reveal in Composition", &[]),
@@ -256,7 +258,7 @@ fn chart(
 
 /// Registers the panel (`MotionUiModule::build`).
 pub(crate) fn register(app: &mut bae_app::AppBuilder) {
-    bae_ui::i18n::register(ZH);
+    bae_ui::i18n::register_table!(ZH);
     crate::register_panel(
         app,
         "flowchart",
@@ -383,11 +385,13 @@ impl FlowchartPanel {
             ui.close();
         }
         ui.separator();
-        for (index, (name, _)) in theme::LABELS.iter().enumerate() {
+        for index in 0..theme::LABELS.len() {
             if index == 1 {
                 ui.separator();
             }
-            if ui.radio(current == index, tr(name)).clicked() {
+            if bae_ui::widgets::label_choice(ui, index, Some(current), &theme::label_name(index))
+                .clicked()
+            {
                 cx.invoke_with("attr.set", serde_json::json!({"path":node.item,"attr":"label","value":{"type":"int","value":index}}));
                 ui.close();
             }
@@ -726,17 +730,17 @@ impl Panel for FlowchartPanel {
                 );
             }
             let icon = match n.kind {
-                Kind::Comp => Icon::Composition,
-                Kind::Effect => Icon::Fx,
-                Kind::Layer => Icon::TextLayer,
-                _ => Icon::Footage,
+                Kind::Comp => Some(Icon::Composition),
+                Kind::Effect => Some(Icon::Fx),
+                Kind::Layer => Some(Icon::TextLayer),
+                Kind::Footage | Kind::Solid => None,
             };
-            icons::paint(
-                &p,
-                Rect::from_center_size(icon_rect.center(), vec2(14.0, 14.0)),
-                icon,
-                color::ICON,
-            );
+            let place = Rect::from_center_size(icon_rect.center(), vec2(14.0, 14.0));
+            match (icon, cx.stage.prim(&n.item)) {
+                (Some(icon), _) => icons::paint(&p, place, icon, color::ICON),
+                (None, Some(item)) => crate::item_icon::Media::of(&item).paint(&p, place),
+                (None, None) => {}
+            }
             if n.expandable {
                 let open = self.expanded.contains(&n.item);
                 p.text(
@@ -1046,8 +1050,10 @@ mod tests {
             (
                 if cfg!(target_os = "macos") {
                     "在 Finder 中显示"
-                } else {
+                } else if cfg!(windows) {
                     "在资源管理器中显示"
+                } else {
+                    "在文件夹中显示"
                 },
                 false,
             ),

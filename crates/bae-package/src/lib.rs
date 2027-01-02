@@ -36,10 +36,13 @@ pub mod collect;
 pub mod commands;
 mod companions;
 pub mod container;
+mod effect_files;
 pub mod embed;
 mod error;
 pub mod fonts;
+pub mod footage;
 pub mod pack;
+mod packet;
 pub mod report;
 pub mod resolve;
 mod sequence;
@@ -48,6 +51,7 @@ mod usage;
 
 pub use collect::{AssetEntry, AssetKind, CollectOptions, FontUse, Inventory, SequencePattern};
 pub use container::{EntryReader, PackageReader, PackagedEntry};
+pub use effect_files::{EffectFiles, install_effect_files};
 pub use embed::LeftOut;
 pub use error::PackageError;
 pub use fonts::{Embedding, FontFile, FontFinder, install_font_finder, installed_font_finder};
@@ -71,3 +75,6 @@ pub use trim::{
 pub fn register_commands(registry: &mut bae_model::CommandRegistry) {
     commands::register(registry);
 }
+
+#[cfg(test)]
+mod reader_cases;

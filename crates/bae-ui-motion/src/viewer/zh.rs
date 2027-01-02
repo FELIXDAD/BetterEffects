@@ -2,7 +2,34 @@
 //! see `bae_ui::i18n`; AE's Simplified Chinese UI terms).
 
 pub(crate) const ZH: &[(&str, &str)] = &[
+    (
+        "BAE switched back to its Pen after the tool exceeded 50 ms three times in a row.",
+        "工具连续三次超过 50 毫秒，已切回 BAE 的钢笔。",
+    ),
+    (
+        "BAE switched back to its Pen because the tool returned an invalid drawing.",
+        "工具返回的图形无效，已切回 BAE 的钢笔。",
+    ),
+    (
+        "BAE switched back to its Pen because the tool stopped responding.",
+        "工具没有响应，已切回 BAE 的钢笔。",
+    ),
+    (
+        "BAE switched back to its Pen because the tool failed.",
+        "工具运行出错，已切回 BAE 的钢笔。",
+    ),
+    (
+        "BAE kept the last edit and switched back to its Pen because the path exceeds 4096 points or the reply exceeds 1 MiB.",
+        "路径超过 4096 点或返回数据超过 1 MiB，已保留上次编辑并切回 BAE 的钢笔。",
+    ),
     // The layer menu's Select ▸ (the layers under the pointer).
+    ("Edit Tension...", "编辑压力..."),
+    ("Edit Corner Angle...", "编辑边角角度..."),
+    ("Feather Corner Angle", "羽化边角角度"),
+    ("Edit Radius...", "编辑半径..."),
+    ("Feather Tension", "羽化张力"),
+    ("Feather Radius", "羽化半径"),
+    ("Edit Value", "编辑值"),
     // Viewer
     ("Magnification", "放大率"),
     (
@@ -28,6 +55,19 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Export Guides...", "导出参考..."),
     ("Import Guides", "导入参考"),
     ("Export Guides", "导出参考"),
+    // A guide's menu and its dialog (AE 2026 zh_CN: MenuID 0345, GuideDialog; the templates as
+    // in Premiere).
+    ("Edit Position...", "编辑位置..."),
+    ("Edit Guide", "编辑参考线"),
+    ("Remove Guide", "移除参考线"),
+    ("Orientation:", "方向:"),
+    ("Pixels", "像素"),
+    ("Guide Color", "参考线颜色"),
+    ("Guide Templates", "参考线模板"),
+    ("Save Guides as Template...", "将参考线另存为模板..."),
+    ("Save Guides as Template", "将参考线另存为模板"),
+    ("Delete Template", "删除模板"),
+    ("My Guides", "我的参考线"),
     ("Grid", "网格"),
     ("Transparency Grid", "透明网格"),
     ("Pixel Aspect Ratio Correction", "像素长宽比校正"),
@@ -75,6 +115,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Active Camera (@0)", "活动摄像机 (@0)"),
     ("Reset @0", "重置 @0"),
     ("Reset @0 Camera", "重置 @0 摄像机"),
+    ("Reset Default Camera", "重置默认摄像机"),
     // The 3D View popup's settings line (AE: CompItemButtonBar/ViewPopup).
     ("@0 Settings...", "@0 设置..."),
     ("@0 Camera Settings...", "@0 摄像机设置..."),
@@ -247,6 +288,125 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "表达式中使用了未定义值（可能是超出范围的数组下标？）",
     ),
     ("Bad argument", "参数错误"),
+    ("Line {line}: {message}", "第 {line} 行：{message}"),
+    ("{place}, {diagnostic}", "{place}，{diagnostic}"),
+    ("SyntaxError: ", "语法错误："),
+    ("TypeError: ", "类型错误："),
+    ("RangeError: ", "范围错误："),
+    ("ReferenceError: ", "引用错误："),
+    ("Error: ", "错误："),
+    ("end of expression", "表达式末尾"),
+    ("string", "字符串"),
+    ("template literal", "模板字符串"),
+    ("regular expression", "正则表达式"),
+    (
+        "expression result must be of dimension {a}, not {b}",
+        "表达式结果需要 {a} 维，实际为 {b} 维",
+    ),
+    ("Expression result is undefined", "表达式结果未定义"),
+    (
+        "Expression result must be a number or an array",
+        "表达式结果必须是数字或数组",
+    ),
+    (
+        "Expression result is not a finite number",
+        "表达式结果不是有限数字",
+    ),
+    (
+        "Expression result must be a number, not the string {a}",
+        "表达式结果必须是数字，不能是字符串 {a}",
+    ),
+    ("unknown justification: {a}", "未知对齐方式 {a}"),
+    ("unknown lineOrientation: {a}", "未知文字方向 {a}"),
+    ("Path must have at least one point", "路径至少需要一个点"),
+    (
+        "Layer-space transforms require a 2D or 3D point or vector",
+        "图层空间变换需要二维或三维的点或向量",
+    ),
+    ("Footage is not a data file", "素材不是数据文件"),
+    (
+        "dataValue: the data path must be an array of indices",
+        "dataValue 的数据路径必须是索引数组",
+    ),
+    (
+        "masterProperty() index out of range",
+        "masterProperty() 索引超出范围",
+    ),
+    (
+        "Property {a} is missing or does not exist",
+        "属性 {a} 缺失或不存在",
+    ),
+    (
+        "{a} does not allow a second argument when argument 1 is \"CONTINUE\"",
+        "第一个参数为“CONTINUE”时，{a} 不接受第二个参数",
+    ),
+    (
+        "Currency code is required with currency style.",
+        "使用货币样式时必须指定货币代码。",
+    ),
+    (
+        "maximumFractionDigits value is out of range.",
+        "maximumFractionDigits 的值超出范围。",
+    ),
+    ("{a} is not defined", "未定义 {a}"),
+    (
+        "{a} is not a function or its return value is not iterable",
+        "{a} 不是函数，或其返回值不可迭代",
+    ),
+    ("{a} is not a function", "{a} 不是函数"),
+    (
+        "{a} is not iterable (cannot read property {b})",
+        "{a} 不可迭代，无法读取属性 {b}",
+    ),
+    ("{a} is not iterable", "{a} 不可迭代"),
+    (
+        "cannot read property '{a}' of {b}",
+        "无法读取 {b} 的属性“{a}”",
+    ),
+    (
+        "Spread syntax requires ...iterable[Symbol.iterator] to be a function",
+        "展开语法要求 ...iterable[Symbol.iterator] 是函数",
+    ),
+    ("unterminated comment", "注释未结束"),
+    ("unterminated string", "字符串未结束"),
+    ("unterminated template literal", "模板字符串未结束"),
+    ("unterminated regular expression", "正则表达式未结束"),
+    ("unexpected character '{a}'", "不应出现字符“{a}”"),
+    ("expected '{a}', found {b}", "应为“{a}”，却遇到 {b}"),
+    ("expected identifier, found {a}", "应为标识符，却遇到 {a}"),
+    (
+        "expected property name, found {a}",
+        "应为属性名，却遇到 {a}",
+    ),
+    ("expected 'case' or 'default'", "需要 case 或 default"),
+    ("expected ':' in object literal", "对象字面量中缺少冒号"),
+    ("expected '{a}'", "缺少“{a}”"),
+    ("unterminated switch", "switch 语句未结束"),
+    ("missing '}'", "缺少右花括号"),
+    ("expected function name", "缺少函数名"),
+    ("expected class name", "缺少类名"),
+    ("unexpected {a} in class body", "类定义中不应出现 {a}"),
+    (
+        "unexpected {a} in object literal",
+        "对象字面量中不应出现 {a}",
+    ),
+    ("unexpected {a}", "不应出现 {a}"),
+    ("Expected: {a}", "需要 {a}"),
+    ("Variable expected", "缺少变量"),
+    ("{a} redeclared", "重复声明 {a}"),
+    ("Illegal use of reserved word", "保留字用法不正确"),
+    ("{a} does not have a value", "{a} 没有值"),
+    ("Syntax error", "语法错误"),
+    ("Bad digit in number", "数字格式不正确"),
+    ("composition is not available", "合成不可用"),
+    ("layer index out of range", "图层索引超出范围"),
+    ("property {a} does not exist", "属性 {a} 不存在"),
+    ("not a path property", "该属性不是路径"),
+    ("the path has no points", "路径没有点"),
+    (
+        "style is only available on Source Text",
+        "只有源文本支持 style",
+    ),
     (
         "The expression does not come to an end (an endless loop?)",
         "表达式一直没有运行完（可能是死循环）",

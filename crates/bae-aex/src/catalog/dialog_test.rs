@@ -24,20 +24,36 @@ struct Applied {
 }
 
 fn applied() -> Applied {
-    let path = PathBuf::from(std::env::var_os("BAE_AEX_DIALOG_PLUGIN").unwrap());
-    let installed = Installed {
-        descriptor: bae_aex_host::binary::read_plugin(&path)
-            .unwrap()
-            .effects
-            .remove(0),
-        path,
-        effect: 0,
-        in_ae: false,
-    };
-    applied_of(&crate::runner_exe().unwrap(), &installed).unwrap()
+    applied_of(&crate::runner_exe().unwrap(), &chosen(), [320, 180]).unwrap()
 }
 
-fn applied_of(runner: &Path, installed: &Installed) -> Result<Applied, String> {
+/// The effect of BAE_AEX_DIALOG_PLUGIN: its file's first.
+fn chosen() -> Installed {
+    let path = PathBuf::from(std::env::var_os("BAE_AEX_DIALOG_PLUGIN").unwrap());
+    let folder = path.parent().unwrap().to_owned();
+    let mut there = bae_aex_host::scan::scan(&[folder]).effects.into_iter();
+    let chosen = there.find(|installed| installed.path == path).unwrap();
+    Installed {
+        in_ae: false,
+        ..chosen
+    }
+}
+
+/// The runner built with this test, or the one there is.
+fn runner_here() -> PathBuf {
+    let name = format!("bae-aex-runner{}", std::env::consts::EXE_SUFFIX);
+    let exe = std::env::current_exe().unwrap();
+    let built = exe.ancestors().map(|dir| dir.join(&name));
+    let runner = built.into_iter().find(|p| p.is_file());
+    runner.or_else(crate::runner_exe).unwrap()
+}
+
+/// `installed` on a solid of `size` in a comp as large.
+fn applied_of(
+    runner: &Path,
+    installed: &Installed,
+    [width, height]: [u32; 2],
+) -> Result<Applied, String> {
     static NUMBER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let number = NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let info = Runner::start(runner)
@@ -64,10 +80,10 @@ fn applied_of(runner: &Path, installed: &Installed) -> Result<Applied, String> {
     let author = AuthorId::new("user:test").unwrap();
     let mut stage = Stage::new();
     let mut run = |id: &str, params| reg.execute(&mut stage, &author, id, params).unwrap().output;
-    let comp = run("comp.create", json!({"width":320,"height":180}));
+    let comp = run("comp.create", json!({"width":width,"height":height}));
     let layer = run(
         "layer.create",
-        json!({"comp":comp["path"],"kind":"solid","size":[320,180]}),
+        json!({"comp":comp["path"],"kind":"solid","size":[width,height]}),
     );
     let layer = PrimPath::new(layer["path"].as_str().unwrap()).unwrap();
     let out = run(
@@ -96,16 +112,13 @@ fn applied_of(runner: &Path, installed: &Installed) -> Result<Applied, String> {
 #[ignore = "loads every installed effect"]
 fn every_installed_plugin_draws() {
     use crate::effect::drawn::{self, Modifiers, Over, UiEvent, UiEventKind};
-    let name = format!("bae-aex-runner{}", std::env::consts::EXE_SUFFIX);
-    let exe = std::env::current_exe().unwrap();
-    let built = exe.ancestors().map(|dir| dir.join(&name));
-    let runner = built.into_iter().find(|p| p.is_file());
-    let runner = runner.or_else(crate::runner_exe).unwrap();
+    let runner = runner_here();
+    let looks = Mutex::new(std::collections::BTreeSet::new());
     let only = std::env::var("BAE_AEX_EVERY").unwrap_or_default();
     let mut all = bae_aex_host::scan::scan(&bae_aex_host::scan::ae_folders()).effects;
     all.retain(|i| i.path.to_string_lossy().contains(&only));
     let one = |installed: &Installed| -> Result<Option<usize>, String> {
-        let a = applied_of(&runner, installed)?;
+        let a = applied_of(&runner, installed, [320, 180])?;
         let fx = a.registries.effects.get(&registry_id(&a.match_name));
         let def = fx.ok_or("not registered")?.def().clone();
         let plugin = dialog::registered(&def).ok_or("not a plug-in's")?;
@@ -127,6 +140,7 @@ fn every_installed_plugin_draws() {
             use UiEventKind::{Draw, Hover};
             for (kind, point) in [(Draw, [0, 0]), (Hover, [320, 180]), (Hover, [40, 30])] {
                 let event = UiEvent {
+                    screen_origin: None,
                     param,
                     panel: u64::from(over.is_some()),
                     over,
@@ -145,7 +159,10 @@ fn every_installed_plugin_draws() {
                     step: None,
                 };
                 let stage = a.stage.reading_copy();
-                let no_pixels = || unreachable!();
+                let no_pixels = || {
+                    looks.lock().insert(a.match_name.clone());
+                    None
+                };
                 let mut changes = dialog::run(&stage, request, 0, |_| {}, no_pixels, None)?;
                 let (.., ui) = changes.take_ui().ok_or("no answer")?;
                 most = most.max(Some(ui.drawing.len()));
@@ -181,7 +198,9 @@ fn every_installed_plugin_draws() {
             Ok(Some(_)) => draws.push(name),
         }
     }
+    let looks = looks.into_inner();
     for (what, mut names) in [
+        ("looks at the layer", looks.iter().map(|s| &**s).collect()),
         ("draws", draws),
         ("draws nothing", nothing),
         ("has no interface of its own", without),
@@ -214,7 +233,7 @@ fn installed_plugin_answers_a_change() {
                 step: None,
             };
             let stage = a.stage.snapshot_reader()().unwrap();
-            let changes = dialog::run(&stage, request, 0, |_| {}, || unreachable!(), None);
+            let changes = dialog::run(&stage, request, 0, |_| {}, || None, None);
             let answer = changes.unwrap().prepare(&a.stage).unwrap();
             println!("{what}: {action:?} in {:?}", began.elapsed());
             for edit in &answer.edits {
@@ -246,7 +265,7 @@ fn installed_plugin_answers_a_change() {
         a.commands
             .execute(&mut a.stage, &a.author, "attr.set", set)
             .unwrap();
-        let questions = dialog::questions(&a.stage, before, true);
+        let questions = dialog::questions(&a.stage, before, dialog::By::Edit);
         shown(&mut a, "changed", questions);
     }
     std::fs::remove_dir_all(a.dir).unwrap();
@@ -333,6 +352,7 @@ fn installed_plugin_draws_its_controls() {
                 over
             });
             let event = UiEvent {
+                screen_origin: None,
                 param: param.id,
                 panel: u64::from(over.is_some()),
                 over,
@@ -351,14 +371,7 @@ fn installed_plugin_draws_its_controls() {
                 step: None,
             };
             let began = std::time::Instant::now();
-            let changes = dialog::run(
-                &a.stage.reading_copy(),
-                request,
-                0,
-                |_| {},
-                || unreachable!(),
-                None,
-            );
+            let changes = dialog::run(&a.stage.reading_copy(), request, 0, |_| {}, || None, None);
             let mut changes = match changes {
                 Ok(changes) => changes,
                 Err(e) => {
@@ -461,12 +474,13 @@ fn preset_round_trip() {
         action: DialogAction::Button(button),
         step: None,
     };
+    let mut renderer = bae_render::Renderer::new(gpu.clone());
     let changes = dialog::run(
         &stage.snapshot_reader()().unwrap(),
         request,
         0,
         |_| {},
-        || bae_render::Renderer::new(gpu.clone()),
+        || Some(&mut renderer),
         None,
     )
     .unwrap()
@@ -521,4 +535,229 @@ fn preset_round_trip() {
         "undoing reset must restore the preset"
     );
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// How long frames take while a number of the effect is dragged and the controls the plug-in
+/// draws itself are drawn along, one after the other as in Effect Controls: when they get no
+/// picture of the layer, and when they do. `BAE_AEX_DIALOG_CHANGE`: the number's disk id.
+#[test]
+#[ignore = "a measurement with the installed effect"]
+fn a_number_is_dragged_while_controls_are_drawn() {
+    use crate::effect::drawn::{Interface, Modifiers, UiEvent, UiEventKind};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    const FRAMES: usize = 120;
+    let gpu = bae_gpu::testing::shared_context().unwrap();
+    let (runner, installed) = (runner_here(), chosen());
+    let number: u32 = std::env::var("BAE_AEX_DIALOG_CHANGE")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let new_renderer = |a: &Applied| {
+        let mut renderer = bae_render::Renderer::new(gpu.clone());
+        // (The one of the live preview and the one for plug-ins do.)
+        renderer.yield_to_ui(true);
+        renderer.sync_effects(&a.registries.effects);
+        renderer
+    };
+    for size in [[1920, 1080], [3840, 2160]] {
+        let mut a = applied_of(&runner, &installed, size).unwrap();
+        let id = registry_id(&a.match_name);
+        let def = a.registries.effects.get(&id).unwrap().def().clone();
+        let plugin = dialog::registered(&def).unwrap();
+        let controls = def.params.iter().filter_map(|p| {
+            let [_, height] = plugin.own_control(p.id)?;
+            Some((p.id, height as i32))
+        });
+        let controls: Vec<_> = controls.collect();
+        for round in 0..3 {
+            for (what, with) in [("without", false), ("with", true)] {
+                let (send, receive) = std::sync::mpsc::sync_channel::<(Stage, _)>(0);
+                let mut times = Vec::new();
+                let mut renderer = new_renderer(&a);
+                let mut other = new_renderer(&a);
+                let (asked, seen) = std::thread::scope(|scope| {
+                    let (effect, controls) = (a.effect.clone(), &controls);
+                    let answers = scope.spawn(move || {
+                        let (mut asked, mut seen) = (0, 0);
+                        while let Ok((stage, changed)) = receive.recv() {
+                            let drawn = controls.iter().map(|(param, height)| {
+                                let event = UiEvent {
+                                    screen_origin: None,
+                                    param: *param,
+                                    panel: 1,
+                                    over: None,
+                                    kind: UiEventKind::Draw,
+                                    frame: [0, 0, 280, *height],
+                                    scale: 2.0,
+                                    interface: Interface::DARK,
+                                    point: [0, 0],
+                                    clicks: 0,
+                                    modifiers: Modifiers::default(),
+                                };
+                                (effect.clone(), DialogAction::Event(event))
+                            });
+                            let changed: Vec<(PrimPath, DialogAction)> = changed;
+                            for (effect, action) in changed.into_iter().chain(drawn) {
+                                let request = Request {
+                                    effect,
+                                    time: Time::ZERO,
+                                    action,
+                                    step: None,
+                                };
+                                dialog::run(
+                                    &stage,
+                                    request,
+                                    0,
+                                    |_| {},
+                                    || {
+                                        seen += 1;
+                                        with.then_some(&mut other)
+                                    },
+                                    None,
+                                )
+                                .unwrap();
+                                asked += 1;
+                            }
+                        }
+                        (asked, seen)
+                    });
+                    for i in 0..FRAMES {
+                        let before = dialog::before(&a.stage);
+                        let value = bae_model::Value::Float(1.0 + (i % 40) as f64);
+                        let attr = bae_model::effect::param_attr(number);
+                        let set = json!({"path":a.effect,"attr":attr,"value":value});
+                        a.commands
+                            .execute(&mut a.stage, &a.author, "attr.set", set)
+                            .unwrap();
+                        let changed = dialog::questions(&a.stage, before, dialog::By::Edit);
+                        // (Only when the plug-in has answered what it was asked before.)
+                        let _ = send.try_send((a.stage.reading_copy(), changed));
+                        let began = std::time::Instant::now();
+                        let scene = AnimEvaluator::new(None)
+                            .evaluate(&a.stage, &a.comp, Time::ZERO)
+                            .unwrap();
+                        let request = bae_render::RenderRequest::default();
+                        renderer.render_frame(&scene, &request).unwrap();
+                        let done = Arc::new(AtomicBool::new(false));
+                        let there = done.clone();
+                        gpu.queue()
+                            .on_submitted_work_done(move || there.store(true, Ordering::Relaxed));
+                        gpu.wait_until(|| done.load(Ordering::Relaxed)).unwrap();
+                        times.push(began.elapsed().as_secs_f64() * 1000.0);
+                    }
+                    drop(send);
+                    answers.join().unwrap()
+                });
+                times.drain(..10);
+                times.sort_by(f64::total_cmp);
+                let at = |part: f64| times[(part * (times.len() - 1) as f64) as usize];
+                println!(
+                    "--> {}x{} round {round} {what}: a frame takes {:.1} ms, one in twenty over \
+                     {:.1}, the longest {:.1}; {asked} questions, {seen} looks",
+                    size[0],
+                    size[1],
+                    at(0.5),
+                    at(0.95),
+                    at(1.0)
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(&a.dir);
+    }
+}
+
+/// How long the plug-in takes to say that a key pressed in a control or on a handle of its own
+/// was not for it: so much later BAE's shortcut (the space bar plays) does what it does. When the
+/// plug-in has nothing else to do, and while it is told of a number that was just changed and
+/// draws the control for it.
+#[test]
+#[ignore = "a measurement with the installed effect"]
+fn a_key_is_pressed_in_a_control() {
+    use crate::effect::drawn::{self, Interface, Modifiers, Over, UiEvent, UiEventKind};
+    const SPACE: u32 = 1;
+    let mut a = applied_of(&runner_here(), &chosen(), [1920, 1080]).unwrap();
+    let def = a.registries.effects.get(&registry_id(&a.match_name));
+    let def = def.unwrap().def().clone();
+    let plugin = dialog::registered(&def).unwrap();
+    let number: Option<u32> = std::env::var("BAE_AEX_DIALOG_CHANGE")
+        .ok()
+        .and_then(|id| id.parse().ok());
+    let controls = def.params.iter().filter_map(|p| {
+        let [_, height] = plugin.own_control(p.id)?;
+        Some((p.id, None, height as i32))
+    });
+    let over = Over {
+        window: drawn::Window::Comp,
+        to_comp: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        middle: [960.0, 540.0],
+        to_frame: [0.5, 0.0, 0.0, 0.5, 0.0, 0.0],
+    };
+    let handles = plugin.may_draw_handles();
+    let handles = handles.then_some((drawn::HANDLES, Some(over), 540));
+    let places: Vec<_> = controls.chain(handles).collect();
+    for (param, over, height) in places {
+        let ask = |stage: &Stage, action| {
+            let request = Request {
+                effect: a.effect.clone(),
+                time: Time::ZERO,
+                action,
+                step: None,
+            };
+            dialog::run(stage, request, 0, |_| {}, || None, None)
+        };
+        let event = |kind| {
+            DialogAction::Event(UiEvent {
+                screen_origin: None,
+                param,
+                panel: 1,
+                over,
+                kind,
+                frame: [0, 0, if over.is_some() { 960 } else { 280 }, height],
+                scale: 2.0,
+                interface: Interface::DARK,
+                point: [20, 10],
+                clicks: 0,
+                modifiers: Modifiers::default(),
+            })
+        };
+        if let Err(e) = ask(&a.stage, event(UiEventKind::Draw)) {
+            println!("--> {} {param}: {e}", a.match_name);
+            continue;
+        }
+        let (mut quiet, mut busy, mut wanted) = (Vec::new(), Vec::new(), 0);
+        for i in 0..20 {
+            let began = std::time::Instant::now();
+            let mut answer = ask(&a.stage, event(UiEventKind::Key(SPACE))).unwrap();
+            quiet.push(began.elapsed().as_secs_f64() * 1000.0);
+            wanted += usize::from(answer.take_ui().is_some_and(|(.., ui)| ui.handled));
+            let Some(number) = number else { continue };
+            let before = dialog::before(&a.stage);
+            let attr = bae_model::effect::param_attr(number);
+            let value = bae_model::Value::Float(1.0 + f64::from(i));
+            let set = json!({"path":a.effect,"attr":attr,"value":value});
+            a.commands
+                .execute(&mut a.stage, &a.author, "attr.set", set)
+                .unwrap();
+            let began = std::time::Instant::now();
+            for (_, action) in dialog::questions(&a.stage, before, dialog::By::Edit) {
+                let _ = ask(&a.stage, action);
+            }
+            let _ = ask(&a.stage, event(UiEventKind::Draw));
+            let _ = ask(&a.stage, event(UiEventKind::Key(SPACE)));
+            busy.push(began.elapsed().as_secs_f64() * 1000.0);
+        }
+        for (what, mut times) in [("alone", quiet), ("behind a change", busy)] {
+            if times.is_empty() {
+                continue;
+            }
+            times.sort_by(f64::total_cmp);
+            println!(
+                "--> {} {param} {what}: {:.1} ms, the longest {:.1}; {wanted} for the plug-in",
+                a.match_name,
+                times[times.len() / 2],
+                times[times.len() - 1]
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&a.dir);
 }

@@ -53,12 +53,13 @@ python3 -I crates/bae-prefs/gen/pages.py docs/reference/ae/ui/preferences-dialog
 AE 没有这些项。生成脚本开头的 `BAE_ITEMS`（放在页首）和 `BAE_GROUPS`（放在页尾）添加它们：
 
 - 外观 ▸ 语言（Language / 语言）：跟随系统 / 简体中文 / English，切换后马上生效，不用重启。
-- 外观 ▸ 主题 ▸ 皮肤（Skin，放在“颜色主题”前面，由生成脚本的 `BEFORE` 加入）：界面配色的预设和自定义皮肤，选了马上生效，取消会恢复；“颜色主题”只用于 Adobe 皮肤，选别的皮肤时置灰。见 `docs/ui/skins.md`。
+- 外观 ▸ 主题 ▸ 皮肤（Skin，放在“颜色主题”前面，由生成脚本的 `BEFORE` 加入）：界面配色的预设和自定义皮肤，选了马上生效，取消会恢复；“颜色主题”只用于 经典皮肤，选别的皮肤时置灰。见 `docs/ui/skins.md`。
 - 插件和脚本文件夹（最后一页，由生成脚本的 `BAE_PAGES` 加入）：按查找的次序列出 BAE 找插件和脚本的每个文件夹、里面有几个、是谁的（BAE、After Effects、自己添加的、环境变量）。表格和按钮由外壳填写和执行（`crates/bae-shell/src/folders.rs`），读盘和查找都在后台线程。
   - “移除”只对自己添加的行有效，“打开文件夹”对有这个文件夹的行有效；BAE 自己的文件夹还没有时，打开前先建好。
   - 添加、移除按“确定”才保存；“重新查找”马上按表里现在的样子找一遍，之后又点了“取消”的，再按原来的找一遍。
   - 启动时，添加的文件夹里的脚本在后台读，读完才进菜单，读之前菜单里是原来的那些。添加的文件夹 10 秒内没有回应的（连不上的网盘），这一次跳过，表里还列着，能移除。
   - 存在 `folders.added` 里，一行一个文件夹，不单独显示。
+  - 按钮下面是“找到了，但没用上”（`Item::Notes`，外壳填写，空的时候不显示）：每个文件一条，名字、位置、原因和怎么办。原因从日志里的那句话认出来（`bae_aex::catalog::NotLoaded`），文字在 `crates/bae-shell/src/plugin_failures.rs`，和左下角“查看原因”的框共用。
 - 启动和修复 ▸ 文件关联（File Association）：显示现在由哪个应用打开 After Effects 项目 (.aep)，并有两个按钮："设为 BAE"、"恢复为 After Effects"。应用名和按钮状态由外壳读取（`crates/bae-shell/src/file_association.rs`）：每次打开首选项都重读，读到之前两个按钮置灰；已经是默认的那一方置灰；没装 AE 时"恢复为 After Effects"置灰。
   - macOS：用 LaunchServices（`NSWorkspace setDefaultApplicationAtURL:toOpenContentType:`）改默认应用。BAE 不是从 .app 包运行时，"设为 BAE"置灰。
   - Windows：系统只允许用户自己在"设置"里改默认应用（Windows 10 起"打开方式"选择框只会弹一个"请到设置里改"的提示）。两个按钮都打开"设置 ▸ 应用 ▸ 默认应用"：Windows 11 直达 BAE 那一页（`ms-settings:defaultapps?registeredAppUser=BAE`，需要 `RegisteredApplications` 里的 BAE 注册），Windows 10 或深链接打不开时打开默认应用列表。按钮下有两行说明："Windows 要求在系统设置中更改默认应用。""在打开的页面中点 .aep，选择应用。"首选项开着时，BAE 窗口重新拿到焦点就重读并刷新显示。BAE 从不写 `UserChoice`。
@@ -119,7 +120,7 @@ prefs.bool(bae_prefs::keys::DEFAULT_SPATIAL_LINEAR);
 
 **合成**（`composition`，16/16 生效）：在新形状图层上居中放置锚点、在合成开始时创建图层、在原始图层上创建拆分图层、默认的空间插值为线性、分隔尺寸的默认位置属性、钢笔工具快捷方式在钢笔和蒙版羽化工具之间切换、在编辑蒙版时保持固定的顶点和羽化点数、显示预合成中图层的定界框、开关影响嵌套的合成、同步所有相关项目的时间、使用系统快捷键、在素材图层上打开、在复合图层上打开、使用绘图、Roto 笔刷和调整边缘工具双击时将打开“图层”面板、合成图层初始长度、指定时间码
 
-**预览**（`previews`，12/13 生效）：优先考虑、3D 渲染器可降低、缩放质量、色彩管理品质（不适用）、自动启用帧混合和运动模糊渲染、非实时预览时将音频静音、缓存开始前的空闲延迟、缓存帧、缓存范围、类型、行为、触控板滚动、Deep Glow 用 BAE 的算法（BAE 自己的设置，见 `docs/effects/deep-glow.md`）、LaForge 里慢的效果用 BAE 的算法（同样，见 `docs/effects/laforge.md`）
+**预览**（`previews`，12/13 生效）：优先考虑、3D 渲染器可降低、缩放质量、色彩管理品质（不适用）、自动启用帧混合和运动模糊渲染、非实时预览时将音频静音、缓存开始前的空闲延迟、缓存帧、缓存范围、类型、行为、触控板滚动、“内置替代”一组是 BAE 自己的：装了别人的插件、由 BAE 代替的，都能关掉还给插件，马上生效。现在有内置快速搜索（见 `docs/reference/ae/interaction/quick-apply.md`）、Deep Glow（见 `docs/effects/deep-glow.md`）、LaForge 里慢的效果（见 `docs/effects/laforge.md`）；以后重写的也放这里
 
 **外观**（`appearance`，17/18 生效）：路径点和手柄大小、硬件加速合成、图层和素材面板（不适用）、使用系统拾色器、在信息面板和流程图中显示渲染进度、在项目面板中禁用缩览图、在时间轴面板中同时显示时间码和帧、显示工具提示、显示引导标记、颜色主题、无障碍色彩对比度、对图层手柄和路径使用标签颜色、对相关选项卡使用标签颜色、循环蒙版颜色（使用标签颜色）、为蒙版路径使用对比度颜色、使用渐变色、运动路径显示方式、最大关键帧数、运动路径时长
 

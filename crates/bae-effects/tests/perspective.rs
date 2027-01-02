@@ -35,6 +35,7 @@ fn environment_of(
         projection: glam::DMat3::IDENTITY,
         light: None,
         camera,
+        default_camera: None,
         size: [640, 360],
         placement: glam::DAffine2::IDENTITY,
         layer_light: None,
@@ -174,6 +175,7 @@ fn cylinders_and_balls_are_seen_by_the_comp_s_camera() {
             projection: glam::DMat3::IDENTITY,
             light: None,
             camera,
+            default_camera: None,
             size: [640, 360],
             placement: glam::DAffine2::from_translation(glam::DVec2::new(380., 220.)),
             layer_light: None,
@@ -375,7 +377,7 @@ fn camera_points_render_the_selected_observations_into_the_image() {
             F32,
             fx,
             vec![
-                (DISPLAY_POINTS, Value::Bytes(rows.clone())),
+                (DISPLAY_POINTS, Value::Bytes(rows.clone().into())),
                 (406, Value::Bool(enabled)),
                 (405, Value::Int(mode)),
             ],
@@ -426,7 +428,7 @@ fn camera_points_over_each_other_keep_their_order() {
         F32,
         builtin("ADBE 3D Tracker"),
         vec![
-            (DISPLAY_POINTS, Value::Bytes(rows)),
+            (DISPLAY_POINTS, Value::Bytes(rows.into())),
             (406, Value::Bool(true)),
             (405, Value::Int(1)),
         ],
@@ -510,4 +512,39 @@ fn glasses_combine_the_views() {
         .unwrap();
     target.finish().unwrap();
     assert_eq!(Pixels::download(&gpu, &out).get(32, 16), [0.; 4]);
+}
+
+/// Basic 3D in AE 26.2.1, with only Specular Highlight enabled. Keeping
+/// the same pixel coordinates on different layers distinguishes a point
+/// source from the old directional light.
+#[test]
+fn ae_basic_3d_reflects_a_point_light_in_layer_pixels() {
+    let Some(gpu) = context() else { return };
+    for (w, h, levels) in [
+        (640, 360, [102., 73., 44., 29.]),
+        (160, 80, [93., 39., 6., 1.]),
+    ] {
+        let rect = IRect::from_size(w, h);
+        let source = Pixels::new(rect, |_, _| [0., 0., 0., 0.5]);
+        let out = run_depth(
+            &gpu,
+            F16,
+            builtin("ADBE Basic 3D"),
+            vec![(4, Value::Bool(true))],
+            &source,
+            rect,
+            1.,
+            false,
+        );
+        for ((x, y), level) in [(0, 0), (32, 0), (64, 0), (64, 32)].into_iter().zip(levels) {
+            let pixel = out.get(x, y);
+            assert!(
+                (pixel[0] * 510. - level).abs() < 0.1,
+                "{w} at {x},{y}: {pixel:?}"
+            );
+            assert_eq!(pixel[0], pixel[1]);
+            assert_eq!(pixel[0], pixel[2]);
+            assert_eq!(pixel[3], 0.5);
+        }
+    }
 }

@@ -4,7 +4,7 @@ use bae_ui::dialog::{self, Alert, AlertButton, AlertKind, Outcome};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-struct Tip {
+pub(crate) struct Tip {
     name: Option<String>,
     diameter: f64,
     angle: f64,
@@ -16,6 +16,20 @@ struct Tip {
 }
 
 impl Tip {
+    pub(crate) fn read(bytes: &[u8]) -> Result<bae_ui::data::Payload, String> {
+        let tip: Self = bae_ui::data::json(bytes)?;
+        if !(1.0..=2500.0).contains(&tip.diameter)
+            || !(0.0..=100.0).contains(&tip.hardness)
+            || !(1.0..=100.0).contains(&tip.roundness)
+            || !(1.0..=1000.0).contains(&tip.spacing)
+            || !(0.0..=100.0).contains(&tip.minimum_size)
+            || tip.dynamics.iter().any(|d| *d > 4)
+        {
+            return Err("invalid brush dimensions or dynamics".into());
+        }
+        Ok(std::sync::Arc::new(tip))
+    }
+
     fn capture(p: &PaintOptions) -> Self {
         Self {
             name: None,
@@ -356,7 +370,13 @@ fn gallery(ui: &mut Ui, lib: &mut BrushLibrary, paint: &mut PaintOptions) {
         } else {
             ((ui.available_width() - 2.0) / cell).floor().max(1.0) as usize
         };
-        let rows = lib.tips.len().div_ceil(columns);
+        let entries = bae_ui::data::installed();
+        let tips = || {
+            entries
+                .iter()
+                .filter_map(|e| Some((e.payload.downcast_ref::<Tip>()?, Some(e.name.as_str()))))
+        };
+        let rows = (lib.tips.len() + tips().count()).div_ceil(columns);
         let width = if with_name {
             ui.available_width()
         } else {
@@ -369,14 +389,16 @@ fn gallery(ui: &mut Ui, lib: &mut BrushLibrary, paint: &mut PaintOptions) {
                 let size = vec2(width, rows as f32 * cell);
                 let (area, _) = ui.allocate_exact_size(size, Sense::hover());
                 let p = widgets::unfaded(ui);
-                for (i, tip) in lib.tips.iter().enumerate() {
+                for (i, (tip, external)) in
+                    lib.tips.iter().map(|t| (t, None)).chain(tips()).enumerate()
+                {
                     let at = vec2((i % columns) as f32, (i / columns) as f32) * cell;
                     let size = vec2(if with_name { width } else { cell }, cell);
                     let r = Rect::from_min_size(area.min + at, size);
                     if !ui.is_rect_visible(r) {
                         continue;
                     }
-                    let name = tip.label();
+                    let name = external.map_or_else(|| tip.label(), str::to_owned);
                     let on = lib.selected == Some(i);
                     let resp = ui
                         .interact(r, ui.id().with(("tip", i)), Sense::click())
@@ -418,7 +440,7 @@ fn gallery(ui: &mut Ui, lib: &mut BrushLibrary, paint: &mut PaintOptions) {
                         );
                     }
                     if resp.on_hover_text(name).clicked() {
-                        lib.selected = Some(i);
+                        lib.selected = external.is_none().then_some(i);
                         tip.apply(paint);
                     }
                 }

@@ -51,8 +51,11 @@ pub struct RenderComp {
     /// that are not drawn themselves but are referenced as track mattes.
     pub layers: Vec<RenderLayer>,
     /// The active camera (AE-CMP-423): 3D layers are seen through it. `None` =
-    /// AE's default comp camera ([`Camera::default_for`], AE-CMP-403).
+    /// the comp's default camera (AE-CMP-403).
     pub camera: Option<Camera>,
+    /// The default camera the comp keeps; `None` = AE's own for its size
+    /// ([`Camera::default_for`]).
+    pub default_camera: Option<Camera>,
     /// Enabled lights (data only for now: 3D layers render unlit, see
     /// [`crate::light`]).
     pub lights: Vec<Light>,
@@ -130,6 +133,7 @@ impl RenderComp {
             shutter: [180.0, -90.0],
             layers: Vec::new(),
             camera: None,
+            default_camera: None,
             lights: Vec::new(),
             motion_blur: None,
             working_space: bae_color::WorkingSpace::unmanaged(),
@@ -156,10 +160,16 @@ impl RenderComp {
         }
     }
 
-    /// The camera 3D layers are seen through: the active camera or AE's default
-    /// camera for this comp size.
+    /// The camera 3D layers are seen through: the active camera or the comp's
+    /// default camera.
     pub fn view_camera(&self) -> Camera {
-        self.camera
+        self.or_default(self.camera)
+    }
+
+    /// `camera`, or without one the comp's default camera.
+    fn or_default(&self, camera: Option<Camera>) -> Camera {
+        camera
+            .or(self.default_camera)
             .unwrap_or_else(|| Camera::default_for(self.width, self.height, self.pixel_aspect))
     }
 
@@ -167,11 +177,7 @@ impl RenderComp {
     /// has no samples).
     pub fn sample_camera(&self, k: usize) -> Camera {
         match &self.motion_blur {
-            Some(mb) => {
-                mb.cameras.get(k).copied().flatten().unwrap_or_else(|| {
-                    Camera::default_for(self.width, self.height, self.pixel_aspect)
-                })
-            }
+            Some(mb) => self.or_default(mb.cameras.get(k).copied().flatten()),
             None => self.view_camera(),
         }
     }
@@ -226,6 +232,7 @@ impl RenderComp {
             .any(|l| l.environment.is_some_and(|e| e.background.is_some()));
         if scene_used {
             hash_camera(&self.camera, h);
+            hash_camera(&self.default_camera, h);
             self.lights.len().hash(h);
             for l in &self.lights {
                 hash_light(l, h);
@@ -276,6 +283,7 @@ impl RenderComp {
                 path: layer.path.clone(),
                 time: layer.time,
             });
+            let from = out.len();
             match &layer.content {
                 LayerContent::Comp(nested) => nested.collect_dependencies(out),
                 // A proxy depends on the item it stands in for (its Use Proxy
@@ -301,7 +309,16 @@ impl RenderComp {
                         time: layer.time,
                     }));
                 }
-                _ => {}
+                LayerContent::None
+                | LayerContent::Solid { .. }
+                | LayerContent::Custom(_)
+                | LayerContent::Mesh(_) => {}
+            }
+            // (Footage and models say better themselves which time of the item it is.)
+            if let Some(source) = &layer.source
+                && !out[from..].iter().any(|d| d.path == source.path)
+            {
+                out.push(source.clone());
             }
             for (_, nested) in &layer.read_precomps {
                 nested.collect_dependencies(out);
@@ -310,6 +327,32 @@ impl RenderComp {
                 comes.collect_dependencies(out);
             }
         }
+    }
+
+    /// The layers in the picture that lack styles ([`RenderLayer::styles_lack`]), as a frame says
+    /// it; the window is told as well ([`crate::effect::styles_lacked`]).
+    pub(crate) fn lacking_styles(&self) -> Vec<crate::effect::EffectFailure> {
+        fn look(comp: &RenderComp, out: &mut Vec<crate::effect::EffectFailure>) {
+            for layer in comp.layers.iter().filter(|l| l.active && l.visible) {
+                if layer.styles_lack {
+                    out.push(crate::effect::EffectFailure {
+                        effect: layer.path.as_str().to_owned(),
+                        message: crate::error::STYLES_NEED_A_CARD.to_owned(),
+                    });
+                }
+                if let LayerContent::Comp(nested) = &layer.content {
+                    look(nested, out);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        if bae_gpu::software_card::is_old() {
+            look(self, &mut out);
+            if !out.is_empty() {
+                crate::effect::STYLES_LACK.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        out
     }
 }
 
@@ -366,6 +409,13 @@ pub struct RenderLayer {
     pub time_scale: f64,
     /// What the layer draws.
     pub content: LayerContent,
+    /// What an effect that is set to the layer gets of one that draws nothing: a null's
+    /// solid (AE 26.2.1).
+    pub read_as: Option<Box<LayerContent>>,
+    /// The item of the project it shows, and at which of its times: a solid, footage of
+    /// any kind. Whatever the content makes of it, a change of the item changes the layer
+    /// ([`RenderComp::dependencies`]). `None` for a pre-comp and what has no source.
+    pub source: Option<Dependency>,
     /// Layer space → comp space (pixels). Combines anchor point, position, scale,
     /// rotation and the parent chain: `T(position) · R · S · T(-anchor)`.
     pub transform: DAffine2,
@@ -403,6 +453,13 @@ pub struct RenderLayer {
     /// depends only on the switches that could make it show
     /// ([`Dependency::INACTIVE`]), not on its content.
     pub inert: bool,
+    /// A layer that is only heard: whatever it says, no picture changes but that of an effect
+    /// that listens or asks about it.
+    pub sound: bool,
+    /// A pre-comp that was left out, as nobody sees it: its comp is there without its layers
+    /// ([`bae_anim::EvaluatedComp::unseen`]). Who needs its picture after all asks for the comp
+    /// again ([`crate::graph::CompFrames::comp_beyond`]).
+    pub unseen: bool,
     /// Adjustment layer: not drawn itself; its effects apply to the layers
     /// below, mixed back by its own pixels' coverage (see `graph`).
     pub adjustment: bool,
@@ -413,13 +470,17 @@ pub struct RenderLayer {
     pub masks: Vec<RenderMask>,
     /// Effects in stack order (applied through the effect registry).
     pub effects: Vec<RenderEffect>,
-    /// The masks effects are limited to (Compositing Options > Masks), by
-    /// effect prim: an effect's result shows inside its mask, the layer as it
-    /// was before the effect outside. In [`Self::masks`] these masks have
-    /// mode None (AE does not mask the layer with them).
-    pub effect_masks: Vec<(PrimPath, RenderMask)>,
+    /// It has effects, all switched off by its Effects switch: [`Self::effects`] is empty.
+    /// (A collapsed pre-comp with an effect is drawn on its own whether that is on or not.)
+    pub effects_off: bool,
+    /// The effects that do not show in full (Compositing Options). In [`Self::masks`] the masks
+    /// they are limited to have mode None (AE does not mask the layer with them).
+    pub effect_limits: Vec<EffectLimit>,
     /// Photoshop styles applied in composition space before the matte and blend.
     pub layer_styles: Option<RenderEffect>,
+    /// Some of them are not in it, as this computer has no graphics card
+    /// ([`bae_gpu::software_card`]).
+    pub styles_lack: bool,
     /// 3D layer (AE-CMP-400): layer space → comp space as a 4×4 matrix (anchor,
     /// scale, X/Y/Z rotation, orientation, position, parents). The layer is a
     /// plane seen through [`RenderComp::camera`] and depth sorted with the
@@ -433,6 +494,9 @@ pub struct RenderLayer {
     /// sample times ([`RenderComp::motion_blur`]); empty when the layer is not
     /// blurred (its switch or the comp's is off).
     pub motion_samples: Arc<[LayerSample]>,
+    /// It is one character of a text layer, which is drawn at places of its own number between
+    /// those of `motion_samples` ([`crate::motion::character_samples`]).
+    pub character: bool,
     /// What a blurred shape or text layer draws at those times, when its
     /// contents or animators change it while the shutter is open; else empty.
     pub content_samples: Arc<[LayerContent]>,
@@ -601,6 +665,8 @@ impl RenderLayer {
             in_point: Time::ZERO,
             out_point: Time::MAX,
             content,
+            read_as: None,
+            source: None,
             transform: DAffine2::IDENTITY,
             opacity: 1.0,
             blend_mode: BlendMode::Normal,
@@ -615,19 +681,41 @@ impl RenderLayer {
             visible: true,
             active: true,
             inert: false,
+            sound: false,
+            unseen: false,
             adjustment: false,
             masks: Vec::new(),
             effects: Vec::new(),
-            effect_masks: Vec::new(),
+            effects_off: false,
+            effect_limits: Vec::new(),
             layer_styles: None,
+            styles_lack: false,
             matrix_3d: None,
             world_3d: None,
             motion_samples: Arc::new([]),
+            character: false,
             content_samples: Arc::new([]),
             material: Material::default(),
             continuous: false,
             read_precomps: Vec::new(),
             transition: None,
+        }
+    }
+
+    /// Leaves out the styles that are not drawn where there is no graphics card
+    /// ([`bae_model::layer_styles::without_a_card`]).
+    pub(crate) fn leave_styles_out(&mut self) {
+        let Some(styles) = &mut self.layer_styles else {
+            return;
+        };
+        let among = self.track_matte.is_some() || self.preserve_transparency;
+        let left = bae_model::layer_styles::without_a_card(|id| styles.param(id), among);
+        self.styles_lack = left.lacks;
+        match left.off {
+            Some(off) => (styles.params.iter_mut())
+                .filter(|(id, _)| off.contains(id))
+                .for_each(|(_, value)| *value = Value::Bool(false)),
+            None => self.layer_styles = None,
         }
     }
 
@@ -655,19 +743,25 @@ impl RenderLayer {
         self.effects.len().hash(h);
         for e in &self.effects {
             e.hash_into(h);
-            // A plug-in's picture of an effect BAE has too is another one.
-            let effect = effects.and_then(|all| all.get(&e.effect));
-            if let Some(plugin) = effect.and_then(|e| e.def().plugin.as_ref()) {
-                plugin.id.hash(h);
-                plugin.version.hash(h);
-            }
-            if let Some(variant) = effect.map(|e| e.variant()).filter(|v| *v != 0) {
-                variant.hash(h);
+            if e.enabled
+                && let Some(library) = effects
+            {
+                // A missing implementation must differ even from a built-in
+                // with revision zero. Disabled effects draw no pixels.
+                let effect = library.get(&e.effect);
+                effect.map(|fx| fx.variant()).hash(h);
+                if let Some(plugin) = effect.and_then(|fx| fx.def().plugin.as_ref()) {
+                    plugin.id.hash(h);
+                    plugin.version.hash(h);
+                }
             }
         }
-        for (effect, mask) in &self.effect_masks {
-            effect.hash(h);
-            mask.hash_into(h);
+        for limit in &self.effect_limits {
+            limit.effect.hash(h);
+            limit.opacity.to_bits().hash(h);
+            if let Some(mask) = &limit.mask {
+                mask.hash_into(h);
+            }
         }
         for (layer, nested) in &self.read_precomps {
             layer.hash(h);
@@ -894,6 +988,8 @@ pub struct VectorFootageRef {
     pub asset: PrimPath,
     /// The resolved file (`None` when missing; draws nothing).
     pub file: Option<PathBuf>,
+    /// The one of its layers that it is.
+    pub layer: Option<bae_model::art_layer::ArtLayer>,
     /// How its colors enter the buffers.
     pub color: Arc<FootageColor>,
     /// `asset` is a drawing of the project, or a part of one, and there is no file.
@@ -1090,9 +1186,17 @@ impl FootageColor {
             };
             linear_light = bae_color::LinearLight::Off;
         }
+        let mut interpretation =
+            bae_color::Interpretation::from_footage_attr(&space).with_linear_light(linear_light);
+        if view
+            .as_ref()
+            .and_then(|v| v.value("preserve_rgb").and_then(Value::as_bool))
+            == Some(true)
+        {
+            interpretation = interpretation.preserving_rgb();
+        }
         Arc::new(FootageColor {
-            interpretation: bae_color::Interpretation::from_footage_attr(&space)
-                .with_linear_light(linear_light),
+            interpretation,
             working,
             alpha,
             invert_alpha,
@@ -1188,6 +1292,13 @@ impl fmt::Debug for CustomContent {
     }
 }
 
+/// Mask geometry at one shutter time, in layer pixels.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MaskSample {
+    pub shape: BezierPath,
+    pub expansion: f32,
+}
+
 /// An evaluated mask (rendered by [`crate::mask`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct RenderMask {
@@ -1208,27 +1319,43 @@ pub struct RenderMask {
     /// Feather Falloff Linear (AE-CMP-042); `false`: Smooth, AE's default. Only
     /// variable-width feather points use it (checked in AE 26.2.1).
     pub linear_falloff: bool,
-    /// The path at each motion-blur sample time (Layer > Mask > Motion Blur,
-    /// AE-CMP-046): the coverage is their average. Empty: the path at the
-    /// frame time.
-    pub motion: Vec<BezierPath>,
+    /// Layer > Mask > Motion Blur (AE-CMP-046): average the coverage of
+    /// these samples. Empty for masks that stay still across the shutter.
+    pub motion: Vec<MaskSample>,
 }
 
 impl RenderMask {
     pub(crate) fn hash_into(&self, h: &mut impl Hasher) {
         self.path.hash(h);
-        hash_bezier(&self.shape, h);
         self.mode.hash(h);
         self.inverted.hash(h);
         self.opacity.to_bits().hash(h);
+        self.hash_shape_into(h);
+    }
+
+    /// Of what its coverage is made of.
+    pub(crate) fn hash_shape_into(&self, h: &mut impl Hasher) {
+        hash_bezier(&self.shape, h);
         self.feather.map(f32::to_bits).hash(h);
         self.expansion.to_bits().hash(h);
         self.linear_falloff.hash(h);
         self.motion.len().hash(h);
-        for p in &self.motion {
-            hash_bezier(p, h);
+        for sample in &self.motion {
+            hash_bezier(&sample.shape, h);
+            sample.expansion.to_bits().hash(h);
         }
     }
+}
+
+/// How much of an effect's result shows over what it got (Compositing Options).
+#[derive(Clone, Debug)]
+pub struct EffectLimit {
+    /// The `Effect` prim.
+    pub effect: PrimPath,
+    /// Masks: its result shows inside this one, the layer as it was before the effect outside.
+    pub mask: Option<RenderMask>,
+    /// Effect Opacity, 0 to 1.
+    pub opacity: f32,
 }
 
 /// An evaluated effect instance.
@@ -1372,6 +1499,55 @@ mod tests {
                 height: 100,
             },
         )
+    }
+
+    #[test]
+    fn disk_frame_content_tracks_the_installed_effect_build() {
+        struct Installed(bae_model::EffectDef);
+        impl crate::Effect for Installed {
+            fn def(&self) -> &bae_model::EffectDef {
+                &self.0
+            }
+
+            fn render(
+                &self,
+                _: &mut crate::EncodeContext<'_>,
+                _: &crate::EffectParams<'_>,
+                _: &crate::GpuImage,
+                _: crate::IRect,
+            ) -> Result<crate::GpuImage, crate::RenderError> {
+                unreachable!("only the disk frame key is requested")
+            }
+        }
+        let mut comp = RenderComp::new(p("/comps/main"), 8, 8);
+        let mut layer = solid("/comps/main/layers/test", [0.; 4]);
+        layer.effects.push(RenderEffect {
+            path: p("/comps/main/layers/test/fx"),
+            effect: "Test".into(),
+            enabled: true,
+            params: vec![],
+        });
+        comp.layers.push(layer);
+        let hash = |version: &str| {
+            let mut effects = crate::EffectLibrary::new();
+            effects.register(Arc::new(Installed(bae_model::EffectDef {
+                match_name: "Test".into(),
+                name: "Test".into(),
+                category: String::new(),
+                plugin: Some(bae_model::PluginRef {
+                    id: "test".into(),
+                    version: version.into(),
+                }),
+                params: vec![],
+                thread_safe: false,
+                gpu: false,
+            })));
+            let mut state = FxHasher::default();
+            comp.hash_content(&mut state, Some(&effects));
+            state.finish()
+        };
+        assert_eq!(hash("1.0.0+1"), hash("1.0.0+1"));
+        assert_ne!(hash("1.0.0+1"), hash("1.0.0+2"));
     }
 
     #[test]

@@ -15,11 +15,13 @@
 // builds everywhere: the AE shortcut sweep runs on both CI platforms.
 #[cfg(test)]
 mod acceptance;
+mod ae_import;
 mod agent_feed;
 mod suite_drop;
 pub use suite_drop::prepare_drop;
 mod agent_host;
 mod agent_render;
+mod agent_track;
 mod autosave;
 mod cep;
 mod collab;
@@ -30,6 +32,7 @@ mod expr_corpus;
 mod file_association;
 mod files;
 mod folders;
+mod graphics_card;
 mod headless;
 mod i18n;
 mod illustrator_link;
@@ -40,9 +43,11 @@ mod misplaced;
 mod model_cli;
 mod pack_cli;
 mod plugin_failures;
+mod plugin_waits;
 mod recent;
 #[cfg(test)]
 mod save_roundtrip;
+mod script_commands;
 mod session;
 #[cfg(test)]
 mod sharing_followups;
@@ -51,12 +56,19 @@ mod sharing_read_only;
 #[cfg(test)]
 mod sharing_safety;
 mod shell;
+mod skins;
 mod startup;
+#[cfg(any(windows, target_os = "macos"))]
+mod team_host;
+mod team_link;
+mod team_setup;
 #[cfg(test)]
 mod testing;
 mod ui;
 #[cfg(test)]
 mod ui_text;
+mod unlike_illustrator;
+mod updates;
 mod view_state;
 mod windowless;
 
@@ -97,6 +109,7 @@ pub struct Program {
 pub fn main(program: Program) -> ExitCode {
     bae_platform::set_product(program.product);
     bae_ui::i18n::set_program(program.product.name);
+    bae_ui_collab::install_history_budget();
     #[cfg(windows)]
     if let [flag, directory] = std::env::args_os().skip(1).collect::<Vec<_>>().as_slice()
         && flag == "--bake-fxc"
@@ -107,6 +120,18 @@ pub fn main(program: Program) -> ExitCode {
         && flag == "--expr-corpus"
     {
         return expr_corpus::run(std::path::Path::new(directory));
+    }
+    // Older versions display the install step's error text verbatim.
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new(bae_update::step::ARGUMENT))
+    {
+        i18n::init_from_env();
+    }
+    if *program.product == bae_platform::BAE
+        && let Some(done) = bae_update::step_if_asked(&this_product())
+    {
+        return done;
     }
     if std::env::args_os()
         .skip(1)
@@ -130,9 +155,26 @@ pub fn main(program: Program) -> ExitCode {
     // Where footage is on this computer, which projects do not say. The same project
     // may be open in two of the programs.
     bae_model::asset::keep_in(&dirs.common_state.join("footage-places"));
+    bae_aex::register_camera_luts();
     let mut builder = AppBuilder::new();
     builder.insert_resource(dirs.clone());
     startup::run(assemble(program, builder).build(), dirs)
+}
+
+/// What `bae update` and the window bring up to date.
+fn this_product() -> bae_update::Product {
+    let mut updates = bae_update::Product::bae(bae_platform::VERSION);
+    let product = bae_platform::product();
+    if *product != bae_platform::BAE {
+        // Only BAE is released and signed by the stable channel.
+        updates.name = product.name.into();
+        updates.program = product.binary.into();
+        updates.keys.clear();
+        updates.releases.clear();
+        updates.package.clear();
+        updates.inside = None;
+    }
+    updates
 }
 
 /// Packaging runs the same shader generators and FXC path as the desktop app. One
@@ -246,13 +288,20 @@ fn assemble_modules(builder: AppBuilder) -> AppBuilder {
 
 /// Every module of `program`, in order.
 fn assemble(program: Program, mut builder: AppBuilder) -> AppBuilder {
+    if let Some(dirs) = builder.resource::<bae_platform::AppDirs>() {
+        builder.insert_resource(bae_platform::discovered::Discoveries::new(dirs));
+    }
     builder
         .add_module(bae_platform::PlatformModule)
         .add_module(bae_gpu::GpuModule)
         .add_module(model_cli::ModelCliModule)
         .add_module(mcp_cli::McpCliModule)
         // `bae pack`: one self-contained .baez (bae-package).
-        .add_module(pack_cli::PackCliModule)
+        .add_module(pack_cli::PackCliModule);
+    if *program.product == bae_platform::BAE {
+        builder.add_module(bae_update::UpdateCliModule(this_product));
+    }
+    builder
         .add_module(bae_render::RenderModule)
         // Built-in effects (07) in the effect registries renderers and the UI read.
         .add_module(bae_effects::EffectsModule)
@@ -261,6 +310,8 @@ fn assemble(program: Program, mut builder: AppBuilder) -> AppBuilder {
         // `script.run`: AE-style scripts (File > Scripts, `bae --headless`, MCP).
         // Plugin host: `bae plugin check|list`; plugin effects in the app registries.
         .add_module(bae_plugin::PluginModule)
+        // `bae plugin install|remove|enable|disable|info|pack`.
+        .add_module(bae_market::MarketModule)
         .add_module(shell::ShellModule);
     (program.modules)(&mut builder);
     if bae_platform::is_suite() {
@@ -269,7 +320,11 @@ fn assemble(program: Program, mut builder: AppBuilder) -> AppBuilder {
     builder
         .add_module(bae_script::ScriptModule)
         // Window ▸ Version History, File ▸ Save Version….
-        .add_module(bae_ui_collab::CollabUiModule);
+        .add_module(bae_ui_collab::CollabUiModule)
+        // Window ▸ Plug-in Market….
+        .add_module(bae_ui_market::MarketUiModule);
+    #[cfg(any(windows, target_os = "macos"))]
+    builder.insert_resource(bae_ui_collab::TeamHost(team_host::prepare));
     // Layer sources drawn by other workstreams (05: shape and text layers), used by the
     // renderer and `bae render`.
     if let Err(error) = builder.register_arc::<dyn bae_render::SourceProvider>(

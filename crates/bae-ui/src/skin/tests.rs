@@ -5,20 +5,147 @@ fn skin(id: &str) -> &'static Skin {
     preset(id).unwrap_or_else(|| panic!("no preset {id}"))
 }
 
-/// Every preset but Adobe (AE's measured look, kept as it is).
+#[test]
+fn v2_skins_use_classic_defaults_and_validate_before_activation() {
+    let read = |s: &str| Skin::from_toml("custom-1", s);
+    let classic = read("skin_version = 2").unwrap();
+    assert_eq!(classic.colors.panel, color::PANEL);
+    assert_eq!(classic.labels, crate::theme::default_labels());
+    assert!(read("skin_version = 3").is_err());
+    for bad in [
+        "[parts]\nknob = 0",
+        "[shape]\nradius = 17",
+        "[timeline]\nbar_mix = nan",
+        "[icons]\nEye = '../Eye.svg'",
+        "[motion]\nspeed = 3",
+        "[layout]\nleft = ['project']",
+        "[background]\nfile = 'other.png'",
+        "[colors]\nunknown = '#ffffff'",
+        "[script]\nrun = 'test'",
+    ] {
+        assert!(read(&format!("skin_version = 2\n{bad}")).is_err(), "{bad}");
+    }
+}
+
+/// Every preset but Classic (AE's measured look, kept as it is).
 fn designed() -> impl Iterator<Item = &'static Skin> {
     presets().iter().filter(|s| s.id != ADOBE)
 }
 
 #[test]
+fn primary_buttons_selections_and_dialog_titles_are_legible_in_every_preset() {
+    use crate::{
+        dialog,
+        theme::{self, Appearance},
+    };
+    // AE's measured dark colors only. Keep both the exact tokens and the
+    // observed ratios pinned so new presets and Light cannot opt out.
+    let exceptions = [
+        ("Darkest", "text selection", 2.00),
+        (ADOBE, "text selection", 2.00),
+        ("Darkest", "hover", 3.89),
+        ("Darkest", "selected", 4.06),
+        ("Dark", "hover", 4.05),
+        ("Dark", "selected", 3.42),
+        (ADOBE, "hover", 4.05),
+        (ADOBE, "selected", 4.07),
+    ];
+    assert_eq!(color::ROW_SELECTED, rgb(0x4b, 0x4b, 0x4c));
+    assert_eq!(skin(ADOBE).colors.selected, rgb(0x4b, 0x4b, 0x4b));
+    assert_eq!(dialog::OK_HOVER, rgb(0x1a, 0x7c, 0xf0));
+    let mut failures = Vec::new();
+    let mut check = |name: &str, a: Appearance, custom: bool, map: &dyn Fn(Color32) -> Color32| {
+        let (fill, text) = theme::selection_colors(a, custom);
+        let (bar, ink) = dialog::title_colors(a);
+        let white = map(color::ON_ACCENT);
+        if white != Color32::WHITE && !(name == "Darkest" && white == color::ON_ACCENT) {
+            failures.push(format!("{name} has dark text on default buttons"));
+        }
+        for (role, fg, bg) in [
+            ("text selection", map(text), map(fill)),
+            ("default", white, map(dialog::OK_FILL)),
+            ("hover", white, map(dialog::OK_HOVER)),
+            ("tool", white, map(color::TOOL_SELECTED)),
+            ("selected", map(color::TEXT), map(color::ROW_SELECTED)),
+            (
+                "selected strong",
+                map(color::TEXT_STRONG),
+                map(color::ROW_SELECTED),
+            ),
+            ("title", map(ink), map(bar)),
+        ] {
+            let ratio = contrast(fg, bg);
+            if let Some((_, _, expected)) = exceptions
+                .iter()
+                .find(|(id, item, _)| *id == name && *item == role)
+            {
+                assert!((ratio - expected).abs() < 0.02, "{name} {role} {ratio:.2}");
+            } else if ratio < 4.5 {
+                failures.push(format!("{name} {role} {ratio:.2}"));
+            }
+        }
+        if a == Appearance::Light && luminance(map(bar)) < 0.5 {
+            failures.push(format!("{name} has a dark title bar"));
+        }
+    };
+    for a in [Appearance::Darkest, Appearance::Dark, Appearance::Light] {
+        check(&format!("{a:?}"), a, false, &|c| {
+            theme::adjust_text(c, a, false)
+        });
+    }
+    for preset in presets() {
+        let look = Look::new(preset);
+        check(&preset.id, Appearance::Darkest, preset.id != ADOBE, &|c| {
+            look.map(c)
+        });
+    }
+    assert!(failures.is_empty(), "{}", failures.join(", "));
+}
+
+#[test]
+fn darkest_preserves_the_toolbar_tint_and_selected_name_as_drawn() {
+    use crate::theme::{self, Appearance};
+    assert_eq!(
+        theme::selection_colors(Appearance::Darkest, false),
+        (color::ACCENT, color::TEXT_STRONG)
+    );
+    assert_eq!(
+        theme::adjust(color::ON_ACCENT, Appearance::Darkest),
+        color::ON_ACCENT
+    );
+}
+
+#[test]
+fn a_skin_of_a_plug_in_is_offered_and_leaves_with_it() {
+    let mut night = Skin::from_toml("market:org.test.night/night", "name = \"Night\"").unwrap();
+    night.colors.panel = Color32::from_rgb(1, 2, 3);
+    let mut prefs = bae_prefs::Preferences::default();
+    prefs.set(bae_prefs::keys::SKIN, night.id.clone());
+    assert_eq!(selected(&prefs), None);
+    set_plugged(vec![night.clone()]);
+    assert_eq!(selected(&prefs).as_ref(), Some(&night));
+    let all = all(&prefs);
+    assert_eq!(all.last(), Some(&night));
+    assert_eq!(all.len(), presets().len() + 1);
+    // (It is gone: the preference stays, for when it is back.)
+    set_plugged(Vec::new());
+    assert_eq!(selected(&prefs), None);
+    assert_eq!(prefs.str(bae_prefs::keys::SKIN), night.id);
+}
+
+#[test]
 fn presets_load_and_set_every_color() {
+    assert_eq!(PRESET_FILES.len(), 11);
     assert_eq!(
         presets().len(),
         PRESET_FILES.len(),
         "a preset failed to parse"
     );
     assert_eq!(presets()[0].id, ADOBE, "the default comes first");
-    for (id, text) in PRESET_FILES {
+    for &(id, text) in PRESET_FILES.iter() {
+        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../../assets/skins/{id}.toml"));
+        assert_eq!(text, std::fs::read_to_string(source).unwrap());
         let file: SkinFile = toml::from_str(text).unwrap();
         for name in Palette::NAMES {
             assert!(file.colors.contains_key(*name), "{id}: no {name}");
@@ -271,7 +398,7 @@ fn look_maps_each_token_to_its_role() {
     assert!(luminance(light.map(color::PANEL_DARK_TEXT)) < 0.1);
 }
 
-/// Duplicating the Adobe skin as a custom one keeps AE's look.
+/// Duplicating the Classic skin as a custom one keeps AE's look.
 #[test]
 fn adobe_palette_maps_tokens_to_themselves() {
     let look = Look::new(skin(ADOBE));
@@ -385,5 +512,95 @@ fn color_math_matches_known_values() {
     ] {
         let (l, a, b) = oklab(c);
         assert_eq!(from_oklab(l, a, b), c);
+    }
+}
+
+#[test]
+fn versioned_metrics_and_assets_round_trip_and_bind_together() {
+    use crate::theme;
+    let text = "skin_version = 2
+[shape]
+density = 'compact'
+[parts]
+header_fill = '#232326'
+tab_ink = '#fd3701'
+[timeline]
+row_height = 25
+[layout]
+center = ['composition']
+toolbar = ['Pen']
+[icons]
+Eye = 'icons/Eye.svg'
+[background]
+file = 'background.jpg'";
+    let skin = Skin::from_toml("custom-2", text).unwrap();
+    let data = bae_prefs::skin::resolve_toml(text).unwrap();
+    assert_eq!(data.assets, ["icons/Eye.svg", "background.jpg"]);
+    assert_eq!(data.extension.layout.toolbar[0], "Pen");
+    assert_eq!(data.extension.layout.toolbar.len(), 17);
+    assert_eq!(skin.style(), data.extension.style);
+    assert_eq!(skin, Skin::from_json(&skin.id, &skin.to_json()).unwrap());
+    assert_eq!(skin, Skin::from_toml(&skin.id, &skin.to_toml()).unwrap());
+    let look = Look::new(&skin);
+    assert_eq!(look.map(color::SKIN_HEADER_FILL), rgb(35, 35, 38));
+    assert_eq!(look.map(color::SKIN_TAB_INK), rgb(253, 55, 1));
+    let before = theme::skin_style();
+    theme::with_skin_style(skin.style(), || {
+        assert_eq!(theme::skin_style().shape.density, Density::Compact);
+        assert_eq!(theme::skin_style().timeline.row_height, 25.0);
+    });
+    assert_eq!(theme::skin_style(), before);
+}
+
+#[test]
+fn publication_checks_run_after_inheritance() {
+    let bad = "skin_version = 2\n[colors]\ntext = '#1d1d1d'";
+    let data = bae_prefs::skin::resolve_toml(bad).unwrap();
+    assert!(data.issues.iter().any(|e| e.contains("text on panel")));
+    for preset in designed() {
+        let text = preset.to_toml();
+        let data = bae_prefs::skin::resolve_toml(&text).unwrap();
+        assert!(data.issues.is_empty(), "{} {:?}", preset.id, data.issues);
+    }
+}
+
+#[test]
+fn old_bae_selection_survives_upgrade_and_motion_is_opt_in() {
+    let classic = skin(ADOBE);
+    assert_eq!(classic.name, "Classic");
+    assert_eq!(classic.name_zh, "经典");
+    let night = skin("bae");
+    assert_eq!(night.name, "Indigo Night");
+    assert_eq!(night.name_zh, "靛夜");
+    let mut prefs = bae_prefs::Preferences::default();
+    prefs.set(bae_prefs::keys::SKIN, "bae");
+    assert_eq!(selected(&prefs).as_ref(), Some(night));
+    assert_eq!(night.colors.panel, rgb(27, 31, 46));
+    assert!(night.extension.is_none());
+    prefs.set(bae_prefs::keys::SKIN, "bae-slate");
+    let motion = skin("bae-slate");
+    assert_eq!(selected(&prefs).as_ref(), Some(motion));
+    assert_ne!(night.colors, motion.colors);
+    assert_eq!(motion.colors.panel, rgb(32, 32, 34));
+    assert_eq!(motion.style().parts.tab_height, 32.);
+    assert_eq!(motion.style().timeline.row_height, 25.);
+    assert_eq!(motion.resources.icons.len(), 40);
+    let layout = &motion.extension.as_ref().unwrap().layout;
+    assert_eq!(layout.center, ["composition"]);
+    assert_eq!(layout.bottom[0], "timeline");
+    assert_eq!(layout.left_pct, 18);
+    assert_eq!(layout.toolbar[3], "Rotation");
+    assert_eq!(prefs.str(bae_prefs::keys::SKIN), "bae-slate");
+    for text in ["", "base = 'bae'", "base = 'missing'"] {
+        let custom = Skin::from_toml("custom-1", text).unwrap();
+        assert_eq!(custom.colors, night.colors);
+        assert_eq!(custom.labels, night.labels);
+        let stored = serde_json::json!({"base": custom.base});
+        assert_eq!(
+            Skin::from_json("custom-1", &stored).unwrap().colors,
+            night.colors
+        );
+        let imported = bae_prefs::skin::resolve_toml(text).unwrap();
+        assert_eq!(imported.base, "bae");
     }
 }

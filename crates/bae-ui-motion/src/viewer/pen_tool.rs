@@ -16,7 +16,7 @@ use super::path_edit::set_vertices;
 use bae_anim::EvaluatedComp;
 use bae_anim::glam::{DMat4, DVec2, DVec3};
 use bae_model::{BezierPath, PrimPath, PrimType, Value};
-use bae_motion::path::{is_corner, roto_bezier, to_corner};
+use bae_motion::path::{is_corner, roto_bezier};
 use bae_motion::query::{self, CompInfo};
 use bae_motion::shape::{Geometry, ShapeKind};
 use bae_ui::PanelContext;
@@ -31,8 +31,6 @@ use crate::tools::{Tool, ToolOptions};
 
 /// Screen distance under which a click on the first vertex closes the path.
 const CLOSE_PICK: f32 = 6.0;
-/// Pointer travel (points) after which a Pen press makes a smooth vertex.
-const DRAG_START: f32 = 2.0;
 
 /// An open path being drawn with the Pen.
 pub(crate) struct PenPath {
@@ -61,7 +59,8 @@ struct Placing {
     last: DVec2,
     /// Pressed on the first vertex: closes the path.
     closing: bool,
-    dragged: bool,
+    /// Closing a path must not flatten the first vertex's original handles.
+    initial: [[f64; 2]; 2],
 }
 
 /// Convert Vertex press on a vertex: a click makes a smooth vertex a corner, a
@@ -70,6 +69,7 @@ struct ConvertDrag {
     path: EditablePath,
     index: usize,
     origin: Pos2,
+    corner: bool,
     dragged: bool,
 }
 
@@ -78,6 +78,7 @@ struct ConvertDrag {
 pub(crate) struct PenState {
     pub(crate) drawing: Option<PenPath>,
     convert: Option<ConvertDrag>,
+    replacement: Option<Box<super::extension_pen::Gesture>>,
     /// This frame's press added a motion-path keyframe: it adds no vertex.
     pub(crate) press_taken: bool,
 }
@@ -85,6 +86,9 @@ pub(crate) struct PenState {
 impl PenState {
     /// The path a Convert Vertex drag is changing and its previewed value.
     pub(crate) fn path_preview(&self) -> Option<(PrimPath, bae_model::BezierPath)> {
+        if let Some(active) = &self.replacement {
+            return active.preview();
+        }
         self.convert
             .as_ref()
             .filter(|c| c.dragged)
@@ -93,7 +97,13 @@ impl PenState {
 
     /// A Pen vertex or Convert Vertex drag is in progress: keys belong to it.
     pub(crate) fn busy(&self) -> bool {
-        self.convert.is_some() || self.drawing.as_ref().is_some_and(|d| d.placing.is_some())
+        self.convert.is_some() || self.places_point()
+    }
+
+    /// The button is down on a point of the path being drawn.
+    pub(super) fn places_point(&self) -> bool {
+        self.replacement.as_ref().is_some_and(|g| g.pressed)
+            || self.drawing.as_ref().is_some_and(|d| d.placing.is_some())
     }
 }
 
@@ -103,6 +113,7 @@ pub(crate) struct PenCursor {
     pub tool: Tool,
     /// Over the first vertex of the open path: the click closes it.
     pub close: bool,
+    pub cursor: Option<crate::tools::cursor::Cursor>,
 }
 
 fn sub(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
@@ -180,7 +191,8 @@ fn path_prim_of_group(stage: &bae_model::Stage, group: &PrimPath) -> Option<Prim
 }
 
 /// Pen-group input for one viewer frame. `tool` is the tool in effect (the Pen
-/// with Cmd/Ctrl held is the Selection tool and never gets here).
+/// with Cmd/Ctrl held is the Selection tool and never gets here). `on`: the layer of
+/// a Layer panel, whose masks these are.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn frame(
     state: &mut PenState,
@@ -193,11 +205,46 @@ pub(super) fn frame(
     view: &View,
     tool: Tool,
     painter: &Painter,
+    on: Option<&PrimPath>,
 ) -> Option<PenCursor> {
     let stage = cx.stage;
     let tools = crate::tools::shared(cx.resources);
-    let current = tools.lock().current();
-    let selected = session.lock().selected_layers.clone();
+    let (current, replacement) = {
+        let t = tools.lock();
+        (
+            t.current(),
+            if tool == Tool::Pen && t.current() == Tool::Pen {
+                t.extensions.active.clone()
+            } else {
+                None
+            },
+        )
+    };
+    if let Some(replacement) = replacement {
+        state.drawing = None;
+        state.convert = None;
+        state.press_taken = false;
+        return super::extension_pen::frame(
+            &mut state.replacement,
+            replacement,
+            ui,
+            resp,
+            cx,
+            session,
+            info,
+            comp,
+            view,
+            painter,
+            on,
+        );
+    }
+    if let Some(pen) = state.replacement.take() {
+        pen.cancel(session);
+    }
+    let selected = match on {
+        Some(layer) => vec![layer.clone()],
+        None => session.lock().selected_layers.clone(),
+    };
     let press_taken = std::mem::take(&mut state.press_taken);
     if let Some(path) = sync_open_path(state, stage, info, current, &selected) {
         super::select_tool::target_path(stage, &mut session.lock(), &path);
@@ -211,7 +258,7 @@ pub(super) fn frame(
     }
     let options = tools.lock().options.clone();
     let prefs = super::prefs::ViewerPrefs::current(cx.resources);
-    let paths = if session.lock().view_options.paths {
+    let paths = if on.is_some() || session.lock().view_options.paths {
         overlay::editable_paths(stage, comp, &selected, Some(prefs), Some(view))
     } else {
         Vec::new()
@@ -257,7 +304,7 @@ pub(super) fn frame(
         match (acting, path_hit) {
             (Tool::Pen, _) => {
                 session.lock().stop();
-                start_vertex(state, cx, session, info, comp, view, pos, shift);
+                start_vertex(state, cx, session, info, comp, view, pos, shift, on);
             }
             (Tool::AddVertex, Some(PathHit::Segment { path, segment, t })) => {
                 let p = &paths[path];
@@ -300,12 +347,21 @@ pub(super) fn frame(
                     path: paths[path].clone(),
                     index,
                     origin: pos,
+                    corner: is_corner(&paths[path].path, index),
                     dragged: false,
                 });
             }
             _ => {}
         }
     }
+
+    // AE 26.2.1 starts at two physical pixels, at both 50% and 100% comp
+    // zoom. Round the screen positions to recover native pixel coordinates
+    // after fractional display scaling. Do not round the handle itself.
+    let pulled = |start: Pos2, now: Pos2| {
+        let scale = ui.ctx().pixels_per_point();
+        (start * scale).round().distance_sq((now * scale).round()) >= 4.0
+    };
 
     // A vertex being placed follows the pointer.
     if let Some(d) = state.drawing.as_mut()
@@ -319,8 +375,7 @@ pub(super) fn frame(
                 let v = &mut d.path.vertices[pl.index];
                 *v = [v[0] + delta[0], v[1] + delta[1]];
                 pl.origin += at - pl.last;
-            } else if pl.dragged || view.to_screen(pl.origin).distance(pos) > DRAG_START {
-                pl.dragged = true;
+            } else if pulled(view.to_screen(pl.origin), pos) {
                 let mut handle = at - pl.origin;
                 if shift {
                     handle = constrain45(handle);
@@ -330,6 +385,9 @@ pub(super) fn frame(
                 if !alt {
                     d.path.in_tangents[pl.index] = [-out[0], -out[1]];
                 }
+            } else {
+                d.path.in_tangents[pl.index] = pl.initial[0];
+                d.path.out_tangents[pl.index] = pl.initial[1];
             }
             pl.last = at;
         }
@@ -351,26 +409,22 @@ pub(super) fn frame(
     // Convert Vertex: drag pulls out handles, a click toggles.
     if let Some(cv) = state.convert.as_mut()
         && let Some(pos) = pointer
-        && pos.distance(cv.origin) > DRAG_START
     {
-        cv.dragged = true;
-        let local = cv.path.to_local(view.to_comp(pos));
-        let out = sub(local, cv.path.path.vertices[cv.index]);
+        cv.dragged = pulled(cv.origin, pos);
+        let out = if cv.dragged {
+            let local = cv.path.to_local(view.to_comp(pos));
+            sub(local, cv.path.path.vertices[cv.index])
+        } else {
+            [0.; 2]
+        };
         cv.path.path.out_tangents[cv.index] = out;
         cv.path.path.in_tangents[cv.index] = [-out[0], -out[1]];
     }
     if !primary_down && let Some(cv) = state.convert.take() {
         // A click makes a smooth vertex a corner (a corner stays one); a drag
         // pulls out symmetric handles (AE 26).
-        let new = if cv.dragged {
-            Some(cv.path.path.clone())
-        } else if !is_corner(&cv.path.path, cv.index) {
-            Some(to_corner(&cv.path.path, cv.index))
-        } else {
-            None
-        };
-        if let Some(new) = new {
-            set_vertices(cx, session, info, &cv.path.prim, &new);
+        if cv.dragged || !cv.corner {
+            set_vertices(cx, session, info, &cv.path.prim, &cv.path.path);
         }
     }
 
@@ -406,6 +460,7 @@ pub(super) fn frame(
     Some(PenCursor {
         tool: acting,
         close,
+        cursor: None,
     })
 }
 
@@ -479,16 +534,18 @@ fn start_vertex(
     view: &View,
     pos: Pos2,
     shift: bool,
+    on: Option<&PrimPath>,
 ) {
-    let mut at = view.to_comp(pos);
+    let press = view.to_comp(pos);
+    let mut at = press;
     if let Some(d) = state.drawing.as_mut() {
         if d.over_first(view, pos) {
             d.placing = Some(Placing {
                 index: 0,
-                origin: d.comp_point(0),
-                last: at,
+                origin: press,
+                last: press,
                 closing: true,
-                dragged: false,
+                initial: [d.path.in_tangents[0], d.path.out_tangents[0]],
             });
             return;
         }
@@ -500,17 +557,20 @@ fn start_vertex(
         let index = d.path.vertices.len() - 1;
         d.placing = Some(Placing {
             index,
-            origin: at,
-            last: at,
+            origin: press,
+            last: press,
             closing: false,
-            dragged: false,
+            initial: [[0.; 2]; 2],
         });
         return;
     }
     let tools = crate::tools::shared(cx.resources);
     let mask = tools.lock().options.creates_mask;
     let selected = session.lock().selected_layers.clone();
-    let target = Target::of(cx.stage, &info.path, &selected, mask);
+    let target = match on {
+        Some(layer) => Target::Mask(layer.clone()),
+        None => Target::of(cx.stage, &info.path, &selected, mask),
+    };
     let to_comp = shape_tool::target_matrix(info, comp, &target, view);
     let color = shape_tool::preview_color(cx, &target, info, session.lock().info.color);
     let center_new_anchor = matches!(target, Target::NewLayer)
@@ -535,10 +595,10 @@ fn start_vertex(
     d.push_vertex(at);
     d.placing = Some(Placing {
         index: 0,
-        origin: at,
-        last: at,
+        origin: press,
+        last: press,
         closing: false,
-        dragged: false,
+        initial: [[0.; 2]; 2],
     });
     state.drawing = Some(d);
 }
@@ -598,19 +658,7 @@ fn commit(
         // The creating command has not run yet; the next commit sends all.
         return;
     }
-    let g = Geometry {
-        kind: ShapeKind::Path,
-        position: [0.0, 0.0],
-        size: None,
-        roundness: 0.0,
-        points: None,
-        outer_radius: None,
-        inner_radius: None,
-        rotation: 0.0,
-        outer_roundness: 0.0,
-        inner_roundness: 0.0,
-        path: Some(path),
-    };
+    let g = path_geometry(path);
     let container_name = match d.target {
         Target::Mask(_) => "masks",
         _ => query::CONTENTS,
@@ -622,6 +670,22 @@ fn commit(
     if let Ok(container) = layer.child(container_name) {
         let before = cx.stage.children(&container);
         d.awaiting = Some((container, before));
+    }
+}
+
+pub(super) fn path_geometry(path: BezierPath) -> Geometry {
+    Geometry {
+        kind: ShapeKind::Path,
+        position: [0.0, 0.0],
+        size: None,
+        roundness: 0.0,
+        points: None,
+        outer_radius: None,
+        inner_radius: None,
+        rotation: 0.0,
+        outer_roundness: 0.0,
+        inner_roundness: 0.0,
+        path: Some(path),
     }
 }
 

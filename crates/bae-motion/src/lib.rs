@@ -19,6 +19,7 @@
 //! | `camera.set_settings` | Layer > Camera Settings (Layer Settings, Cmd/Ctrl+Shift+Y, on a camera) |
 //! | `light.set_settings` | Layer > Light Settings (Layer Settings on a light) |
 //! | `solid.set_settings` | Layer > Solid Settings (Cmd/Ctrl+Shift+Y); Solid Settings of a solid item |
+//! | `layer.unprecompose` | Expand selected pre-comp instances in place |
 //! | `layer.precompose` | Layer > Pre-compose (Cmd/Ctrl+Shift+C) |
 //! | `layer.reorder` | drag layers; Bring Forward / Send Backward (Cmd/Ctrl+] / [) |
 //! | `layer.duplicate` | Edit > Duplicate (Cmd/Ctrl+D) |
@@ -87,6 +88,7 @@ pub mod camera_track;
 pub mod cleanup;
 pub mod comp;
 pub mod comp_from_items;
+mod comp_length;
 pub mod content;
 pub mod data;
 pub mod dimensions;
@@ -94,8 +96,10 @@ pub mod effect;
 pub mod essential;
 pub mod essential_media;
 pub mod expressions;
+pub mod extension_data;
 pub mod fill;
 pub mod import;
+pub mod insert_time;
 pub mod interpret;
 pub mod items;
 pub mod keys;
@@ -105,6 +109,7 @@ pub mod layer_styles;
 pub mod light_background;
 pub mod markers;
 pub mod matte;
+pub mod name_order;
 pub mod names;
 pub mod orient;
 pub mod paint;
@@ -114,10 +119,12 @@ pub mod placement;
 pub mod point_nulls;
 pub mod precompose;
 pub mod preset;
+pub mod preset_save;
 pub mod project_settings;
 pub mod proxy;
 pub mod puppet;
 pub mod query;
+mod rename;
 pub mod renumber;
 mod reparent;
 pub mod replace_source;
@@ -137,7 +144,9 @@ pub mod text_outlines;
 pub mod text_paste;
 pub mod text_path;
 pub mod time;
+pub mod tool_path;
 pub mod tracker;
+pub mod unprecompose;
 mod util;
 pub mod vector_outlines;
 pub mod work_area;
@@ -206,9 +215,10 @@ pub use time::{
 
 /// Register every motion command.
 pub fn register_commands(r: &mut CommandRegistry) {
-    // A rename through `attr.set` rewrites the expressions it breaks, as
-    // AE does (bae_anim::fix_expressions).
-    bae_anim::follow_renames();
+    // Every rename takes along what names the old name.
+    rename::follow_renames();
+    // The mask a text goes along has the mode AE gives it, whatever command puts it there.
+    bae_model::after_each_command(text_path::settle);
     let results = [
         r.register(CreateComp),
         r.register(items::DuplicateItems),
@@ -264,8 +274,10 @@ pub fn register_commands(r: &mut CommandRegistry) {
         r.register(layer::CreateLayers),
         r.register(layer::CreateMesh),
         r.register(Precompose),
+        r.register(unprecompose::Unprecompose),
         r.register(precompose::ReplaceWithPrecomp),
         r.register(SetSolidSettings),
+        r.register(solid::SetFolder),
         r.register(SetCameraSettings),
         r.register(SetLightSettings),
         r.register(scene_link::LinkCamera),
@@ -319,6 +331,7 @@ pub fn register_commands(r: &mut CommandRegistry) {
         r.register(replace_source::ReplaceSource),
         r.register(replace_source::SetLayerName),
         r.register(replace_source::ImportReplaceUsage),
+        r.register(replace_source::ReplaceUsage),
         r.register(AddShape),
         r.register(AddShapeItem),
         r.register(SetShapePaint),
@@ -349,6 +362,7 @@ pub fn register_commands(r: &mut CommandRegistry) {
         r.register(shape::ConvertToPath),
         r.register(BakeExpression),
         r.register(work_area::LiftWorkArea),
+        r.register(insert_time::InsertTime),
         r.register(AnimateText),
         r.register(AddTextSelector),
         r.register(RemoveTextAnimators),
@@ -393,9 +407,11 @@ impl AppModule for MotionModule {
     fn build(&self, app: &mut AppBuilder) {
         let owner = app.current_owner();
         let defs = app.registry::<bae_model::EffectDef>();
+        let (effects, import) = effect::commands_with_import(defs);
+        app.insert_resource(import);
         let registry = app.registry::<dyn DynCommand>();
         registry.batch(|tx| {
-            for cmd in commands().into_iter().chain(effect::effect_commands(defs)) {
+            for cmd in commands().into_iter().chain(effects) {
                 let id = cmd.info().id.clone();
                 if !tx.contains(&id) {
                     let _ = tx.register_arc(owner.clone(), id, cmd);
@@ -404,3 +420,6 @@ impl AppModule for MotionModule {
         });
     }
 }
+
+#[cfg(test)]
+mod reader_cases;

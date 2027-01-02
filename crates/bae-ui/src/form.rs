@@ -22,6 +22,7 @@
 use egui::{Align, Color32, CornerRadius, Layout, Margin, Rect, Response, Sense, Ui, pos2, vec2};
 
 use crate::a11y::Accessible as _;
+use crate::dialog::BUTTONS;
 use crate::icons::{self, Icon};
 use crate::theme::{self, color, metrics};
 use crate::widgets;
@@ -38,6 +39,7 @@ pub const LABEL_GAP: f32 = 4.0;
 pub const BUTTON_GAP: f32 = 4.0;
 /// Space on both sides of a button's text.
 const BUTTON_PAD: f32 = 11.0;
+const TIGHT_BUTTON_PAD: f32 = BUTTON_PAD - 4.0;
 /// A control in a panel too narrow for the form keeps this width.
 const MIN_CONTROL: f32 = 56.0;
 
@@ -121,13 +123,70 @@ impl Form {
     pub fn show<R>(ui: &mut Ui, spec: Spec<'_>, add: impl FnOnce(&mut Ui, &Form) -> R) -> R {
         let pad = metrics::PANEL_PADDING;
         let form = Self::new(ui, spec, ui.available_width() - 2.0 * pad);
+        form.inset(ui, add)
+    }
+
+    /// Least width for two buttons or a single evenly spaced row of checks.
+    /// The fields can shrink down to `spec.control_width` before scrolling.
+    pub fn compact(ui: &Ui, spec: Spec<'_>, checks: &[&str]) -> Self {
+        let mut form = Self::new(
+            ui,
+            Spec {
+                buttons: &[],
+                ..spec
+            },
+            f32::INFINITY,
+        );
+        let button = spec
+            .buttons
+            .iter()
+            .map(|text| button_width(ui, text) - 2.0 * (BUTTON_PAD - TIGHT_BUTTON_PAD))
+            .fold(0.0, f32::max);
+        let mut width = 2.0 * button + BUTTON_GAP;
+        if let Some((last, rest)) = checks.split_last() {
+            // Match the integral pitch in checks(), including at fractional scales.
+            let pitch = rest
+                .iter()
+                .map(|t| widgets::checkbox_width(ui, t))
+                .fold(0.0, f32::max)
+                .ceil()
+                + LABEL_GAP;
+            width = width.max(pitch * rest.len() as f32 + widgets::checkbox_width(ui, last).ceil());
+        }
+        form.control = form.control.max(width - form.label - LABEL_GAP);
+        form
+    }
+
+    /// Dock minimum, including the same margins as the drawn form.
+    pub fn minimum_panel_width(&self) -> f32 {
+        self.width() + 2.0 * metrics::PANEL_PADDING
+    }
+
+    /// Prefer complete fields. Only start scrolling when even the compact
+    /// form cannot fit the viewport outside the horizontal scroll area.
+    pub fn show_fitting(&self, ui: &mut Ui, preferred: f32, add: impl FnOnce(&mut Ui, &Form)) {
+        let spare = (ui.available_width() - self.minimum_panel_width()).floor();
+        if spare < 0.0 {
+            egui::ScrollArea::horizontal()
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+                .min_scrolled_width(0.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| self.inset(ui, add));
+        } else {
+            let control = (self.control + spare).min(preferred).max(self.control);
+            Self { control, ..*self }.inset(ui, add);
+        }
+    }
+
+    fn inset<R>(&self, ui: &mut Ui, add: impl FnOnce(&mut Ui, &Form) -> R) -> R {
+        let pad = metrics::PANEL_PADDING;
         egui::Frame::new()
             .inner_margin(Margin::same(pad as i8))
             .show(ui, |ui| {
-                ui.set_width(form.width());
+                ui.set_width(self.width());
                 ui.spacing_mut().item_spacing = vec2(LABEL_GAP, ROW_GAP);
-                ui.spacing_mut().interact_size.y = ROW_H;
-                add(ui, &form)
+                ui.spacing_mut().interact_size.y = BUTTONS.get().form_height;
+                add(ui, self)
             })
             .inner
     }
@@ -203,8 +262,14 @@ impl Form {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             let left = ui.max_rect().left();
+            let count = checks.len();
             for (i, (text, on)) in checks.iter_mut().enumerate() {
-                ui.add_space((left + i as f32 * pitch - ui.cursor().left()).max(0.0));
+                // (What is left of the whole steps goes before the last one: it ends at the edge.)
+                let from = match i > 0 && i + 1 == count {
+                    true => self.width() - last,
+                    false => i as f32 * pitch,
+                };
+                ui.add_space((left + from - ui.cursor().left()).max(0.0));
                 if widgets::checkbox(ui, on, text).changed() {
                     clicked = Some(i);
                 }
@@ -242,7 +307,7 @@ pub fn column<R>(ui: &mut Ui, width: f32, add: impl FnOnce(&mut Ui, f32) -> R) -
         .show(ui, |ui| {
             ui.set_width(width);
             ui.spacing_mut().item_spacing = vec2(LABEL_GAP, 4.0);
-            ui.spacing_mut().interact_size.y = COLUMN_ROW_H;
+            ui.spacing_mut().interact_size.y = BUTTONS.get().height;
             add(ui, width)
         })
         .inner
@@ -311,16 +376,36 @@ pub fn button(ui: &mut Ui, text: &str, width: f32) -> Response {
     } else {
         button_width(ui, text)
     };
-    let height = ui.spacing().interact_size.y.max(ROW_H);
+    let height = ui.spacing().interact_size.y.max(BUTTONS.get().form_height);
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     let resp = resp.labeled(egui::WidgetType::Button, text);
     if !ui.is_rect_visible(rect) {
         return resp;
     }
+    let p = widgets::unfaded(ui);
+    let ink = (BUTTONS.get().form)(&p, rect, &resp, ui.is_enabled(), false);
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), button_font(ui), ink);
+    // A panel too narrow for the text: cut it with an ellipsis.
+    job.wrap.max_width = (width - 2.0 * TIGHT_BUTTON_PAD).max(1.0);
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    let galley = p.layout_job(job);
+    let at = rect.center() - galley.size() / 2.0;
+    p.galley(at, galley, ink);
+    resp
+}
+
+pub(crate) fn classic_button<const CUSTOM: bool>(
+    p: &egui::Painter,
+    rect: Rect,
+    resp: &Response,
+    enabled: bool,
+    _: bool,
+) -> Color32 {
     let hot = resp.hovered() || resp.is_pointer_button_down_on();
-    let (fill, ink) = if !ui.is_enabled() {
+    let (fill, ink) = if !enabled {
         (PILL_DISABLED, widgets::DISABLED_INK)
-    } else if theme::active_skin().is_some() {
+    } else if CUSTOM {
         // The other skins have no color for AE's light pill that keeps its
         // text readable: their on and selected fills, which do.
         let fill = if hot {
@@ -336,17 +421,14 @@ pub fn button(ui: &mut Ui, text: &str, width: f32) -> Response {
     } else {
         (PILL, PILL_INK)
     };
-    let p = widgets::unfaded(ui);
-    p.rect_filled(rect, CornerRadius::same((height / 2.0) as u8), fill);
-    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), button_font(ui), ink);
-    // A panel too narrow for the text: cut it with an ellipsis.
-    job.wrap.max_width = (width - 2.0 * (BUTTON_PAD - 4.0)).max(1.0);
-    job.wrap.max_rows = 1;
-    job.wrap.break_anywhere = true;
-    let galley = p.layout_job(job);
-    let at = rect.center() - galley.size() / 2.0;
-    p.galley(at, galley, ink);
-    resp
+    let half = (rect.height() / 2.0) as u8;
+    let radius = if CUSTOM {
+        theme::skin_style().shape.radius.unwrap_or(half)
+    } else {
+        half
+    };
+    p.rect_filled(rect, CornerRadius::same(radius), fill);
+    ink
 }
 
 /// [`button`], greyed and inert unless `enabled`.
@@ -357,7 +439,8 @@ pub fn button_enabled(ui: &mut Ui, enabled: bool, text: &str, width: f32) -> Res
 /// A bare icon in a row of a form (the Tracker's Analyze buttons), `width`
 /// wide with the space around it, `name` also its hover text.
 pub fn icon_button(ui: &mut Ui, icon: Icon, width: f32, name: &str) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, ROW_H), Sense::click());
+    let (rect, resp) =
+        ui.allocate_exact_size(vec2(width, BUTTONS.get().form_height), Sense::click());
     let resp = resp.labeled(egui::WidgetType::Button, name);
     if ui.is_rect_visible(rect) {
         let ink = if !ui.is_enabled() {
@@ -376,10 +459,10 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, width: f32, name: &str) -> Response 
 /// The value of a row that is only text, cut with an ellipsis at `width`.
 pub fn text(ui: &mut Ui, width: f32, text: &str) -> Response {
     ui.allocate_ui_with_layout(
-        vec2(width, ROW_H),
+        vec2(width, BUTTONS.get().form_height),
         Layout::left_to_right(Align::Center),
         |ui| {
-            ui.set_min_height(ROW_H);
+            ui.set_min_height(BUTTONS.get().form_height);
             ui.add(egui::Label::new(text).truncate())
         },
     )
@@ -431,6 +514,13 @@ mod tests {
     /// Both rows of buttons and the checkboxes end where the controls end.
     #[test]
     fn buttons_and_checks_share_the_forms_edges() {
+        // (How wide the last one is goes by the font of the computer.)
+        for last in ["c", "ci", "cm", "cim", "cmm"] {
+            edges_with(last);
+        }
+    }
+
+    fn edges_with(last: &str) {
         let ctx = crate::testing::ctx_with_fonts();
         ctx.enable_accesskit();
         let mut width = 0.0;
@@ -438,7 +528,7 @@ mod tests {
             Form::show(ui, Spec::default(), |ui, form| {
                 width = form.width();
                 form.buttons(ui, &[("One", true), ("Two", false)]);
-                form.checks(ui, &mut [("a", true), ("b", false), ("c", false)]);
+                form.checks(ui, &mut [("a", true), ("b", false), (last, false)]);
             });
         });
         out.textures_delta.clear();
@@ -456,6 +546,9 @@ mod tests {
         let right = one.x0 + f64::from(width);
         assert!((two.x1 - right).abs() < 0.01, "{two:?} {right}");
         assert!((bounds("a").x0 - one.x0).abs() < 0.01);
-        assert!((bounds("c").x1 - right).abs() < 1.0, "{:?}", bounds("c"));
+        let (middle, last) = (bounds("b"), bounds(last));
+        assert!((last.x1 - right).abs() < 0.1, "{last:?} {right}");
+        let step = middle.x0 - one.x0;
+        assert!((step - step.round()).abs() < 0.01, "{middle:?}");
     }
 }

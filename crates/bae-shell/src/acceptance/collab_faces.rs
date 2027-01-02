@@ -50,7 +50,10 @@ fn shared(h: &mut Ui, peers: usize) {
             generation: 0,
         }),
         last_error: None,
+        oversized_edit: None,
+        upgrade_history: None,
         not_written: 0,
+        folder_write_failed: false,
         pending_download: false,
         too_large: false,
         history_too_large: false,
@@ -337,4 +340,90 @@ fn follow_keeps_the_view_on_them_until_the_user_moves() {
     }
     set_others(&mut h, vec![at(6), other(4)]);
     assert_eq!(h.state().now(), sec(4));
+}
+
+#[test]
+fn removal_is_in_both_person_menus_and_never_in_folder_or_agent_menus() {
+    use bae_ui::presence::MemberMenu;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static OPENED: AtomicUsize = AtomicUsize::new(0);
+    let owner = MemberMenu::Owner(|_, id| {
+        assert_eq!(id, "person-id");
+        OPENED.fetch_add(1, Ordering::SeqCst);
+    });
+    let mut h = wide();
+    new_comp(&mut h);
+    let comp = h.state().active_comp().unwrap();
+    let peer = person("person-id", "Editor", &comp, bae_model::Time(0), &[]);
+    let mut agent = person("helper-id", "Helper", &comp, bae_model::Time(0), &[]);
+    agent.author = Some(bae_model::AuthorId::new("agent:helper").unwrap());
+    set_others(&mut h, vec![peer, agent]);
+    shared(&mut h, 2);
+    assert!(h.state_mut().menu("shell.window.collaborators"));
+    settle(&mut h);
+    to_front(&mut h, "collaborators");
+    settle(&mut h);
+    let people = h
+        .state()
+        .app
+        .resources()
+        .get::<Collaborators>()
+        .unwrap()
+        .clone();
+    assert!(buttons(&h, "Member options").is_empty());
+    let open = |h: &mut Ui, by_menu: bool| {
+        let buttons = buttons(h, "Member options");
+        assert_eq!(buttons.len(), 1);
+        let at = buttons[0].center();
+        if by_menu {
+            click_at(h, at);
+        } else {
+            let pos = egui::pos2(at.x - 124., at.y);
+            pause(h);
+            send(h, Event::PointerMoved(pos));
+            for pressed in [true, false] {
+                send(
+                    h,
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Secondary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                );
+            }
+            settle(h);
+        }
+    };
+    people.set_member_menu(MemberMenu::Folder);
+    settle(&mut h);
+    open(&mut h, true);
+    assert!(find_text(&h, "Remove...").is_none());
+    assert!(
+        find_text(
+            &h,
+            "To remove this person, revoke their folder permissions."
+        )
+        .is_some()
+    );
+    key(&mut h, Modifiers::NONE, egui::Key::Escape);
+    people.set_member_menu(owner);
+    let read_only = h
+        .state()
+        .app
+        .resources()
+        .get::<bae_ui::ProjectReadOnly>()
+        .unwrap()
+        .clone();
+    read_only.set(true);
+    settle(&mut h);
+    assert!(buttons(&h, "Member options").is_empty());
+    read_only.set(false);
+    settle(&mut h);
+    for by_menu in [false, true] {
+        open(&mut h, by_menu);
+        let remove = find_text(&h, "Remove...").expect("remove in member menu");
+        click_at(&mut h, remove.center());
+    }
+    assert_eq!(OPENED.load(Ordering::SeqCst), 2);
 }

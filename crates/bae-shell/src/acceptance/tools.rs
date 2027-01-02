@@ -81,7 +81,7 @@ fn magnification(h: &Ui) -> String {
 #[test]
 fn ae_tool_shortcuts_choose_and_cycle_tools() {
     let mut h = gui();
-    comp_with(&mut h, &["motion.layer.new.solid"]);
+    super::camera_preferences::with_3d_solid(&mut h);
     assert_eq!(tool(&h), Tool::Selection);
     let none = Modifiers::NONE;
     for (m, k, want) in [

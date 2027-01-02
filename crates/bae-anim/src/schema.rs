@@ -62,6 +62,7 @@ pub mod layer {
     pub const PRESERVE_TRANSPARENCY: &str = "preserve_transparency";
     pub const TEXT_SOURCE: &str = "text:source";
     pub const TEXT_PATH: &str = "text:path";
+    pub const TEXT_PATH_MASK_MODE: &str = "text:path_mask_mode";
     pub const TEXT_REVERSE_PATH: &str = "text:reverse_path";
     pub const TEXT_PERPENDICULAR_TO_PATH: &str = "text:perpendicular_to_path";
     pub const TEXT_FORCE_ALIGNMENT: &str = "text:force_alignment";
@@ -172,12 +173,37 @@ pub fn default_value(prim_type: &PrimType, attr: &str) -> Option<Value> {
         .to_value()
 }
 
+/// Range and Wiggly selector seeds are integer sliders in AE, unlike
+/// other whole-number fields such as the Iris Shape menu.
+pub fn integer_slider(view: &bae_model::PrimView<'_>, attr: &str) -> bool {
+    attr == "random_seed" && view.is_a(&PrimType::TEXT_SELECTOR)
+}
+
+/// Whether two or three numbers of `attr` are a place, which AE moves along a path
+/// (`TwoD_SPATIAL`, `ThreeD_SPATIAL`; 26.2.1): an effect's points, where shapes, gradients,
+/// repeaters, puppet pins and text animators are. (A colour or a number is none.)
+pub fn is_place(attr: &str) -> bool {
+    attr.starts_with(effect::PARAM_PREFIX)
+        || matches!(
+            attr,
+            "position"
+                | "start_point"
+                | "end_point"
+                | "repeater:anchor_point"
+                | "repeater:position"
+                | "wiggle_transform:anchor_point"
+                | "wiggle_transform:position"
+                | "animator:anchor_point"
+                | "animator:position"
+        )
+}
+
 /// Whether an attribute's keyframes interpolate along a spatial path (one ease for
 /// the distance travelled, AE `TwoD_SPATIAL` / `ThreeD_SPATIAL`).
 ///
-/// Layer Anchor Point, Position and Point of Interest are spatial; so is any other
-/// `vec2`/`vec3` attribute whose keyframes carry spatial tangents (AE exports tangents
-/// only for spatial properties, e.g. point effect parameters, shape positions).
+/// Layer Anchor Point, Position and Point of Interest are spatial, and so is every other
+/// place ([`is_place`]) unless its keyframes were eased dimension by dimension (BAE up to
+/// 0.2.11 did that): those stay as they were drawn.
 ///
 /// Orientation takes the shortest turn from key to key.
 pub fn curve_kind(attr: &str, spec: &AttrSpec) -> CurveKind {
@@ -188,11 +214,21 @@ pub fn curve_kind(attr: &str, spec: &AttrSpec) -> CurveKind {
         attr,
         transform::ANCHOR_POINT | transform::POSITION | transform::POINT_OF_INTEREST
     );
-    let tangents = spec
-        .keyframes
-        .values()
-        .any(|k| k.spatial_in.is_some() || k.spatial_out.is_some());
-    if known || tangents {
+    let tangents = || {
+        let mut keys = spec.keyframes.values();
+        keys.any(|k| k.spatial_in.is_some() || k.spatial_out.is_some())
+    };
+    let place = || {
+        let value = spec.keyframes.values().next().map(|k| &k.value);
+        let apart = |k: &bae_model::Keyframe| k.ease_in.len() > 1 || k.ease_out.len() > 1;
+        is_place(attr)
+            && matches!(
+                value.or(spec.value.as_ref()),
+                Some(Value::Vec2(_) | Value::Vec3(_))
+            )
+            && !spec.keyframes.values().any(apart)
+    };
+    if known || tangents() || place() {
         CurveKind::Spatial
     } else {
         CurveKind::PerDimension

@@ -15,7 +15,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use bae_model::effect::param_attr;
+use bae_model::effect::{param_attr, param_id};
 use bae_model::{
     AttrSpec, Command, CommandError, Ease, Interpolation, Keyframe, ModelError, PrimPath, Time,
     Transaction, Value,
@@ -120,6 +120,14 @@ pub(crate) fn new_key(attr: &str, spec: &AttrSpec, value: Value) -> Keyframe {
         return Keyframe::hold(value);
     }
     let mut k = Keyframe::linear(value);
+    // (As read from an AE project. With them BAE up to 0.2.11 draws an ease of it as well.)
+    if bae_anim::schema::is_place(attr)
+        && matches!(k.value, Value::Vec2(_) | Value::Vec3(_))
+        && (spec.keyframes.is_empty()
+            || bae_anim::schema::curve_kind(attr, spec) == bae_anim::CurveKind::Spatial)
+    {
+        (k.spatial_in, k.spatial_out) = (Some([0.0; 3]), Some([0.0; 3]));
+    }
     if !DEFAULT_SPATIAL_LINEAR.load(Ordering::Relaxed)
         && bae_anim::schema::curve_kind(attr, spec) == bae_anim::CurveKind::Spatial
     {
@@ -127,6 +135,19 @@ pub(crate) fn new_key(attr: &str, spec: &AttrSpec, value: Value) -> Keyframe {
         k.flags.spatial_continuous = true;
     }
     k
+}
+
+fn inserted_key(attr: &str, spec: &AttrSpec, time: Time, value: Value) -> Keyframe {
+    let mut key = new_key(attr, spec, value);
+    if spec.keyframes.len() >= 2 {
+        bae_anim::edit::inherit_easy_ease(
+            &spec.keyframes,
+            bae_anim::schema::curve_kind(attr, spec),
+            time,
+            &mut key,
+        );
+    }
+    key
 }
 
 pub(crate) fn refresh_auto(attr: &str, spec: &mut AttrSpec) {
@@ -171,6 +192,12 @@ pub struct SetAnimatedParams {
 
 impl Command for SetAnimated {
     type Params = SetAnimatedParams;
+    bae_model::read_command_params!(SetAnimatedParams {
+        path,
+        attr,
+        animated,
+        time
+    });
     type Output = ();
     const ID: &'static str = "attr.set_animated";
     const TITLE: &'static str = "Time-Vary Stopwatch";
@@ -214,47 +241,177 @@ pub struct SetAtParams {
     /// attribute is animated.
     pub time: Time,
     pub value: Value,
+    /// A keyframe at this very time, as a script sets one. Else one less than half a
+    /// frame away is the one that is edited, and comes to `time`.
+    #[serde(default)]
+    pub exact: bool,
 }
 
 impl Command for SetAt {
     type Params = SetAtParams;
+    bae_model::read_command_params!(SetAtParams {
+        auto_key = default,
+        path,
+        attr,
+        time,
+        value,
+        exact = default,
+    });
     type Output = ();
     const ID: &'static str = "attr.set_at";
     const TITLE: &'static str = "Change Value";
-    const DESCRIPTION: &'static str = "Change an attribute the way editing it in the timeline does: animated attributes get a keyframe at the time (an existing one keeps its interpolation), others get a new static value.";
+    const DESCRIPTION: &'static str = "Change an attribute the way editing it in the timeline does: animated attributes get a keyframe at the time (an existing one keeps its interpolation; without `exact` one less than half a frame away comes to the time), others get a new static value.";
 
     fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<(), CommandError> {
-        ensure_unlocked(tx.stage(), [&p.path])?;
-        tx.stage().require_prim(&p.path)?;
-        check_value(tx, &p.path, &p.attr, &p.value)?;
-        let along = set_along(tx.stage(), &p.path, &p.attr, &p.value);
-        for (attr, value) in std::iter::once((p.attr, p.value)).chain(along) {
-            let spec = spec_with_value_at(tx.stage(), &p.path, &attr, p.time, value, p.auto_key);
-            write_attr(tx, &p.path, &attr, spec)?;
+        if p.attr == crate::text::SOURCE {
+            let layer = p.path.clone();
+            return crate::text::with_name(tx, &layer, |tx| set_at(tx, p));
         }
-        Ok(())
+        set_at(tx, p)
     }
+}
+
+fn set_at(tx: &mut Transaction<'_>, p: SetAtParams) -> Result<(), CommandError> {
+    ensure_unlocked(tx.stage(), [&p.path])?;
+    tx.stage().require_prim(&p.path)?;
+    check_value(tx, &p.path, &p.attr, &p.value)?;
+    let along = set_along(tx.stage(), &p.path, &p.attr, p.time, &p.value);
+    for (attr, value) in std::iter::once((p.attr, p.value)).chain(along) {
+        if let Some(keys) = changed_keys(tx, &p.path, &attr, p.time, &value, p.exact) {
+            for (time, keyframe) in keys {
+                tx.apply(bae_model::Op::SetKeyframe {
+                    path: p.path.clone(),
+                    attr: attr.clone(),
+                    time,
+                    keyframe,
+                })?;
+            }
+            continue;
+        }
+        let mut spec = query::attr_spec(tx.stage(), &p.path, &attr)
+            .cloned()
+            .unwrap_or_default();
+        let how = (p.auto_key, p.exact);
+        set_value_at(tx.stage(), &p.path, &attr, &mut spec, p.time, value, how);
+        write_attr(tx, &p.path, &attr, spec)?;
+        // A value of X or Y Rotation makes the characters 3D, 0 as well (AE 26.2.1).
+        if crate::text_animators::TURNS.contains(&attr.as_str())
+            && let Some(layer) = query::owning_layer(tx.stage(), &p.path)
+            && !crate::text_outlines::per_character_3d(tx.stage(), &layer)
+        {
+            let params = crate::text_outlines::PerCharacter3dParams {
+                layers: vec![layer],
+                enabled: Some(true),
+            };
+            crate::text_outlines::PerCharacter3d.run(tx, params)?;
+        }
+    }
+    Ok(())
+}
+
+/// The keyframes that [`spec_with_value_at`] makes other than they are: the one at
+/// `time` and, where their automatic Beziers follow it, those next to it. A script sets
+/// thousands one after the other, and with the whole attribute copied and written for
+/// each that took minutes. `None` where more than those can change, or what is written
+/// is not the attribute as it is now (another sublayer decides it, or none yet).
+fn changed_keys(
+    tx: &Transaction<'_>,
+    path: &PrimPath,
+    attr: &str,
+    time: Time,
+    value: &Value,
+    exact: bool,
+) -> Option<Vec<(Time, Keyframe)>> {
+    use std::ops::Bound::{Excluded, Unbounded};
+    let stage = tx.stage();
+    let spec = query::attr_spec(stage, path, attr)?;
+    let own = stage.sublayer(tx.target())?.attr(path, attr)?;
+    if !std::ptr::eq(own, spec) || !spec.is_animated() || is_liquify_mesh(stage, path, attr) {
+        return None;
+    }
+    // An automatic Bezier goes by the keyframes on both sides of it, so those next to the
+    // one that is set by the ones after them.
+    let keys = &spec.keyframes;
+    // (One beside it comes here.)
+    if !exact && query::key_near(stage, path, keys, time).is_some_and(|t| t != time) {
+        return None;
+    }
+    let before = keys.range(..time).rev().take(2);
+    let after = keys.range((Excluded(time), Unbounded)).take(2);
+    let mut near: std::collections::BTreeMap<Time, Keyframe> =
+        before.chain(after).map(|(t, k)| (*t, k.clone())).collect();
+    // Roving ones move, all between two that do not.
+    if near.values().any(|k| k.flags.roving) {
+        return None;
+    }
+    let key = match keys.get(&time) {
+        Some(k) if k.flags.roving => return None,
+        Some(k) => Keyframe {
+            value: value.clone(),
+            ..k.clone()
+        },
+        None => inserted_key(attr, spec, time, value.clone()),
+    };
+    near.insert(time, key);
+    let auto = |k: &Keyframe| k.flags.temporal_auto_bezier || k.flags.spatial_auto_bezier;
+    // (One alone has nothing to go by.)
+    if near.len() > 1 && near.values().any(auto) {
+        let kind = bae_anim::schema::curve_kind(attr, spec);
+        near = bae_anim::edit::update_auto_values(&near, kind);
+    }
+    let next = |t: Option<(&Time, &Keyframe)>| t.map(|(t, _)| *t);
+    let first = next(near.range(..time).next_back()).unwrap_or(time);
+    let last = next(near.range((Excluded(time), Unbounded)).next()).unwrap_or(time);
+    let changed = |t: &Time, k: &Keyframe| *t == time || keys.get(t) != Some(k);
+    let near = near.into_iter().filter(|(t, _)| (first..=last).contains(t));
+    Some(near.filter(|(t, k)| changed(t, k)).collect())
 }
 
 /// What AE sets along with `attr` of `path`: Keylight's Screen Balance goes with
 /// the Screen Colour, to 95 for a blue one and to 50 for any other, whatever it
-/// was before (AE 26.2.1; not for what an expression makes of the colour).
+/// was before (AE 26.2.1; not for what an expression makes of the colour); what the
+/// controls of Levels, Hue/Saturation and Selective Color stand for
+/// ([`bae_anim::shown_sets::along`]).
 pub fn set_along(
     stage: &bae_model::Stage,
     path: &PrimPath,
     attr: &str,
+    time: Time,
     value: &Value,
-) -> Option<(String, Value)> {
+) -> Vec<(String, Value)> {
     const SCREEN_COLOUR: u32 = 4;
     const SCREEN_BALANCE: u32 = 6;
-    let Value::Color([r, g, b, _]) = value else {
-        return None;
+    let effect = param_id(attr).and_then(|id| Some((id, stage.prim(path)?)));
+    let Some((id, effect)) = effect else {
+        return Vec::new();
     };
-    let effect = stage.prim(path)?;
-    let keylight = attr == param_attr(SCREEN_COLOUR)
-        && effect.value("match_name").and_then(Value::as_str) == Some("Keylight 906");
-    let balance = if b > r && b > g { 95. } else { 50. };
-    keylight.then(|| (param_attr(SCREEN_BALANCE), Value::Float(balance)))
+    let Some(match_name) = effect.value("match_name").and_then(Value::as_str) else {
+        return Vec::new();
+    };
+    // The first deliberate change to an older Puppet's density opts it in
+    // to the measured mesh. Include the marker in this edit and its undo.
+    if match_name == crate::puppet::PUPPET
+        && id == 5
+        && effect.value("param:0008").is_none()
+        && !crate::puppet::is_legacy(stage, path)
+        && let Some(density) = value.as_f64()
+        && density != effect.value(attr).and_then(Value::as_f64).unwrap_or(10.)
+    {
+        return vec![(param_attr(8), Value::Float(50.))];
+    }
+    if let ("Keylight 906", SCREEN_COLOUR, Value::Color([r, g, b, _])) = (match_name, id, value) {
+        let balance = if b > r && b > g { 95. } else { 50. };
+        return vec![(param_attr(SCREEN_BALANCE), Value::Float(balance))];
+    }
+    let now = |id| query::sample_attr(stage, path, &param_attr(id), time);
+    let varies = |id| {
+        let spec = query::attr_spec(stage, path, &param_attr(id));
+        spec.is_some_and(|s| s.is_animated() || s.expression.is_some())
+    };
+    let more = bae_anim::shown_sets::along(match_name, id, value, &now, &varies);
+    more.into_iter()
+        .map(|(id, v)| (param_attr(id), v))
+        .collect()
 }
 
 /// `attr` of `path` as [`SetAt`] leaves it: a keyframe at `time` (keyframe
@@ -272,7 +429,8 @@ pub fn spec_with_value_at(
     let mut spec = query::attr_spec(stage, path, attr)
         .cloned()
         .unwrap_or_default();
-    set_value_at(stage, path, attr, &mut spec, time, value, auto_key);
+    let how = (auto_key, false);
+    set_value_at(stage, path, attr, &mut spec, time, value, how);
     spec
 }
 
@@ -285,11 +443,12 @@ pub fn specs_with_edits(
 ) -> Vec<(PrimPath, String, AttrSpec)> {
     let mut specs: Vec<(PrimPath, String, AttrSpec)> = Vec::new();
     let edits = edits.into_iter().flat_map(|e| {
-        let along = set_along(stage, &e.path, &e.attr, &e.value);
-        let along = along.map(|(attr, value)| ValueEdit {
-            path: e.path.clone(),
+        let along = set_along(stage, &e.path, &e.attr, e.time, &e.value);
+        let (path, time) = (e.path.clone(), e.time);
+        let along = along.into_iter().map(move |(attr, value)| ValueEdit {
+            path: path.clone(),
             attr,
-            time: e.time,
+            time,
             value,
         });
         std::iter::once(e).chain(along)
@@ -305,7 +464,8 @@ pub fn specs_with_edits(
                 specs.len() - 1
             });
         let (path, attr, spec) = &mut specs[at];
-        set_value_at(stage, path, attr, spec, e.time, e.value, auto_key);
+        let how = (auto_key, false);
+        set_value_at(stage, path, attr, spec, e.time, e.value, how);
     }
     specs
 }
@@ -340,6 +500,7 @@ fn fill_still_meshes(spec: &mut AttrSpec) {
     }
 }
 
+/// (`exact`: see [`SetAtParams::exact`].)
 fn set_value_at(
     stage: &bae_model::Stage,
     path: &PrimPath,
@@ -347,13 +508,20 @@ fn set_value_at(
     spec: &mut AttrSpec,
     time: Time,
     value: Value,
-    auto_key: bool,
+    (auto_key, exact): (bool, bool),
 ) {
+    if !exact
+        && let Some(near) = query::key_near(stage, path, &spec.keyframes, time)
+        && near != time
+        && let Some(key) = spec.keyframes.remove(&near)
+    {
+        spec.keyframes.insert(time, key);
+    }
     if spec.is_animated() || (auto_key && check_animatable(stage, path, attr).is_ok()) {
         match spec.keyframes.get_mut(&time) {
             Some(k) => k.value = value,
             None => {
-                let k = new_key(attr, spec, value);
+                let k = inserted_key(attr, spec, time, value);
                 spec.keyframes.insert(time, k);
             }
         }
@@ -384,11 +552,15 @@ pub struct ValueEdit {
 pub struct SetManyParams {
     #[serde(default)]
     pub auto_key: bool,
+    /// As in `attr.set_at`, for all of them.
+    #[serde(default)]
+    pub exact: bool,
     pub edits: Vec<ValueEdit>,
 }
 
 impl Command for SetMany {
     type Params = SetManyParams;
+    bae_model::read_command_params!(SetManyParams { auto_key = default, exact = default, edits });
     type Output = ();
     const ID: &'static str = "attr.set_many";
     const TITLE: &'static str = "Change Values";
@@ -405,6 +577,7 @@ impl Command for SetMany {
                     attr: e.attr,
                     time: e.time,
                     value: e.value,
+                    exact: p.exact,
                 },
             )?;
         }
@@ -477,6 +650,13 @@ pub struct ConstrainParams {
 
 impl Command for Constrain {
     type Params = ConstrainParams;
+    bae_model::read_command_params!(ConstrainParams {
+        paths,
+        attr,
+        on,
+        match_dimensions = default,
+        time = default,
+    });
     type Output = ();
     const ID: &'static str = "attr.constrain";
     const TITLE: &'static str = "Constrain Proportions";
@@ -513,6 +693,7 @@ impl Command for Constrain {
                         attr: p.attr.clone(),
                         time: p.time,
                         value: same,
+                        exact: false,
                     },
                 )?;
             }
@@ -554,6 +735,7 @@ fn easy() -> EaseMode {
 
 impl Command for EaseKeys {
     type Params = EaseKeysParams;
+    bae_model::read_command_params!(EaseKeysParams { keys, mode = easy, influence = default });
     type Output = ();
     const ID: &'static str = "key.ease";
     const TITLE: &'static str = "Easy Ease";
@@ -561,10 +743,10 @@ impl Command for EaseKeys {
 
     fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<(), CommandError> {
         ensure_unlocked(tx.stage(), p.keys.iter().map(|k| &k.path))?;
-        let influence = p
-            .influence
-            .unwrap_or(Ease::DEFAULT_INFLUENCE)
-            .clamp(0.1, 100.0);
+        let influence = match (p.influence, p.keys.first()) {
+            (Some(given), Some(key)) => tx.within(&key.path, "influence", given, [0.1, 100.0]),
+            _ => Ease::DEFAULT_INFLUENCE,
+        };
         for ((path, attr), times) in group(&p.keys) {
             let mut spec = animated_spec(tx, &path, &attr, &times)?;
             let probe = spec.clone();
@@ -618,6 +800,12 @@ pub struct SetInterpolationParams {
 
 impl Command for SetInterpolation {
     type Params = SetInterpolationParams;
+    bae_model::read_command_params!(SetInterpolationParams {
+        keys,
+        interp_in = default,
+        interp_out = default,
+        keep_curve = default,
+    });
     type Output = ();
     const ID: &'static str = "key.set_interpolation";
     const TITLE: &'static str = "Keyframe Interpolation";
@@ -672,6 +860,7 @@ pub struct MoveKeysParams {
 
 impl Command for MoveKeys {
     type Params = MoveKeysParams;
+    bae_model::read_command_params!(MoveKeysParams { keys, delta });
     type Output = KeysOutput;
     const ID: &'static str = "key.move";
     const TITLE: &'static str = "Move Keyframes";
@@ -713,6 +902,7 @@ pub struct DeleteKeysParams {
 
 impl Command for DeleteKeys {
     type Params = DeleteKeysParams;
+    bae_model::read_command_params!(DeleteKeysParams { keys });
     type Output = ();
     const ID: &'static str = "key.delete";
     const TITLE: &'static str = "Delete Keyframes";
@@ -730,7 +920,11 @@ impl Command for DeleteKeys {
                 spec.value = last;
             }
             refresh_auto(&attr, &mut spec);
-            write_attr(tx, &path, &attr, spec)?;
+            if attr == crate::text::SOURCE {
+                crate::text::with_name(tx, &path, |tx| write_attr(tx, &path, &attr, spec))?;
+            } else {
+                write_attr(tx, &path, &attr, spec)?;
+            }
         }
         Ok(())
     }
@@ -753,6 +947,7 @@ fn swap_sides(k: &mut Keyframe) {
 
 impl Command for ReverseKeys {
     type Params = ReverseKeysParams;
+    bae_model::read_command_params!(ReverseKeysParams { keys });
     type Output = KeysOutput;
     const ID: &'static str = "key.reverse";
     const TITLE: &'static str = "Time-Reverse Keyframes";
@@ -786,6 +981,31 @@ impl Command for ReverseKeys {
 
 // ---------------------------------------------------------------------------
 
+/// Where Exponential Scale puts keyframes between those at `t0` and `t1` of the layer at `path`:
+/// every half frame of the comp from the first one on (AE 26.2.1, whether that is on a frame or
+/// not).
+pub fn exponential_times(
+    stage: &bae_model::Stage,
+    path: &PrimPath,
+    t0: Time,
+    t1: Time,
+) -> Vec<Time> {
+    let timing = query::key_timing(stage, path);
+    let rate = query::owning_comp(stage, path)
+        .and_then(|c| query::comp_info(stage, &c))
+        .map_or(bae_model::FrameRate::FPS_30, |c| c.frame_rate);
+    let half = |n: i64| {
+        let frame = rate.frame_to_time(n / 2);
+        frame + Time((rate.frame_to_time(n / 2 + n % 2) - frame).0 / 2)
+    };
+    // (Keys live in layer time.)
+    let slower = 100.0 / timing.stretch.abs().max(1e-6);
+    (1..)
+        .map(|n| t0 + Time((half(n).0 as f64 * slower).round() as i64))
+        .take_while(|t| *t < t1)
+        .collect()
+}
+
 pub struct ExponentialScale;
 
 #[derive(Deserialize, JsonSchema)]
@@ -815,10 +1035,11 @@ fn scale_parts(v: &Value) -> Option<Vec<f64>> {
 
 impl Command for ExponentialScale {
     type Params = ExponentialScaleParams;
+    bae_model::read_command_params!(ExponentialScaleParams { keys });
     type Output = KeysOutput;
     const ID: &'static str = "key.exponential_scale";
     const TITLE: &'static str = "Exponential Scale";
-    const DESCRIPTION: &'static str = "Keyframe assistant: replace the change between two Scale keyframes with a keyframe on every comp frame so the scale grows at a constant zoom rate (AE: Animation > Keyframe Assistant > Exponential Scale). Returns the new keyframes.";
+    const DESCRIPTION: &'static str = "Keyframe assistant: replace the change between two Scale keyframes with a keyframe on every half comp frame so the scale grows at a constant zoom rate (AE: Animation > Keyframe Assistant > Exponential Scale). Returns the new keyframes.";
 
     fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<KeysOutput, CommandError> {
         ensure_unlocked(tx.stage(), p.keys.iter().map(|k| &k.path))?;
@@ -852,16 +1073,7 @@ impl Command for ExponentialScale {
                 _ => Value::Float(parts[0]),
             }
         };
-        // One key per comp frame between the two (keys live in layer time).
-        let timing = query::key_timing(tx.stage(), path);
-        let frame = query::owning_comp(tx.stage(), path)
-            .and_then(|c| query::comp_info(tx.stage(), &c))
-            .map_or(bae_model::FrameRate::FPS_30, |c| c.frame_rate);
-        let (c0, c1) = (timing.comp_time(t0), timing.comp_time(t1));
-        let (first, last) = (
-            frame.time_to_frame(c0.min(c1)),
-            frame.time_to_frame(c0.max(c1)),
-        );
+        let between = exponential_times(tx.stage(), path, t0, t1);
         let mut out = KeysOutput::default();
         if let Some(k) = spec.keyframes.get_mut(&t0) {
             k.interp_out = Interpolation::Linear;
@@ -870,11 +1082,7 @@ impl Command for ExponentialScale {
             k.interp_in = Interpolation::Linear;
         }
         out.keys.push(KeyRef::new(path.clone(), attr.clone(), t0));
-        for f in first + 1..last {
-            let t = timing.layer_time(frame.frame_to_time(f));
-            if t <= t0 || t >= t1 {
-                continue;
-            }
+        for t in between {
             let u = (t - t0).0 as f64 / (t1 - t0).0 as f64;
             spec.keyframes.insert(t, Keyframe::linear(value_at(u)));
             out.keys.push(KeyRef::new(path.clone(), attr.clone(), t));
@@ -913,6 +1121,13 @@ pub struct PasteKeysParams {
 
 impl Command for PasteKeys {
     type Params = PasteKeysParams;
+    bae_model::read_command_params!(PasteKeysParams {
+        path,
+        attr,
+        time,
+        keys,
+        reversed = default,
+    });
     type Output = KeysOutput;
     const ID: &'static str = "key.paste";
     const TITLE: &'static str = "Paste Keyframes";
@@ -1016,6 +1231,11 @@ pub struct PasteKeysManyParams {
 
 impl Command for PasteKeysMany {
     type Params = PasteKeysManyParams;
+    bae_model::read_command_params!(PasteKeysManyParams {
+        items,
+        reversed = default,
+        values = default,
+    });
     type Output = KeysOutput;
     const ID: &'static str = "key.paste_many";
     const TITLE: &'static str = "Paste Keyframes";
@@ -1137,7 +1357,7 @@ impl KeyEdit {
             e.iter()
                 .map(|e| Ease {
                     speed: if e.speed.is_finite() { e.speed } else { 0.0 },
-                    influence: e.influence.clamp(0.1, 100.0),
+                    influence: e.influence,
                 })
                 .collect()
         };
@@ -1196,7 +1416,7 @@ impl KeyEdit {
             k.flags.roving = r;
         }
         if let Some(l) = self.label {
-            k.label = l.min(16);
+            k.label = l;
         }
     }
 }
@@ -1208,6 +1428,7 @@ pub struct EditKeysParams {
 
 impl Command for EditKeys {
     type Params = EditKeysParams;
+    bae_model::read_command_params!(EditKeysParams { edits });
     type Output = KeysOutput;
     const ID: &'static str = "key.edit";
     const TITLE: &'static str = "Edit Keyframes";

@@ -29,8 +29,8 @@ mod tests;
 use std::collections::{HashMap, HashSet};
 
 use egui::{
-    Align, Align2, Color32, CornerRadius, Event, FontId, Id, Key, Layout, Rect, Sense, Stroke, Ui,
-    pos2, vec2,
+    Align, Align2, Color32, CornerRadius, FontId, Id, Key, Layout, Rect, Sense, Stroke, Ui, pos2,
+    vec2,
 };
 
 use super::Workbench;
@@ -176,6 +176,7 @@ pub(super) struct Session {
     just_opened: bool,
     /// The keyboard's keys, the modifier caps clicked, the key clicked and the
     /// Key table row selected; what the keys show (cached).
+    layout_code: &'static str,
     caps: Vec<keyboard::KeyCap>,
     latched: text::Mods,
     key: Option<Key>,
@@ -206,6 +207,12 @@ impl Session {
     /// selected preset follows the draft (written on OK).
     fn changed(&mut self, before: Undo) {
         self.undo = Some(before);
+        if self.preset.starts_with(crate::data::PREFIX) {
+            self.preset = (1usize..)
+                .map(|i| format!("Custom {i}.txt"))
+                .find(|name| !self.presets.contains(name))
+                .unwrap();
+        }
         if self.preset == DEFAULT_PRESET {
             self.preset = CUSTOM_PRESET.into();
         }
@@ -262,7 +269,7 @@ impl Session {
     fn undo_change(&mut self) {
         if let Some(u) = self.undo.take() {
             self.overrides = u.overrides;
-            if self.preset != DEFAULT_PRESET {
+            if self.preset != DEFAULT_PRESET && !self.preset.starts_with(crate::data::PREFIX) {
                 self.presets.put(&self.preset, self.overrides.clone());
             }
             self.rebuild();
@@ -310,6 +317,32 @@ pub(super) struct ShortcutEditor {
     pub focus_search: bool,
     pub search: String,
     pub(super) session: Option<Session>,
+}
+
+/// What the user has of a keymap.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ShortcutsInUse {
+    /// The preset's file name; `None`: BAE's own shortcuts.
+    pub preset: Option<String>,
+    pub changes: KeymapOverrides,
+}
+
+impl ShortcutsInUse {
+    /// To be written down: the preset's name, and the changes as a preset's file has them.
+    pub fn to_json(&self) -> serde_json::Value {
+        use serde_json::Value;
+        let file = presets::PresetFile::new("", self.changes.clone());
+        let preset = self.preset.clone().map_or(Value::Null, Value::String);
+        Value::Array(vec![preset, Value::String(file.text().unwrap_or_default())])
+    }
+
+    /// Of what [`Self::to_json`] gave.
+    pub fn of_json(json: &serde_json::Value) -> Option<Self> {
+        Some(Self {
+            preset: json[0].as_str().map(str::to_owned),
+            changes: presets::PresetFile::read(json[1].as_str()?)?.changes,
+        })
+    }
 }
 
 impl Workbench {
@@ -412,7 +445,20 @@ impl Workbench {
     pub fn command_title(&self, id: &str, params: &serde_json::Value) -> String {
         let (base, arg) = self.command_title_parts(id, params);
         match arg {
-            Some(arg) => format!("{}: {}", tr(&base), tr(&arg)),
+            Some(arg) => {
+                let key = params["id"].as_str().or_else(|| {
+                    let i = params["index"].as_u64()?;
+                    self.workspaces.get(i as usize).map(|(id, _)| id.as_str())
+                });
+                let literal = key.is_some_and(|k| {
+                    self.state.custom.contains_key(k)
+                        || self
+                            .menus
+                            .get(&format!("menu.window.{k}"))
+                            .is_some_and(|m| m.literal_title)
+                });
+                format!("{}: {}", tr(&base), if literal { &arg } else { tr(&arg) })
+            }
             None => tr(&base).to_owned(),
         }
     }
@@ -514,7 +560,8 @@ impl Workbench {
                 visible: None,
                 generation: 0,
                 just_opened: true,
-                caps: keyboard::layout(),
+                layout_code: "en",
+                caps: keyboard::layout("en"),
                 latched: text::Mods::NONE,
                 key: None,
                 key_row: None,
@@ -532,6 +579,13 @@ impl Workbench {
                 let notice = crate::panel::settings_not_saved(&e);
                 self.requests.invocations.push(notice);
             }
+            if s.preset.starts_with(crate::data::PREFIX) {
+                if self.state.previous_shortcuts.is_none() {
+                    self.state.previous_shortcuts = Some(self.shortcuts_in_use(&s.keymap_id));
+                }
+            } else if s.keymap_id == "ae" {
+                self.state.previous_shortcuts = None;
+            }
             let overrides = if s.preset == DEFAULT_PRESET {
                 self.state.shortcut_presets.remove(&s.keymap_id);
                 KeymapOverrides::default()
@@ -545,6 +599,75 @@ impl Workbench {
             self.save_requested = true;
         }
         self.editor = ShortcutEditor::default();
+    }
+
+    /// An installed preset was updated or removed.
+    pub(super) fn refresh_installed_keys(&mut self) {
+        let Some(id) = self
+            .state
+            .shortcut_presets
+            .get("ae")
+            .filter(|s| s.starts_with(crate::data::PREFIX))
+        else {
+            return;
+        };
+        if let Some(new) = crate::data::installed()
+            .iter()
+            .find(|d| d.id == *id)
+            .and_then(|d| d.payload.downcast_ref::<KeymapOverrides>())
+        {
+            self.state.keymaps.insert("ae".into(), new.clone());
+        } else {
+            let previous = self.state.previous_shortcuts.take().unwrap_or_default();
+            self.use_shortcuts("ae", previous);
+        }
+    }
+
+    pub fn shortcuts_in_use(&self, keymap: &str) -> ShortcutsInUse {
+        ShortcutsInUse {
+            preset: self.state.shortcut_presets.get(keymap).cloned(),
+            changes: self.keymap_overrides(keymap),
+        }
+    }
+
+    pub fn use_shortcuts(&mut self, keymap: &str, shortcuts: ShortcutsInUse) {
+        match shortcuts.preset {
+            Some(preset) => self
+                .state
+                .shortcut_presets
+                .insert(keymap.to_owned(), preset),
+            None => self.state.shortcut_presets.remove(keymap),
+        };
+        self.set_keymap_overrides(keymap, shortcuts.changes);
+        self.save_requested = true;
+    }
+
+    /// Makes a preset called `name` (with a number if there is one already) of `changes`
+    /// to keymap `keymap`, and uses it. What it is called.
+    pub fn add_shortcuts(
+        &mut self,
+        keymap: &str,
+        name: &str,
+        changes: KeymapOverrides,
+    ) -> std::io::Result<String> {
+        let mut presets = presets::PresetStore::load(self.shortcut_presets_dir.as_deref(), keymap);
+        let names = std::iter::once(name.to_owned());
+        let names = names.chain((2..100).map(|n| format!("{name} {n}")));
+        let mut names = names.filter_map(|name| presets::file_name(&name));
+        let name = names.find(|n| !presets.contains(n));
+        let name = name.ok_or(std::io::ErrorKind::InvalidFilename)?;
+        presets.put(&name, changes.clone());
+        presets.apply()?;
+        let preset = Some(name.clone());
+        self.use_shortcuts(keymap, ShortcutsInUse { preset, changes });
+        Ok(name)
+    }
+
+    /// Deletes the preset `name` of keymap `keymap`; the shortcuts in use stay.
+    pub fn delete_shortcuts(&mut self, keymap: &str, name: &str) -> std::io::Result<()> {
+        let mut presets = presets::PresetStore::load(self.shortcut_presets_dir.as_deref(), keymap);
+        presets.remove(name);
+        presets.apply()
     }
 
     /// Cancel: everything changed in the dialog is dropped.
@@ -575,7 +698,7 @@ impl Workbench {
         // dialog's (Cancel / OK) otherwise.
         let mut outcome = self.shortcut_keys(ctx, s);
         block_background(ctx, id);
-        let screen = ctx.content_rect();
+        let screen = crate::dialog::work_area(ctx);
         let size = vec2(
             AE_SIZE.x.min(screen.width() - 24.0),
             AE_SIZE.y.min(screen.height() - 24.0),
@@ -598,6 +721,7 @@ impl Workbench {
             .fade_in(false)
             .fade_out(false)
             .resizable(true)
+            .constrain_to(screen)
             .default_size(size)
             .min_size([560.0, 360.0])
             .pivot(Align2::CENTER_CENTER)
@@ -649,50 +773,12 @@ impl Workbench {
         if let Some(focus) = s.focus
             && !typing
         {
-            let mut chord = None;
-            let mut cancel = false;
-            ctx.input_mut(|input| {
-                let mods = input.modifiers;
-                let chord_of = |key: Key, m: egui::Modifiers| Chord {
-                    key,
-                    command: m.command,
-                    mac_ctrl: cfg!(target_os = "macos") && m.ctrl,
-                    shift: m.shift,
-                    alt: m.alt,
-                };
-                input.events.retain(|e| match e {
-                    Event::Key {
-                        key,
-                        physical_key,
-                        pressed: true,
-                        modifiers,
-                        ..
-                    } => {
-                        if *key == Key::Escape && modifiers.is_none() {
-                            cancel = true;
-                        } else if chord.is_none() {
-                            chord = Some(chord_of(physical_key.unwrap_or(*key), *modifiers));
-                        }
-                        false
-                    }
-                    // egui-winit sends Cmd/Ctrl+C / X / V (and Shift+Delete / Insert on Windows)
-                    // as these, without a key.
-                    Event::Copy | Event::Cut | Event::Paste(_) => {
-                        if chord.is_none() {
-                            let key = crate::keymap::clipboard_key(e, mods);
-                            chord = key.map(|key| chord_of(key, mods));
-                        }
-                        false
-                    }
-                    Event::Key { .. } | Event::Text(_) => false,
-                    _ => true,
-                });
-            });
-            if cancel {
+            let taken = ctx.input_mut(crate::keymap::take_pressed);
+            match taken {
                 // Esc gives up the pill (an empty one goes away).
-                s.focus = None;
-            } else if let Some(chord) = chord {
-                self.assign_chord(s, focus, chord);
+                Some(chord) if chord == Chord::key(Key::Escape) => s.focus = None,
+                Some(chord) => self.assign_chord(s, focus, chord),
+                None => {}
             }
             return Outcome::None;
         }
@@ -812,12 +898,12 @@ impl Workbench {
             let (text, ok) = match &confirm {
                 Confirm::Overwrite(name) => (
                     tr("A custom shortcut set named “{name}” already exists. Do you want to overwrite it?")
-                        .replace("{name}", tr(name)),
+                        .replace("{name}", name),
                     tr("OK"),
                 ),
                 Confirm::Delete(name) => (
                     tr("Are you sure you want to delete the keyboard layout set “{name}”?")
-                        .replace("{name}", tr(name)),
+                        .replace("{name}", name),
                     tr("Delete"),
                 ),
             };
@@ -916,11 +1002,22 @@ impl Workbench {
         ui.horizontal(|ui| {
             right_label(ui, label_w, tr("Preset:"));
             let names = s.presets.names();
-            let current = tr(&s.preset).to_owned();
+            let entries = crate::data::installed();
+            fn preset_name<'a>(name: &'a str, entries: &'a [crate::data::Entry]) -> &'a str {
+                match name {
+                    DEFAULT_PRESET | CUSTOM_PRESET => tr(name),
+                    _ if name.starts_with(crate::data::PREFIX) => entries
+                        .iter()
+                        .find(|e| e.id == name)
+                        .map_or(name, |e| &e.name),
+                    _ => name,
+                }
+            }
+            let current = preset_name(&s.preset, &entries).to_owned();
             let mut picked = None;
             combo(ui, "preset", tr("Preset:"), &current, 258.0, |ui| {
                 for n in &names {
-                    if check_item(ui, tr(n), *n == s.preset, true).clicked() {
+                    if check_item(ui, preset_name(n, &entries), *n == s.preset, true).clicked() {
                         picked = Some(n.clone());
                     }
                 }
@@ -931,17 +1028,18 @@ impl Workbench {
             ui.add_space(14.0);
             if ui.add(button(tr("Save As..."))).clicked() {
                 let name = if s.preset == DEFAULT_PRESET {
-                    presets::UNTITLED
+                    tr(presets::UNTITLED)
                 } else {
                     &s.preset
                 };
                 s.save_as = Some(SaveAs {
-                    name: tr(name).to_owned(),
+                    name: name.to_owned(),
                     error: None,
                     fresh: true,
                 });
             }
-            let deletable = s.preset != DEFAULT_PRESET;
+            let deletable =
+                s.preset != DEFAULT_PRESET && !s.preset.starts_with(crate::data::PREFIX);
             if ui.add_enabled(deletable, button(tr("Delete"))).clicked() {
                 s.confirm = Some(Confirm::Delete(s.preset.clone()));
             }
@@ -951,12 +1049,21 @@ impl Workbench {
                 s.copied_at = Some(ui.input(|i| i.time));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                // AE lists its keyboard layouts; BAE draws the US one.
-                combo(ui, "layout", tr("Keyboard Layout:"), "en", 70.0, |ui| {
-                    for code in presets::KEYBOARD_LAYOUTS {
-                        check_item(ui, code, *code == "en", *code == "en");
-                    }
-                });
+                combo(
+                    ui,
+                    "layout",
+                    tr("Keyboard Layout:"),
+                    s.layout_code,
+                    70.0,
+                    |ui| {
+                        for &code in presets::KEYBOARD_LAYOUTS {
+                            if check_item(ui, code, code == s.layout_code, true).clicked() {
+                                s.layout_code = code;
+                                s.caps = keyboard::layout(code);
+                            }
+                        }
+                    },
+                );
                 ui.label(egui::RichText::new(tr("Keyboard Layout:")).color(color::TEXT));
             });
         });
@@ -1079,12 +1186,7 @@ impl Workbench {
                 let order: [bool; 2] = if mac { [true, false] } else { [false, true] };
                 for is_ok in order {
                     if is_ok {
-                        let b = egui::Button::new(
-                            egui::RichText::new(tr("OK")).color(color::TEXT_STRONG),
-                        )
-                        .fill(color::ACCENT_DIM)
-                        .min_size(vec2(64.0, 22.0));
-                        if ui.add(b).clicked() {
+                        if crate::dialog::pill_width(ui, tr("OK"), true, true, 64.0).clicked() {
                             outcome = Some(Outcome::Ok);
                         }
                     } else if ui
@@ -1415,10 +1517,12 @@ fn combo(
         );
         icons::paint(p, chev, Icon::ChevronDown, fg);
     }
-    egui::Popup::menu(&resp)
-        .id(ui.id().with(id_salt))
-        .width(width)
-        .show(items);
+    crate::motion::show_menu(
+        egui::Popup::menu(&resp)
+            .id(ui.id().with(id_salt))
+            .width(width),
+        |ui| crate::native_menu::scroll_within_window(ui, items),
+    );
     resp
 }
 
@@ -1434,18 +1538,23 @@ fn check_item(ui: &mut Ui, text: &str, checked: bool, enabled: bool) -> egui::Re
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 20.0), sense);
     let resp = resp.labeled_toggle(egui::WidgetType::SelectableLabel, text, checked);
     let p = ui.painter();
-    if enabled && resp.hovered() {
-        p.rect_filled(rect, 2.0, color::ACCENT_DIM);
-    }
-    if checked {
-        let r = Rect::from_center_size(pos2(rect.left() + 10.0, rect.center().y), vec2(10.0, 10.0));
-        crate::widgets::paint_check(p, r, color::TEXT_STRONG);
-    }
-    let fg = if enabled {
+    let fg = if enabled && resp.hovered() {
+        let fill = if theme::active_skin().is_some() {
+            crate::dialog::OK_FILL
+        } else {
+            color::ACCENT_DIM
+        };
+        p.rect_filled(rect, 2.0, fill);
+        theme::on_accent()
+    } else if enabled {
         color::TEXT_STRONG
     } else {
         color::TEXT_DISABLED
     };
+    if checked {
+        let r = Rect::from_center_size(pos2(rect.left() + 10.0, rect.center().y), vec2(10.0, 10.0));
+        crate::widgets::paint_check(p, r, fg);
+    }
     p.text(
         pos2(rect.left() + 24.0, rect.center().y),
         Align2::LEFT_CENTER,
@@ -1549,6 +1658,7 @@ fn paint_warning(p: &egui::Painter, r: Rect) {
 /// for the panels behind it (AE's dialog is modal).
 fn block_background(ctx: &egui::Context, id: Id) {
     let rect = ctx.content_rect();
+    crate::panel::set_see_through(ctx, id.with("blocker"));
     egui::Area::new(id.with("blocker"))
         .order(egui::Order::Middle)
         .fixed_pos(rect.min)

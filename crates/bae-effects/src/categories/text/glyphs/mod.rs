@@ -9,7 +9,7 @@ use crate::{
     rust_builtin,
 };
 use bae_gpu::wgpu;
-use bae_model::{EffectDef, ParamKind, Value};
+use bae_model::{EffectDef, Value};
 use bae_render::{Effect, EffectParams, EncodeContext, GpuImage, IRect, RenderError};
 pub(crate) use definitions::{numbers, timecode};
 use std::sync::Arc;
@@ -114,7 +114,7 @@ impl TargetEffect for Counter {
         } else {
             format::numbers(v)
         };
-        let size = (v.f(if tc { 6 } else { 11 }) * p.scale) as f32;
+        let size = (v.f(6) * p.scale) as f32;
         let grid = image_grid::grid_scale(p, input);
         let bounds = if p.layer_bounds.is_empty() {
             image_grid::pixel_rect(input.rect, 1. / grid)
@@ -122,7 +122,7 @@ impl TargetEffect for Counter {
             image_grid::layer_rect(p)
         };
         let [x, y] = p
-            .point(if tc { 5 } else { 6 })
+            .point(if tc { 5 } else { 7 })
             .map(|a| a.map(|x| (x * p.scale) as f32))
             .unwrap_or_else(|| {
                 let factor = if tc { 0.1 } else { 0.5 };
@@ -134,13 +134,16 @@ impl TargetEffect for Counter {
         let mut u = UniformWriter::with_size(BYTES as usize);
         image_grid::image_coords(&mut u, 0, input, grid);
         let rgba = |id| match v.value(id) {
+            // Numbers uses RGB. AE's default red and white both store zero
+            // in the fourth component, yet draw fully opaque.
+            Some(Value::Color([r, g, b, _])) if !tc => [*r as f32, *g as f32, *b as f32, 1.],
             Some(Value::Color(c)) => c.map(|x| x as f32),
             _ => [1.; 4],
         };
         let mut left = 0.;
         let mut count = 0;
         for (i, c) in text.chars().take(32).enumerate() {
-            let narrow = !tc && v.b(13) && "1:.,; I".contains(c);
+            let narrow = !tc && v.b(11) && "1:.,; I".contains(c);
             let width = if narrow { 0.29 } else { 0.55 };
             u.u32(144 + i * 16, glyph(c))
                 .f32(148 + i * 16, left)
@@ -148,7 +151,7 @@ impl TargetEffect for Counter {
             let tracking = if tc {
                 0.
             } else {
-                (v.f(12) * p.scale) as f32 / size.max(0.01)
+                (v.f(10) * p.scale) as f32 / size.max(0.01)
             };
             left += (width + 0.13 + tracking).max(0.08);
             count = i + 1;
@@ -156,20 +159,20 @@ impl TargetEffect for Counter {
         u.i32s(32, &image_grid::rect4(roi))
             .f32s(48, &[x, y, size, left])
             .f32s(64, &rgba(if tc { 7 } else { 8 }))
-            .f32s(80, &rgba(9))
+            .f32s(80, &rgba(if tc { 9 } else { 14 }))
             .f32s(96, &if tc && v.b(10) { rgba(11) } else { [0.; 4] })
             .f32s(
                 112,
                 &[
                     if tc { (v.f(12) * 0.01) as f32 } else { 1. },
-                    if tc { 0. } else { (v.f(10) * p.scale) as f32 },
+                    if tc { 0. } else { (v.f(13) * p.scale) as f32 },
                     0.,
                     0.,
                 ],
             )
             .u32(128, count as u32)
-            .u32(132, if tc { 1 } else { v.popup(7) as u32 })
-            .u32(136, u32::from(v.b(if tc { 15 } else { 14 })))
+            .u32(132, if tc { 1 } else { v.popup(12) as u32 })
+            .u32(136, u32::from(v.b(if tc { 15 } else { 9 })))
             .u32(140, p.store() as u32);
         let rt = gpu::runtime(target.gpu());
         let pipeline = kernel(&rt, target.format())?;

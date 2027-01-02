@@ -20,6 +20,13 @@ pub struct Params {
 }
 impl Command for AddFillLayer {
     type Params = Params;
+    bae_model::read_command_params!(Params {
+        layer,
+        file,
+        start,
+        duration,
+        origin
+    });
     type Output = LayerOutput;
     const ID: &'static str = "vision.fill_layer";
     const TITLE: &'static str = "Generate Fill Layer";
@@ -36,6 +43,13 @@ impl Command for AddFillLayer {
 pub struct AddReferenceFrame;
 impl Command for AddReferenceFrame {
     type Params = Params;
+    bae_model::read_command_params!(Params {
+        layer,
+        file,
+        start,
+        duration,
+        origin
+    });
     type Output = LayerOutput;
     const ID: &'static str = "vision.reference_frame";
     const TITLE: &'static str = "Create Reference Frame";
@@ -106,6 +120,8 @@ fn add(tx: &mut Transaction<'_>, p: Params, reference: bool) -> Result<LayerOutp
             folder_label: None,
             precompose: false,
             create_comp: false,
+            comp_fps: None,
+            comp_duration: None,
             footage_markers: None,
             parent: None,
             comp: None,

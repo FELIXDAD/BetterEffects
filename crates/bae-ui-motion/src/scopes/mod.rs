@@ -422,7 +422,7 @@ impl Drop for Gpu {
 
 /// Registers the panel and its Chinese strings (`MotionUiModule::build`).
 pub(crate) fn register(app: &mut bae_app::AppBuilder) {
-    bae_ui::i18n::register(ZH);
+    bae_ui::i18n::register_table!(ZH);
     if let Some(registry) = app.resource::<Arc<ViewportTextureRegistry>>().cloned() {
         let scopes = Arc::new(ScopesWarmUp {
             registry,
@@ -598,7 +598,7 @@ impl Panel for ScopesPanel {
             }
         }
         let resp = ui.allocate_rect(full, Sense::click());
-        resp.context_menu(|ui| self.menu_items(ui));
+        bae_ui::native_menu::context_menu(&resp, &mut |ui| self.menu_items(ui));
         let p = ui.painter_at(full);
         p.rect_filled(
             full,

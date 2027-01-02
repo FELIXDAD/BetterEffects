@@ -153,6 +153,10 @@ const fn time(n: &'static str, flicks: i64) -> AttrDef {
 const fn time_none(n: &'static str) -> AttrDef {
     AttrDef::new(n, ValueType::Time, DefaultValue::None, false)
 }
+/// One that has no value of its own until something gives it one.
+const fn unset(n: &'static str, value_type: ValueType) -> AttrDef {
+    AttrDef::new(n, value_type, DefaultValue::None, false)
+}
 const fn rate(n: &'static str, num: u32, den: u32) -> AttrDef {
     AttrDef::new(
         n,
@@ -388,7 +392,7 @@ const LAYER: &[AttrDef] = &[
     TAKE,
     PHOTO_CORNER,
     PHOTO_SIZE,
-    int("label", 1),
+    int("label", 1).within(0.0, 16.0),
     string("comment"),
     time("start_time", 0).doc("Comp time of layer time 0."),
     time("in_point", 0).doc("Comp time."),
@@ -464,6 +468,9 @@ const LAYER: &[AttrDef] = &[
     prim_ref("text:path")
         .kinds(&["text"])
         .doc("Mask used as the text path."),
+    boolean("text:path_mask_mode", false)
+        .kinds(&["text"])
+        .doc("The mask used as the text path masks by its own mode, as in AE (choosing it sets that to None). Off, in projects from before 0.2.9, its mode is None whatever is written there; it goes on with the next change of the path or of that mode."),
     // AE's Path Options (Text > Path Options) of text on a path.
     boolean("text:reverse_path", false).kinds(&["text"]).animated(),
     boolean("text:perpendicular_to_path", true).kinds(&["text"]).animated(),
@@ -676,7 +683,7 @@ pub static SCHEMAS: &[PrimSchema] = &[
     PrimSchema {
         prim_type: PrimType::FOLDER,
         doc: "Project panel folder; also groups a comp's layers (`layers`).",
-        attrs: &[string("name"), int("label", 2)],
+        attrs: &[string("name"), int("label", 2).within(0.0, 16.0)],
     },
     PrimSchema {
         prim_type: PrimType::COMP,
@@ -708,6 +715,9 @@ pub static SCHEMAS: &[PrimSchema] = &[
                 .doc("Composition ▸ Set Poster Time: the frame (comp time) the comp's thumbnail shows."),
             AttrDef::new("guides", ValueType::FloatList, DefaultValue::None, false)
                 .doc("Viewer guides: pairs of (0 horizontal / 1 vertical, comp pixels)."),
+            AttrDef::new("guide_colors", ValueType::FloatList, DefaultValue::None, false).doc(
+                "Guides with a color of their own: 0 horizontal / 1 vertical and pixels, as in `guides`, then red, green, blue.",
+            ),
             boolean("motion_blur", false),
             boolean("frame_blending", false).doc("AE Enable Frame Blending (comp switch)."),
             AttrDef::new(
@@ -715,15 +725,19 @@ pub static SCHEMAS: &[PrimSchema] = &[
                 ValueType::Float,
                 DefaultValue::Float(180.0),
                 false,
-            ),
+            )
+            .within(0.0, 720.0),
             AttrDef::new(
                 "shutter_phase",
                 ValueType::Float,
                 DefaultValue::Float(-90.0),
                 false,
-            ),
-            int("motion_blur_samples", 16),
-            int("motion_blur_adaptive_limit", 128).doc("16–256 (AE-ANI-104)."),
+            )
+            .within(-360.0, 360.0),
+            int("motion_blur_samples", 16).within(2.0, 64.0),
+            int("motion_blur_adaptive_limit", 128)
+                .within(16.0, 256.0)
+                .doc("16–256 (AE-ANI-104)."),
             choice(
                 "renderer",
                 "classic_3d",
@@ -736,7 +750,24 @@ pub static SCHEMAS: &[PrimSchema] = &[
             boolean("hide_shy_layers", false)
                 .doc("Timeline: hide layers whose Shy switch is on (AE Hide Shy Layers)."),
             boolean("draft_3d", false).doc("AE Draft 3D: fast 3D previews."),
-            int("label", 15),
+            int("label", 15).within(0.0, 16.0),
+            // The default camera ([`default_camera_attr`]).
+            unset("default_camera:zoom", ValueType::Float).doc(
+                "The camera 3D layers are seen through while no camera layer is on: like a camera layer's, unset where it is AE's own for the comp's size. AE keeps the zoom when the comp's size changes.",
+            ),
+            unset("default_camera:position", ValueType::Vec3)
+                .doc("Unset: the comp's middle, the zoom in front of it."),
+            unset("default_camera:point_of_interest", ValueType::Vec3)
+                .doc("Unset: the comp's middle."),
+            unset("default_camera:type", ValueType::Enum).doc("one_node, or two_node (unset)."),
+            unset("default_camera:orientation", ValueType::Vec3),
+            unset("default_camera:rotation_x", ValueType::Float),
+            unset("default_camera:rotation_y", ValueType::Float),
+            unset("default_camera:rotation", ValueType::Float),
+            unset("default_camera:depth_of_field", ValueType::Bool),
+            unset("default_camera:focus_distance", ValueType::Float),
+            unset("default_camera:aperture", ValueType::Float),
+            unset("default_camera:blur_level", ValueType::Float),
         ],
     },
     PrimSchema {
@@ -979,6 +1010,7 @@ pub static SCHEMAS: &[PrimSchema] = &[
             ),
             boolean("inverted", false),
             vec2("feather", [0.0, 0.0]).within(0.0, 32000.0),
+            boolean("feather_unlinked", false),
             choice("motion_blur", "same_as_layer", &["same_as_layer", "on", "off"])
                 .fixed()
                 .doc("Layer > Mask > Motion Blur: blur the mask's own animation with the layer's switch, always (with the comp's), or never."),
@@ -1003,6 +1035,9 @@ pub static SCHEMAS: &[PrimSchema] = &[
             boolean("enabled", true),
             prim_ref(crate::effect::MASK_ATTR).doc(
                 "Compositing Options > Masks: a mask of the layer the effect is limited to (AE's Mask Reference 1). The effect's result shows inside it and the layer as it was outside; the mask no longer masks the layer, even with the effect switched off.",
+            ),
+            float(crate::effect::OPACITY_ATTR, 100.0).within(0.0, 100.0).doc(
+                "Compositing Options > Effect Opacity: how much of the effect's result shows over what it got, in percent.",
             ),
             string("plugin:id").doc("Plugin that provides the effect (none = built-in)."),
             string("plugin:version"),
@@ -1153,13 +1188,13 @@ pub static SCHEMAS: &[PrimSchema] = &[
         attrs: &[
             string("name").doc("Sequences and sources; the others have a comment only."),
             time("time", 0),
-            time("duration", 0),
+            time("duration", 0).at_least(0.0),
             string("comment"),
             string("chapter"),
             string("url"),
             string("frame_target"),
             string("cue_point_name"),
-            int("label", 0),
+            int("label", 0).within(0.0, 16.0),
             boolean("protected_region", false),
             // Layer markers: Segmentation Marker instead of Comment Marker (AE 26).
             boolean("segment", false),
@@ -1339,6 +1374,7 @@ pub static SCHEMAS: &[PrimSchema] = &[
             ),
             color("premultiply_color", BLACK).fixed(),
             boolean("invert_alpha", false).doc("Interpret Footage: Invert Alpha."),
+            boolean("preserve_rgb", false).doc("Interpret Footage: skip input color conversions."),
             choice("linear_light", "on_32bpc", &["on_32bpc", "off", "on"]).doc(
                 "Interpret Footage: Interpret As Linear Light. On for 32 bpc: files of float pixels (EXR, float TIFF).",
             ),
@@ -1352,9 +1388,12 @@ pub static SCHEMAS: &[PrimSchema] = &[
             boolean("sequence:part", false).doc(
                 "Only the frames from the first one on, as many as the item is long, were asked for: read again it stays that part.",
             ),
-            int("label", 4),
+            int("label", 4).within(0.0, 16.0),
             AttrDef::new("guides", ValueType::FloatList, DefaultValue::None, false).doc(
                 "Footage and Layer viewer guides: pairs of (0 horizontal / 1 vertical, item pixels).",
+            ),
+            AttrDef::new("guide_colors", ValueType::FloatList, DefaultValue::None, false).doc(
+                "Guides with a color of their own: 0 horizontal / 1 vertical and pixels, as in `guides`, then red, green, blue.",
             ),
             string("model:clips").doc(
                 "3D model items: the animations in the file, a JSON list of [name, seconds]; a layer plays one by its model:clip.",
@@ -1563,9 +1602,9 @@ pub static SCHEMAS: &[PrimSchema] = &[
     },
 ];
 
-/// Text animator attributes of variable font axes: `animator:axis:<tag>`
-/// (`animator:axis:wght`), each an offset in the axis's units (AE's Font
-/// Axis properties, at most 8 axes per layer).
+/// Text animator attributes of variable font axes of BAE up to 0.2.11: `animator:axis:<tag>`
+/// (`animator:axis:wght`), each an offset from where the font is, in the axis's units. After
+/// Effects' are not offsets: what is new is [`crate::font_axis::PREFIX`].
 pub const TEXT_AXIS_PREFIX: &str = "animator:axis:";
 
 /// How a layer turns by itself: what its `auto_orient` says or, without one,
@@ -1598,6 +1637,30 @@ pub fn attr_def(prim_type: &PrimType, attr: &str) -> Option<&'static AttrDef> {
         .find(|a| a.name == attr)
         .or_else(|| draw::more(prim_type, attr))
 }
+
+/// Where a comp keeps for its default camera what a camera layer keeps in
+/// `layer_attr` (`transform:position`: `default_camera:position`); `None`: a
+/// layer's attribute that is no camera's.
+pub fn default_camera_attr(layer_attr: &str) -> Option<String> {
+    let (group, name) = layer_attr.split_once(':')?;
+    let of_camera = match group {
+        "camera" => true,
+        "transform" => matches!(
+            name,
+            "position"
+                | "point_of_interest"
+                | "orientation"
+                | "rotation_x"
+                | "rotation_y"
+                | "rotation"
+        ),
+        _ => false,
+    };
+    of_camera.then(|| format!("{DEFAULT_CAMERA}{name}"))
+}
+
+/// The start of the comp attributes of [`default_camera_attr`].
+pub const DEFAULT_CAMERA: &str = "default_camera:";
 
 /// Attributes that prims of a few types have in common, beside those in their schema.
 fn shared(prim_type: &PrimType) -> [&'static [AttrDef]; 2] {

@@ -1,8 +1,7 @@
 //! AE 26's Home screen at startup (Preferences ▸ Startup & Repair ▸ Enable
 //! Home Screen), drawn over the window below the title bar until a project or
 //! a command takes its place:
-//! - left: New Project (the blue button), Open Project, Home; New / Open Team
-//!   Project at the bottom (greyed: BAE has no team projects yet);
+//! - left: New Project (the blue button), Open Project, Home, Teams;
 //! - right: the welcome title, a card with an illustration and New file, and
 //!   the recent projects.
 //!
@@ -38,6 +37,11 @@ pub(super) enum Choice {
     NewProject,
     OpenProject,
     Open(PathBuf),
+    PluginMarket,
+    Teams,
+    ImportFromAe,
+    /// The offer to do that is not to come again.
+    NoAeOffer,
     /// Esc: the empty project behind it.
     Close,
 }
@@ -74,6 +78,41 @@ pub(super) fn rows(list: Vec<RecentProject>) -> Vec<Row> {
         .collect()
 }
 
+pub(super) enum Offer {
+    One(String),
+    Several(String),
+}
+
+pub(super) fn versions(names: Vec<String>) -> Option<Offer> {
+    match names.as_slice() {
+        [] => None,
+        [one] => Some(Offer::One(one.clone())),
+        _ => {
+            let mut releases: Vec<_> = names
+                .iter()
+                .map(|name| {
+                    let name = name.trim_start_matches("After Effects ");
+                    name.split(" (").next().unwrap_or(name)
+                })
+                .collect();
+            releases.sort_unstable();
+            releases.dedup();
+            let list = if releases.len() == 1 {
+                names
+                    .iter()
+                    .map(|n| n.trim_start_matches("After Effects "))
+                    .collect::<Vec<_>>()
+                    .join(tr(", "))
+            } else {
+                releases.join(tr(", "))
+            };
+            Some(Offer::Several(
+                tr("Import from After Effects (found {versions})...").replace("{versions}", &list),
+            ))
+        }
+    }
+}
+
 /// Draws Home over `area` (the window below its title bar); `now` is the
 /// time in seconds since 1970 (for "2 hours ago"). `documents`: the program in
 /// front makes and opens documents, not projects of compositions.
@@ -83,6 +122,7 @@ pub(super) fn show(
     recent: &[Row],
     now: u64,
     documents: bool,
+    ae: Option<&Offer>,
 ) -> Option<Choice> {
     let mut choice = None;
     egui::Area::new(egui::Id::new("bae-home"))
@@ -93,7 +133,7 @@ pub(super) fn show(
             ui.set_min_size(area.size());
             // Home takes every click: nothing reaches the panels behind it.
             ui.interact(area, ui.id().with("block"), Sense::click_and_drag());
-            choice = contents(ui, area, recent, now, documents);
+            choice = contents(ui, area, recent, now, documents, ae);
         });
     if choice.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         choice = Some(Choice::Close);
@@ -101,7 +141,14 @@ pub(super) fn show(
     choice
 }
 
-fn contents(ui: &egui::Ui, r: Rect, recent: &[Row], now: u64, documents: bool) -> Option<Choice> {
+fn contents(
+    ui: &egui::Ui,
+    r: Rect,
+    recent: &[Row],
+    now: u64,
+    documents: bool,
+    ae: Option<&Offer>,
+) -> Option<Choice> {
     let [new, open, invites, start] = match documents {
         true => [
             "New document",
@@ -156,11 +203,26 @@ fn contents(ui: &egui::Ui, r: Rect, recent: &[Row], now: u64, documents: bool) -
         13.0,
         TEXT,
     );
-    // AE's team projects (Creative Cloud): none in BAE yet.
-    let team = [("New Team Project", 104.0), ("Open Team Project", 62.0)];
-    for (label, from_bottom) in team.into_iter().filter(|_| !documents) {
-        text_button(ui, pos2(x0, r.bottom() - from_bottom), tr(label), false)
-            .on_hover_text(tr("BAE has no team projects yet."));
+    // BAE's own.
+    let market = text_button(ui, pos2(x0 + 26.0, home + 22.0), tr("Plug-in Market"), true);
+    icons::paint(
+        &p,
+        Rect::from_center_size(pos2(x0 + 21.0, home + 37.5), Vec2::splat(16.0)),
+        Icon::Fx,
+        TEXT,
+    );
+    if market.clicked() {
+        choice = Some(Choice::PluginMarket);
+    }
+    let teams = text_button(ui, pos2(x0 + 26.0, home + 60.0), tr("Teams"), true);
+    icons::paint(
+        &p,
+        Rect::from_center_size(pos2(x0 + 21.0, home + 75.5), Vec2::splat(16.0)),
+        Icon::LineMonitor,
+        TEXT,
+    );
+    if teams.clicked() {
+        choice = Some(Choice::Teams);
     }
 
     // Right: the title, the card, the recent projects.
@@ -174,13 +236,14 @@ fn contents(ui: &egui::Ui, r: Rect, recent: &[Row], now: u64, documents: bool) -
         FontId::proportional(28.0),
         TEXT,
     );
-    let card = Rect::from_min_max(
-        pos2(left, r.top() + 203.0),
-        pos2(
-            right,
-            r.top() + 203.0 + 336.0f32.min((r.height() - 230.0).max(220.0)),
-        ),
-    );
+    let mut top = r.top() + 203.0;
+    if let Some(ae) = ae {
+        let line = Rect::from_min_max(pos2(left, top - 12.0), pos2(right, top + 24.0));
+        choice = offer(ui, line, ae).or(choice);
+        top += 40.0;
+    }
+    let height = 336.0f32.min((r.height() - 230.0).max(220.0));
+    let card = Rect::from_min_max(pos2(left, top), pos2(right, top + height));
     p.rect_filled(card, CornerRadius::same(4), CARD);
     let art = (card.top() + card.height() * 0.36).min(card.bottom() - 140.0);
     illustration(&p, pos2(mid, art));
@@ -209,6 +272,58 @@ fn contents(ui: &egui::Ui, r: Rect, recent: &[Row], now: u64, documents: bool) -
         choice = Some(Choice::Open(open));
     }
     choice
+}
+
+/// The line that offers to import the settings of `ae`, until it is closed.
+fn offer(ui: &egui::Ui, r: Rect, ae: &Offer) -> Option<Choice> {
+    let p = ui.painter();
+    let border = Stroke::new(1.0, DIVIDER);
+    p.rect(r, 4.0, CARD, border, egui::StrokeKind::Inside);
+    let close = Rect::from_center_size(pos2(r.right() - 18.0, r.center().y), Vec2::splat(20.0));
+    let closed = ui.interact(close, ui.id().with("ae-offer-close"), Sense::click());
+    let name = tr("Do Not Offer This Again");
+    closed.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
+    let ink = if closed.hovered() { TEXT } else { TEXT_DIM };
+    bae_ui::widgets::paint_cross(p, close.shrink(5.0), ink);
+    let label = match ae {
+        Offer::One(_) => tr("Import from After Effects..."),
+        Offer::Several(label) => label,
+    };
+    let width = text_width(ui, label, 13.0) + 8.0;
+    let link = Rect::from_min_max(
+        pos2(close.left() - 10.0 - width, r.top()),
+        pos2(close.left() - 10.0, r.bottom()),
+    );
+    let asked = ui.interact(link, ui.id().with("ae-offer"), Sense::click());
+    asked.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    let ink = match asked.hovered() {
+        true => bae_ui::theme::color::ACCENT_HOVER,
+        false => bae_ui::theme::color::ACCENT,
+    };
+    bold(p, link.center(), Align2::CENTER_CENTER, label, 13.0, ink);
+    if let Offer::One(ae) = ae {
+        let text = tr(
+            "{name} is on this computer. Its preferences, keyboard shortcuts and workspaces can be taken over.",
+        );
+        let text = text.replace("{name}", ae);
+        let font = FontId::proportional(13.0);
+        let mut job = egui::text::LayoutJob::simple_singleline(text.clone(), font, ART);
+        let room = link.left() - r.left() - 24.0;
+        job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+        let galley = p.layout_job(job);
+        let at = pos2(r.left() + 14.0, r.center().y - galley.size().y / 2.0);
+        let place = Rect::from_min_size(at, galley.size());
+        p.galley(at, galley, ART);
+        let said = ui.interact(place, ui.id().with("ae-offer-text"), Sense::hover());
+        said.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &text));
+    }
+    if asked
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+    {
+        return Some(Choice::ImportFromAe);
+    }
+    closed.clicked().then_some(Choice::NoAeOffer)
 }
 
 fn text_width(ui: &egui::Ui, text: &str, size: f32) -> f32 {
@@ -242,7 +357,7 @@ fn cta(ui: &egui::Ui, at: Pos2, label: &str) -> egui::Response {
         Align2::CENTER_CENTER,
         label,
         14.0,
-        Color32::WHITE,
+        bae_ui::theme::on_accent(),
     );
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -478,6 +593,17 @@ fn size(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn choose_ae_version_lists_each_year_on_home() {
+        let one = "After Effects 2026 (26.2)".to_owned();
+        assert!(matches!(versions(vec![one.clone()]), Some(Offer::One(_))));
+        let Some(Offer::Several(text)) = versions(vec![one, "After Effects 2025 (25.6)".into()])
+        else {
+            panic!("expected both releases")
+        };
+        assert!(text.contains("2025, 2026"));
+    }
 
     #[test]
     fn dates_and_ages() {

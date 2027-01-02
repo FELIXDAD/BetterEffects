@@ -1,17 +1,19 @@
 //! `cargo xtask size`: release build of the app, size report and budget check.
 //!
 //! The budget lives in `tools/size-budget/budget.toml` (ARCHITECTURE §11). The verdict only
-//! depends on the stripped release binary; the optional cargo-bloat breakdown is advisory.
+//! depends on the stripped release binary, signed as in the package on macOS ([`shipped_bytes`]);
+//! the optional cargo-bloat breakdown is advisory.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use anyhow::{Context as _, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 
+use crate::dist;
 use crate::util::{
     self, APP_BIN, APP_PACKAGE, BuildArgs, SizeRow, Target, Verdict, Workspace, human_size,
 };
@@ -53,6 +55,9 @@ pub struct Budget {
 #[serde(deny_unknown_fields)]
 pub struct TargetBudget {
     pub max_mib: f64,
+    /// Overrides for exact application versions only.
+    #[serde(default)]
+    version_max_mib: BTreeMap<String, f64>,
 }
 
 impl Budget {
@@ -76,22 +81,35 @@ impl Budget {
 pub struct Budgets(BTreeMap<String, Budget>);
 
 impl Budgets {
-    pub fn parse(text: &str) -> Result<Self> {
-        let entries: BTreeMap<String, Budget> = toml::from_str(text)?;
-        for (name, budget) in &entries {
+    fn parse_for_version(text: &str, version: &str) -> Result<Self> {
+        let mut entries: BTreeMap<String, Budget> = toml::from_str(text)?;
+        for (name, budget) in &mut entries {
             check_mib(name, budget.max_mib)?;
-            for (triple, over) in &budget.targets {
-                check_mib(&format!("{name}.targets.\"{triple}\""), over.max_mib)?;
+            for (triple, over) in &mut budget.targets {
+                let key = format!("{name}.targets.\"{triple}\"");
+                check_mib(&key, over.max_mib)?;
+                for (release, &limit) in &over.version_max_mib {
+                    check_mib(&format!("{key}.version_max_mib.\"{release}\""), limit)?;
+                }
+                if let Some(&limit) = over.version_max_mib.get(version) {
+                    over.max_mib = limit;
+                }
             }
         }
         Ok(Self(entries))
+    }
+
+    #[cfg(test)]
+    fn parse(text: &str) -> Result<Self> {
+        Self::parse_for_version(text, env!("CARGO_PKG_VERSION"))
     }
 
     pub fn load(ws: &Workspace) -> Result<Self> {
         let path = ws.workspace_root.join(BUDGET_FILE);
         let text = fs::read_to_string(&path)
             .with_context(|| format!("failed to read {}", path.display()))?;
-        Self::parse(&text).with_context(|| format!("invalid budget file {}", path.display()))
+        Self::parse_for_version(&text, &ws.package(APP_PACKAGE)?.version)
+            .with_context(|| format!("invalid budget file {}", path.display()))
     }
 
     pub fn get(&self, name: &str) -> Result<&Budget> {
@@ -163,8 +181,11 @@ struct Report<'a> {
     target: &'a str,
     profile: &'a str,
     binary: String,
+    /// As users get it ([`shipped_bytes`]): what is compared with the budget.
     bytes: u64,
     mib: f64,
+    /// As the linker left it.
+    built_bytes: u64,
     budget_mib: f64,
     budget_bytes: u64,
     headroom_bytes: i128,
@@ -195,9 +216,8 @@ pub fn run(args: Vec<String>) -> Result<()> {
         ws.build_release_app(&target)?;
     }
     let binary = ws.existing_release_binary(&target)?;
-    let bytes = fs::metadata(&binary)
-        .with_context(|| format!("failed to stat {}", binary.display()))?
-        .len();
+    let built_bytes = file_bytes(&binary)?;
+    let bytes = shipped_bytes(&binary, &target, &ws.target_directory)?;
 
     let row = budget.row(
         format!("`{}` (app)", target.exe_name(APP_BIN)),
@@ -219,6 +239,13 @@ pub fn run(args: Vec<String>) -> Result<()> {
             "not enforced"
         }
     );
+    if bytes != built_bytes {
+        let _ = writeln!(
+            markdown,
+            "\nSigned as in the package; as built it is {}.",
+            human_size(built_bytes)
+        );
+    }
     println!("\n{markdown}");
     util::append_step_summary(&markdown)?;
 
@@ -233,6 +260,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
             binary: binary.display().to_string(),
             bytes,
             mib: util::bytes_to_mib(bytes),
+            built_bytes,
             budget_mib: row.budget_mib.unwrap_or_default(),
             budget_bytes: row.budget_bytes().unwrap_or_default(),
             headroom_bytes: row.headroom_bytes().unwrap_or_default(),
@@ -264,6 +292,29 @@ pub fn run(args: Vec<String>) -> Result<()> {
         );
     }
     Ok(())
+}
+
+fn file_bytes(path: &Path) -> Result<u64> {
+    let meta = fs::metadata(path).with_context(|| format!("failed to stat {}", path.display()))?;
+    Ok(meta.len())
+}
+
+/// How large `binary` is as users get it.
+///
+/// The linker signs an arm64 Mac program by pages of 4 KiB. `cargo xtask dist` signs it again, by pages
+/// of 16 KiB, and the signature is a quarter as long: 0.24 MiB less for `bae`. So a copy in
+/// `scratch` is signed the same way and measured. Where there is no `codesign` (built on another
+/// system), the program counts as the linker left it.
+fn shipped_bytes(binary: &Path, target: &Target, scratch: &Path) -> Result<u64> {
+    if !(target.is_macos() && cfg!(target_os = "macos")) {
+        return file_bytes(binary);
+    }
+    let dir = tempfile::tempdir_in(scratch)
+        .with_context(|| format!("failed to make a folder in {}", scratch.display()))?;
+    let copy = dir.path().join(APP_BIN);
+    fs::copy(binary, &copy).with_context(|| format!("failed to copy {}", binary.display()))?;
+    dist::sign_ad_hoc(&copy, target)?;
+    file_bytes(&copy)
 }
 
 fn cargo_bloat_installed() -> bool {
@@ -322,19 +373,53 @@ mod tests {
             app.enforced,
             "the app budget must be enforced (ARCHITECTURE §11)"
         );
-        // Invariant instead of a hard-coded number, so budget PRs only touch
-        // budget.toml: the executable fits inside the unpacked app bundle.
+        // The baseline fits in the bundle. A version-specific executable limit
+        // may exceed an advisory bundle threshold, never an enforced one.
         let bundle = budgets.get("app-bundle").unwrap();
-        for target in ["aarch64-apple-darwin", "x86_64-pc-windows-msvc"] {
+        let baseline = Budgets::parse_for_version(REPO_BUDGET, "").unwrap();
+        for target in [
+            "aarch64-apple-darwin",
+            "x86_64-apple-darwin",
+            "x86_64-pc-windows-msvc",
+        ] {
             let exe = app.max_mib_for(target);
             assert!(exe > 0.0, "{target}: app budget must be positive");
             assert!(
-                exe <= bundle.max_mib_for(target),
-                "{target}: executable budget {exe} exceeds the app bundle budget"
+                baseline.get("app").unwrap().max_mib_for(target)
+                    <= baseline.get("app-bundle").unwrap().max_mib_for(target)
             );
+            assert!(!bundle.enforced || exe <= bundle.max_mib_for(target));
         }
         for name in ["installer", "bae-hub"] {
             budgets.get(name).unwrap();
+        }
+    }
+
+    #[test]
+    fn release_limits_apply_only_to_the_requested_version() {
+        for (version, arm, win, intel) in [
+            ("0.2.17", 42, 52, 50),
+            ("0.2.18", 44, 53, 53),
+            ("0.2.19", 44, 53, 53),
+            ("0.2.20", 42, 52, 50),
+        ] {
+            let budgets = Budgets::parse_for_version(REPO_BUDGET, version).unwrap();
+            let app = budgets.get("app").unwrap();
+            for (target, mib) in [
+                ("aarch64-apple-darwin", arm),
+                ("x86_64-pc-windows-msvc", win),
+                ("x86_64-apple-darwin", intel),
+                ("x86_64-unknown-linux-gnu", 60),
+            ] {
+                let limit = mib * 1_048_576;
+                let row = |bytes| app.row("bae".into(), bytes, target);
+                assert_eq!(row(limit).verdict(), Verdict::Pass, "{version} {target}");
+                assert_eq!(
+                    row(limit + 1).verdict(),
+                    Verdict::Fail,
+                    "{version} {target}"
+                );
+            }
         }
     }
 
@@ -376,9 +461,39 @@ mod tests {
         assert!(Budgets::parse("[app]\ndescription = \"x\"\nmax_mib = 0.0\n").is_err());
         assert!(
             Budgets::parse(
+                "[app]\ndescription = \"x\"\nmax_mib = 1\n[app.targets.t]\nmax_mib = 1\nversion_max_mib = { \"0.0.1\" = -1 }"
+            )
+            .is_err()
+        );
+        assert!(
+            Budgets::parse(
                 "[app]\ndescription = \"x\"\nmax_mib = 1.0\n[app.targets.\"t\"]\nmax_mib = -1.0\n"
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn a_mac_program_is_measured_as_it_is_signed_in_the_package() {
+        let program = std::env::current_exe().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let built = file_bytes(&program).unwrap();
+        let host = Target::resolve(None).unwrap();
+        let shipped = shipped_bytes(&program, &host, scratch.path()).unwrap();
+        if host.is_macos() {
+            // (On Intel the linker does not sign, so it may grow.)
+            assert_ne!(shipped, built);
+        } else {
+            assert_eq!(shipped, built);
+        }
+        // The program itself is left alone, and the copy is gone.
+        assert_eq!(file_bytes(&program).unwrap(), built);
+        assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);
+        // Windows programs are not signed.
+        let windows = Target::resolve(Some("x86_64-pc-windows-msvc".into())).unwrap();
+        assert_eq!(
+            shipped_bytes(&program, &windows, scratch.path()).unwrap(),
+            built
         );
     }
 

@@ -232,6 +232,26 @@ fn chinese_falls_back_to_a_system_cjk_font() {
     );
 }
 
+/// Latin text, laid out first, asks the system for a Han font without saying for which language: on
+/// an English or a Japanese Windows that is a Japanese one, without "边".
+#[test]
+fn chinese_after_latin_text_is_drawn_with_a_chinese_font() {
+    let mut fonts = FontSystem::new();
+    if !has_cjk(&mut fonts) {
+        return;
+    }
+    let Some(font) = latin(&mut fonts) else {
+        return;
+    };
+    layout_text(&mut fonts, &doc("BAE", &font));
+    let l = layout_text(&mut fonts, &doc("山那边，天亮了", &font));
+    let glyphs = l.runs.iter().flat_map(|r| r.glyphs.iter());
+    assert!(glyphs.clone().all(|g| g.id != 0), "a box in {glyphs:?}");
+    // All of it with one font.
+    let used = |r: &bae_text::GlyphRun| (r.font.data.id(), r.font.index);
+    assert!(l.runs.iter().all(|r| used(r) == used(&l.runs[0])));
+}
+
 #[test]
 fn chinese_paragraph_text_wraps_with_kinsoku() {
     let mut fonts = FontSystem::new();
@@ -1011,4 +1031,33 @@ fn pair_kerning_is_what_the_font_has() {
     let by_hand = bae_text::layout_text(&mut fonts, &doc);
     let off = (own.chars[1].origin.x - by_hand.chars[1].origin.x).abs();
     assert!(off < 0.06, "{off}");
+}
+
+#[test]
+fn paragraph_direction_moves_punctuation_without_reversing_digits() {
+    let mut fonts = FontSystem::new();
+    let Some(font) = latin(&mut fonts) else {
+        return;
+    };
+    let mut d = doc("ABC 12 مرحبا!", &font);
+    let at = |layout: &bae_text::TextLayout, i: usize| {
+        layout
+            .chars
+            .iter()
+            .find(|c| c.source.contains(&i))
+            .unwrap()
+            .origin
+            .x
+    };
+    let left = layout_text(&mut fonts, &d);
+    assert!(at(&left, 0) < at(&left, 12));
+    d.paragraph.right_to_left = true;
+    let right = layout_text(&mut fonts, &d);
+    assert!(at(&right, 12) < at(&right, 0));
+    assert!(at(&right, 4) < at(&right, 5));
+    assert!(right.lines[0].x < 0.);
+    d.paragraph.justification = "right".into();
+    let aligned = layout_text(&mut fonts, &d);
+    assert_eq!(aligned.lines[0].x, 0.);
+    assert!(at(&aligned, 12) < at(&aligned, 0));
 }

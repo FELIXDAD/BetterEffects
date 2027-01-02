@@ -72,3 +72,48 @@ fn nearby_b(n: Neighborhood, offset: vec2f) -> vec4f {
     return mix(mix(tap_b(q,n),tap_b(q+vec2i(1,0),n),f.x),
                mix(tap_b(q+vec2i(0,1),n),tap_b(q+1,n),f.x),f.y);
 }
+
+// All four texels inside one eye need neither longitude wrap nor pole
+// reflection. Keep the fractional part in eye space to avoid losing
+// precision when the second eye has a large integer offset.
+struct BlurTap {
+    pixel: vec2i,
+    weight: vec2f,
+    inside: bool,
+    edge: bool,
+}
+fn blur_tap(n: Neighborhood, offset: vec2f) -> BlurTap {
+    let at = bilinear_at(n,offset);
+    let rect = n.eye.rect;
+    let p = rect.min + vec2i(floor(at.xy));
+    let edge = any(p < rect.min) || any(p + 1 >= rect.max);
+    return BlurTap(p,fract(at.xy),at.z != 0.0,edge);
+}
+// Each pass can bind only its own source texture.
+fn blur_sample(n: Neighborhood, offset: vec2f) -> vec4f {
+    let tap = blur_tap(n,offset);
+    if !tap.inside { return vec4f(0.0); }
+    if tap.edge { return nearby(n,offset); }
+    let p = tap.pixel;
+    let f = tap.weight;
+    return mix(mix(texel(p),texel(p+vec2i(1,0)),f.x),
+               mix(texel(p+vec2i(0,1)),texel(p+1),f.x),f.y);
+}
+fn blur_sample_a(n: Neighborhood, offset: vec2f) -> vec4f {
+    let tap = blur_tap(n,offset);
+    if !tap.inside { return vec4f(0.0); }
+    if tap.edge { return nearby_a(n,offset); }
+    let p = tap.pixel;
+    let f = tap.weight;
+    return mix(mix(bae_load_a(p),bae_load_a(p+vec2i(1,0)),f.x),
+               mix(bae_load_a(p+vec2i(0,1)),bae_load_a(p+1),f.x),f.y);
+}
+fn blur_sample_b(n: Neighborhood, offset: vec2f) -> vec4f {
+    let tap = blur_tap(n,offset);
+    if !tap.inside { return vec4f(0.0); }
+    if tap.edge { return nearby_b(n,offset); }
+    let p = tap.pixel;
+    let f = tap.weight;
+    return mix(mix(bae_load_b(p),bae_load_b(p+vec2i(1,0)),f.x),
+               mix(bae_load_b(p+vec2i(0,1)),bae_load_b(p+1),f.x),f.y);
+}

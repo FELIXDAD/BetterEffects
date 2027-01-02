@@ -3,6 +3,7 @@
 
 /// See [`crate::register_words`].
 pub(crate) const ZH: &[(&str, &str)] = &[
+    ("{name} (converted)", "{name}（已转换）"),
     (
         "The file changed on disk. Save as a different file to keep both versions.",
         "磁盘上的文件已被修改。请另存为其他文件以保留两个版本。",
@@ -133,6 +134,24 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ),
     ("“{file}” could not be opened.", "无法打开“{file}”。"),
     (
+        "Could not read the AE project “{file}”.\n{reason}",
+        "无法读取 AE 项目“{file}”。\n{reason}",
+    ),
+    ("Log file: {path}", "日志文件：{path}"),
+    ("No log file is available.", "当前没有可用的日志文件。"),
+    (
+        "The {id} data extends beyond its containing block.",
+        "数据块 {id} 的长度超出了上级数据块。",
+    ),
+    (
+        "not an After Effects project (no RIFX/Egg! header)",
+        "缺少 AE 文件头（RIFX/Egg!）。",
+    ),
+    ("no project folder (Fold)", "缺少项目文件夹（Fold）。"),
+    ("chunks nested too deep", "项目中的数据块嵌套过深。"),
+    ("truncated", "项目文件不完整。"),
+    ("Marker parameter name too long", "标记参数名过长，已跳过"),
+    (
         "The latest auto-saved copy of it is “{copy}”.",
         "最近一次自动保存的副本在“{copy}”。",
     ),
@@ -147,14 +166,86 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ),
     // "Save as AE project": what a new .aep cannot carry yet.
     (
-        "This project cannot be saved as an AE project yet. Not supported:",
-        "这个项目暂时不能另存为 AE 项目。以下内容还不支持：",
+        "Leaving out the following items may change the picture in After Effects.",
+        "以下内容无法写入 AE 项目，保存后画面可能会变。",
+    ),
+    (
+        "Saved without {items}, which may change the picture in After Effects.",
+        "已保存，但未写入{items}，在 AE 中画面可能会变。",
     ),
     (
         "Saved. An AE project has no place for these, they are only in the open project:",
         "已保存。AE 项目里没有地方放以下内容，它们只在打开的项目里：",
     ),
+    (
+        "Saved. After Effects {version} has no place for these, they are only in the open project:",
+        "已保存。After Effects {version} 里没有地方放以下内容，它们只在打开的项目里：",
+    ),
+    (
+        "After Effects {version} has no place for these:",
+        "After Effects {version} 里没有地方放以下内容：",
+    ),
+    (
+        "The 3D meshes are in the copy as After Effects 2026 leaves them there; nobody has seen yet whether After Effects {version} opens it: {places}",
+        "副本里的 3D 网格图层照 After Effects 2026 的做法留着，After Effects {version} 能不能打开还没有核对过：{places}",
+    ),
+    (
+        "the displacement of a mesh (After Effects 26 and later)",
+        "3D 网格的置换（After Effects 26 起才有）",
+    ),
+    (
+        "the font axes of a text animator (After Effects 26 and later)",
+        "文字动画制作工具的字体轴（After Effects 26 起才有）",
+    ),
+    (
+        "Invert Slice of a mesh (After Effects 26 and later)",
+        "3D 网格的反转切片（After Effects 26 起才有）",
+    ),
+    (
+        "the materials of a mesh or a 3D model (After Effects 25 and later)",
+        "3D 网格和 3D 模型的材质（After Effects 25 起才有）",
+    ),
+    (
+        "the colors the movie says it is in, taken for Rec.709 Gamma 2.4 (After Effects 25 and later)",
+        "视频自己标明的色彩，改按 Rec.709 Gamma 2.4 算（After Effects 25 起才有）",
+    ),
+    (
+        "the color of its shadows (After Effects 24 and later)",
+        "阴影颜色（After Effects 24 起才有）",
+    ),
+    (
+        "an environment light, an empty layer in its place (After Effects 24 and later)",
+        "环境光，换成同名的空图层（After Effects 24 起才有）",
+    ),
+    (
+        "a 3D model, an empty layer in its place (After Effects 24 and later)",
+        "3D 模型，换成同名的空图层（After Effects 24 起才有）",
+    ),
+    (
+        "a 3D mesh, an empty layer in its place (After Effects 26 and later)",
+        "3D 网格，换成同名的空图层（After Effects 26 起才有）",
+    ),
+    (
+        "the Advanced 3D renderer, Classic 3D in its place (After Effects 24 and later)",
+        "高级 3D 渲染器，改用经典 3D（After Effects 24 起才有）",
+    ),
     ("a layer of kind {kind}", "{kind} 类型的图层"),
+    (
+        "One layer could not be saved: {names}",
+        "有 1 个图层写不进去：{names}",
+    ),
+    (
+        "{n} layers could not be saved: {names}",
+        "有 {n} 个图层写不进去：{names}",
+    ),
+    (
+        "One shape item could not be saved: {names}",
+        "有 1 个形状内容项写不进去：{names}",
+    ),
+    (
+        "{n} shape items could not be saved: {names}",
+        "有 {n} 个形状内容项写不进去：{names}",
+    ),
     (
         "Not all of the project would be in the AE file, so it was not saved ({what}). Save it as a .bae project.",
         "AE 项目文件里会缺少内容，所以没有保存（{what}）。请存成 .bae 项目。",
@@ -164,17 +255,43 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "已保存，但 AE 文件里少了关键帧（{what}）。请再存一份 .bae 项目保留它们。",
     ),
     (
+        "Saved. What was changed in the settings of these effects is not in the AE file; they are in it as they were: {effects}",
+        "已保存。这几个效果改过的参数没有存进 AE 文件，在文件里还是原来的样子：{effects}",
+    ),
+    ("the strokes drawn in After Effects", "在 AE 里画的笔触"),
+    (
+        "Removed {count} render queue items whose compositions were deleted.",
+        "队列里有 {count} 项的合成已经删掉，一起去掉了。",
+    ),
+    (
+        "The render queue could not be preserved. The backup is at “{file}”.",
+        "渲染队列没法保留，原件已备份到“{file}”。",
+    ),
+    (
+        "The AE file does not include proxies. Save a .bae project too to keep them.",
+        "AE 文件里不会带上代理，要保留请另存一份 .bae。",
+    ),
+    (
+        "Saved. The folders of these image sequences could not be read, so the AE file has only their first frame. Save once more when they can: {files}",
+        "已保存。这几个图片序列的文件夹现在读不到，AE 文件里只写进了第一帧，能读到以后再存一次就补全：{files}",
+    ),
+    (
         "Saved. These fonts are not on this computer; their names are in the AE file as they were: {fonts}. After Effects may show others.",
         "已保存。这台电脑上没有这些字体，字体名照原样写进了 AE 文件：{fonts}。AE 里可能显示成别的字体。",
+    ),
+    (
+        "No reply from {names}. Existing plug-in data was kept.",
+        "{names} 没有回应，保留了已有的插件数据。",
+    ),
+    (
+        "No reply from {names}. New plug-in data was not written. Save again to include it.",
+        "{names} 没有回应，它的内部数据没写进去，再存一次就好。",
     ),
     (
         "Saved. The AE project was written anew this time: what BAE does not know of the old file is only in “{file}”.",
         "已保存。这次是整份重写的：原来文件里 BAE 不认识的内容只在“{file}”里。",
     ),
-    (
-        crate::files::WITHOUT_QUESTION,
-        "仍然保存（这些内容不写进去）吗？关闭项目之前，它们还在打开的项目里。",
-    ),
+    (crate::files::WITHOUT_QUESTION, "要略过这些内容并保存吗？"),
     (
         "BAE did not read these from the AE project. They will not be in the saved project, only in the .aep file:",
         "以下内容 BAE 没能从 AE 项目里读出来。存下来的项目里不会有，只在原来的 .aep 文件里：",
@@ -191,6 +308,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         crate::files::UNREAD_QUESTION,
         "仍然保存（不包含这些内容）吗？",
     ),
+    ("BAE Backups", "BAE 备份"),
     ("comps", "合成"),
     ("layers", "图层"),
     ("effects", "效果"),

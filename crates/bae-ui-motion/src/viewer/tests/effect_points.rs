@@ -2,6 +2,128 @@
 
 use super::*;
 
+fn ramp() -> (H, PrimPath) {
+    let (mut h, _) = point_viewer();
+    let layer = h.layer("solid");
+    h.select(&[&layer]);
+    let effect = path(
+        &h.run(
+            "effect.apply",
+            json!({"layers":[layer], "match_name":"ADBE Ramp"}),
+        )["effects"][0],
+    );
+    for (id, xy) in [(1, [120., 90.]), (3, [520., 270.])] {
+        let attr = bae_model::effect::param_attr(id);
+        h.run(
+            "attr.set",
+            json!({"path":effect, "attr":attr, "value":Value::Vec2(xy)}),
+        );
+    }
+    h.tools().lock().set(Tool::Selection);
+    (h, effect)
+}
+
+fn ramp_controls(side_first: bool) -> (H, PrimPath, String) {
+    let (mut h, fx) = ramp();
+    let def = crate::effects::registries(&h.resources)
+        .unwrap()
+        .def("ADBE Ramp")
+        .unwrap();
+    let label = crate::effects::param_label("ADBE Ramp", def.param(1).unwrap());
+    h.side = Some(Box::new(crate::EffectControlsPanel::default()));
+    h.side_first = side_first;
+    h.frame(Vec::new(), Modifiers::NONE);
+    h.frame(Vec::new(), Modifiers::NONE);
+    (h, fx, label)
+}
+
+fn shows_point(h: &H, x: f64, y: f64) -> bool {
+    let at = h.screen(x, y);
+    h.shapes.iter().any(|s| {
+        matches!(&s.shape, egui::Shape::Circle(c)
+        if c.center.distance(at) < 0.1 && c.radius == 4.5)
+    })
+}
+
+#[test]
+fn effect_point_timeline_property_shows_both_handles_and_allows_a_live_drag() {
+    let (mut h, fx) = ramp();
+    let attr = bae_model::effect::param_attr(1);
+    h.session().lock().selected_props = vec![(fx.clone(), attr.clone())];
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert!(shows_point(&h, 120., 90.) && shows_point(&h, 520., 270.));
+    assert!(
+        h.session().lock().selected_effects.is_empty(),
+        "Delete still acts on the property"
+    );
+    h.session()
+        .lock()
+        .selected_props
+        .push((fx.clone(), bae_model::effect::param_attr(3)));
+    h.drag_to((120., 90.), (180., 115.), Modifiers::NONE);
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert_eq!(h.session().lock().selected_props.len(), 2);
+    assert!(shows_point(&h, 180., 115.));
+    assert_eq!(h.value(&fx, &attr), Some(Value::Vec2([120., 90.])));
+    let r = h.release((180., 115.), Modifiers::NONE);
+    assert_eq!(r.invocations.len(), 1);
+    h.apply(&r);
+    assert!(close(vec2v(h.value(&fx, &attr)), [180., 115.]));
+}
+
+#[test]
+fn effect_point_controls_hide_when_two_effects_on_one_layer_are_selected() {
+    let (mut h, fx) = ramp();
+    let layer = h.session().lock().selected_layers[0].clone();
+    let blur = path(
+        &h.run(
+            "effect.apply",
+            json!({"layers":[layer], "match_name":"ADBE Radial Blur"}),
+        )["effects"][0],
+    );
+    h.session().lock().select_effects(vec![fx.clone(), blur]);
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert!(!shows_point(&h, 120., 90.) && !shows_point(&h, 520., 270.));
+    h.session().lock().select_effects(vec![fx]);
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert!(shows_point(&h, 120., 90.) && shows_point(&h, 520., 270.));
+}
+
+#[test]
+fn effect_point_pick_keeps_the_start_and_end_in_view() {
+    let (mut h, fx, label) = ramp_controls(false);
+    let at = h.labeled(&label).unwrap();
+    h.move_to(at, Modifiers::NONE, Vec::new());
+    h.pointer_button(at, true, Modifiers::NONE);
+    h.pointer_button(at, false, Modifiers::NONE);
+    assert_eq!(h.session().lock().point_pick, Some((fx, 1)));
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert!(shows_point(&h, 120., 90.) && shows_point(&h, 520., 270.));
+    h.escape();
+    assert!(h.session().lock().point_pick.is_none());
+}
+
+#[test]
+fn effect_point_scrubbing_a_number_reveals_its_handles() {
+    let (mut h, fx, label) = ramp_controls(true);
+    let start = h.labeled(&bae_ui::a11y::context(&[&label, "X"])).unwrap();
+    let end = start + vec2(25., 0.);
+    h.move_to(start, Modifiers::NONE, Vec::new());
+    h.pointer_button(start, true, Modifiers::NONE);
+    assert!(!shows_point(&h, 520., 270.));
+    h.move_to(end, Modifiers::NONE, Vec::new());
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert!(shows_point(&h, 520., 270.));
+    let r = h.pointer_button(end, false, Modifiers::NONE);
+    assert_eq!(r.invocations.len(), 1);
+    h.apply(&r);
+    assert!(shows_point(&h, 520., 270.));
+    assert_eq!(
+        h.session().lock().selected_props,
+        [(fx, bae_model::effect::param_attr(1))]
+    );
+}
+
 #[test]
 fn effect_point_crosshairs_drag_with_the_selection_tool() {
     let mut h = H::new();
@@ -316,9 +438,7 @@ fn particle_world_guides_follow_the_selected_layer_and_guide_controls() {
     assert_eq!(lines(&mut h).len(), plain.len() + 6);
 }
 
-#[test]
-fn cryptomatte_click_commits_one_stable_object_id() {
-    use bae_effects::exr_controls::{self, CryptoSelection};
+fn crypto_viewer() -> (H, PrimPath, PrimPath) {
     use bae_gpu::channels::{ChannelInfo, CryptoLayer};
     use std::sync::Arc;
     let mut h = H::new();
@@ -341,7 +461,11 @@ fn cryptomatte_click_commits_one_stable_object_id() {
     h.run("attr.set",json!({"path":effect,"attr":bae_model::effect::param_attr(3),"value":{"type":"bool","value":true}}));
     h.frame(Vec::new(), Modifiers::NONE);
     let dominant: Vec<u32> = (0..640 * 360)
-        .map(|i| if i % 640 < 320 { 98 } else { 99 })
+        .map(|i| match i % 640 {
+            0..100 => 0,
+            100..320 => 98,
+            _ => 99,
+        })
         .collect();
     let info = ChannelInfo {
         channels: vec![],
@@ -356,10 +480,36 @@ fn cryptomatte_click_commits_one_stable_object_id() {
     h.session().lock().channel_frame = Some(Arc::new(crate::gpu_preview::ChannelFrame {
         comp: h.comp.clone(),
         time: bae_model::Time::ZERO,
-        layers: [(layer, Arc::new(info))].into(),
+        layers: [(layer.clone(), Arc::new(info))].into(),
     }));
     h.tools().lock().set(Tool::Selection);
-    h.session().lock().selected_effects = vec![effect.clone()];
+    // Selection Mode still picks when only the layer is selected.
+    h.session().lock().selected_effects.clear();
+    (h, layer, effect)
+}
+
+#[test]
+fn cryptomatte_selection_mode_leaves_empty_clicks_to_the_selection_tool() {
+    let (mut h, layer, _) = crypto_viewer();
+    h.run("attr.set", json!({"path":layer, "attr":"transform:position", "value":{"type":"vec3","value":[420.,180.,0.]}}));
+    let other = h.solid([60., 60.], [150., 120.]);
+    h.select(&[&layer]);
+    h.frame(Vec::new(), Modifiers::NONE);
+    // At layer x=50 there is no ID. As with the plain Selection tool,
+    // Shift adds the topmost solid (a plain click prefers the selected one).
+    h.click(150., 120., Modifiers::SHIFT);
+    assert_eq!(h.session().lock().selected_layers, [layer.clone(), other]);
+    h.select(&[&layer]);
+    h.frame(Vec::new(), Modifiers::NONE);
+    // Left of both solids, a click clears the selection.
+    h.click(40., 120., Modifiers::NONE);
+    assert!(h.session().lock().selected_layers.is_empty());
+}
+
+#[test]
+fn cryptomatte_click_commits_one_stable_object_id() {
+    use bae_effects::exr_controls::{self, CryptoSelection};
+    let (mut h, _, effect) = crypto_viewer();
     for (x, mods, ids) in [
         (400., Modifiers::NONE, vec![99]),
         (200., Modifiers::SHIFT, vec![98, 99]),
@@ -372,9 +522,37 @@ fn cryptomatte_click_commits_one_stable_object_id() {
         assert_eq!(sel.objects.into_iter().collect::<Vec<_>>(), ids);
         assert_eq!(sel.layer, "Object");
     }
+    h.run("attr.set",json!({"path":effect,"attr":bae_model::effect::param_attr(3),"value":{"type":"bool","value":false}}));
+    h.frame(Vec::new(), Modifiers::NONE);
+    let result = h.click(400., 125., Modifiers::NONE);
+    h.apply(&result);
+    let value = h.value(&effect, &bae_model::effect::param_attr(1));
+    assert_eq!(
+        exr_controls::read::<CryptoSelection>(value.as_ref()).objects,
+        [98].into()
+    );
+    h.session().lock().selected_effects = vec![effect.clone()];
+    // Set to a pass this footage has not, as from another project: a click chooses anew.
+    let gone = exr_controls::value(&CryptoSelection {
+        layer: "Gone".into(),
+        objects: [7].into(),
+    });
+    let attr = bae_model::effect::param_attr(1);
+    h.run(
+        "attr.set",
+        json!({"path": effect, "attr": attr, "value": gone}),
+    );
+    h.frame(Vec::new(), Modifiers::NONE);
+    let result = h.click(400., 125., Modifiers::SHIFT);
+    h.apply(&result);
+    let sel: CryptoSelection = exr_controls::read(h.value(&effect, &attr).as_ref());
+    assert_eq!(
+        (sel.layer.as_str(), sel.objects),
+        ("Object", [99_u32].into())
+    );
 }
 
-fn point_viewer() -> (H, std::sync::Arc<bae_app::Registry<dyn bae_render::Effect>>) {
+pub(super) fn point_viewer() -> (H, std::sync::Arc<bae_app::Registry<dyn bae_render::Effect>>) {
     let mut h = H::new();
     let mut app = bae_app::AppBuilder::new();
     app.add_module(bae_effects::EffectsModule);

@@ -7,71 +7,146 @@
 //! like AE shows unavailable items. Applying runs `effect.apply` (bae-motion).
 
 pub(crate) mod browser;
+mod colorama_ui;
 pub(crate) mod controls;
+mod curves_ui;
+pub mod dictionary;
+mod eq_response;
 mod exr;
+mod greyed;
+mod hue_range_ui;
+mod levels_ui;
+mod lumetri_curve;
+mod lumetri_ui;
 pub(crate) mod lut;
-mod pinyin;
+pub mod manager;
+pub(crate) mod plugin_ui;
 pub(crate) mod pseudo;
 pub(crate) mod renumber;
+pub(crate) mod warp_grid;
 
-pub(crate) use bae_ui_panels::effect_controls::plugin_ui;
-pub use bae_ui_panels::effects::{
-    APPLY, AeEffect, EffectRegistries, param_label_of, same_in_chinese,
-};
-pub(crate) use bae_ui_panels::effects::{
-    EffectDrag, chinese, definition, instance_controls, instance_name, is_missing, layer_of,
-    param_label, param_of, param_position, popup_of, registries, reorder_index, shown_name,
-    slider_range,
-};
-#[cfg(test)]
-pub(crate) use bae_ui_panels::effects::{
-    ae_params, below_project_depth, effect_name, global, gpu_accelerated, layer_masks,
-    option_labels,
-};
-pub(crate) use bae_ui_panels::effects::{listed_category, manager};
-pub use bae_ui_panels::presets::LAST as LAST_PRESET;
 pub(crate) use plugin_ui::color_picker as plugin_color_picker;
 
-#[cfg(test)]
-use bae_model::EffectDef;
-use bae_model::{PrimPath, Stage};
+use bae_model::{EffectDef, EffectParamDef, PrimPath, PrimType, Stage};
 use bae_render::effect::registry_id;
 use bae_ui::i18n;
 use bae_ui::menu::{MenuItemSpec, MenuPos};
 use bae_ui::{ActionHandler, Invocation, PanelContext};
 use serde_json::json;
 
+use crate::args;
 use crate::common;
 use crate::session::SharedSession;
 use crate::why;
+use dictionary::Text as DictionaryText;
 
+/// Action: apply the effect `{"match_name": …}` to the selected layers.
+pub const APPLY: &str = "motion.effect.apply";
 /// Action: Effect ▸ Last Effect (apply the last applied effect again).
 pub const LAST_EFFECT: &str = "motion.effect.last_effect";
+/// Action: Apply Recently Used Animation Preset (AE: Cmd+Opt+Shift+F, the
+/// newest of Animation ▸ Recent Animation Presets).
+pub const LAST_PRESET: &str = "motion.anim.recent_animation_preset";
 /// Action: Effect ▸ Remove All (every effect of the selected layers).
 pub const REMOVE_ALL: &str = "motion.effect.remove_all";
+
+pub use crate::catalog::AeEffect;
+pub use browser::{PluggedTool, PluggedTools};
 
 /// Every AE 26 effect of the Effect menu (299 in 22 categories; from the
 /// command catalog).
 pub fn directory() -> &'static [AeEffect] {
-    bae_ui_panels::effects::set_directory(crate::catalog::ae_effects);
-    bae_ui_panels::effects::directory()
+    crate::catalog::ae_effects()
+}
+
+/// Whether AE's Chinese UI shows `en` as is: effects whose Chinese name is
+/// the English one (CC effects, Keylight, Mocha AE …).
+pub fn same_in_chinese(en: &str) -> bool {
+    directory().iter().any(|e| e.name == en && e.name_zh == en)
 }
 
 /// The Chinese names of AE's effects, for the menu and the panels
 /// (`bae_ui::i18n`; categories come with the menu table). Existing UI terms
 /// are not overridden.
 pub(crate) fn register_i18n() {
-    i18n::register(bae_ui_panels::values::ZH);
     let pairs: Vec<(&'static str, &'static str)> = directory()
         .iter()
         .filter(|e| !i18n::has_translation(e.name))
         .map(|e| (e.name, e.name_zh))
         .collect();
     i18n::register(&pairs);
-    i18n::register(&[(
+    i18n::register_table!(&[(
         "Click to add a point. Drag to adjust. Shift-drag vertically. Ctrl/Cmd-click to remove.",
         "单击添加控制点，拖动调整。按住 Shift 垂直拖动，按住 Ctrl 或 Command 单击移除。",
     )]);
+}
+
+use bae_effects::registries::chinese;
+use bae_effects::registries::global;
+pub use bae_effects::registries::{
+    EffectRegistries, ae_params, definition, param_position, registries,
+};
+
+/// A translated caption never changes the name used by the project or expressions.
+pub(crate) fn plugin_caption(match_name: &str, id: u32, name: &str) -> Option<String> {
+    dictionary::lookup(match_name, DictionaryText::Parameter(id), name)
+}
+
+pub fn param_label(match_name: &str, param: &EffectParamDef) -> String {
+    plugin_caption(match_name, param.id, &param.name)
+        .unwrap_or_else(|| bae_effects::registries::param_label(match_name, param))
+}
+
+pub fn param_label_of(match_name: &str, id: u32) -> Option<String> {
+    let def = definition(match_name)?;
+    Some(param_label(match_name, def.param(id)?))
+}
+
+/// The menu and browser also have entries without a loaded definition.
+fn listed_name(match_name: &str, name: &str) -> String {
+    dictionary::lookup(match_name, DictionaryText::Name, name).unwrap_or_else(|| {
+        crate::catalog::ae_effect(match_name)
+            .filter(|_| chinese())
+            .map_or(name, |e| e.name_zh)
+            .to_owned()
+    })
+}
+
+/// Localized effect name of `match_name` (AE directory, then the definition).
+pub(crate) fn effect_name(match_name: &str, def: Option<&EffectDef>) -> String {
+    if let Some(e) = crate::catalog::ae_effect(match_name) {
+        return listed_name(match_name, e.name);
+    }
+    match def {
+        Some(d) if d.plugin.is_some() => listed_name(match_name, &d.name),
+        Some(d) => i18n::tr(&d.name).to_owned(),
+        None => match_name.to_owned(),
+    }
+}
+
+/// Whether AE marks `match_name` as GPU accelerated (the badge after the fx
+/// switch in Effect Controls): AE's published flag for its own effects, the
+/// definition's for plugin effects.
+pub(crate) fn gpu_accelerated(match_name: &str, def: Option<&EffectDef>) -> bool {
+    match directory().iter().find(|e| e.match_name == match_name) {
+        Some(e) => e.capabilities & 8 != 0,
+        None => def.is_some_and(|d| d.gpu),
+    }
+}
+
+/// Whether AE marks the effect with its warning triangle: it works in fewer
+/// bits per channel than the project (an 8-bpc effect in a 16 or 32 bpc
+/// project; the depths AE lists for its own effects).
+pub(crate) fn below_project_depth(stage: &bae_model::Stage, match_name: &str) -> bool {
+    let bit = match bae_motion::project_settings::bit_depth(stage) {
+        8 => return false,
+        32 => 4,
+        _ => 2,
+    };
+    directory()
+        .iter()
+        .find(|e| e.match_name == match_name)
+        .is_some_and(|e| e.capabilities & bit == 0)
 }
 
 /// Brings to the front the Effect Controls that shows `layer`: one locked to
@@ -96,67 +171,523 @@ pub(crate) fn open_controls(cx: &mut PanelContext<'_>, layer: &PrimPath) {
                 format!("effect_controls:layer-{stamp}")
             }
         });
-    cx.invoke_with(bae_ui::action::ids::OPEN_PANEL, json!({ "id": id }));
+    cx.invoke_with(bae_ui::action::ids::OPEN_PANEL, args!({ "id": id }));
 }
 
-/// Drops `drag` on `layers` (one undo step); effects dragged off a layer are copied onto the
-/// others, selected there.
-pub(crate) fn drop_on(cx: &mut PanelContext<'_>, layers: &[PrimPath], drag: &EffectDrag) {
-    match drag {
-        EffectDrag::Effect(m) => apply(cx, layers, m),
-        EffectDrag::Preset(source, parts) => {
-            crate::presets::apply_to_layers(cx, layers, source, parts)
-        }
-        // Between two clips, never on a layer.
-        EffectDrag::Transition(_) => {}
-        EffectDrag::Existing(effects) => {
-            let own: Vec<PrimPath> = effects
-                .iter()
-                .filter_map(bae_motion::effect::layer_of_effect)
-                .collect();
-            let others: Vec<PrimPath> = layers
-                .iter()
-                .filter(|l| !own.contains(l))
-                .cloned()
-                .collect();
-            let (targets, refused) = applicable(cx, &others, false);
-            if targets.is_empty() {
-                if refused {
-                    refuse_lights_and_cameras(cx);
-                }
-                return;
+/// Whether the applied effect `effect` has no definition: its plug-in is not
+/// loaded (AE shows it as missing). Not one BAE leaves out on purpose.
+pub(crate) fn is_missing(stage: &bae_model::Stage, effect: &bae_model::PrimPath) -> bool {
+    let Some(match_name) = stage
+        .prim(effect)
+        .and_then(|p| bae_motion::query::static_value(&p, "match_name"))
+    else {
+        return false;
+    };
+    let Some(match_name) = match_name.as_str() else {
+        return false;
+    };
+    bae_model::effect::left_out(match_name).is_none()
+        && global().is_some_and(|r| r.def(match_name).is_none())
+}
+
+/// The name Effect Controls and the Timeline show: [`instance_name`], after
+/// AE's "Missing: " when the effect's plug-in is not loaded.
+pub(crate) fn shown_name(stage: &bae_model::Stage, effect: &bae_model::PrimPath) -> String {
+    let name = instance_name(stage, effect);
+    if is_missing(stage, effect) {
+        format!("{}{name}", i18n::tr("Missing: "))
+    } else {
+        name
+    }
+}
+
+/// The name an applied effect shows: its own, or — while it still has the
+/// effect's English default name ("Gaussian Blur", "Gaussian Blur 2") — the
+/// effect's name in the UI language (AE names effects in the language they
+/// were applied in; BAE stores the English one).
+pub(crate) fn instance_name(stage: &bae_model::Stage, effect: &bae_model::PrimPath) -> String {
+    let name = bae_motion::query::display_name_of(stage, effect);
+    let match_name = stage
+        .prim(effect)
+        .and_then(|v| bae_motion::query::static_value(&v, "match_name"))
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    named(&match_name, &name)
+}
+
+/// [`instance_name`] of an effect stored as `name`, which may be gone.
+pub(crate) fn named(match_name: &str, name: &str) -> String {
+    let def = global().and_then(|r| r.def(match_name));
+    let english_of_ae = crate::catalog::ae_effect(match_name)
+        .map(|e| e.name.to_owned())
+        .or_else(|| def.as_ref().map(|d| d.name.clone()));
+    let Some(english_of_ae) = english_of_ae else {
+        return name.to_owned();
+    };
+    let shown = effect_name(match_name, def.as_deref());
+    // (BAE gives a few names that are not written as AE's: "Change To Color".)
+    let own = def.as_ref().map(|d| &d.name);
+    let english = own.filter(|own| name.starts_with(own.as_str()));
+    let english = english.unwrap_or(&english_of_ae);
+    if name == english {
+        return shown;
+    }
+    match name
+        .strip_prefix(english.as_str())
+        .and_then(|r| r.strip_prefix(' '))
+    {
+        Some(n) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => format!("{shown} {n}"),
+        _ => name.to_owned(),
+    }
+}
+
+/// The edits (`attr.set_many`) that follow the user's since revision `before`
+/// ([`bae_aex::effect::dialog::before`]), as in AE: a color picked for an effect
+/// BAE draws sets the sliders it stands for ([`bae_effects::picked_sliders`]).
+/// `now`: the time of an effect's composition.
+pub fn picked_colors(
+    stage: &bae_model::Stage,
+    before: u64,
+    now: &dyn Fn(&bae_model::PrimPath) -> bae_model::Time,
+) -> Vec<serde_json::Value> {
+    let events = stage.changes_since(before).into_iter().flatten();
+    let mut edits = Vec::new();
+    for change in events.flat_map(|event| &event.changes) {
+        let bae_model::Change::AttrChanged { path, attr, .. } = change else {
+            continue;
+        };
+        let sliders = || {
+            let id = bae_model::effect::param_id(attr)?;
+            let name = stage.prim(path)?.value("match_name")?.as_str()?.to_owned();
+            bae_effects::picked_sliders(&name, id, [0.0; 4])?;
+            if bae_aex::effect::dialog::renders(&name) {
+                return None;
             }
-            let trees: Vec<_> = bae_motion::copy_content(cx.stage, effects)
-                .into_iter()
-                .map(|c| c.tree)
-                .collect();
-            let before = targets
-                .iter()
-                .flat_map(|l| bae_motion::effect::effects_of(cx.stage, l))
-                .collect();
-            common::session(cx.resources)
-                .lock()
-                .expect(crate::session::Pending::NewEffects {
-                    layers: targets.clone(),
-                    before,
-                });
-            cx.invoke_with(
-                "effect.paste",
-                json!({"layers": targets, "effects": trees, "selected": []}),
-            );
+            let eval = &mut bae_anim::Evaluator::new();
+            let picked = crate::common::current_value(eval, stage, path, attr, now(path))?;
+            let bae_model::Value::Color(picked) = picked else {
+                return None;
+            };
+            bae_effects::picked_sliders(&name, id, picked)
+        };
+        let Some(sliders) = sliders() else {
+            continue;
+        };
+        let time = bae_motion::query::to_key_time(stage, path, now(path));
+        edits.extend(sliders.map(|(id, v)| {
+            let attr = bae_model::effect::param_attr(id);
+            args!({"path": path, "attr": attr, "time": time, "value": bae_model::Value::Float(v)})
+        }));
+    }
+    edits
+}
+
+/// Localized popup options of `param` of effect `match_name`.
+pub(crate) fn option_labels(match_name: &str, param: &EffectParamDef) -> Vec<String> {
+    let bae_model::effect::ParamKind::Popup { options } = &param.kind else {
+        return Vec::new();
+    };
+    let info = chinese().then(|| global()?.info(match_name)).flatten();
+    let translated = info.as_ref().and_then(|info| {
+        info.param_options_zh
+            .iter()
+            .find(|(id, zh)| *id == param.id && zh.len() == options.len())
+    });
+    let literal = chinese()
+        && crate::catalog::ae_effect(match_name).is_none()
+        && definition(match_name).is_some_and(|d| d.plugin.is_some());
+    option_texts(match_name, param.id, options, |i, source| {
+        translated.map_or_else(
+            || if literal { source } else { i18n::tr(source) }.to_owned(),
+            |(_, zh)| zh[i].clone(),
+        )
+    })
+}
+
+// Count separators as slots so later items keep their one-based indices.
+fn option_texts(
+    match_name: &str,
+    id: u32,
+    options: &[String],
+    fallback: impl Fn(usize, &str) -> String,
+) -> Vec<String> {
+    options
+        .iter()
+        .enumerate()
+        .map(|(i, source)| {
+            dictionary::lookup(match_name, DictionaryText::Option(id, i + 1), source)
+                .unwrap_or_else(|| fallback(i, source))
+        })
+        .collect()
+}
+
+/// The items of the popup `param` of the effect `prim`: a Dropdown Menu
+/// Control's own (`menu_items`, a JSON list written by scripts'
+/// setPropertyParameters and the .aep reader), else the definition's.
+pub(crate) fn popup_items(
+    stage: &Stage,
+    effect: &PrimPath,
+    def: &EffectDef,
+    param: &EffectParamDef,
+) -> Vec<String> {
+    if def.match_name == "ADBE Dropdown Control"
+        && param.id == 1
+        && let Some(items) = stage
+            .prim(effect)
+            .and_then(|p| bae_motion::query::static_value(&p, "menu_items"))
+        && let Some(items) = items.as_str().and_then(|s| serde_json::from_str(s).ok())
+    {
+        return items;
+    }
+    if let Some((items, _)) = ocio_menu(stage, effect, def, param, 0) {
+        return items;
+    }
+    option_labels(&def.match_name, param)
+}
+
+/// A menu of an OCIO effect in a project OCIO manages the colors of, and the item it is at with
+/// the value `n`: they are the project's configuration's.
+pub(crate) fn ocio_menu(
+    stage: &Stage,
+    effect: &PrimPath,
+    def: &EffectDef,
+    param: &EffectParamDef,
+    n: i64,
+) -> Option<(Vec<String>, i64)> {
+    if !def.match_name.starts_with("ADBE OCIO ") {
+        return None;
+    }
+    let project = bae_render::project_working_space(stage).ocio_project()?;
+    let prim = stage.prim(effect);
+    let display = prim
+        .as_ref()
+        .and_then(|p| p.value(&bae_model::effect::param_attr(2))?.as_f64());
+    let at = (n, display.map_or(1, |v| v as i64));
+    bae_effects::ocio_menu(&def.match_name, param.id, project, at)
+}
+
+/// Large plug-ins can rename over a thousand controls in one operation.
+/// The timeline and Effect Controls share one parse per document revision.
+pub(crate) fn instance_controls(
+    stage: &Stage,
+    effect: &PrimPath,
+) -> Option<std::rc::Rc<bae_aex::effect::dialog::ParamControls>> {
+    use bae_aex::effect::dialog::{self, ParamControls};
+    use std::{cell::RefCell, collections::HashMap, rc::Rc};
+    let prim = stage.prim(effect)?;
+    prim.attr(bae_model::effect::AEX_CONTROLS_ATTR)?;
+    #[derive(Default)]
+    struct Cache {
+        revision: u64,
+        entries: HashMap<PrimPath, Rc<ParamControls>>,
+    }
+    thread_local! {
+        static CACHE: RefCell<Cache> = RefCell::default();
+    }
+    Some(CACHE.with_borrow_mut(|cache| {
+        if cache.revision != stage.revision() {
+            cache.entries.clear();
+            cache.revision = stage.revision();
+        }
+        cache
+            .entries
+            .entry(effect.clone())
+            .or_insert_with(|| Rc::new(dialog::controls(stage, effect)))
+            .clone()
+    }))
+}
+
+/// Gives `param` the name its plug-in gave it in an instance.
+pub(crate) fn rename(param: &mut EffectParamDef, control: &bae_aex::effect::dialog::ParamUi) {
+    // (A checkbox with its text beside the box has none there either.)
+    if !param.flags.nameless || !control.name.trim().is_empty() {
+        param.name.clone_from(&control.name);
+    }
+}
+
+/// Where Effect Controls write what a checkbox is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum BoxText {
+    /// In the name column, like any parameter's name.
+    Name,
+    /// Beside the box; the name column is empty.
+    Beside,
+    /// Its name in the name column, and this beside the box.
+    Both(String),
+}
+
+/// [`BoxText`] of checkbox `param` of `def`, as AE has it: a plug-in (`plugin`, when it is
+/// installed) says it itself, for AE's own effects there is a list.
+pub(crate) fn box_text(
+    def: &EffectDef,
+    param: &EffectParamDef,
+    plugin: Option<&bae_aex::effect::AexEffect>,
+) -> BoxText {
+    if param.flags.nameless {
+        return BoxText::Beside;
+    }
+    if def.plugin.is_some() || bae_model::effect::is_pseudo(&def.match_name) {
+        let beside = plugin.and_then(|fx| fx.beside_box(param.id));
+        let beside = beside.filter(|text| !text.trim().is_empty());
+        return beside.map_or(BoxText::Name, |text| {
+            BoxText::Both(
+                dictionary::lookup(&def.match_name, DictionaryText::Checkbox(param.id), text)
+                    .unwrap_or_else(|| text.to_owned()),
+            )
+        });
+    }
+    match bae_effects::box_text(&def.match_name, param.id) {
+        bae_effects::BoxText::Name => BoxText::Name,
+        bae_effects::BoxText::Beside => BoxText::Beside,
+        bae_effects::BoxText::Both(en, zh) => BoxText::Both(
+            dictionary::lookup(&def.match_name, DictionaryText::Checkbox(param.id), en)
+                .unwrap_or_else(|| if chinese() { zh } else { en }.to_owned()),
+        ),
+    }
+}
+
+/// The layers a layer parameter of `effect` can be set to, as AE's menu has them
+/// (26.2.1): by number and name, without cameras and lights, whose numbers are left out.
+pub(crate) fn layer_choices(stage: &Stage, effect: &PrimPath) -> Vec<(PrimPath, String)> {
+    let layers = layer_of(effect)
+        .and_then(|l| bae_motion::query::owning_comp(stage, &l))
+        .map(|comp| bae_motion::query::comp_layers(stage, &comp))
+        .unwrap_or_default();
+    let has_picture = |l: &PrimPath| {
+        let kind = bae_motion::query::layer_kind(stage, l);
+        !matches!(kind.as_deref(), Some("camera" | "light"))
+    };
+    (1..)
+        .zip(layers)
+        .filter(|(_, l)| has_picture(l))
+        .map(|(n, l)| {
+            let name = bae_motion::query::display_name_of(stage, &l);
+            (l, format!("{n}. {name}"))
+        })
+        .collect()
+}
+
+/// For a layer parameter `attr` of `effect`: the attribute that says how much of the
+/// layer is read, and what it starts as.
+pub(crate) fn layer_stage(stage: &Stage, effect: &PrimPath, attr: &str) -> Option<(String, i64)> {
+    let (_, param) = param_of(stage, effect, attr)?;
+    matches!(param.kind, bae_model::effect::ParamKind::Layer).then_some(())?;
+    let menu = bae_model::effect::param_attr(bae_model::effect::layer_stage_id(param.id));
+    let first = param_of(stage, effect, &menu).and_then(|(_, p)| p.default);
+    Some((menu, stage_number(first)))
+}
+
+/// The entry of [`bae_model::effect::LAYER_STAGES`] `value` is, from 1.
+pub(crate) fn stage_number(value: Option<bae_model::Value>) -> i64 {
+    let menu = value.and_then(|v| v.as_f64());
+    menu.map_or(1, |n| (n.round() as i64).clamp(1, 3))
+}
+
+/// Whether `attr` of `effect` is no parameter but how much of the layer of one is read
+/// ([`bae_model::effect::layer_stage_id`]): AE has no row for it.
+pub(crate) fn is_layer_stage(stage: &Stage, effect: &PrimPath, attr: &str) -> bool {
+    let first = bae_model::effect::layer_stage_id(0);
+    let Some(id) = bae_model::effect::param_id(attr).filter(|id| *id > first) else {
+        return false;
+    };
+    let layer = bae_model::effect::param_attr(id - first);
+    param_of(stage, effect, &layer)
+        .is_some_and(|(_, p)| matches!(p.kind, bae_model::effect::ParamKind::Layer))
+        && param_of(stage, effect, attr).is_none_or(|(_, p)| p.flags.hidden)
+}
+
+/// The items of `attr` when it is a popup of the effect `effect` (the
+/// Timeline's dropdown).
+pub(crate) fn popup_of(stage: &Stage, effect: &PrimPath, attr: &str) -> Option<Vec<String>> {
+    let match_name = bae_motion::query::static_value(&stage.prim(effect)?, "match_name")?;
+    let def = global()?.def(match_name.as_str()?)?;
+    let param = def.param(bae_model::effect::param_id(attr)?)?;
+    if let Some(items) =
+        instance_controls(stage, effect).and_then(|c| c.get(&param.id)?.choices.clone())
+    {
+        return Some(option_texts(&def.match_name, param.id, &items, |_, s| {
+            s.to_owned()
+        }));
+    }
+    matches!(param.kind, bae_model::effect::ParamKind::Popup { .. })
+        .then(|| popup_items(stage, effect, &def, param))
+}
+
+/// The match name and definition of the parameter `attr` of the effect
+/// `effect` (`None` for other attributes and prims).
+pub(crate) fn param_of(
+    stage: &Stage,
+    effect: &PrimPath,
+    attr: &str,
+) -> Option<(String, EffectParamDef)> {
+    let match_name = bae_motion::query::static_value(&stage.prim(effect)?, "match_name")?;
+    let match_name = match_name.as_str()?.to_owned();
+    let def = global()?.def(&match_name)?;
+    let param = def.param(bae_model::effect::param_id(attr)?)?.clone();
+    Some((match_name, param))
+}
+
+/// A slider's range in Effect Controls: the instance's own (Edit Value…),
+/// else the definition's. `None` for other parameters.
+pub(crate) fn slider_range(
+    stage: &Stage,
+    effect: &PrimPath,
+    param: &EffectParamDef,
+) -> Option<[f64; 2]> {
+    let bae_model::effect::ParamKind::Slider {
+        slider_min,
+        slider_max,
+        ..
+    } = param.kind
+    else {
+        return None;
+    };
+    let own = stage.prim(effect).and_then(|p| {
+        bae_motion::query::static_value(&p, &bae_motion::effect::slider_range_attr(param.id))
+    });
+    Some(match own {
+        Some(bae_model::Value::Vec2(range)) => range,
+        _ => [slider_min, slider_max],
+    })
+}
+
+/// The layer an effect instance belongs to.
+pub(crate) fn layer_of(effect: &PrimPath) -> Option<PrimPath> {
+    bae_motion::effect::layer_of_effect(effect)
+}
+
+/// Masks of the layer `effect` is on, Mask 1 first (AE's mask popups).
+pub(crate) fn layer_masks(stage: &Stage, effect: &PrimPath) -> Vec<PrimPath> {
+    let Some(masks) = layer_of(effect).and_then(|l| l.child("masks").ok()) else {
+        return Vec::new();
+    };
+    stage
+        .children(&masks)
+        .into_iter()
+        .filter(|m| stage.prim(m).is_some_and(|v| v.is_a(&PrimType::MASK)))
+        .collect()
+}
+
+/// An effect or animation preset dragged from Effects & Presets onto a layer
+/// (in the Timeline or the viewer) or into Effect Controls; or effects of a
+/// layer dragged from Effect Controls or the Timeline.
+#[derive(Clone, Debug)]
+pub(crate) enum EffectDrag {
+    Effect(String),
+    Preset(crate::presets::PresetSource, crate::presets::Parts),
+    /// Effect instances, in stack order: reordered within their layer, copied
+    /// onto another (AE).
+    Existing(std::sync::Arc<[PrimPath]>),
+}
+
+impl EffectDrag {
+    /// Apply it to `layers` (one undo step); effects dragged off a layer are
+    /// copied onto the others, selected there.
+    pub(crate) fn apply(&self, cx: &mut PanelContext<'_>, layers: &[PrimPath]) {
+        match self {
+            EffectDrag::Effect(m) => apply(cx, layers, m),
+            EffectDrag::Preset(source, parts) => {
+                crate::presets::apply_to_selection(cx, layers, source, parts)
+            }
+            EffectDrag::Existing(effects) => {
+                let own: Vec<PrimPath> = effects
+                    .iter()
+                    .filter_map(bae_motion::effect::layer_of_effect)
+                    .collect();
+                let others: Vec<PrimPath> = layers
+                    .iter()
+                    .filter(|l| !own.contains(l))
+                    .cloned()
+                    .collect();
+                let (targets, refused) = applicable(cx, &others, false);
+                if targets.is_empty() {
+                    if refused {
+                        refuse_lights_and_cameras(cx);
+                    }
+                    return;
+                }
+                let trees: Vec<_> = bae_motion::copy_content(cx.stage, effects)
+                    .into_iter()
+                    .map(|c| c.tree)
+                    .collect();
+                let before = targets
+                    .iter()
+                    .flat_map(|l| bae_motion::effect::effects_of(cx.stage, l))
+                    .collect();
+                common::session(cx.resources)
+                    .lock()
+                    .expect(crate::session::Pending::NewEffects {
+                        layers: targets.clone(),
+                        before,
+                    });
+                cx.invoke_with(
+                    "effect.paste",
+                    json!({"layers": targets, "effects": trees, "selected": []}),
+                );
+            }
+        }
+    }
+
+    /// What dragging `effect` takes: the selected effects of its layer when
+    /// it is one of them, else just it.
+    pub(crate) fn existing(
+        stage: &bae_model::Stage,
+        session: &SharedSession,
+        effect: &PrimPath,
+    ) -> Self {
+        let selected = session.lock().selected_effects.clone();
+        let effects: Vec<PrimPath> = match bae_motion::effect::layer_of_effect(effect) {
+            Some(layer) if selected.contains(effect) => {
+                bae_motion::effect::effects_of(stage, &layer)
+                    .into_iter()
+                    .filter(|e| selected.contains(e))
+                    .collect()
+            }
+            _ => vec![effect.clone()],
+        };
+        EffectDrag::Existing(effects.into())
+    }
+
+    /// Effects of `layer` it reorders when dropped there.
+    pub(crate) fn moved_within(&self, layer: &PrimPath) -> Option<&[PrimPath]> {
+        match self {
+            EffectDrag::Existing(effects)
+                if effects
+                    .iter()
+                    .all(|e| bae_motion::effect::layer_of_effect(e).as_ref() == Some(layer)) =>
+            {
+                Some(effects)
+            }
+            _ => None,
         }
     }
 }
 
-/// What dragging `effect` takes ([`EffectDrag::of`]).
-pub(crate) fn dragged(stage: &Stage, session: &SharedSession, effect: &PrimPath) -> EffectDrag {
-    EffectDrag::of(stage, &session.lock().selected_effects, effect)
+/// `effect.reorder`'s index for dropping `moved` before `target` (`None`:
+/// after the last): among the layer's other effects.
+pub(crate) fn reorder_index(
+    stage: &bae_model::Stage,
+    layer: &PrimPath,
+    moved: &[PrimPath],
+    target: Option<&PrimPath>,
+) -> usize {
+    let rest: Vec<PrimPath> = bae_motion::effect::effects_of(stage, layer)
+        .into_iter()
+        .filter(|e| !moved.contains(e))
+        .collect();
+    target
+        .and_then(|t| rest.iter().position(|e| e == t))
+        .unwrap_or(rest.len())
 }
 
 /// The layers of `layers` that can take an effect (AE: not lights or
 /// cameras; audio layers only audio effects), and whether a light or camera
 /// was left out.
-fn applicable(cx: &PanelContext<'_>, layers: &[PrimPath], audio: bool) -> (Vec<PrimPath>, bool) {
+pub(crate) fn applicable(
+    cx: &PanelContext<'_>,
+    layers: &[PrimPath],
+    audio: bool,
+) -> (Vec<PrimPath>, bool) {
     let mut refused = false;
     let layers = layers
         .iter()
@@ -176,10 +707,11 @@ fn applicable(cx: &PanelContext<'_>, layers: &[PrimPath], audio: bool) -> (Vec<P
 }
 
 /// Whether `match_name` is an audio effect (the only kind audio layers take).
-fn is_audio(cx: &PanelContext<'_>, match_name: &str) -> bool {
+pub(crate) fn is_audio(cx: &PanelContext<'_>, match_name: &str) -> bool {
     registries(cx.resources)
         .and_then(|r| r.def(match_name))
         .is_some_and(|d| d.category == "Audio")
+        || bae_model::effect::is_plugin_sound_effect(match_name)
 }
 
 /// AE's message when an effect only met lights and cameras.
@@ -194,6 +726,18 @@ pub(crate) fn refuse_lights_and_cameras(cx: &PanelContext<'_>) {
 /// Applies `match_name` to the `layers` that can take it (one undo step) and
 /// remembers it for Effect ▸ Last Effect.
 pub(crate) fn apply(cx: &mut PanelContext<'_>, layers: &[PrimPath], match_name: &str) {
+    // AE brings Effect Controls to the front with the new effect.
+    if let Some(layer) = put_on(cx, layers, match_name) {
+        open_controls(cx, &layer);
+    }
+}
+
+/// [`apply`] with the panels as they are; the first layer it goes on.
+pub(crate) fn put_on(
+    cx: &mut PanelContext<'_>,
+    layers: &[PrimPath],
+    match_name: &str,
+) -> Option<PrimPath> {
     let none = layers.is_empty();
     let (layers, refused) = applicable(cx, layers, is_audio(cx, match_name));
     if layers.is_empty() {
@@ -203,7 +747,7 @@ pub(crate) fn apply(cx: &mut PanelContext<'_>, layers: &[PrimPath], match_name: 
             let why = if none { why::NO_LAYER } else { why::ONLY_SOUND };
             why::say(cx, APPLY, why);
         }
-        return;
+        return None;
     }
     let layers = layers.as_slice();
     // AE selects the layers the effect goes on (a drop's target too) and the
@@ -223,12 +767,28 @@ pub(crate) fn apply(cx: &mut PanelContext<'_>, layers: &[PrimPath], match_name: 
     }
     cx.invoke_with(
         "effect.apply",
-        json!({"layers": layers, "match_name": match_name}),
+        args!({"layers": layers, "match_name": match_name}),
     );
-    // AE brings Effect Controls to the front with the new effect.
-    if let Some(layer) = layers.first() {
-        open_controls(cx, layer);
-    }
+    common::session(cx.resources).lock().last_effect = Some(match_name.to_owned());
+    layers.first().cloned()
+}
+
+/// Puts `match_name` on a new comp-size solid at the top of the active composition, or on a new
+/// adjustment layer right above the selected layers (AE: Edit ▸ Quick Apply), as one undo step.
+pub(crate) fn apply_to_new_layer(cx: &mut PanelContext<'_>, match_name: &str, adjustment: bool) {
+    let def = registries(cx.resources).and_then(|r| r.def(match_name));
+    let name = effect_name(match_name, def.as_deref());
+    let Some(new_layer) = crate::presets::new_layer(cx, &name, adjustment) else {
+        return why::say(cx, APPLY, why::NO_COMP);
+    };
+    cx.invoke_with(
+        "effect.apply",
+        args!({"match_name": match_name, "new_layer": new_layer}),
+    );
+    cx.invoke_with(
+        bae_ui::action::ids::OPEN_PANEL,
+        args!({"id": "effect_controls"}),
+    );
     common::session(cx.resources).lock().last_effect = Some(match_name.to_owned());
 }
 
@@ -306,7 +866,7 @@ impl ActionHandler for EffectActions {
             }
             REMOVE_ALL => {
                 if !layers.is_empty() {
-                    cx.invoke_with("effect.remove_all", json!({"layers": layers}));
+                    cx.invoke_with("effect.remove_all", args!({"layers": layers}));
                 }
                 true
             }
@@ -344,7 +904,7 @@ pub(crate) fn remove_all_enabled(cx: &bae_ui::menu::MenuContext<'_>) -> bool {
 /// How an effect's menu title sorts: as itself in English; in Chinese
 /// lowercased with each character as its pinyin, so Chinese names fall among
 /// the Latin ones as in AE 26 (场深度 before Cryptomatte, #730).
-fn menu_sort_key(title: &str) -> String {
+pub(crate) fn menu_sort_key(title: &str) -> String {
     if bae_ui::i18n::lang() != bae_ui::i18n::Lang::Zh {
         return title.to_owned();
     }
@@ -376,9 +936,10 @@ fn zh_sort_key(title: &str) -> String {
     }
     let mut out = String::with_capacity(title.len() * 2);
     for c in title.chars() {
-        match pinyin::PINYIN.binary_search_by_key(&c, |(k, _)| *k) {
-            Ok(i) => out.push_str(pinyin::PINYIN[i].1),
-            Err(_) => out.extend(c.to_lowercase()),
+        match bae_ui::find::syllable(c) {
+            // (AE sorts ü as u.)
+            Some(syllable) => out.push_str(&syllable.replace('v', "u")),
+            None => out.extend(c.to_lowercase()),
         }
     }
     out
@@ -389,21 +950,167 @@ fn zh_sort_key(title: &str) -> String {
 type EffectMenu = (Vec<&'static str>, Vec<MenuPos>, MenuPos);
 static EFFECT_MENU: std::sync::OnceLock<EffectMenu> = std::sync::OnceLock::new();
 
-/// Effect ▸ Manage Effects...
-pub(crate) fn open_manager(cx: &PanelContext<'_>) {
-    if let Some(manager) = manager::EffectManager::new(cx.resources) {
-        let dialogs = crate::dialogs::shared(cx.resources);
-        dialogs.lock().open = Some(crate::dialogs::Dialog::EffectManager(Box::new(manager)));
-    }
-}
-
 /// Records where the Effect menu is (the menu builder does).
 pub(crate) fn remember_menu(path: &[&'static str], levels: &[MenuPos], category: MenuPos) {
     let _ = EFFECT_MENU.set((path.to_vec(), levels.to_vec(), category));
 }
 
+/// The category an effect is listed under: a plug-in may name none.
+fn listed_category(category: &str) -> &str {
+    if category.trim().is_empty() {
+        "Uncategorized"
+    } else {
+        category
+    }
+}
+
+/// Only the standard Effect submenus have UI translation keys.
+pub fn standard_category(category: &str) -> bool {
+    category == "Uncategorized" || crate::catalog::effect_categories().contains(&category)
+}
+
+fn category_title(name: &str) -> &str {
+    if standard_category(name) {
+        bae_ui::tr(name)
+    } else {
+        name
+    }
+}
+
 /// Menu ids of plug-in effects.
 const PLUGIN_ITEM: &str = "motion.effect.plugin.";
+
+/// The plug-ins' effects (BAE plug-ins, AE plug-ins) that the Effect menu has beside
+/// those of AE's directory.
+fn of_plugins(
+    defs: &bae_app::Registry<bae_model::EffectDef>,
+) -> Vec<std::sync::Arc<bae_model::EffectDef>> {
+    let known: std::collections::HashSet<&str> = directory().iter().map(|e| e.match_name).collect();
+    defs.snapshot()
+        .iter()
+        .map(|entry| entry.item().clone())
+        .filter(|def| def.plugin.is_some() && !known.contains(def.match_name.as_str()))
+        .filter(|def| def.category != bae_model::effect::UNLISTED)
+        .collect()
+}
+
+/// An effect in the menu that opens on a layer.
+struct InMenu {
+    title: String,
+    match_name: String,
+    /// Not greyed: BAE has it.
+    there: bool,
+}
+
+/// The categories of the Effect menu, sorted by their localized names as in the menu bar.
+fn menu_categories(plugins: &[std::sync::Arc<bae_model::EffectDef>]) -> Vec<String> {
+    let mut all: Vec<String> = crate::catalog::effect_categories()
+        .iter()
+        .map(|c| (*c).to_owned())
+        .collect();
+    let mut known: std::collections::HashSet<&str> = all.iter().map(String::as_str).collect();
+    let more: Vec<String> = plugins
+        .iter()
+        .map(|def| listed_category(&def.category))
+        .filter(|c| known.insert(c))
+        .map(str::to_owned)
+        .collect();
+    all.extend(more);
+    all.sort_by_cached_key(|c| category_title(c).to_owned());
+    all
+}
+
+/// The effects of a category as in the menu bar: After Effects' own, then the plug-ins'.
+fn menu_effects(
+    category: &str,
+    plugins: &[std::sync::Arc<bae_model::EffectDef>],
+    defs: Option<&bae_app::Registry<bae_model::EffectDef>>,
+) -> [Vec<InMenu>; 2] {
+    let has = |name: &str| defs.is_some_and(|d| d.contains(&registry_id(name)));
+    let own = directory().iter().filter(|e| e.category == category);
+    let own = own.map(|e| InMenu {
+        title: listed_name(e.match_name, e.name),
+        match_name: e.match_name.to_owned(),
+        there: has(e.match_name),
+    });
+    let more = plugins
+        .iter()
+        .filter(|def| listed_category(&def.category) == category);
+    let more = more.map(|def| InMenu {
+        title: listed_name(&def.match_name, &def.name),
+        match_name: def.match_name.clone(),
+        there: true,
+    });
+    let mut both = [own.collect::<Vec<_>>(), more.collect()];
+    for part in &mut both {
+        part.sort_by_cached_key(|e| menu_sort_key(&e.title));
+    }
+    both
+}
+
+/// What the Effect menu has below Remove All, in the menu that opens on a layer: a
+/// submenu for each category. Choosing an effect puts it on the selected layers.
+pub(crate) fn layer_menu(ui: &mut egui::Ui, cx: &mut PanelContext<'_>) {
+    if let Some(name) = choose_effect(ui, cx) {
+        cx.invoke_with(APPLY, args!({"match_name": name}));
+    }
+}
+
+/// The same categories in Effect Controls, where the target can be a locked layer.
+fn choose_effect(ui: &mut egui::Ui, cx: &PanelContext<'_>) -> Option<String> {
+    let mut chosen = None;
+    let defs = registries(cx.resources).map(|r| r.defs);
+    let plugins = defs.as_deref().map(of_plugins).unwrap_or_default();
+    let may = !bae_ui::read_only::ProjectReadOnly::of(cx.resources);
+    for category in menu_categories(&plugins) {
+        common::submenu(ui, category_title(&category), &mut |ui| {
+            let [own, more] = menu_effects(&category, &plugins, defs.as_deref());
+            let line = !own.is_empty() && !more.is_empty();
+            for (i, effect) in own.iter().chain(&more).enumerate() {
+                if line && i == own.len() {
+                    ui.separator();
+                }
+                let button = egui::Button::new(effect.title.as_str());
+                if ui.add_enabled(may && effect.there, button).clicked() {
+                    chosen = Some(effect.match_name.clone());
+                    ui.close();
+                }
+            }
+        });
+    }
+    chosen
+}
+
+/// [`layer_menu`] as lines of a system menu.
+pub(crate) fn native_layer_menu(
+    cx: &PanelContext<'_>,
+    enabled: bool,
+) -> Vec<bae_ui::native_menu::Item> {
+    use bae_ui::native_menu::Item;
+    let defs = registries(cx.resources).map(|r| r.defs);
+    let plugins = defs.as_deref().map(of_plugins).unwrap_or_default();
+    let may = enabled && !bae_ui::read_only::ProjectReadOnly::of(cx.resources);
+    menu_categories(&plugins)
+        .iter()
+        .map(|category| {
+            let [own, more] = menu_effects(category, &plugins, defs.as_deref());
+            let line = !own.is_empty() && !more.is_empty();
+            let item = |effect: InMenu| {
+                let params = args!({"match_name": effect.match_name});
+                let run = bae_ui::action::Invocation::with_params(APPLY, params);
+                Item::command(&effect.title, may && effect.there, run)
+            };
+            let mut items: Vec<Item> = own.into_iter().map(item).collect();
+            items.extend(line.then_some(Item::Separator));
+            items.extend(more.into_iter().map(item));
+            Item::Submenu {
+                label: category_title(category).to_owned(),
+                enabled: enabled && !items.is_empty(),
+                items,
+            }
+        })
+        .collect()
+}
 
 /// Plug-in effects (BAE plug-ins, AE plug-ins) not in AE's directory, in the
 /// Effect menu under their category, as AE lists installed plug-ins.
@@ -416,13 +1123,8 @@ pub(crate) fn publish_plugin_menu(
     let Some((path, levels, category)) = EFFECT_MENU.get() else {
         return;
     };
-    let known: std::collections::HashSet<&str> = directory().iter().map(|e| e.match_name).collect();
-    let items: Vec<(String, MenuItemSpec)> = defs
-        .snapshot()
-        .iter()
-        .map(|entry| entry.item().clone())
-        .filter(|def| def.plugin.is_some() && !known.contains(def.match_name.as_str()))
-        .filter(|def| def.category != bae_model::effect::UNLISTED)
+    let items: Vec<(String, MenuItemSpec)> = of_plugins(defs)
+        .into_iter()
         .map(|def| {
             let mut at = levels.clone();
             at.push(*category);
@@ -432,8 +1134,9 @@ pub(crate) fn publish_plugin_menu(
             let match_name = def.match_name.clone();
             let check = match_name.clone();
             let spec = MenuItemSpec::new(&submenu, def.name.clone(), APPLY)
+                .literal_in_group(standard_category(listed_category(&def.category)))
                 .workspace(workspace)
-                .params(json!({"match_name": match_name}))
+                .params(args!({"match_name": match_name}))
                 .at(at)
                 .enabled_when(move |cx| {
                     registries(cx.resources).is_some_and(|r| r.def(&check).is_some())
@@ -475,7 +1178,7 @@ pub(crate) fn menu_items(
             let match_name = e.match_name;
             let spec = MenuItemSpec::new(path, e.name, APPLY)
                 .workspace(workspace)
-                .params(json!({"match_name": match_name}))
+                .params(args!({"match_name": match_name}))
                 .at(at)
                 .enabled_when(move |cx| {
                     registries(cx.resources).is_some_and(|r| r.def(match_name).is_some())
@@ -492,6 +1195,7 @@ mod tests;
 
 #[cfg(test)]
 mod directory_tests {
+    use bae_app::Registry;
 
     use super::*;
 
@@ -502,8 +1206,8 @@ mod directory_tests {
     #[test]
     fn plugin_effects_join_the_effect_menu_under_their_category() {
         let _ = crate::menus::items();
-        let defs = bae_app::Registry::<EffectDef>::default();
-        let menu = bae_app::Registry::<MenuItemSpec>::default();
+        let defs = Registry::<EffectDef>::default();
+        let menu = Registry::<MenuItemSpec>::default();
         let owner = bae_app::Owner::plugin("vendor");
         let def = |match_name: &str, category: &str, plugin: bool| EffectDef {
             match_name: match_name.into(),
@@ -537,6 +1241,9 @@ mod directory_tests {
         let spec = menu.get(&id).unwrap();
         assert_eq!(spec.path.last().map(String::as_str), Some("Vendor"));
         assert_eq!(spec.title, "Vendor Glow");
+        assert!(spec.literal_title && spec.literal_parent);
+        assert!(standard_category("Stylize"));
+        assert!(!standard_category("Flow"));
         defs.unregister(&registry_id("Vendor Glow"));
         defs.unregister(&registry_id("Vendor Glow for Premiere"));
         publish_plugin_menu(&defs, &menu, &owner, "motion");
@@ -626,9 +1333,7 @@ pub(crate) use zh::ZH;
 
 /// Registers this module's Chinese strings and panel (`MotionUiModule::build`).
 pub(crate) fn register(app: &mut bae_app::AppBuilder) {
-    // (Before anything asks for a name.)
-    bae_ui_panels::effects::set_directory(crate::catalog::ae_effects);
-    bae_ui::i18n::register(ZH);
+    bae_ui::i18n::register_table!(ZH);
     crate::register_panel(
         app,
         "effects",

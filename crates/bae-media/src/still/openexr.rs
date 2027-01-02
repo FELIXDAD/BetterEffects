@@ -6,6 +6,7 @@ use bae_gpu::{
     channels::{Channel, ChannelInfo, ChannelKind, ChannelPlanes, FootageChannels},
     transfer, wgpu,
 };
+use bae_model::{ColdCollect, ColdSort};
 use exr::{
     block::{UncompressedBlock, reader::ChunksReader},
     error::UnitResult,
@@ -458,6 +459,14 @@ fn parallel_blocks_preserve_half_and_float_rows_and_reject_bad_data() {
     }
 }
 
+/// A Cryptomatte manifest is JSON. EXR's Text display maps each byte to
+/// one character, which would split a UTF-8 object name before parsing.
+fn embedded_manifest(value: &exr::meta::attribute::Text) -> String {
+    std::str::from_utf8(value.as_slice())
+        .map(str::to_owned)
+        .unwrap_or_else(|_| value.to_string())
+}
+
 fn channels(
     path: &Path,
     headers: &[Header],
@@ -479,7 +488,12 @@ fn channels(
             if k.starts_with("cryptomatte/")
                 && let AttributeValue::Text(v) = v
             {
-                attrs.insert(k, v.to_string());
+                let value = if k.ends_with("/manifest") {
+                    embedded_manifest(v)
+                } else {
+                    v.to_string()
+                };
+                attrs.insert(k, value);
             }
         }
         for (idx, ch) in h.channels.list.iter().enumerate() {
@@ -676,7 +690,7 @@ fn crypto_layers(
                 let id = bae_model::effect::exr::encoded_id(u32::from_str_radix(&hex, 16).ok()?);
                 Some((id, name))
             })
-            .collect();
+            .cold_map();
         // Two names can point at one pass: its table goes to the first.
         if !prefixes.remove(&prefix) {
             continue;
@@ -688,13 +702,48 @@ fn crypto_layers(
             dominant: Default::default(),
         });
     }
-    result.sort_by(|a, b| a.name.cmp(&b.name));
+    result.cold_sort_by(|a, b| a.name.cmp(&b.name));
     result
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn embedded_manifest_preserves_object_names_and_ids() {
+        use exr::meta::attribute::Text;
+
+        let json = r#"{"铝盖 33":"12345678","Café":"23456789","\u74f6":"3456789a"}"#;
+        let attrs = [
+            ("cryptomatte/1234567/name".into(), "Object".into()),
+            (
+                "cryptomatte/1234567/manifest".into(),
+                embedded_manifest(&Text::from_slice_unchecked(json.as_bytes())),
+            ),
+        ]
+        .into();
+        let channels = ["Object00.R", "Object00.G"].map(|name| Channel {
+            name: name.into(),
+            kind: ChannelKind::Float,
+        });
+        let groups = crypto_layers(
+            Path::new("fixture.exr"),
+            &attrs,
+            &channels,
+            ["Object".into()].into(),
+        );
+        let names = &groups[0].manifest;
+        assert_eq!(names[&0x12345678], "铝盖 33");
+        assert_eq!(names[&0x23456789], "Café");
+        assert_eq!(names[&0x3456789a], "瓶");
+    }
+
+    #[test]
+    fn non_utf8_manifest_keeps_the_previous_byte_mapping() {
+        let text = exr::meta::attribute::Text::from_slice_unchecked(b"{\"Caf\xe9\":\"12345678\"}");
+        assert_eq!(embedded_manifest(&text), r#"{"Café":"12345678"}"#);
+    }
 
     #[test]
     fn ranks_share_the_published_layer_prefix() {

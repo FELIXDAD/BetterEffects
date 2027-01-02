@@ -251,7 +251,8 @@ fn ae_presets_type_every_instance_of_an_effect_and_drop_name_marks() {
         panic!("{preset:?}")
     };
     // A leading tab marks the preset's own names; AE drops it.
-    assert_eq!(first.name.as_deref(), Some("Switch"));
+    // One nobody renamed is named as any new one.
+    assert_eq!(first.name, None);
     assert_eq!(second.name.as_deref(), Some("Switch 2"));
     assert_eq!(second.values["param:0001"], Value::Int(2));
     assert_eq!(second.definition, first.definition);
@@ -800,4 +801,69 @@ fn ae_presets_leave_the_value_under_an_expression_to_the_layer() {
     assert_eq!(without.values["param:0001"], Value::Vec2([360.0, 121.5]));
     assert_eq!(without.pixel_aspect, Some(0.9));
     assert!(without.fractions.is_empty());
+}
+
+#[test]
+fn ffx_path_parameter_follows_its_mask() {
+    const ID: u32 = 11010060;
+    let mn = "Example-11010060";
+    let mut pard = [0; 160];
+    pard[15] = 12; // Path
+    let effect = list(
+        b"sspc",
+        &[
+            list(b"parT", &[cstr(b"tdmn", mn), leaf(b"pard", &pard)]),
+            list(
+                b"tdgp",
+                &[
+                    cstr(b"tdmn", mn),
+                    list(b"tdbs", &[leaf(b"tdli", &37u32.to_be_bytes())]),
+                ],
+            ),
+        ],
+    );
+    let mask = |id: u32| {
+        let mut info = [0; 48];
+        info[8..12].copy_from_slice(&id.to_be_bytes());
+        [
+            leaf(b"mkif", &info),
+            list(b"tdgp", &[utf8_in(b"tdsn", "Matte")]),
+        ]
+        .concat()
+    };
+    let def = Arc::new(EffectDef {
+        match_name: "Example".into(),
+        name: "Example".into(),
+        category: String::new(),
+        plugin: None,
+        thread_safe: true,
+        gpu: false,
+        params: vec![EffectParamDef {
+            id: ID,
+            kind: ParamKind::Path,
+            name: "Path".into(),
+            match_name: Some(mn.into()),
+            default: None,
+            flags: Default::default(),
+        }],
+    });
+    let fx: (&[&str], &str) = (&["ADBE Effect Parade", "Example"], "Example");
+    let path: (&[&str], &str) = (&["ADBE Mask Parade", "ADBE Mask Atom"], "Matte");
+    let read = |bytes: Vec<u8>| read_preset(&bytes, &|_| Some(def.clone())).unwrap();
+    let attr = bae_model::effect::param_attr(ID);
+    for bytes in [
+        ffx(&[fx, path, path], &[effect.clone(), mask(18), mask(37)]),
+        ffx(&[path, path, fx], &[mask(18), mask(37), effect.clone()]),
+    ] {
+        let p = read(bytes);
+        assert!(p.skipped.is_empty(), "{:?}", p.skipped);
+        let Value::PrimRef(target) = &p.effects[0].values[&attr] else {
+            panic!("expected a mask")
+        };
+        assert_ne!(target.name(), p.contents[0].tree.name);
+        assert_eq!(target.name(), p.contents[1].tree.name);
+    }
+    let missing = read(ffx(&[fx, path], &[effect, mask(18)]));
+    assert_eq!(missing.skipped, [mn]);
+    assert!(!missing.effects[0].values.contains_key(&attr));
 }

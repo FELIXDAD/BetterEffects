@@ -309,16 +309,13 @@ fn arrange_duplicate_and_split() {
 }
 
 #[test]
-fn duplicate_and_split_need_a_selection() {
+fn duplicate_without_a_selection_does_nothing_and_split_is_disabled() {
     let mut h = gui();
     comp_with(&mut h, &["motion.layer.new.solid"]);
     key(&mut h, Modifiers::COMMAND | Modifiers::SHIFT, Key::A);
     assert!(h.state().selected_layers().is_empty());
-    for id in [
-        "motion.edit.duplicate",
-        "motion.edit.split",
-        "motion.layer.arrange.back",
-    ] {
+    assert!(h.state().menu_item("motion.edit.duplicate").enabled);
+    for id in ["motion.edit.split", "motion.layer.arrange.back"] {
         assert!(
             !h.state().menu_item(id).enabled,
             "{id} enabled with nothing selected"
@@ -361,6 +358,29 @@ fn duplicate_and_split_select_the_new_layer() {
         .collect();
     assert!(failed.is_empty(), "second split: {failed:?}");
     assert_eq!(h.state().layers().len(), 4, "{:?}", h.state().layer_names());
+}
+
+#[test]
+fn split_delete_in_one_input_batch_keeps_the_earlier_half() {
+    let mut h = gui();
+    comp_with(&mut h, &["motion.layer.new.solid"]);
+    let original = h.state().layers()[0].clone();
+    key(&mut h, Modifiers::NONE, Key::PageDown);
+    let cut = h.state().now();
+    let mut events = key_events(Modifiers::COMMAND | Modifiers::SHIFT, Key::D).to_vec();
+    events.extend(key_events(Modifiers::NONE, Key::Delete));
+    send_batch(&mut h, events);
+    settle(&mut h);
+    assert_eq!(
+        h.state().layers().as_slice(),
+        std::slice::from_ref(&original)
+    );
+    assert_eq!(
+        query::layer_timing(h.state().stage(), &original).out_point,
+        cut
+    );
+    undo(&mut h);
+    assert_eq!(h.state().layers().len(), 2);
 }
 
 // ---- Retest of #108 / #109 / #114 (dev 763eaad): edge cases ----

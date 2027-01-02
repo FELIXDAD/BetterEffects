@@ -60,6 +60,8 @@ impl From<&String> for Word {
 pub(crate) struct TreeEntry {
     pub(crate) match_name: Word,
     pub(crate) name: Word,
+    /// What it is called as long as nobody gives it a name.
+    pub(crate) english: Word,
     pub(crate) group: StreamGroup,
     pub(crate) kind: StreamKind,
     pub(crate) value: [f64; 4],
@@ -79,6 +81,8 @@ pub(crate) struct TreeEntry {
     pub(crate) range: Option<(u32, f64, f64)>,
     /// Not as in a new layer.
     pub(crate) modified: bool,
+    /// The AEGP_LayerStream it is.
+    pub(crate) stream: Option<i32>,
 }
 
 /// What BAE sent of a layer's tree, and the tree.
@@ -125,6 +129,7 @@ impl Tree {
                 out: Vec::with_capacity(224),
                 layer: id,
                 streams,
+                item: false,
             };
             made.add(None, None, Some(sent), of_kind(kind));
             // The layer itself.
@@ -132,7 +137,7 @@ impl Tree {
             root.group = StreamGroup::Named;
             if root.match_name.is_empty() {
                 root.match_name = match kind {
-                    LayerKind::Av | LayerKind::Model => "ADBE AV Layer",
+                    LayerKind::Av | LayerKind::Model | LayerKind::Sound => "ADBE AV Layer",
                     LayerKind::Text => "ADBE Text Layer",
                     LayerKind::Shape => "ADBE Vector Layer",
                     LayerKind::Camera => "ADBE Camera Layer",
@@ -149,6 +154,9 @@ struct Made<'a> {
     out: Vec<TreeEntry>,
     layer: u32,
     streams: &'a [LayerStream],
+    /// What is added now is in a shape's or a text animator's item, all of whose members are
+    /// in the table: BAE's prims have more.
+    item: bool,
 }
 
 impl Made<'_> {
@@ -172,6 +180,7 @@ impl Made<'_> {
         let mut taken = vec![false; given.len()];
         // Members of an indexed group are BAE's, in its order; every effect ends alike.
         let indexed = known.is_some_and(|k| k.group == StreamGroup::Indexed);
+        let around = self.item;
         let its_members = match known.map_or("", |k| &k.name) {
             "ADBE Effect Parade" => &trees().effect[..],
             "ADBE Mask Parade" => &trees().mask[..],
@@ -185,13 +194,42 @@ impl Made<'_> {
             children.push(self.add(Some(at), Some(k), i.map(|i| &given[i]), &k.members));
         }
         for (s, _) in given.iter().zip(&taken).filter(|(_, taken)| !**taken) {
-            children.push(self.add(Some(at), None, Some(s), its_members));
+            let items = trees().items.iter().filter(|_| indexed);
+            let item = { items }.find(|k| s.match_name == *k.name);
+            if item.is_none() && around && !indexed {
+                continue;
+            }
+            self.item = item.is_some();
+            let members = item.map_or(its_members, |k| &k.members);
+            children.push(self.add(Some(at), item, Some(s), members));
+            self.item = around;
         }
         // (What BAE says of an effect comes before what every effect ends with.)
         if parent.is_some() && std::ptr::eq(members, &trees().effect[..]) {
             children.rotate_left(members.len());
         }
+        self.apart(&children, given);
         self.has(at, children, indexed)
+    }
+
+    /// A position whose parts are `given` is separated: they are shown among the `children`
+    /// of its group, and it is not.
+    fn apart(&mut self, children: &[u32], given: &[StreamNode]) {
+        if !given.iter().any(|s| s.match_name == "ADBE Position_0") {
+            return;
+        }
+        for c in children {
+            let e = &mut self.out[*c as usize];
+            if e.match_name == "ADBE Position" {
+                e.flags |= HIDDEN | IN_PARTS;
+                e.modified = false;
+            } else if e.match_name.starts_with("ADBE Position_")
+                && given.iter().any(|s| *s.match_name == *e.match_name)
+            {
+                e.flags &= !HIDDEN;
+                e.modified = e.animated;
+            }
+        }
     }
 
     /// Gives node `at` its `children`.
@@ -238,6 +276,10 @@ impl Made<'_> {
             return TreeEntry {
                 match_name: (&sent.match_name).into(),
                 name: (&sent.name).into(),
+                english: match sent.match_name.as_str() {
+                    "ADBE Mask Atom" => "Mask".into(),
+                    _ => (&sent.name).into(),
+                },
                 group: sent.group,
                 kind: sent.kind,
                 value: sent.value,
@@ -246,12 +288,14 @@ impl Made<'_> {
                 animated: sent.animated,
                 parent,
                 children: Vec::new(),
-                flags: EYE | if named && parent.is_some() { NAMED } else { 0 },
+                flags: if sent.off { 0 } else { EYE }
+                    | if named && parent.is_some() { NAMED } else { 0 },
                 units: "",
                 varies: !group,
                 interpolations: ANY,
                 range: None,
                 modified: !group,
+                stream: None,
             };
         };
         let stream = k.stream.filter(|_| sent.is_none());
@@ -263,7 +307,19 @@ impl Made<'_> {
         let mut animated = stream.is_some_and(|s| s.animated);
         let (mut path, mut text) = (None, None);
         let mut flags = k.flags;
+        let mut name = k.english.clone();
         if let Some(s) = sent {
+            if k.flags & NAMED != 0 && !s.name.is_empty() {
+                name = (&s.name).into();
+            }
+            if s.off {
+                flags &= !EYE;
+            }
+            // (BAE tells of those that were added.)
+            let around = parent.map(|p| &self.out[p as usize].match_name);
+            if around.is_some_and(|n| *n == "ADBE Text Animator Properties") {
+                flags &= !HIDDEN;
+            }
             let numbers = match s.kind {
                 StreamKind::OneD | StreamKind::Layer | StreamKind::Mask => 1,
                 StreamKind::TwoD | StreamKind::TwoDSpatial => 2,
@@ -287,7 +343,8 @@ impl Made<'_> {
             || k.start == Start::Value && value != k.value && (sent.is_some() || stream.is_some());
         TreeEntry {
             match_name: k.name.clone(),
-            name: k.english.clone(),
+            name,
+            english: k.english.clone(),
             group: k.group,
             kind: k.kind,
             value,
@@ -302,6 +359,7 @@ impl Made<'_> {
             interpolations: k.interpolations,
             range: Some(k.range),
             modified,
+            stream: k.stream,
         }
     }
 }
@@ -312,6 +370,8 @@ const HIDDEN: u32 = ae::AEGP_DynStreamFlag_HIDDEN as u32;
 pub(crate) const HIDDEN_TOO: u32 = 0x1000;
 /// Of effects and shape groups, which users name; its interface has no name for it.
 const NAMED: u32 = 8;
+/// Of a position that is separated; its interface has no name for it.
+const IN_PARTS: u32 = 0x800;
 const ANY: u32 = 0xffff;
 
 /// What AE takes as not modified.
@@ -371,10 +431,25 @@ pub(crate) fn effects_on(id: u32) -> Option<Vec<String>> {
     layer.map(|(_, effects)| effects.clone())
 }
 
+/// The message is about `layers`.
+pub(super) fn now(layers: &[CompLayer]) {
+    let mut last = LAYERS.lock().unwrap_or_else(PoisonError::into_inner);
+    let same = |(l, (id, effects)): (&CompLayer, &(u32, Vec<String>))| {
+        (l.id, &l.effects) == (*id, effects)
+    };
+    if last.len() != layers.len() || !layers.iter().zip(&*last).all(same) {
+        *last = layers.iter().map(|l| (l.id, l.effects.clone())).collect();
+    }
+}
+
 /// Keeps the effects a message about `layers` tells of, and the layers' places.
 pub fn receive_effects(layers: &mut [CompLayer]) {
-    let now = layers.iter().map(|l| (l.id, l.effects.clone())).collect();
-    *LAYERS.lock().unwrap_or_else(PoisonError::into_inner) = now;
+    now(layers);
+    learn(layers);
+}
+
+/// Keeps the effects a message about `layers` tells of.
+pub(super) fn learn(layers: &mut [CompLayer]) {
     each(layers, &mut |d| {
         if let Some(params) = d.params.take() {
             let mut effects = EFFECTS.lock().unwrap_or_else(PoisonError::into_inner);
@@ -474,12 +549,14 @@ struct Trees {
     light: Vec<Known>,
     effect: Vec<Known>,
     mask: Vec<Known>,
+    /// What users add to shape layers and texts.
+    items: Vec<Known>,
 }
 
 fn of_kind(kind: LayerKind) -> &'static [Known] {
     let t = trees();
     match kind {
-        LayerKind::Av | LayerKind::Model => &t.av,
+        LayerKind::Av | LayerKind::Model | LayerKind::Sound => &t.av,
         LayerKind::Text => &t.text,
         LayerKind::Shape => &t.shape,
         LayerKind::Camera => &t.camera,
@@ -512,6 +589,7 @@ fn trees() -> &'static Trees {
                 "[camera]" => &mut trees.camera,
                 "[light]" => &mut trees.light,
                 "[mask]" => &mut trees.mask,
+                "[items]" => &mut trees.items,
                 _ => &mut trees.effect,
             } = groups;
         }
@@ -538,10 +616,12 @@ fn known(lines: &mut std::iter::Peekable<impl Iterator<Item = &'static str>>) ->
     let mut node = Known {
         name: column(1).into(),
         english: column(2).into(),
-        start: match column(1) {
+        start: match (column(12), column(1)) {
+            ("changed", _) => Start::Never,
+            ("as made", _) => Start::Place,
             // (AE says so of these two.)
-            "ADBE Position_0" | "ADBE Position_1" => Start::Never,
-            "ADBE Anchor Point" | "ADBE Position" => Start::Place,
+            (_, "ADBE Position_0" | "ADBE Position_1") => Start::Never,
+            (_, "ADBE Anchor Point" | "ADBE Position") => Start::Place,
             _ => Start::Value,
         },
         group: match column(3) {
@@ -558,7 +638,9 @@ fn known(lines: &mut std::iter::Peekable<impl Iterator<Item = &'static str>>) ->
             "5" => StreamKind::OneD,
             "6" => StreamKind::Color,
             "8" => StreamKind::Marker,
+            "9" => StreamKind::Data,
             "10" => StreamKind::Mask,
+            "11" => StreamKind::Path,
             "12" => StreamKind::Text,
             _ => StreamKind::NoData,
         },
@@ -947,7 +1029,7 @@ mod tests {
                 "0012 'Path' Mask 0x1 0 0x0 '' 0x0 0 0 [0.0, 0.0, 0.0, 0.0] 0",
                 "0013 'Hidden' OneD 0x1003 1 0xffff '' 0x3 0 9 [0.0, 0.0, 0.0, 0.0] 0",
                 "0014 'Data' Data 0x1 1 0x7 '' 0x4 0 0 [0.0, 0.0, 0.0, 0.0] 1",
-                "ADBE Effect Built In Params '' NoData 0x1 0 0x0 '' 0x0 0 0 [0.0, 0.0, 0.0, 0.0] 0",
+                "ADBE Effect Built In Params 'Compositing Options' NoData 0x1 0 0x0 '' 0x0 0 0 [0.0, 0.0, 0.0, 0.0] 0",
             ]
         );
     }

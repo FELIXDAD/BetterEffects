@@ -196,6 +196,21 @@ fn spawn(name: &str, f: impl FnOnce() + Send + 'static) -> io::Result<JoinHandle
 }
 
 impl Live {
+    // Capture only shared timestamps so a final check can run just before
+    // the rename, after the temporary file has made it to the server.
+    pub(super) fn quiet_check(&self, interval: Duration) -> impl Fn() -> bool + use<> {
+        let active = self.active.clone();
+        let drag = self.own_drag.clone();
+        let wrote = self.wrote;
+        move || {
+            let now = Instant::now();
+            [wrote, *active.lock().unwrap(), *drag.lock().unwrap()]
+                .into_iter()
+                .flatten()
+                .all(|t| now.saturating_duration_since(t) >= interval)
+        }
+    }
+
     pub(super) fn busy(&self, now: Instant) -> bool {
         [self.wrote, *self.active.lock().unwrap()]
             .iter()
@@ -698,7 +713,7 @@ fn sharing_violation(e: &io::Error) -> bool {
     // (Busy: a Mac, of a file that a Windows computer has open.)
     matches!(
         e.kind(),
-        io::ErrorKind::PermissionDenied | io::ErrorKind::ResourceBusy
+        io::ErrorKind::PermissionDenied | io::ErrorKind::ResourceBusy | io::ErrorKind::WouldBlock
     ) || cfg!(windows) && matches!(e.raw_os_error(), Some(32 | 33))
 }
 
@@ -889,6 +904,7 @@ impl Writer {
                             bytes.extend(marker);
                         }
                         match self.write(bytes) {
+                            Err(e) if busy_share(&e) => {}
                             Err(e) => self.sink.send(Err(e)),
                             Ok(false) => {}
                             Ok(true) => {
@@ -911,7 +927,7 @@ impl Writer {
         let path = dir.join(format!("{}.{PRESENCE_EXT}", self.client));
         let tmp = dir.join(format!("{}.tmp-{}", self.client, new_generation()));
         require_dir(&self.root.join(UPDATES))?;
-        if let Err(e) = fs::write(&tmp, bytes) {
+        if let Err(e) = transient(&tmp, || fs::write(&tmp, &bytes)) {
             let _ = fs::remove_file(&tmp);
             return Err(SyncError::io(&path)(e));
         }
@@ -930,7 +946,10 @@ impl Writer {
             let _ = fs::remove_file(&tmp);
             // A locked heartbeat can wait for the next sample. Never
             // disconnect a healthy document over a sharing violation.
-            if sharing_violation(&e) {
+            // After a cut, replaying an already completed rename can also
+            // report a missing temporary file. The next sample replaces
+            // the heartbeat anyway. A missing directory remains an error.
+            if sharing_violation(&e) || (e.kind() == io::ErrorKind::NotFound && dir.is_dir()) {
                 return Ok(false);
             }
             return Err(SyncError::io(&path)(e));

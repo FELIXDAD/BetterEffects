@@ -93,11 +93,31 @@ for struct, owner in CALLBACKS.items():
     for name in fields(struct):
         has = "no" if name in missing or name not in words else "yes"
         rows.append(("callback", owner, "", name, has))
+# as_given copies the slider union before set_value writes only the numeric
+# member. No string conversion or extra UI state is needed for these fields.
+passed_through = {
+    "PF_SliderDef": {"value_str", "value_desc"},
+    "PF_FixedSliderDef": {"value_str", "value_desc"},
+    "PF_FloatSliderDef": {"value_desc", "exponent", "useExponent"},
+    # A missing typed channel clears both whole structures. answers.tsv
+    # distinguishes this from returning a real channel and its reference.
+    "PF_ChannelDesc": {"channel_type", "name", "data_type", "dimension"},
+    "PF_ChannelRef": {"opaque"},
+}
 for struct in STRUCTS:
     for name in fields(struct):
-        rows.append(("field", struct.lstrip("_"), "", name, "yes" if name in words else "no"))
+        present = name in words or name in passed_through.get(struct, ())
+        # screen_point also belongs to clicks, keys and cursor updates.
+        # Those paths do not supply a PF_PointerEventInfo record.
+        if struct == "PF_PointerEventInfo" and struct not in words:
+            present = False
+        rows.append(("field", struct.lstrip("_"), "", name, "yes" if present else "no"))
 # The suites suite_table.rs has no functions of: their structs by name.
 OTHERS = {
+    # The probe found the entire v1 prefix in the same order in v2
+    # (tests/examiner/ae-26.2.1.tsv). Do not infer slots beyond it.
+    ("AEGP Artisan Util Suite", 2): "AEGP_ArtisanUtilSuite1",
+    ("AEGP Text Layer Suite", 2): "AEGP_TextLayerSuite1",
     ("PF AE Channel Suite", 1): "PF_ChannelSuite1",
     ("PF ANSI Suite", 1): "PF_ANSICallbacksSuite1",
     ("PF Color16 Suite", 1): "PF_ColorCallbacks16Suite1",
@@ -110,11 +130,15 @@ OTHERS = {
     ("PF iterateFloat Suite", 1): "PF_iterateFloatSuite1",
     ("PF iterateFloat Suite", 2): "PF_iterateFloatSuite2",
     ("AE Plugin Helper Suite2", 1): "PF_HelperSuite2",
+    ("AE Plugin Helper Suite2", 2): "PF_HelperSuite2",
+    ("PF Effect Custom UI Overlay Theme Suite", 1): "PF_EffectCustomUIOverlayThemeSuite1",
     ("AEGP Mask Suite", 1): "PF_MaskSuite1",
     ("AEGP Sound Data Suite", 1): "AEGP_SoundDataSuite1",
     ("DRAWBOT Draw Suite", 1): "DRAWBOT_DrawbotSuite1",
     ("DRAWBOT Supplier Suite", 1): "DRAWBOT_SupplierSuite1",
     ("DRAWBOT Surface Suite", 1): "DRAWBOT_SurfaceSuite1",
+    # The bindings alias SurfaceSuite2 to SurfaceSuite1.
+    ("DRAWBOT Surface Suite", 2): "DRAWBOT_SurfaceSuite1",
     ("DRAWBOT Path Suite", 1): "DRAWBOT_PathSuite1",
     ("DRAWBOT Pen Suite", 1): "DRAWBOT_PenSuite1",
     ("DRAWBOT Image Suite", 1): "DRAWBOT_ImageSuite1",
@@ -123,7 +147,8 @@ given = set()
 for line in suites.splitlines():
     if line.startswith("suite\t"):
         _, suite, version, function, has = line.split("\t")
-        given.add((suite, int(version)))
+        if has != "no suite":
+            given.add((suite, int(version)))
         # A version the SDK's headers do not have.
         if (suite, int(version)) not in OTHERS:
             rows.append(("suite", suite, version, function, has))

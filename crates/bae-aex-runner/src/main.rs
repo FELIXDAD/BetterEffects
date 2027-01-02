@@ -7,26 +7,26 @@
 //! scan`, the effects BAE finds in AE's plug-in folders.
 
 use std::collections::HashMap;
-#[cfg(unix)]
 use std::fs::File;
 use std::io;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use bae_aex_host::ipc::{
-    CompInfo, CompLayer, Depth, DialogAction, EffectInfo, FrameContext, FrameLayout, FrameTime,
-    IDENTITY, Kept, KeptData, LayerFacts, LayerInfo, LayerKind, LayerStream, Pcm, Rect, Reply,
-    Request, Sound, SoundAsk, SourceItem, WORLD_SLACK,
+    CompInfo, CompLayer, Depth, DialogAction, EffectInfo, FileRead, FrameContext, FrameLayout,
+    FrameTime, IDENTITY, Kept, KeptData, LayerFacts, LayerInfo, LayerKind, LayerStream, Pcm, Rect,
+    Reply, Request, Sound, SoundAsk, SourceItem, WORLD_SLACK,
 };
 use bae_aex_host::params::ParamValue;
 use bae_aex_host::pipl::PluginKind;
 use bae_aex_runner::host::{
-    Asks, Editors, Instance, Module, Pick, When, World, corner_to_world, layer_corner, moved_point,
-    read_plugin,
+    Around, Asks, Editors, Frames, Instance, Module, Pick, Sample, Sounding, When, World,
+    corner_to_world, layer_corner, moved_point, read_plugin,
 };
 use bae_aex_runner::{eprintln, general};
 use bae_ipc::shm::Mapping;
-use bae_ipc::{protocol_output, read_message, write_message};
+use bae_ipc::{protocol_output, read_message};
+use general::{read_request, write_reply};
 
 /// The reply for a frame's failure: BAE renders again with more about the
 /// layers when the plug-in asked for what it had not sent, and tells nobody
@@ -41,6 +41,23 @@ fn failure(e: bae_aex_runner::host::Error) -> Reply {
     }
 }
 
+/// A computer with two graphics cards gives a program's OpenGL the slow one, unless its driver
+/// knows the program (it knows After Effects) or finds these in the program's file. Plug-ins
+/// that draw with OpenGL are made for the fast one, and not all of them draw on the other
+/// (Optical Flares, #2532: it named the slow one itself). With one card nobody reads these.
+/// (<https://docs.nvidia.com/gameworks/content/technologies/desktop/optimus.htm>,
+/// <https://gpuopen.com/learn/amdpowerxpressrequesthighperformance/>)
+#[cfg(windows)]
+#[allow(non_upper_case_globals)]
+mod fast_card {
+    #[used]
+    #[unsafe(no_mangle)]
+    pub static NvOptimusEnablement: u32 = 1;
+    #[used]
+    #[unsafe(no_mangle)]
+    pub static AmdPowerXpressRequestHighPerformance: u32 = 1;
+}
+
 fn main() {
     // A crash says where it happened and what the plug-in was doing.
     bae_aex_runner::report_crashes();
@@ -50,7 +67,11 @@ fn main() {
     let gdiplus = std::mem::ManuallyDrop::new(bae_aex_runner::gdiplus::GdiPlus::start());
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = match &args[..] {
-        [] => serve(),
+        [] => {
+            #[cfg(windows)]
+            ends_with_bae();
+            serve()
+        }
         [command, plugin] if command == "describe" => describe_cli(Path::new(plugin)),
         [command, plugin] if command == "try" => try_cli(Path::new(plugin), &Trial::default()),
         [command, flag, frames, plugin] if command == "try" && flag == "--frames" => {
@@ -138,6 +159,41 @@ fn end(code: u8) -> ! {
     }
 }
 
+/// Ends the runner some seconds after BAE, if it is still there: the plug-in may be waiting
+/// for an answer in a window nobody sees ([`bae_aex_host::ipc::ENDS_WITH_ENV`]).
+#[cfg(windows)]
+fn ends_with_bae() {
+    use windows_sys::Win32::System::Threading::{
+        INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    };
+    /// What it has to set itself down in.
+    const TIME: std::time::Duration = std::time::Duration::from_secs(10);
+    let bae = std::env::var(bae_aex_host::ipc::ENDS_WITH_ENV);
+    let Some(bae) = bae.ok().and_then(|bae| bae.parse().ok()) else {
+        return;
+    };
+    // SAFETY: a process or none; its handle stays open until this one ends.
+    let bae = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, bae) } as usize;
+    if bae == 0 {
+        // The host may have died before we opened it.
+        end(1);
+    }
+    let wait = move || {
+        // SAFETY: the handle above.
+        unsafe { WaitForSingleObject(bae as _, INFINITE) };
+        std::thread::sleep(TIME);
+        end(1)
+    };
+    if std::thread::Builder::new()
+        .name("bae-aex-ends".into())
+        .spawn(wait)
+        .is_err()
+    {
+        // Never load a plug-in that could block forever without a watcher.
+        end(1);
+    }
+}
+
 /// AE's plug-ins may link to libraries next to AfterFX.exe (Intel's
 /// libmmd.dll for Sapphire's loader), which AE finds in its own folder: the
 /// runner puts that folder first on its PATH.
@@ -157,6 +213,7 @@ fn find_ae_libraries() {
 fn info(module: &Module) -> EffectInfo {
     let d = &module.descriptor;
     EffectInfo {
+        version: Some(d.version),
         name: d.name.clone(),
         category: d.category.clone(),
         match_name: d.match_name.as_str().to_owned(),
@@ -164,6 +221,7 @@ fn info(module: &Module) -> EffectInfo {
         params: module.params(),
         options_button: module.options_button.clone(),
         idle: bae_aex_runner::has_idle_hooks(),
+        commands: Vec::new(),
     }
 }
 
@@ -182,9 +240,12 @@ fn describe(path: &Path) -> Result<Vec<Result<EffectInfo, String>>, String> {
             if what.kind != PluginKind::Effect {
                 return Err(format!("{} is no effect", what.name));
             }
-            let module =
-                std::mem::ManuallyDrop::new(Module::load(path, i).map_err(|e| e.to_string())?);
-            Ok(info(&module))
+            let loaded = Module::load(path, i);
+            let commands = bae_aex_runner::described_commands();
+            let module = std::mem::ManuallyDrop::new(loaded.map_err(|e| e.to_string())?);
+            let mut described = info(&module);
+            described.commands = commands;
+            Ok(described)
         })
         .collect())
 }
@@ -611,7 +672,6 @@ fn one_layer(
         keys: None,
     };
     let comp = CompInfo {
-        project: None,
         id: 3,
         name: "comp".into(),
         width,
@@ -634,6 +694,7 @@ fn one_layer(
         downsample: 1,
         label: 15,
         comment: String::new(),
+        ..CompInfo::default()
     };
     let context = FrameContext {
         comp: Some(comp),
@@ -670,9 +731,11 @@ fn scan_cli() -> u8 {
     let folders = bae_aex_host::scan::ae_folders();
     let bae_aex_host::scan::Found {
         effects: found,
+        others,
         skipped,
         unread,
         general,
+        fx_console,
     } = bae_aex_host::scan::scan(&folders);
     for f in &folders {
         println!("folder {}", f.display());
@@ -698,11 +761,21 @@ fn scan_cli() -> u8 {
             e.effect
         );
     }
+    for e in &others {
+        let name = e.descriptor.match_name.as_str();
+        println!("another {name} {}", e.path.display());
+    }
     for (f, _) in &unread {
         println!("says itself {}", f.display());
     }
     for f in &general {
         println!("general plug-in {}", f.display());
+    }
+    if let Some(f) = fx_console {
+        println!(
+            "FX Console, which BAE has a window of its own for {}",
+            f.display()
+        );
     }
     for s in &skipped {
         println!("skipped {s}");
@@ -713,10 +786,13 @@ fn scan_cli() -> u8 {
 /// The loaded effect, its instances and the frame memory.
 #[derive(Default)]
 struct State {
+    files: Option<bae_aex_runner::aeio::Formats>,
     module: Option<Module>,
     instances: HashMap<u64, Instance>,
     kept: AllKept,
     shm: Option<Mapping>,
+    /// Those of the comp the request is about.
+    layers: Option<std::sync::Arc<[CompLayer]>>,
 }
 
 /// What the plug-in keeps of each instance, which BAE sends once.
@@ -744,39 +820,105 @@ impl State {
         when: &When,
         input: [i32; 2],
         kept: Kept,
-    ) -> Result<(&Module, &mut Instance), String> {
+        around: Around<'_>,
+    ) -> Result<(&Module, &mut Instance), bae_aex_runner::host::Error> {
         let kept = self.kept.of(id, kept);
-        let module = self.module.as_ref().ok_or("no effect loaded")?;
+        let none = || bae_aex_runner::host::Error::Load("no effect loaded".into());
+        let module = self.module.as_ref().ok_or_else(none)?;
         if let Some(old) = self.instances.remove(&id) {
             if old.kept == kept.id {
                 return Ok((module, self.instances.entry(id).or_insert(old)));
             }
             module.forget(old);
         }
-        let instance = module
-            .render_instance(id, when, input, kept)
-            .map_err(|e| e.to_string())?;
+        let instance = module.render_instance_in(id, when, input, kept, Some(around))?;
         let instance = self.instances.entry(id).or_insert(instance);
         Ok((module, instance))
     }
 
     fn handle(&mut self, request: Request) -> Reply {
         match request {
+            Request::FileFormats(plugin) => {
+                if self.files.is_some() {
+                    return Reply::Failed("file plug-in already started".into());
+                }
+                match bae_aex_runner::aeio::start(&plugin) {
+                    Ok(files) => {
+                        let reply = Reply::FileFormats(files.descriptions());
+                        self.files = Some(files);
+                        reply
+                    }
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::VerifyFile(index, signature, path) => {
+                let Some(files) = &self.files else {
+                    return Reply::Failed("no file plug-in loaded".into());
+                };
+                match files.verify(index, signature, &path) {
+                    Ok(yes) => Reply::Verified(yes),
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::OpenFile(index, signature, path) => {
+                let Some(files) = &mut self.files else {
+                    return Reply::Failed("no file plug-in loaded".into());
+                };
+                match files.open(index, signature, &path) {
+                    Ok((id, info)) => Reply::OpenedFile(id, info),
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::ReadFile { id, read, shm } => {
+                // Consume the accompanying descriptor even on a stale input.
+                if let Some(spec) = shm {
+                    match spec.open() {
+                        Ok(m) => self.shm = Some(m),
+                        Err(e) => return Reply::Failed(format!("cannot map frame memory: {e}")),
+                    }
+                }
+                let Some(files) = &self.files else {
+                    return Reply::Failed("no file plug-in loaded".into());
+                };
+                let Some(map) = self.shm.as_mut() else {
+                    return Reply::Failed("no frame memory".into());
+                };
+                let result = match read {
+                    FileRead::Picture(size, at) => files.draw(id, size, at, map),
+                    FileRead::Sound(first, count) => files.sound(id, first, count, map),
+                };
+                match result {
+                    Ok(()) => Reply::Rendered,
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::CloseFile(id) => {
+                let Some(files) = &mut self.files else {
+                    return Reply::Failed("no file plug-in loaded".into());
+                };
+                match files.close(id) {
+                    Ok(()) => Reply::Done,
+                    Err(e) => Reply::Failed(e),
+                }
+            }
             Request::Describe { plugin } => match describe(&plugin) {
                 Ok(e) => Reply::Described(e),
                 Err(e) => Reply::Failed(e),
             },
             Request::Load { plugin, effect } => match Module::load(&plugin, effect as usize) {
                 Ok(m) => {
-                    let reply = Reply::Loaded(info(&m));
+                    let mut loaded = info(&m);
+                    loaded.commands = bae_aex_runner::commands();
+                    let reply = Reply::Loaded(loaded);
                     self.module = Some(m);
                     reply
                 }
                 Err(e) => Reply::Failed(e.to_string()),
             },
-            Request::Dialog { .. } | Request::DialogPixels { .. } | Request::Picked(_) => {
-                Reply::Failed("unexpected dialog request".into())
-            }
+            Request::Dialog { .. }
+            | Request::DialogPixels { .. }
+            | Request::Picked(_)
+            | Request::SoundIs(_) => Reply::Failed("unexpected dialog request".into()),
             Request::Answer(_) => Reply::Failed("an answer to no question".into()),
             Request::Render {
                 instance,
@@ -785,7 +927,8 @@ impl State {
                 mut frame,
                 others,
                 shm,
-                comp,
+                cancellable,
+                comp: _,
                 mut context,
             } => {
                 // AE's layer pixels: from the layer's corner.
@@ -798,15 +941,25 @@ impl State {
                         Err(e) => return Reply::Failed(format!("cannot map frame memory: {e}")),
                     }
                 }
+                let Some(comp) = self.layers.take() else {
+                    return Reply::NeedsList;
+                };
                 let mut shm = match self.shm.take() {
                     Some(m) => m,
                     None => return Reply::Failed("no frame memory".into()),
                 };
                 let layout = FrameLayout::new(&frame, &others);
-                let reply = if shm.len() < layout.len {
+                let needed = layout.output.end + WORLD_SLACK + usize::from(cancellable);
+                let reply = if shm.len() < needed {
                     Reply::Failed("the frame does not fit the frame memory".into())
                 } else {
-                    let mut regions = regions(&mut shm, &layout).into_iter();
+                    let (pixels, signal) = if cancellable {
+                        let (byte, pixels) = shm.split_last_mut().unwrap();
+                        (pixels, Some(byte))
+                    } else {
+                        (&mut shm[..], None)
+                    };
+                    let mut regions = regions(pixels, &layout).into_iter();
                     let input = regions.next().unwrap();
                     let mut input = World {
                         width: frame.width,
@@ -852,27 +1005,43 @@ impl State {
                     let began = bae_aex_runner::timing_on().then(std::time::Instant::now);
                     let size = [frame.width as i32, frame.height as i32];
                     let kept = std::mem::take(&mut context.kept);
-                    let rendered = match self
-                        .instance(instance, &when, size, kept)
-                        .map_err(bae_aex_runner::host::Error::Load)
-                        .and_then(|(module, instance)| {
-                            module.render(
-                                instance,
-                                &when,
-                                &values,
-                                &mut input,
-                                &mut other_worlds,
-                                &mut renders,
-                                &comp,
-                                &context,
-                                &mut output,
-                            )?;
-                            Ok((instance.take_asked_values(), instance.take_unheard()))
-                        }) {
-                        Ok((asked, unheard)) if asked.is_empty() && unheard.is_empty() => {
+                    let around = Around {
+                        values: &values,
+                        comp: &comp,
+                        context: &context,
+                        depth: frame.depth,
+                    };
+                    let result = bae_aex_runner::interrupt::during(signal, || {
+                        self.instance(instance, &when, size, kept, around).and_then(
+                            |(module, instance)| {
+                                module.render(
+                                    instance,
+                                    &when,
+                                    &values,
+                                    &mut input,
+                                    &mut other_worlds,
+                                    &mut renders,
+                                    &comp,
+                                    &context,
+                                    &mut output,
+                                )?;
+                                Ok((
+                                    instance.take_asked_values(),
+                                    instance.take_unheard(),
+                                    instance.take_moments(),
+                                ))
+                            },
+                        )
+                    });
+                    let rendered = match result {
+                        Ok((asked, unheard, moments))
+                            if asked.is_empty() && unheard.is_empty() && moments.is_empty() =>
+                        {
                             Reply::Rendered
                         }
-                        Ok((asked, unheard)) => Reply::RenderedAsking(asked, unheard),
+                        Ok((asked, unheard, moments)) => {
+                            Reply::RenderedAsking(asked, unheard, moments)
+                        }
                         Err(e) => failure(e),
                     };
                     if let Some(began) = began {
@@ -891,9 +1060,12 @@ impl State {
                 at,
                 mut values,
                 mut frame,
-                comp,
+                comp: _,
                 mut context,
             } => {
+                let Some(comp) = self.layers.take() else {
+                    return Reply::NeedsList;
+                };
                 // AE's layer pixels: from the layer's corner, and back.
                 let c = layer_corner(&frame.layer, frame.scale);
                 to_layer_corner(&mut frame, &mut values, &mut context, c);
@@ -915,10 +1087,14 @@ impl State {
                 };
                 let size = [frame.width as i32, frame.height as i32];
                 let kept = std::mem::take(&mut context.kept);
-                match self
-                    .instance(instance, &when, size, kept)
-                    .map_err(bae_aex_runner::host::Error::Load)
-                    .and_then(|(module, instance)| {
+                let around = Around {
+                    values: &values,
+                    comp: &comp,
+                    context: &context,
+                    depth: frame.depth,
+                };
+                match self.instance(instance, &when, size, kept, around).and_then(
+                    |(module, instance)| {
                         module.bounds(
                             instance,
                             &when,
@@ -931,7 +1107,8 @@ impl State {
                             &comp,
                             &context,
                         )
-                    }) {
+                    },
+                ) {
                     Ok(mut r) => {
                         r.bounds = moved(r.bounds, c);
                         r.input = r.input.map(|i| moved(i, c));
@@ -940,8 +1117,17 @@ impl State {
                     Err(e) => failure(e),
                 }
             }
-            Request::Idle { .. } | Request::ScriptDone { .. } => {
+            Request::Idle { .. }
+            | Request::Stay { .. }
+            | Request::Now(_)
+            | Request::CheckMenuWindow
+            | Request::Command(_)
+            | Request::ScriptDone { .. } => {
                 Reply::Failed("idle time is served by the runner's loop".into())
+            }
+            Request::Unmap => {
+                self.shm = None;
+                Reply::Done
             }
             Request::Forget { instance } => {
                 self.kept.0.remove(&instance);
@@ -1026,11 +1212,15 @@ fn serve() -> u8 {
     // in AE: a crash in one's GLOBAL_SETDOWN would take the others with it.
     let mut quiet: Vec<((std::path::PathBuf, u32), Module)> = Vec::new();
     let mut editors = Editors::default();
+    let mut sounding = Sounding::default();
     let mut kept = AllKept::default();
+    let pictures = Pictures::default();
     let _last = SetDown;
     let mut turn = general::turn();
-    if let (Ok(output), Ok(input)) = (output.try_clone(), input.try_clone()) {
-        turn.through(output, input);
+    if let (Ok(output), Ok(mut input)) = (output.try_clone(), input.try_clone()) {
+        turn.through(output, move || {
+            read_request(&read_message(&mut input).ok()?).ok()
+        });
     }
     drop(turn);
     loop {
@@ -1038,7 +1228,7 @@ fn serve() -> u8 {
             return 0;
         };
         general::turn().works(true);
-        let mut request: Request = match serde_json::from_slice(&bytes) {
+        let mut request: Request = match read_request(&bytes) {
             Ok(r) => r,
             Err(e) => {
                 eprintln!("bae-aex-runner: bad request: {e}");
@@ -1047,8 +1237,7 @@ fn serve() -> u8 {
         };
         match &mut request {
             Request::Render { comp, .. } | Request::Bounds { comp, .. } => {
-                bae_aex_runner::host::receive_keys(comp);
-                bae_aex_runner::host::receive_effects(comp);
+                state.layers = bae_aex_runner::host::receive_list(comp);
             }
             Request::Dialog { dialog, .. } => {
                 bae_aex_runner::host::receive_keys(&mut dialog.comp);
@@ -1063,6 +1252,11 @@ fn serve() -> u8 {
                 effect,
                 mut dialog,
             } if dialog.action.is_quiet() => {
+                #[cfg(windows)]
+                let interactive = matches!(dialog.action, DialogAction::Event(e)
+                    if e.over.is_none() && e.kind.is_press() && dialog.action.may_take_long());
+                #[cfg(windows)]
+                let comp = interactive.then(|| dialog.context.comp.clone()).flatten();
                 let instance = dialog.instance;
                 let sent = std::mem::take(&mut dialog.context.kept);
                 dialog.context.kept = kept.of(instance, sent).clone();
@@ -1070,6 +1264,7 @@ fn serve() -> u8 {
                 if quiet.last().is_none_or(|(k, _)| *k != key) {
                     if let Some((_, module)) = quiet.last() {
                         module.close_all(std::mem::take(&mut editors));
+                        module.end_sound(std::mem::take(&mut sounding));
                     }
                     let loaded = match quiet.iter().position(|(k, _)| *k == key) {
                         Some(i) => Ok(quiet.remove(i)),
@@ -1087,6 +1282,11 @@ fn serve() -> u8 {
                     }
                 }
                 let (_, module) = quiet.last().expect("loaded above");
+                if dialog.action == DialogAction::New
+                    && send(&mut output, &Reply::StateReady).is_err()
+                {
+                    return 0;
+                }
                 let (Ok(pipe), Ok(answers)) = (output.try_clone(), input.try_clone()) else {
                     return 1;
                 };
@@ -1094,14 +1294,46 @@ fn serve() -> u8 {
                 let mut script = scripts_through(line.clone());
                 let answer = bae_aex_runner::with_scripts(&mut script, || match dialog.action {
                     DialogAction::Event(event) => {
-                        let pick = pick_through(line);
-                        let frames = Asks::none().frames;
-                        module.event(&mut editors, *dialog, event, Asks { frames, pick })
+                        let pick = pick_through(line.clone());
+                        let frames = frames_through(line.clone(), pictures.clone());
+                        module.event_with_editor(
+                            &mut editors,
+                            *dialog,
+                            event,
+                            Asks {
+                                frames,
+                                pick,
+                                sample: sample_through(line.clone()),
+                            },
+                            || {
+                                #[cfg(windows)]
+                                if interactive
+                                    && (bae_aex_host::windows::editor_open()
+                                        || (bae_aex_runner::has_idle_hooks()
+                                            && bae_aex_runner::wants_idle_time()))
+                                {
+                                    serve_editor(comp, &mut scripts_through(line));
+                                }
+                            },
+                        )
                     }
-                    _ => module.answer(*dialog, Asks::none()),
+                    DialogAction::Sound(block) => {
+                        let mut before = sound_through(line);
+                        module.sound(&mut sounding, *dialog, block, &mut before)
+                    }
+                    _ => {
+                        let frames = frames_through(line, pictures.clone());
+                        let asks = Asks {
+                            frames,
+                            ..Asks::none()
+                        };
+                        module.answer(*dialog, asks)
+                    }
                 });
                 match answer {
-                    Ok(r) => {
+                    Ok(mut r) => {
+                        r.again = bae_aex_runner::host::wants_frames_again();
+                        r.refresh = bae_aex_runner::host::wants_panels_again();
                         if let Some(KeptData(data)) = r.kept.clone() {
                             kept.0.insert(instance, Kept::new(data));
                         }
@@ -1123,30 +1355,11 @@ fn serve() -> u8 {
                 let line = Arc::new(Mutex::new((pipe, input)));
                 let pick = pick_through(line.clone());
                 let mut script = scripts_through(line.clone());
-                let mut mapping: Option<Mapping> = None;
-                let frames = move |at, scale| {
-                    let mut line = line.lock().ok()?;
-                    let _turn = general::turn();
-                    let (pipe, input) = &mut *line;
-                    write_message(pipe, &Reply::DialogFrame(at, scale)).ok()?;
-                    let bytes = read_message(input).ok()?;
-                    let Request::DialogPixels { size: [w, h], shm } =
-                        serde_json::from_slice(&bytes).ok()?
-                    else {
-                        return None;
-                    };
-                    if let Some(spec) = shm {
-                        mapping = Some(spec.open().ok()?);
-                    }
-                    let len = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
-                    if len == 0 {
-                        return None;
-                    }
-                    Some(([w, h], mapping.as_ref()?.get(..len)?.to_vec()))
-                };
+                let frames = frames_through(line, pictures.clone());
                 let asks = Asks {
-                    frames: Box::new(frames),
+                    frames,
                     pick,
+                    ..Asks::none()
                 };
                 let module = match Module::for_dialog(&plugin, effect as usize, dialog.owner) {
                     Ok(module) => module,
@@ -1155,7 +1368,11 @@ fn serve() -> u8 {
                 let answer =
                     bae_aex_runner::with_scripts(&mut script, || module.answer(*dialog, asks));
                 let reply = match answer {
-                    Ok(r) => Reply::Dialog(r),
+                    Ok(mut r) => {
+                        r.again = bae_aex_runner::host::wants_frames_again();
+                        r.refresh = bae_aex_runner::host::wants_panels_again();
+                        Reply::Dialog(r)
+                    }
                     Err(e) => failure(e),
                 };
                 // Before the plug-in is set down: when it crashes in that, what the user
@@ -1164,11 +1381,21 @@ fn serve() -> u8 {
                 bae_aex_runner::ending();
                 return u8::from(written.is_err());
             }
+            Request::Stay {
+                plugin,
+                effect,
+                owner,
+            } => {
+                bae_aex_runner::stay::stay(&plugin, effect, owner, input, end);
+            }
             // Scripts the idle hooks run go to BAE and back meanwhile.
             Request::Idle { active_comp, stamp } => {
                 let mut script = |source: &str| run_in_bae(&mut output, &mut input, source);
                 bae_aex_runner::idle(active_comp, stamp, &mut script);
-                Reply::Done
+                match bae_aex_runner::wants_idle_time() {
+                    true => Reply::IdleAgain,
+                    false => Reply::Done,
+                }
             }
             request => state.handle(request),
         };
@@ -1178,27 +1405,68 @@ fn serve() -> u8 {
     }
 }
 
+/// Some plug-ins open their editor from an idle hook after the click, and do not wait in it: they
+/// have their idle time and their windows' messages here until it is closed, as BAE runs their
+/// scripts only while it waits for an answer. One that opens nothing is done soon.
+#[cfg(windows)]
+fn serve_editor(comp: Option<CompInfo>, script: &mut bae_aex_runner::Script<'_>) {
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage, WM_QUIT,
+    };
+    const OPENS_WITHIN: Duration = Duration::from_secs(2);
+    const LOOKS: Duration = Duration::from_millis(250);
+    let mut started = Instant::now();
+    let mut opened = false;
+    loop {
+        // SAFETY: read and dispatch only the calling thread's own messages.
+        unsafe {
+            let mut message: MSG = std::mem::zeroed();
+            while PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                if message.message == WM_QUIT {
+                    return;
+                }
+                TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+        }
+        bae_aex_runner::idle(comp.clone(), 1, script);
+        if bae_aex_host::windows::editor_open() {
+            opened = true;
+        } else {
+            let wants = bae_aex_runner::wants_idle_time();
+            if opened {
+                if !bae_aex_runner::has_idle_hooks() || !wants {
+                    return;
+                }
+                // A window can request idle time as it closes.
+                started = Instant::now();
+                opened = false;
+            }
+            let within = if wants { OPENS_WITHIN } else { LOOKS };
+            if started.elapsed() >= within {
+                return;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(16));
+    }
+}
+
 /// Writes the reply to a request: what the plug-in's threads ask BAE after it goes
 /// unanswered.
-fn send(output: &mut impl io::Write, reply: &Reply) -> io::Result<()> {
+fn send(output: &mut File, reply: &Reply) -> io::Result<()> {
     let mut turn = general::turn();
     turn.works(false);
-    write_message(output, reply)
+    write_reply(output, reply)
 }
 
 /// Has BAE run `source`: its result as text, or its error.
-fn run_in_bae(
-    output: &mut impl io::Write,
-    input: &mut impl io::Read,
-    source: &str,
-) -> Result<String, String> {
-    let ask = Reply::Script {
-        source: source.to_owned(),
-    };
+fn run_in_bae(output: &mut File, input: &mut File, source: &str) -> Result<String, String> {
+    let ask = bae_aex_runner::script(source);
     let _turn = general::turn();
-    write_message(output, &ask).map_err(|e| e.to_string())?;
+    write_reply(output, &ask).map_err(|e| e.to_string())?;
     let bytes = read_message(input).map_err(|e| e.to_string())?;
-    match serde_json::from_slice::<Request>(&bytes) {
+    match read_request(&bytes) {
         Ok(Request::ScriptDone { result, stamp }) => {
             bae_aex_runner::set_idle_stamp(stamp);
             result
@@ -1208,10 +1476,10 @@ fn run_in_bae(
     }
 }
 
+type Pipes = Arc<Mutex<(File, File)>>;
+
 /// [`run_in_bae`] over the pipes requests come through.
-fn scripts_through(
-    line: Arc<Mutex<(impl io::Write, impl io::Read)>>,
-) -> impl FnMut(&str) -> Result<String, String> {
+fn scripts_through(line: Pipes) -> impl FnMut(&str) -> Result<String, String> {
     move |source| {
         let mut line = line.lock().map_err(|e| e.to_string())?;
         let (output, input) = &mut *line;
@@ -1219,26 +1487,82 @@ fn scripts_through(
     }
 }
 
+/// The memory BAE puts the pictures a plug-in asks for into: said once, until it is another.
+type Pictures = Arc<Mutex<Option<Mapping>>>;
+
+/// Asks BAE for the layer at a time, for a window or a control of the plug-in's.
+fn frames_through(line: Pipes, pictures: Pictures) -> Frames {
+    Box::new(move |at, scale, item| {
+        let mut line = line.lock().ok()?;
+        let _turn = general::turn();
+        let (pipe, input) = &mut *line;
+        let ask = match item {
+            Some(view) if std::env::var_os("BAE_AEX_ITEM_VIEW").is_some() => {
+                Reply::DialogItem(at, scale, view)
+            }
+            Some(bae_aex_host::ipc::ItemView::Layer(_)) => return None,
+            _ => Reply::DialogFrame(at, scale),
+        };
+        write_reply(pipe, &ask).ok()?;
+        let bytes = read_message(input).ok()?;
+        let Request::DialogPixels { size: [w, h], shm } = read_request(&bytes).ok()? else {
+            return None;
+        };
+        let mut memory = pictures.lock().ok()?;
+        if let Some(spec) = shm {
+            *memory = Some(spec.open().ok()?);
+        }
+        let len = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
+        if len == 0 {
+            return None;
+        }
+        Some(([w, h], memory.as_ref()?.get(..len)?.to_vec()))
+    })
+}
+
+fn color_through(line: &Pipes, question: Reply) -> Option<bae_aex_host::ui::Rgba> {
+    let mut line = line.lock().ok()?;
+    let (pipe, input) = &mut *line;
+    let _turn = general::turn();
+    write_reply(pipe, &question).ok()?;
+    match read_request(&read_message(input).ok()?).ok()? {
+        Request::Picked(color) => color,
+        _ => None,
+    }
+}
+
+fn sample_through(line: Pipes) -> Sample {
+    Box::new(move |area| {
+        std::env::var_os("BAE_AEX_AREAS")?;
+        color_through(&line, Reply::ScreenArea(area))
+    })
+}
+
 /// Asks BAE for a colour the user picks, over the pipes requests come through.
-fn pick_through(
-    line: Arc<
-        Mutex<(
-            impl io::Write + Send + 'static,
-            impl io::Read + Send + 'static,
-        )>,
-    >,
-) -> Pick {
+fn pick_through(line: Pipes) -> Pick {
     Box::new(move |title, color| {
+        color_through(
+            &line,
+            Reply::PickColor {
+                title: title.to_owned(),
+                color,
+            },
+        )
+    })
+}
+
+/// What a layer sounds like before the effect, from BAE.
+fn sound_through(line: Pipes) -> impl FnMut(i64, i64) -> Option<Vec<f32>> {
+    move |start, count| {
         let mut line = line.lock().ok()?;
         let (pipe, input) = &mut *line;
-        let title = title.to_owned();
         let _turn = general::turn();
-        write_message(pipe, &Reply::PickColor { title, color }).ok()?;
-        match serde_json::from_slice(&read_message(input).ok()?).ok()? {
-            Request::Picked(color) => color,
+        write_reply(pipe, &Reply::SoundBefore { start, count }).ok()?;
+        match read_request(&read_message(input).ok()?).ok()? {
+            Request::SoundIs(Pcm(sound)) => Some(sound),
             _ => None,
         }
-    })
+    }
 }
 
 /// `r` moved by `by` pixels.

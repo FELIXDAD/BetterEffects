@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use bae_gpu::wgpu;
-use bae_model::{EffectDef, ParamKind, Value};
+use bae_model::EffectDef;
 use bae_render::{Effect, EffectParams, EncodeContext, GpuImage, IRect, RenderError};
 
 use super::curve_settings::CurveSettings;
@@ -32,26 +32,7 @@ fn kernel(rt: &gpu::Runtime, format: wgpu::TextureFormat) -> Result<Arc<gpu::Ker
 }
 
 pub(crate) fn builtin() -> Builtin {
-    let mut b = DefBuilder::new(
-        "ADBE PS Arbitrary Map",
-        "PS Arbitrary Map",
-        "Color Correction",
-    );
-    b.push(
-        1,
-        "Phase",
-        "相位",
-        ParamKind::Angle,
-        Some(Value::Float(0.0)),
-    );
-    let mut b = b.checkbox(
-        2,
-        "Apply Phase Map To Alpha",
-        "应用相位映射到 Alpha 通道",
-        false,
-    );
-    b.push(MAP_PARAM, "Map", "映射", ParamKind::ArbitraryData, None);
-    let (mut def, names) = b.static_param().build();
+    let (mut def, names) = DefBuilder::stored("ADBE PS Arbitrary Map").build();
     def.params.last_mut().unwrap().match_name = None;
     rust_builtin(
         (Arc::new(ArbitraryMap { def }), names),

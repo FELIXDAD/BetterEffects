@@ -26,7 +26,7 @@ pub const UNTITLED: &str = "Untitled Custom Preset.txt";
 pub const FOLDER: &str = "Keyboard Shortcuts";
 
 /// AE's Keyboard Layout menu, in the order of the platform's AE (macOS 26.2.1,
-/// Windows 26.0). BAE draws the US layout ("en"); the others are listed greyed.
+/// Windows 26.0). The selection affects only the visual keyboard.
 pub const KEYBOARD_LAYOUTS: &[&str] = if cfg!(target_os = "macos") {
     &[
         "en", "sv", "ru", "pt", "nb", "ko", "de", "it", "es", "fr", "ja",
@@ -59,6 +59,15 @@ impl PresetFile {
             keymap: keymap.into(),
             changes,
         }
+    }
+
+    /// What is in the file.
+    pub fn text(&self) -> std::io::Result<String> {
+        serde_json::to_string_pretty(self).map_err(std::io::Error::other)
+    }
+
+    pub fn read(text: &str) -> Option<Self> {
+        serde_json::from_str(text).ok()
     }
 }
 
@@ -107,7 +116,7 @@ impl PresetStore {
                 }
                 match std::fs::read_to_string(&path)
                     .ok()
-                    .and_then(|t| serde_json::from_str::<PresetFile>(&t).ok())
+                    .and_then(|t| PresetFile::read(&t))
                 {
                     Some(f) if f.kind == KIND && f.keymap == keymap => {
                         presets.insert(name.to_owned(), f.changes);
@@ -116,6 +125,13 @@ impl PresetStore {
                     None => {
                         tracing::warn!("ignoring unreadable shortcut preset {}", path.display())
                     }
+                }
+            }
+        }
+        if keymap == "ae" {
+            for item in crate::data::installed().iter() {
+                if let Some(changes) = item.payload.downcast_ref::<KeymapOverrides>() {
+                    presets.insert(item.id.clone(), changes.clone());
                 }
             }
         }
@@ -186,7 +202,7 @@ impl PresetStore {
         }
         for (name, changes) in std::mem::take(&mut self.saves) {
             let file = PresetFile::new(&self.keymap, changes);
-            let json = serde_json::to_string_pretty(&file).map_err(std::io::Error::other)?;
+            let json = file.text()?;
             let path = dir.join(&name);
             let tmp = path.with_extension("txt.tmp");
             std::fs::write(&tmp, json + "\n")?;

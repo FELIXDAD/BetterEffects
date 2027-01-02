@@ -5,7 +5,8 @@
 use std::sync::Arc;
 
 use crate::ast::*;
-use crate::lexer::{LexError, Lexer, Tok, Token};
+use crate::builtins::xml;
+use crate::lexer::{LexError, Lexer, Tok, Token, XmlPiece};
 
 /// A syntax error and the line it is on.
 #[derive(Clone, Debug, PartialEq)]
@@ -31,6 +32,19 @@ impl From<LexError> for SyntaxError {
 
 type R<T> = Result<T, SyntaxError>;
 
+/// How tightly an operator binds in the standard that AE has at one level
+/// with others.
+fn standard(op: &str) -> Option<(Mixed, u8)> {
+    Some(match op {
+        "||" => (Mixed::Logic, 1),
+        "&&" => (Mixed::Logic, 2),
+        "|" => (Mixed::Bits, 3),
+        "^" => (Mixed::Bits, 4),
+        "&" => (Mixed::Bits, 5),
+        _ => return None,
+    })
+}
+
 /// Parses a whole script.
 pub fn parse(src: &str) -> R<Script> {
     crate::with_stack(|| parse_here(src, false))
@@ -42,20 +56,76 @@ pub fn parse_host(src: &str) -> R<Script> {
     crate::with_stack(|| parse_here(src, true))
 }
 
+/// What AE's scripts read from left to right where the standard does not, when
+/// nobody wrote parentheses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Mixed {
+    /// `a ? b : c ? d : e`
+    Conditions,
+    /// `a || b && c`
+    Logic,
+    /// `a | b & c`
+    Bits,
+}
+
+/// The lines of `src` that say something else here than in the standard's
+/// JavaScript; none of what has a syntax error.
+pub fn read_otherwise(src: &str) -> Vec<(Mixed, u32)> {
+    let read = || -> R<Vec<(Mixed, u32)>> {
+        let mut p = Parser::new(src)?;
+        p.body()?;
+        Ok(p.otherwise)
+    };
+    let mut lines = crate::with_stack(read).unwrap_or_default();
+    lines.sort_unstable();
+    lines.dedup();
+    lines
+}
+
+/// How a script of BAE's own begins that goes the way the user's scripts go (the plug-in host's):
+/// its conditions are read by the standard, whether or not somebody thought of the parentheses.
+pub const OWN: &str = "/*BAE*/";
+
 fn parse_here(src: &str, host: bool) -> R<Script> {
     let mut p = Parser::new(src)?;
     p.host = host;
-    let mut body = Vec::new();
-    while p.cur.tok != Tok::Eof {
-        body.push(p.statement()?);
-    }
+    p.standard |= host;
+    let body = p.body()?;
     Ok(Script {
         body,
         directives: std::mem::take(&mut p.lx.directives),
         source: Some(Arc::from(src)),
+        file: None,
         host,
         deep: p.deepest > DEEP,
     })
+}
+
+fn text(s: &str) -> Expr {
+    Expr::Lit(Lit::String(s.encode_utf16().collect()))
+}
+
+/// What the engine does for an operator of XML ([`xml`]).
+pub(crate) fn call(what: &str, args: Vec<Expr>) -> Expr {
+    Expr::Call(Box::new(Expr::Name(what.into())), args)
+}
+
+/// `object.(condition)`: the condition is asked of each node, whose names it sees.
+pub(crate) fn filtered(object: Expr, condition: Expr, line: u32) -> Expr {
+    let stmt = |kind| Stmt { line, kind };
+    let item = Expr::Name(xml::ITEM.into());
+    let body = Box::new(stmt(StmtKind::Return(Some(condition))));
+    let function = Function {
+        name: None,
+        params: vec![xml::ITEM.into()],
+        body: vec![stmt(StmtKind::With { object: item, body })],
+        line: 0,
+        text: None,
+    };
+    call(
+        xml::FILTER,
+        vec![object, Expr::Function(Arc::new(function))],
+    )
 }
 
 /// Trees of more levels are taken care of on a large stack.
@@ -75,6 +145,12 @@ struct Parser<'s> {
     deepest: u32,
     /// Host code ([`parse_host`]).
     host: bool,
+    /// Conditions are read by the standard: in host code and in scripts of BAE's own ([`OWN`]).
+    standard: bool,
+    /// See [`read_otherwise`].
+    otherwise: Vec<(Mixed, u32)>,
+    /// The statement being read has a function expression.
+    has_function: bool,
 }
 
 impl<'s> Parser<'s> {
@@ -87,7 +163,18 @@ impl<'s> Parser<'s> {
             depth: 0,
             deepest: 0,
             host: false,
+            standard: src.starts_with(OWN),
+            otherwise: Vec::new(),
+            has_function: false,
         })
+    }
+
+    fn body(&mut self) -> R<Vec<Stmt>> {
+        let mut body = Vec::new();
+        while self.cur.tok != Tok::Eof {
+            body.push(self.statement()?);
+        }
+        Ok(body)
     }
 
     fn advance(&mut self) -> R<Token> {
@@ -175,8 +262,20 @@ impl<'s> Parser<'s> {
     }
 
     /// `;`, or an automatic one before `}`, the end or a line break.
+    /// The end of a statement. AE does without the semicolon before `else`, `case` and the like,
+    /// and after a statement that has a function expression in it.
     fn semicolon(&mut self) -> R<()> {
-        if self.eat(";")? || self.is("}") || self.cur.tok == Tok::Eof || self.cur.newline_before {
+        let goes_on = self.has_function
+            || matches!(
+                self.cur.tok,
+                Tok::Keyword("else" | "case" | "default" | "while" | "break")
+            );
+        if self.eat(";")?
+            || self.is("}")
+            || self.cur.tok == Tok::Eof
+            || self.cur.newline_before
+            || goes_on
+        {
             Ok(())
         } else {
             self.error("Expected: ;")
@@ -213,6 +312,7 @@ impl<'s> Parser<'s> {
 
     fn statement_inner(&mut self) -> R<Stmt> {
         let line = self.cur.line;
+        self.has_function = false;
         let stmt = |kind| Stmt { line, kind };
         let kind = match &self.cur.tok {
             Tok::Punct("{") => StmtKind::Block(self.block()?),
@@ -239,6 +339,8 @@ impl<'s> Parser<'s> {
                 let test = self.expression(false)?;
                 self.expect(")")?;
                 let then = Box::new(self.statement()?);
+                // (`if (a) { … }; else { … }`: AE goes over the semicolon.)
+                while self.eat(";")? {}
                 let otherwise = if self.eat_kw("else")? {
                     Some(Box::new(self.statement()?))
                 } else {
@@ -264,6 +366,7 @@ impl<'s> Parser<'s> {
             Tok::Keyword("do") => {
                 self.advance()?;
                 let body = Box::new(self.statement()?);
+                while self.eat(";")? {}
                 if !self.eat_kw("while")? {
                     return self.error("Expected: while");
                 }
@@ -309,9 +412,6 @@ impl<'s> Parser<'s> {
             }
             Tok::Keyword("throw") => {
                 self.advance()?;
-                if self.cur.newline_before {
-                    return self.error("Syntax error: line break after throw");
-                }
                 let value = self.expression(false)?;
                 self.semicolon()?;
                 StmtKind::Throw(value)
@@ -534,12 +634,11 @@ impl<'s> Parser<'s> {
     fn function(&mut self, name: Option<Name>, line: u32, start: usize) -> R<Arc<Function>> {
         self.expect("(")?;
         let mut params = Vec::new();
-        if !self.is(")") {
-            loop {
-                params.push(self.ident()?);
-                if !self.eat(",")? {
-                    break;
-                }
+        // (A comma after the last one is allowed, as in calls.)
+        while !self.is(")") {
+            params.push(self.ident()?);
+            if !self.eat(",")? {
+                break;
             }
         }
         self.expect(")")?;
@@ -577,6 +676,12 @@ impl<'s> Parser<'s> {
 
     fn assignment_inner(&mut self, no_in: bool) -> R<Expr> {
         let target = self.conditional(no_in)?;
+        self.assigned(target, no_in)
+    }
+
+    /// `target`, or what is assigned to it. After an operator it goes to the last operand:
+    /// `a && b = c` is `a && (b = c)` to AE.
+    fn assigned(&mut self, target: Expr, no_in: bool) -> R<Expr> {
         let op = match &self.cur.tok {
             Tok::Punct("=") => None,
             Tok::Punct(p)
@@ -588,38 +693,54 @@ impl<'s> Parser<'s> {
             }
             _ => return Ok(target),
         };
+        let mut last = &target;
+        while let Expr::Logical(_, _, right) | Expr::Binary(_, _, right) = last {
+            last = right;
+        }
         if !matches!(
-            target,
+            last,
             Expr::Name(_) | Expr::Member(..) | Expr::Index(..) | Expr::Call(..)
         ) {
             return self.error("Syntax error: bad assignment target");
         }
         self.advance()?;
-        let value = self.assignment(no_in)?;
-        Ok(Expr::Assign {
-            op,
-            target: Box::new(target),
-            value: Box::new(value),
-        })
+        let value = Box::new(self.assignment(no_in)?);
+        let mut whole = target;
+        let mut last = &mut whole;
+        while let Expr::Logical(_, _, right) | Expr::Binary(_, _, right) = last {
+            last = right;
+        }
+        let target = Box::new(std::mem::replace(last, Expr::This));
+        *last = Expr::Assign { op, target, value };
+        Ok(whole)
     }
 
+    /// AE reads `a ? b : c ? d : e` as `(a ? b : c) ? d : e`.
     fn conditional(&mut self, no_in: bool) -> R<Expr> {
-        let test = self.binary(0, no_in)?;
-        if !self.eat("?")? {
-            return Ok(test);
+        let mut test = self.binary(0, no_in)?;
+        let mut links = 0;
+        while self.is("?") {
+            if links > 0 && !self.standard {
+                self.otherwise.push((Mixed::Conditions, self.cur.line));
+            }
+            self.advance()?;
+            self.link(&mut links)?;
+            let then = self.assignment(false)?;
+            self.expect(":")?;
+            let otherwise = if self.standard {
+                self.assignment(no_in)?
+            } else {
+                let value = self.binary(0, no_in)?;
+                self.assigned(value, no_in)?
+            };
+            test = Expr::Cond(Box::new(test), Box::new(then), Box::new(otherwise));
         }
-        let then = self.assignment(false)?;
-        self.expect(":")?;
-        let otherwise = self.assignment(no_in)?;
-        Ok(Expr::Cond(
-            Box::new(test),
-            Box::new(then),
-            Box::new(otherwise),
-        ))
+        Ok(test)
     }
 
     /// The binary operator at the cursor and its precedence (higher binds
-    /// tighter).
+    /// tighter). In AE `&&` binds no tighter than `||`, and `&` and `^` no
+    /// tighter than `|`: they go from left to right.
     fn binary_op(&self, no_in: bool) -> Option<(u8, &'static str)> {
         let tok: &'static str = match &self.cur.tok {
             Tok::Punct(p) => p,
@@ -628,6 +749,8 @@ impl<'s> Parser<'s> {
             _ => return None,
         };
         let prec = match tok {
+            "||" | "&&" if !self.standard => 1,
+            "|" | "^" | "&" if !self.standard => 3,
             "||" => 1,
             "&&" => 2,
             "|" => 3,
@@ -647,9 +770,17 @@ impl<'s> Parser<'s> {
     fn binary(&mut self, min: u8, no_in: bool) -> R<Expr> {
         let mut left = self.unary()?;
         let mut links = 0;
+        // The operator so far that binds the least in the standard.
+        let mut loosest = u8::MAX;
         while let Some((prec, op)) = self.binary_op(no_in) {
             if prec <= min {
                 break;
+            }
+            if let Some((mixed, own)) = standard(op).filter(|_| !self.standard) {
+                if own > loosest {
+                    self.otherwise.push((mixed, self.cur.line));
+                }
+                loosest = loosest.min(own);
             }
             self.link(&mut links)?;
             self.advance()?;
@@ -728,6 +859,80 @@ impl<'s> Parser<'s> {
         Ok(args)
     }
 
+    /// What comes after `object.`: a name, or one of XML's (`@name`, `*`, `space::name`, a
+    /// condition).
+    fn member(&mut self, object: Expr) -> R<Expr> {
+        if self.eat("@")? {
+            if self.eat("[")? {
+                let name = self.expression(false)?;
+                self.expect("]")?;
+                let name = Expr::Binary(BinaryOp::Add, Box::new(text("@")), Box::new(name));
+                return Ok(Expr::Index(Box::new(object), Box::new(name)));
+            }
+            return Ok(Expr::Member(Box::new(object), self.xml_name("@")?));
+        }
+        if self.eat("(")? {
+            let condition = self.expression(false)?;
+            self.expect(")")?;
+            return Ok(filtered(object, condition, self.cur.line));
+        }
+        let any = self.is("*");
+        let name = if any {
+            self.xml_name("")?
+        } else {
+            self.property_name()?
+        };
+        if self.eat("::")? {
+            let space = if any { text("*") } else { Expr::Name(name) };
+            let of = self.xml_name("")?;
+            return Ok(call(xml::OF_NAMESPACE, vec![object, space, text(&of)]));
+        }
+        Ok(Expr::Member(Box::new(object), name))
+    }
+
+    /// `name` or `*`, with `prefix` before it.
+    fn xml_name(&mut self, prefix: &str) -> R<Name> {
+        let name: Name = match self.eat("*")? {
+            true => "*".into(),
+            false => self.property_name()?,
+        };
+        Ok(match prefix.is_empty() {
+            true => name,
+            false => format!("{prefix}{name}").into(),
+        })
+    }
+
+    /// An XML literal: its text with the values in it, read when it is reached.
+    fn xml(&mut self) -> R<Expr> {
+        let pieces = self.lx.xml()?;
+        self.cur = self.lx.next()?;
+        let mut args = Vec::new();
+        for piece in pieces {
+            args.push(match piece {
+                XmlPiece::Text(piece) => text(&piece),
+                XmlPiece::Value {
+                    text,
+                    attribute,
+                    in_tag,
+                } => {
+                    let mut inner = Parser::new(&self.lx.source()[text])?;
+                    inner.host = self.host;
+                    inner.depth = self.depth;
+                    let value = inner.expression(false)?;
+                    if inner.cur.tok != Tok::Eof {
+                        return inner.unexpected();
+                    }
+                    match (attribute, in_tag) {
+                        (true, _) => call(xml::ATTRIBUTE, vec![value]),
+                        (false, true) => value,
+                        (false, false) => call(xml::TEXT, vec![value]),
+                    }
+                }
+            });
+        }
+        Ok(call(xml::MADE, args))
+    }
+
     /// `new`, member access, calls.
     fn call_or_member(&mut self) -> R<Expr> {
         let mut expr = if self.eat_kw("new")? {
@@ -745,8 +950,11 @@ impl<'s> Parser<'s> {
         loop {
             self.link(&mut links)?;
             if self.eat(".")? {
-                let name = self.property_name()?;
-                expr = Expr::Member(Box::new(expr), name);
+                expr = self.member(expr)?;
+            } else if self.eat("..")? {
+                let prefix = if self.eat("@")? { "@" } else { "" };
+                let name = text(&self.xml_name(prefix)?);
+                expr = call(xml::BELOW, vec![expr, name]);
             } else if self.eat("[")? {
                 let index = self.expression(false)?;
                 self.expect("]")?;
@@ -778,8 +986,11 @@ impl<'s> Parser<'s> {
         loop {
             self.link(&mut links)?;
             if self.eat(".")? {
-                let name = self.property_name()?;
-                expr = Expr::Member(Box::new(expr), name);
+                expr = self.member(expr)?;
+            } else if self.eat("..")? {
+                let prefix = if self.eat("@")? { "@" } else { "" };
+                let name = text(&self.xml_name(prefix)?);
+                expr = call(xml::BELOW, vec![expr, name]);
             } else if self.eat("[")? {
                 let index = self.expression(false)?;
                 self.expect("]")?;
@@ -829,11 +1040,9 @@ impl<'s> Parser<'s> {
                     }
                     _ => None,
                 };
-                Ok(Expr::Function(self.function(
-                    name,
-                    token.line,
-                    token.start,
-                )?))
+                let function = self.function(name, token.line, token.start)?;
+                self.has_function = true;
+                Ok(Expr::Function(function))
             }
             Tok::Punct("(") => {
                 self.advance()?;
@@ -850,7 +1059,13 @@ impl<'s> Parser<'s> {
                 self.cur = self.lx.next()?;
                 Ok(Expr::RegExp { pattern, flags })
             }
-            Tok::Punct("<") => self.error("XML literals are not supported yet"),
+            Tok::Punct("<") => self.xml(),
+            // (`@id` in the condition of `x.(@id == 1)`.)
+            Tok::Punct("@") => {
+                self.advance()?;
+                let name = self.xml_name("@")?;
+                Ok(Expr::Member(Box::new(Expr::Name(xml::ITEM.into())), name))
+            }
             _ => self.unexpected(),
         }
     }

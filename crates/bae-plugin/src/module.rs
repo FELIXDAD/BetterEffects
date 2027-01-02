@@ -3,7 +3,7 @@
 //! * [`PluginModule`] creates the [`PluginRuntime`] resource and implements
 //!   `bae plugin check <DIR>...`, `bae plugin list [--json]` and the hidden
 //!   `bae plugin runner` (the process out-of-process native plugins run in,
-//!   [`crate::native::runner`]).
+//!   [`crate::native::runner`]). Installing and removing is `bae-market`'s.
 //! * [`load_installed`] scans the plugin directories and loads the active
 //!   plugins. The app calls it once at startup, after the directories are
 //!   resolved and logging is up, so problems with installed plugins are logged.
@@ -16,6 +16,7 @@
 //! entries.
 
 use bae_model::ColdSort as _;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -23,14 +24,19 @@ use std::sync::Arc;
 use bae_app::{App, AppBuilder, AppModule};
 use bae_model::EffectDef;
 use bae_platform::AppDirs;
-use bae_platform::cli::{self, CliSubcommand};
+use bae_platform::cli::{self, CliSubcommand, SubcommandContext};
+use bae_platform::settings::SettingsFile;
 use bae_render::Effect;
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use parking_lot::Mutex;
 
 use crate::diag::Diagnostic;
-use crate::host::{AppEffectRegistries, LoadError, PluginDir, PluginHost, Scope, UnloadReport};
+use crate::host::{
+    AppEffectRegistries, Candidate, LoadError, PluginDir, PluginHost, Scope, UnloadReport,
+};
 use crate::package::{DirSource, Package, PackageSource};
+use crate::settings::PluginSettings;
+use crate::trial::Trials;
 
 /// Extra plugin directories (`:`/`;`-separated like `PATH`), searched with
 /// project scope; for plugin development.
@@ -45,12 +51,47 @@ pub struct PluginRuntime {
     registries: AppEffectRegistries,
     problems: Arc<Mutex<PackageProblems>>,
     notices: crate::native::Notices,
+    settings: Option<SettingsFile<PluginSettings>>,
+    interrupted: Arc<Mutex<Option<String>>>,
+    withdrawn: Arc<Mutex<BTreeSet<String>>>,
+}
+
+/// A file of a loaded plug-in that is there to be used as it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginFile {
+    /// The plug-in's id.
+    pub plugin: String,
+    /// The plug-in's name.
+    pub plugin_name: String,
+    /// Its id in the plug-in.
+    pub id: String,
+    /// The name of what is in the file.
+    pub name: String,
+    /// What the plug-in says of it.
+    pub description: String,
+    /// Where the file is.
+    pub path: PathBuf,
+    /// It is a script with a panel.
+    pub panel: bool,
+    /// Skin and response motion picker eligibility, respectively.
+    pub skin_pickers: [bool; 2],
 }
 
 impl PluginRuntime {
-    fn new(registries: AppEffectRegistries, host: PluginHost) -> Self {
+    fn new(
+        registries: AppEffectRegistries,
+        host: PluginHost,
+        settings: Option<SettingsFile<PluginSettings>>,
+    ) -> Self {
         let notices = host.notices().clone();
+        let mut host = host;
+        if let Some(settings) = &settings {
+            host.set_trials(Trials::new(settings.clone(), notices.clone()));
+        }
         Self {
+            settings,
+            interrupted: Arc::default(),
+            withdrawn: Arc::default(),
             host: Arc::new(Mutex::new(host)),
             registries,
             problems: Arc::default(),
@@ -63,9 +104,161 @@ impl PluginRuntime {
         &self.registries
     }
 
+    /// Independent of the authoring extension's installation.
+    pub fn project_effects(&self) -> crate::project_effects::ProjectEffects {
+        crate::project_effects::ProjectEffects::new(self.registries.clone(), self.notices.clone())
+    }
+
     /// Runs `f` with the host (loaded plugins, their warnings and effects).
     pub fn with_host<R>(&self, f: impl FnOnce(&PluginHost) -> R) -> R {
         f(&self.host.lock())
+    }
+
+    /// Keep a partially moved package out of scans until its files are back.
+    pub fn set_interrupted(&self, id: Option<String>) {
+        *self.interrupted.lock() = id;
+    }
+
+    /// Honor withdrawals for the session even when preferences cannot be written.
+    pub fn withdraw(&self, id: &str) -> bool {
+        self.withdrawn.lock().insert(id.to_owned())
+    }
+
+    /// Whether this session is blocking the installed version, even with read-only settings.
+    pub fn is_withdrawn(&self, id: &str) -> bool {
+        self.withdrawn.lock().contains(id)
+    }
+
+    /// The installed version has been checked and is no longer withdrawn.
+    pub fn clear_withdrawal(&self, id: &str) {
+        self.withdrawn.lock().remove(id);
+    }
+
+    /// The host, with what the user decided about plug-ins as it is on the disk now.
+    fn host_as_set(&self) -> parking_lot::MutexGuard<'_, PluginHost> {
+        let settings = self.settings.as_ref().map(|file| file.load().value);
+        let mut host = self.host.lock();
+        let mut settings = settings.unwrap_or_default();
+        let slow = settings.disabled.iter().filter(|id| settings.too_slow(id));
+        host.set_slow(slow.cloned().collect());
+        settings.disabled.extend(self.interrupted.lock().clone());
+        settings
+            .disabled
+            .extend(self.withdrawn.lock().iter().cloned());
+        host.set_disabled(settings.disabled);
+        host
+    }
+
+    #[inline(never)]
+    fn files(
+        &self,
+        kind: &str,
+        which: fn(&crate::PluginManifest) -> &[crate::manifest::FileDecl],
+    ) -> Vec<PluginFile> {
+        let host = self.host.lock();
+        let mut files = Vec::new();
+        for plugin in host.plugins() {
+            let Some(root) = &plugin.package.root else {
+                continue;
+            };
+            let manifest = &plugin.package.manifest;
+            files.extend(which(manifest).iter().enumerate().map(|(i, file)| {
+                PluginFile {
+                    plugin: manifest.plugin.id.clone(),
+                    plugin_name: manifest.plugin.name.clone(),
+                    id: file.id.clone(),
+                    name: plugin
+                        .package
+                        .locale
+                        .get(&[kind, &file.id, "name"])
+                        .unwrap_or(&file.name)
+                        .to_owned(),
+                    description: file.description.clone(),
+                    path: file.file.split('/').fold(root.clone(), |p, s| p.join(s)),
+                    panel: file.panel,
+                    skin_pickers: if kind == "skin" {
+                        plugin.package.skin_pickers[i]
+                    } else {
+                        [false; 2]
+                    },
+                }
+            }));
+        }
+        files
+    }
+
+    /// The scripts made for After Effects in the loaded plug-ins.
+    pub fn ae_scripts(&self) -> Vec<PluginFile> {
+        self.files("ae_script", |m| &m.ae_scripts)
+    }
+
+    /// Collect declared paths directly, without copying titles and descriptions.
+    fn paths(&self, append: fn(&crate::PluginManifest, &Path, &mut Vec<PathBuf>)) -> Vec<PathBuf> {
+        let host = self.host.lock();
+        let mut paths = Vec::new();
+        for plugin in host.plugins() {
+            if let Some(root) = &plugin.package.root {
+                append(&plugin.package.manifest, root, &mut paths);
+            }
+        }
+        paths
+    }
+
+    /// The extension panel folders in the loaded plug-ins.
+    pub fn ae_extensions(&self) -> Vec<PathBuf> {
+        self.paths(|manifest, root, out| {
+            for panel in &manifest.ae_extensions {
+                out.push(root.join(&panel.folder));
+            }
+        })
+    }
+
+    /// The effect plug-in folders for this system in the loaded plug-ins.
+    pub fn ae_plugins(&self) -> Vec<PathBuf> {
+        self.paths(|manifest, root, out| {
+            for plugin in &manifest.ae_plugins {
+                if let Some(path) = plugin.for_system(std::env::consts::OS) {
+                    out.push(root.join(path));
+                }
+            }
+        })
+    }
+
+    /// The font files in the loaded plug-ins.
+    pub fn fonts(&self) -> Vec<PathBuf> {
+        self.paths(|manifest, root, out| {
+            for font in &manifest.fonts {
+                for file in &font.files {
+                    out.push(root.join(file));
+                }
+            }
+        })
+    }
+
+    /// The animation presets of the loaded plug-ins.
+    pub fn presets(&self) -> Vec<PluginFile> {
+        self.files("preset", |m| &m.presets)
+    }
+
+    /// Their project templates.
+    pub fn templates(&self) -> Vec<PluginFile> {
+        self.files("template", |m| &m.templates)
+    }
+
+    /// Their skins, called what they are in the user's language.
+    pub fn skins(&self) -> Vec<PluginFile> {
+        self.files("skin", |m| &m.skins)
+    }
+
+    /// The scripts of the loaded plug-ins that are in a menu.
+    pub fn scripts(&self) -> Vec<crate::scripts::ScriptEntry> {
+        let host = self.host.lock();
+        let entries = (host.plugins()).filter_map(|p| Some(&p.package.scripts.as_ref()?.entries));
+        entries
+            .flatten()
+            .filter(|e| e.menu.is_some())
+            .cloned()
+            .collect()
     }
 
     /// Problems found by the last [`PluginRuntime::load_dirs`], by package path.
@@ -82,7 +275,7 @@ impl PluginRuntime {
     /// Scans `dirs`, selects the active versions and loads them.
     pub fn load_dirs(&self, dirs: &[PluginDir]) -> Vec<String> {
         let mut target = self.registries.clone();
-        let (loaded, problems) = self.host.lock().load_dirs(dirs, &mut target);
+        let (loaded, problems) = self.host_as_set().load_dirs(dirs, &mut target);
         *self.problems.lock() = problems;
         loaded
     }
@@ -90,7 +283,7 @@ impl PluginRuntime {
     /// [`PluginHost::search_again`]: how many effects came and went.
     pub fn search_again(&self, dirs: &[PluginDir]) -> (usize, usize) {
         let mut target = self.registries.clone();
-        let (found, gone, problems) = self.host.lock().search_again(dirs, &mut target);
+        let (found, gone, problems) = self.host_as_set().search_again(dirs, &mut target);
         *self.problems.lock() = problems;
         (found, gone)
     }
@@ -110,7 +303,13 @@ impl PluginRuntime {
     }
 }
 
-/// The plugin search directories: user, system and bundled (from `dirs`), plus
+/// Where BAE's own effects and presets of the plug-in market are, each in a folder of its id: they
+/// are there without anybody having installed them (`cargo xtask dist` puts them there).
+pub fn built_in(dirs: &AppDirs) -> Option<PathBuf> {
+    Some(dirs.shipped("market")?.join("built-in"))
+}
+
+/// The plugin search directories: user, system and bundled (from `dirs`), what is built in, plus
 /// [`PLUGIN_PATH_ENV`] entries with project scope.
 pub fn plugin_dirs(dirs: &AppDirs) -> Vec<PluginDir> {
     let mut out: Vec<PluginDir> = std::env::var_os(PLUGIN_PATH_ENV)
@@ -129,6 +328,7 @@ pub fn plugin_dirs(dirs: &AppDirs) -> Vec<PluginDir> {
         };
         PluginDir::new(d.path, scope)
     }));
+    out.extend(built_in(dirs).map(|path| PluginDir::new(path, Scope::BuiltIn)));
     out
 }
 
@@ -170,26 +370,7 @@ impl AppModule for PluginModule {
 
     fn build(&self, app: &mut AppBuilder) {
         let registry = app.registry::<CliSubcommand>();
-        let plugin = CliSubcommand::new("plugin", "Check and list plugins")
-            .with_args(args)
-            .uses_plugins()
-            .with_run(|ctx| {
-                let dirs = ctx
-                    .app
-                    .resource::<AppDirs>()
-                    .map(plugin_dirs)
-                    .unwrap_or_default();
-                match ctx.matches.subcommand() {
-                    Some(("runner", _)) => Ok(crate::native::runner_main()),
-                    Some(("check", m)) => check(m),
-                    Some(("list", m)) => {
-                        let runtime = ctx.app.resource::<PluginRuntime>();
-                        list(m, &dirs, runtime)
-                    }
-                    _ => Ok(ExitCode::from(2)),
-                }
-            });
-        if let Err(error) = cli::implement(&registry, app.current_owner(), plugin) {
+        if let Err(error) = cli::implement(&registry, app.current_owner(), subcommand()) {
             tracing::warn!("plugin subcommand not registered: {error}");
         }
     }
@@ -207,18 +388,55 @@ impl AppModule for PluginModule {
         let bindings = app
             .resource::<std::sync::Arc<dyn crate::scripts::ScriptBindings>>()
             .cloned();
+        let settings = app
+            .resource::<AppDirs>()
+            .map(|dirs| PluginSettings::file(&dirs.config));
         let runtime = PluginRuntime::new(
             AppEffectRegistries {
                 definitions: defs,
                 effects: app.registry::<dyn Effect>(),
             },
             PluginHost::with_scripts(scripts, bindings),
+            settings,
         );
         app.insert_resource(runtime);
     }
 }
 
-fn args(cmd: Command) -> Command {
+/// `bae plugin`. (With what else there is to do with plug-ins, `bae-market` puts its own in
+/// this one's place.)
+pub fn subcommand() -> CliSubcommand {
+    CliSubcommand::new("plugin", "Check and list plugins")
+        .with_args(args)
+        .uses_plugins_for(needs_plugins)
+        .with_run(run)
+}
+
+/// Whether what `bae plugin` is asked for needs the plug-ins loaded.
+pub fn needs_plugins(matches: &ArgMatches) -> bool {
+    matches.subcommand_name() == Some("list")
+}
+
+/// Does what [`args`] has.
+pub fn run(ctx: &mut SubcommandContext<'_>) -> anyhow::Result<ExitCode> {
+    let dirs = ctx
+        .app
+        .resource::<AppDirs>()
+        .map(plugin_dirs)
+        .unwrap_or_default();
+    match ctx.matches.subcommand() {
+        Some(("runner", _)) => Ok(crate::native::runner_main()),
+        Some(("check", m)) => check(m, &dirs),
+        Some(("list", m)) => {
+            let runtime = ctx.app.resource::<PluginRuntime>();
+            list(m, &dirs, runtime)
+        }
+        _ => Ok(ExitCode::from(2)),
+    }
+}
+
+/// The arguments of `check`, `list` and `runner`.
+pub fn args(cmd: Command) -> Command {
     cmd.subcommand_required(true)
         .subcommand(
             Command::new("check")
@@ -250,11 +468,16 @@ fn args(cmd: Command) -> Command {
 }
 
 /// `bae plugin check`: exit 0 when every package loads (warnings allowed).
-fn check(m: &ArgMatches) -> anyhow::Result<ExitCode> {
+fn check(m: &ArgMatches, dirs: &[PluginDir]) -> anyhow::Result<ExitCode> {
     let mut ok = true;
     for dir in m.get_many::<PathBuf>("dirs").into_iter().flatten() {
         let shown = dir.display();
-        match Package::load(&DirSource::new(dir)) {
+        // (What the market does not install is not fine.)
+        let loaded = Package::load(&DirSource::new(dir)).and_then(|p| match p.check_loops() {
+            faults if faults.is_empty() => Ok(p),
+            faults => Err(faults),
+        });
+        match loaded {
             Ok(p) => {
                 for w in &p.warnings {
                     println!("{shown}/{w}");
@@ -275,6 +498,22 @@ fn check(m: &ArgMatches) -> anyhow::Result<ExitCode> {
                         effects.join(", ")
                     }
                 );
+                let mut advice = crate::advice::advise(&p);
+                let before = installed_before(&p, dirs);
+                advice.extend(before.and_then(|before| crate::advice::since(&p, &before)));
+                if !advice.is_empty() {
+                    println!("{}", bae_i18n::tr(crate::advice::HEADING));
+                }
+                for (n, advice) in advice.iter().enumerate() {
+                    println!("  {}. {}", n + 1, advice.text);
+                }
+                if !advice.is_empty() {
+                    let guide = bae_platform::links::plug_in_guide(bae_i18n::lang().tag());
+                    println!(
+                        "{}",
+                        bae_i18n::tr(crate::advice::MORE).replace("{guide}", &guide)
+                    );
+                }
             }
             Err(diags) => {
                 ok = false;
@@ -292,6 +531,17 @@ fn check(m: &ArgMatches) -> anyhow::Result<ExitCode> {
     })
 }
 
+/// The version of it that people have, as far as this computer knows: the newest one below that
+/// which is checked.
+fn installed_before(package: &Package, dirs: &[PluginDir]) -> Option<Package> {
+    let number = |c: &Candidate| c.manifest.plugin.version.clone();
+    let found = PluginHost::scan(dirs).candidates.into_iter();
+    let before =
+        found.filter(|c| c.manifest.plugin.id == package.id() && number(c) < *package.version());
+    let before = before.max_by_key(number)?;
+    Package::load(&DirSource::new(before.path)).ok()
+}
+
 /// One row of `bae plugin list`.
 #[derive(Debug, serde::Serialize)]
 struct Row {
@@ -300,17 +550,21 @@ struct Row {
     scope: &'static str,
     path: PathBuf,
     /// `loaded`, `active` (selected but not loaded in this process),
-    /// `inactive` (another version wins) or `failed`.
+    /// `inactive` (another version wins), `disabled` (by the user) or `failed`.
     status: &'static str,
     /// Native plugins: `in-process` or `out-of-process` (how they run here).
     #[serde(skip_serializing_if = "Option::is_none")]
     isolation: Option<&'static str>,
     effects: Vec<String>,
+    /// Animation presets, project templates and the like, by name: `presets`, `ae_scripts`.
+    #[serde(flatten)]
+    files: BTreeMap<String, Vec<String>>,
     problems: Vec<String>,
 }
 
 fn scope_name(scope: Scope) -> &'static str {
     match scope {
+        Scope::BuiltIn => "built in",
         Scope::Bundled => "bundled",
         Scope::System => "system",
         Scope::User => "user",
@@ -325,6 +579,9 @@ fn list(
     runtime: Option<&PluginRuntime>,
 ) -> anyhow::Result<ExitCode> {
     let report = PluginHost::scan(dirs);
+    let disabled = (runtime.and_then(|r| r.settings.as_ref()))
+        .map(|file| file.load().value.disabled)
+        .unwrap_or_default();
     let active: Vec<&Path> = PluginHost::select(&report.candidates)
         .into_iter()
         .map(|c| c.path.as_path())
@@ -353,7 +610,9 @@ fn list(
                 .flat_map(|(_, d)| d.iter().map(ToString::to_string))
                 .collect();
             let location = c.path.display().to_string();
-            let status = if !problems.is_empty() {
+            let status = if disabled.contains(&c.manifest.plugin.id) {
+                "disabled"
+            } else if !problems.is_empty() {
                 "failed"
             } else if loaded
                 .iter()
@@ -384,6 +643,13 @@ fn list(
                     .iter()
                     .map(|e| c.manifest.effect_full_id(e))
                     .collect(),
+                files: (c.manifest.file_tables().iter())
+                    .filter(|table| !table.files.is_empty())
+                    .map(|table| {
+                        let names = table.files.iter().map(|f| f.name.clone());
+                        (format!("{}s", table.name), names.collect())
+                    })
+                    .collect(),
                 problems,
             }
         })
@@ -396,6 +662,7 @@ fn list(
         status: "failed",
         isolation: None,
         effects: Vec::new(),
+        files: BTreeMap::new(),
         problems: diags.iter().map(ToString::to_string).collect(),
     }));
     rows.cold_sort_by(|a, b| (&a.id, &a.version).cmp(&(&b.id, &b.version)));
@@ -407,7 +674,7 @@ fn list(
             })).collect::<Vec<_>>(),
             "plugins": rows,
         });
-        println!("{}", serde_json::to_string_pretty(&json)?);
+        println!("{}", bae_model::pretty_json_value(&json)?);
         return Ok(ExitCode::SUCCESS);
     }
     println!("Plugin directories:");
@@ -438,6 +705,11 @@ fn list(
         }
         for e in &r.effects {
             println!("            effect {e}");
+        }
+        for (what, names) in &r.files {
+            for name in names {
+                println!("            {} {name}", what.trim_end_matches('s'));
+            }
         }
         for p in &r.problems {
             println!("            {p}");

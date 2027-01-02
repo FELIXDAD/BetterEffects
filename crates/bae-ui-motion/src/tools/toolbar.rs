@@ -14,21 +14,25 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
-use bae_model::{PrimPath, Value};
+use bae_model::{ColdSort as _, PrimPath, PrimType, Value};
 use bae_motion::query;
 use bae_ui::Accessible as _;
 use bae_ui::color_picker::{self, ColorEdit};
 use bae_ui::icons::{self, Icon};
 use bae_ui::theme::{self, color};
 use bae_ui::{Keymap, PanelContext, Toolbar, tr, widgets};
-use egui::{Align2, Color32, Id, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Align2, Color32, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
 use serde_json::json;
 
 use super::{
     AxisMode, FillRequest, GizmoMode, Group, Paint, PaintKind, SharedTools, Tool, ToolOptions,
     ViewRequest, ids,
 };
+use crate::args;
 use crate::common;
+use crate::dialogs::gradient_editor::GradientEditor;
+use crate::dialogs::paint_options::{self, PaintOptions};
+use crate::dialogs::{self, Dialog};
 
 /// Press-and-hold time that opens a group's flyout.
 const FLYOUT_HOLD: f64 = 0.35;
@@ -64,24 +68,17 @@ fn shortcut_text(keymap: &Keymap, group: Group) -> Option<String> {
     keymap.chords_for(action).next().map(|c| c.display())
 }
 
-#[derive(Default)]
-struct ViewState {
-    /// Group whose flyout is open.
-    flyout: Option<Group>,
-    /// It was opened by pressing and holding the button: the release is not a
-    /// click that closes it.
-    by_hold: bool,
-}
-
 /// The AE toolbar. Holds the [`SharedTools`] resource it was registered with.
 pub struct AeToolbar {
     tools: SharedTools,
-    view: Mutex<ViewState>,
+    /// Button whose long press opened a menu and has not yet been released.
+    held: Mutex<Option<Group>>,
     /// What the options bar shows about the selected layers, for the stage
     /// revision and selection it was worked out for: not looked up again
     /// every frame (with hundreds of layers selected that took a
     /// millisecond).
     selection: Mutex<Option<SelectionFacts>>,
+    camera: Mutex<common::Comp3d>,
 }
 
 /// [`AeToolbar::selection_facts`].
@@ -89,6 +86,8 @@ pub struct AeToolbar {
 struct SelectionFacts {
     revision: u64,
     layers: Vec<PrimPath>,
+    /// The shape groups selected in them ([`group_targets`]).
+    groups: Vec<PrimPath>,
     paint: SelectedPaint,
     any_3d: bool,
 }
@@ -97,29 +96,32 @@ impl AeToolbar {
     pub fn new(tools: SharedTools) -> Self {
         AeToolbar {
             tools,
-            view: Mutex::new(ViewState::default()),
+            held: Mutex::new(None),
             selection: Mutex::new(None),
+            camera: Mutex::default(),
         }
-    }
-
-    fn view(&self) -> std::sync::MutexGuard<'_, ViewState> {
-        self.view.lock().unwrap()
     }
 
     /// The selected layers' paint and whether one is 3D, worked out again
     /// only when the stage or the selection changed.
-    fn selection_facts(&self, stage: &bae_model::Stage, layers: &[PrimPath]) -> SelectionFacts {
+    fn selection_facts(
+        &self,
+        stage: &bae_model::Stage,
+        layers: &[PrimPath],
+        groups: Vec<PrimPath>,
+    ) -> SelectionFacts {
         let mut cached = self.selection.lock().unwrap();
         if let Some(facts) = cached
             .as_ref()
-            .filter(|f| f.revision == stage.revision() && f.layers == layers)
+            .filter(|f| f.revision == stage.revision() && f.layers == layers && f.groups == groups)
         {
             return facts.clone();
         }
         let facts = SelectionFacts {
             revision: stage.revision(),
             layers: layers.to_vec(),
-            paint: SelectedPaint::of(stage, layers),
+            paint: SelectedPaint::of(stage, layers, &groups),
+            groups,
             any_3d: layers.iter().any(|l| common::is_3d(stage, l)),
         };
         *cached = Some(facts.clone());
@@ -127,7 +129,38 @@ impl AeToolbar {
     }
 }
 
+thread_local! {
+    static ORDER: std::cell::Cell<[Group; Group::ALL.len()]> = const { std::cell::Cell::new(Group::ALL) };
+}
+
+#[test]
+fn skin_order_only_reorders_the_groups_that_are_listed() {
+    let names = bae_prefs::skin::TOOL_GROUPS.split_ascii_whitespace();
+    assert!(names.eq(Group::ALL.iter().map(|g| format!("{g:?}"))));
+    let toolbar = AeToolbar::new(SharedTools::default());
+    toolbar.skin_order(&["Zoom".into(), "Hand".into(), "Zoom".into()]);
+    let mut expected = Group::ALL;
+    expected[..3].reverse();
+    assert_eq!(ORDER.get(), expected);
+    toolbar.skin_order(&[]);
+    assert_eq!(ORDER.get(), Group::ALL);
+}
+
 impl Toolbar for AeToolbar {
+    fn skin_order(&self, order: &[String]) {
+        let mut groups = Group::ALL;
+        if !order.is_empty() {
+            let names: Vec<_> = bae_prefs::skin::TOOL_GROUPS
+                .split_ascii_whitespace()
+                .collect();
+            groups.cold_sort_by_cached_key(|&group| {
+                let name = names[group as usize];
+                order.iter().position(|k| k == name).unwrap_or(usize::MAX)
+            });
+        }
+        ORDER.set(groups);
+    }
+
     fn ui(&self, ui: &mut Ui, cx: &mut PanelContext<'_>, keymap: &Keymap) {
         // Spring-loaded tools: back to the previous tool when the key is released.
         let pointer_pressed = ui.input(|i| i.pointer.any_pressed());
@@ -147,18 +180,24 @@ impl Toolbar for AeToolbar {
         // AE 26: 25 pt per tool, 7 more around each separator (after Home
         // and between the groups of tools).
         ui.spacing_mut().item_spacing.x = 1.0;
-        // Home (AE's Home screen): not available yet.
-        ui.add_enabled_ui(false, |ui| {
-            icons::button(ui, Icon::Home, BUTTON, false)
-                .labeled(egui::WidgetType::Button, tr("Home"))
-                .on_disabled_hover_text(tr("Home"));
-        });
+        let home = tr("Home Screen");
+        if icons::button(ui, Icon::Home, BUTTON, false)
+            .labeled(egui::WidgetType::Button, home)
+            .on_hover_text(home)
+            .clicked()
+        {
+            cx.invoke("app.home");
+        }
         let divider = |ui: &mut Ui, gap: f32| {
             ui.add_space(gap);
             separator(ui, ui.cursor().left() - gap / 2.0 - 1.5);
         };
         divider(ui, 7.0);
-        for group in Group::ALL {
+        let camera = self.camera.lock().unwrap().active(cx);
+        if !camera && self.tools.current().is_camera() {
+            self.tools.lock().set(Tool::Selection);
+        }
+        for group in ORDER.get() {
             if matches!(
                 group,
                 Group::Orbit
@@ -170,7 +209,11 @@ impl Toolbar for AeToolbar {
             ) {
                 divider(ui, 7.0);
             }
-            self.group_button(ui, cx, keymap, group);
+            if !camera && matches!(group, Group::Orbit | Group::Pan | Group::Dolly) {
+                ui.add_enabled_ui(false, |ui| self.group_button(ui, cx, keymap, group));
+            } else {
+                self.group_button(ui, cx, keymap, group);
+            }
         }
         // The tool options after a wide gap, its line 24 pt after the last
         // tool and 19 pt before the options (AE).
@@ -194,13 +237,22 @@ impl Toolbar for AeToolbar {
 
 impl AeToolbar {
     fn group_button(&self, ui: &mut Ui, cx: &mut PanelContext<'_>, keymap: &Keymap, group: Group) {
-        let (shown, selected) = {
+        let (shown, selected, replacement) = {
             let t = self.tools.lock();
-            (t.shown(group), t.current().group() == group)
+            let shown = t.shown(group);
+            let pen = if shown == Tool::Pen {
+                t.extensions.active.clone()
+            } else {
+                None
+            };
+            (shown, t.current().group() == group, pen)
         };
+        let name = tr(replacement
+            .as_ref()
+            .map_or_else(|| shown.name(), |pen| pen.name.as_str()));
         let resp = icons::tool_button(ui, shown.icon(), BUTTON, selected).labeled_toggle(
             egui::WidgetType::RadioButton,
-            tr(shown.name()),
+            name,
             selected,
         );
         let several = group.members().len() > 1;
@@ -223,8 +275,8 @@ impl AeToolbar {
             ));
         }
         let tip = match shortcut_text(keymap, group) {
-            Some(k) => format!("{} ({k})", tr(shown.name())),
-            None => tr(shown.name()).to_owned(),
+            Some(k) => format!("{name} ({k})"),
+            None => name.to_owned(),
         };
         let resp = resp.on_hover_text(tip);
 
@@ -248,17 +300,19 @@ impl AeToolbar {
             open_flyout = held || resp.secondary_clicked() || on_triangle;
         }
         if open_flyout {
-            let mut v = self.view();
-            v.flyout = Some(group);
-            v.by_hold = resp.is_pointer_button_down_on();
+            *self.held.lock().unwrap() = resp.is_pointer_button_down_on().then_some(group);
             egui::Popup::open_id(ui.ctx(), flyout_id);
         }
         let flyout_open = egui::Popup::is_id_open(ui.ctx(), flyout_id);
+        // A drag or a long wait can make the release cease to be a click.
+        let released_hold = flyout_open
+            && ui.input(|i| i.pointer.primary_released())
+            && self.held.lock().unwrap().take() == Some(group);
         if resp.clicked() && !open_flyout {
             if flyout_open {
                 // A click on the button closes its open flyout, except the
                 // release of the press that opened it.
-                if !std::mem::take(&mut self.view().by_hold) {
+                if !released_hold {
                     egui::Popup::close_id(ui.ctx(), flyout_id);
                 }
             } else {
@@ -287,37 +341,64 @@ impl AeToolbar {
                 .close_behavior(egui::PopupCloseBehavior::IgnoreClicks)
                 .gap(2.0)
                 .show(|ui| {
-                    ui.set_min_width(220.0);
                     let key = shortcut_text(keymap, group).unwrap_or_default();
+                    let measure = |text: &str| {
+                        ui.painter()
+                            .layout_no_wrap(text.to_owned(), theme::body(), color::TEXT)
+                            .size()
+                            .x
+                    };
+                    let (pens, chosen) = if group == Group::Pen {
+                        let tools = self.tools.lock();
+                        (tools.pen_choices(), tools.selected_pen().map(str::to_owned))
+                    } else {
+                        Default::default()
+                    };
+                    let longest = group
+                        .members()
+                        .iter()
+                        .map(|t| measure(tr(t.name())))
+                        .chain(pens.iter().map(|(_, name)| measure(tr(name))))
+                        .fold(0.0, f32::max);
+                    // Icon gutter, label, gap, shortcut, right inset.
+                    let width = (36.0 + longest + 20.0 + measure(&key) + 8.0)
+                        .ceil()
+                        .max(220.0);
+                    ui.set_width(width);
                     for &tool in group.members() {
-                        let r = flyout_row(ui, tool, tool == shown, &key);
-                        // Click a row, or press the button, move here and release.
-                        let released_here = r.contains_pointer()
-                            && ui.input(|i| i.pointer.primary_released());
-                        if r.clicked() || released_here {
+                        let builtin = tool != Tool::Pen || chosen.is_none();
+                        if flyout_row(ui, tool, tr(tool.name()), tool == shown && builtin, &key) {
+                            if tool == Tool::Pen {
+                                self.tools.lock().choose_pen(None);
+                            }
                             picked = Some(tool);
+                        }
+                        if tool == Tool::Pen {
+                            for (id, name) in &pens {
+                                let active = tool == shown && chosen.as_ref() == Some(id);
+                                if flyout_row(ui, tool, tr(name), active, "") {
+                                    self.tools.lock().choose_pen(Some(id));
+                                    picked = Some(tool);
+                                }
+                            }
                         }
                     }
                 });
             let popup_rect = shown_popup.map(|r| r.response.rect);
-            let (clicked_at, escape) = ui.input(|i| {
-                (
-                    i.pointer
-                        .any_click()
-                        .then(|| i.pointer.interact_pos())
-                        .flatten(),
-                    i.key_pressed(egui::Key::Escape),
-                )
-            });
-            let outside = clicked_at.is_some_and(|p| {
-                !resp.rect.contains(p) && !popup_rect.is_some_and(|r| r.contains(p))
+            let dismiss = ui.input(|i| {
+                let p = &i.pointer;
+                i.key_pressed(egui::Key::Escape)
+                    || !released_hold
+                        && p.any_click()
+                        && p.interact_pos().is_some_and(|at| {
+                            !resp.rect.contains(at) && !popup_rect.is_some_and(|r| r.contains(at))
+                        })
             });
             if let Some(tool) = picked {
                 self.tools.lock().set(tool);
             }
-            if picked.is_some() || outside || escape {
+            if picked.is_some() || dismiss {
                 egui::Popup::close_id(ui.ctx(), flyout_id);
-                self.view().flyout = None;
             }
         }
     }
@@ -353,7 +434,8 @@ impl AeToolbar {
         let selected = session.lock().selected_layers.clone();
         let one_shape_layer = selected.len() == 1
             && query::layer_kind(cx.stage, &selected[0]).as_deref() == Some("shape");
-        let facts = self.selection_facts(cx.stage, &selected);
+        let groups = group_targets(cx.stage, &session.lock());
+        let facts = self.selection_facts(cx.stage, &selected, groups);
         let paint = facts.paint;
         match tool.group() {
             Group::Selection
@@ -384,18 +466,21 @@ impl AeToolbar {
                             o.gizmo = mode;
                         }
                     }
-                    ui.label(small(tr(match o.gizmo {
-                        GizmoMode::Universal => "Universal",
-                        GizmoMode::Position => "Position",
-                        GizmoMode::Scale => "Scale",
-                        GizmoMode::Rotation => "Rotation",
-                    })));
+                    theme::strip_label(
+                        ui,
+                        small(tr(match o.gizmo {
+                            GizmoMode::Universal => "Universal",
+                            GizmoMode::Position => "Position",
+                            GizmoMode::Scale => "Scale",
+                            GizmoMode::Rotation => "Rotation",
+                        })),
+                    );
                 }
                 divider_line(ui);
                 if tool == Tool::Rotation {
                     let items = [tr("Orientation"), tr("Rotation")];
                     let mut i = usize::from(!o.rotation_sets_orientation);
-                    ui.label(small(tr("Set:")));
+                    theme::strip_label(ui, small(tr("Set:")));
                     if widgets::dropdown(ui, "rotation_sets", &mut i, &items, 90.0).changed() {
                         o.rotation_sets_orientation = i == 0;
                     }
@@ -407,7 +492,7 @@ impl AeToolbar {
                 // tool shows its fill, stroke and Add menu too.
                 if tool == Tool::Selection && !paint.is_empty() {
                     divider_line(ui);
-                    selection_paint_controls(ui, cx, &o, &paint);
+                    selection_paint_controls(ui, cx, &mut o, &paint);
                     add_menu(ui, cx, &o, !paint.is_empty());
                     auto_open(ui, cx, &mut o);
                 }
@@ -419,16 +504,27 @@ impl AeToolbar {
                 let shape_target = selected.is_empty() || (one_shape_layer && !o.creates_mask);
                 ui.add_enabled_ui(shape_target, |ui| {
                     if paint.is_empty() {
-                        paint_controls(ui, &mut o, Mixed::default());
+                        match paint_controls(ui, cx, &mut o, Mixed::default(), &paint) {
+                            Some(Opens::Options(stroke)) => {
+                                let paint = o.paint_mut(stroke).clone();
+                                let d = PaintOptions::new(stroke, &[], &paint, Default::default());
+                                dialogs::open(cx.resources, Dialog::PaintOptions(Box::new(d)));
+                            }
+                            Some(Opens::Editor(stroke)) => {
+                                let d = GradientEditor::of_tool(o.paint_mut(stroke), stroke);
+                                dialogs::open(cx.resources, Dialog::GradientEditor(Box::new(d)));
+                            }
+                            None => {}
+                        }
                     } else {
-                        selection_paint_controls(ui, cx, &o, &paint);
+                        selection_paint_controls(ui, cx, &mut o, &paint);
                     }
                 });
                 add_menu(ui, cx, &o, !paint.is_empty());
                 if tool.is_pen() {
-                    widgets::checkbox(ui, &mut o.roto_bezier, tr("RotoBezier"));
+                    widgets::strip_checkbox(ui, &mut o.roto_bezier, tr("RotoBezier"));
                 } else {
-                    widgets::checkbox(ui, &mut o.bezier_path, tr("Bezier Path"))
+                    widgets::strip_checkbox(ui, &mut o.bezier_path, tr("Bezier Path"))
                         .on_hover_text(tr("Create new shape as a Bezier path"));
                 }
                 snapping(ui, &mut o);
@@ -457,7 +553,7 @@ fn puppet_options(
     layers: &[PrimPath],
     o: &mut ToolOptions,
 ) {
-    use bae_effects::effects::puppet::{DENSITY, EXPANSION};
+    use bae_effects::effects::puppet::{DENSITY, EXPANSION, TRIANGLES};
     let param = bae_model::effect::param_attr;
     let stage = cx.stage;
     let now = session.lock().active_time();
@@ -485,11 +581,18 @@ fn puppet_options(
             .and_then(|v| query::static_value(&v, "pin_type"));
         v.as_ref().and_then(Value::as_str) == Some(kind)
     });
-    ui.label(small(tr("Mesh:")));
-    widgets::checkbox(ui, &mut o.puppet_show_mesh, tr("Show"))
+    theme::strip_label(ui, small(tr("Mesh:")));
+    widgets::strip_checkbox(ui, &mut o.puppet_show_mesh, tr("Show"))
         .on_hover_text(tr("Show the underlying structure used by the Puppet tool"));
     let expansion = param(EXPANSION);
     let density = param(DENSITY);
+    let triangles = param(TRIANGLES);
+    // Do not write a triangle count to the Advanced layers in a mixed selection.
+    let mesh_effects: Vec<_> = effects
+        .iter()
+        .filter(|e| !legacy || bae_motion::puppet::is_legacy(stage, e))
+        .cloned()
+        .collect();
     type Number<'a> = (
         &'a mut f64,
         &'a [PrimPath],
@@ -540,23 +643,35 @@ fn puppet_options(
                     "Expansion:",
                     "Expansion of intrinsic shape used for deformation",
                 ],
-                0.0..=100.0,
+                -2000.0..=2000.0,
             ),
-            (
-                &mut o.puppet_density,
-                &effects,
-                (&density, 10.0),
-                ["Density:", "Target mesh triangle density"],
-                1.0..=100.0,
-            ),
+            if legacy {
+                (
+                    &mut o.puppet_triangles,
+                    &mesh_effects,
+                    (&triangles, 50.0),
+                    ["Triangles:", "Target number of mesh triangles"],
+                    2.0..=1500.0,
+                )
+            } else {
+                (
+                    &mut o.puppet_density,
+                    &effects,
+                    (&density, 10.0),
+                    ["Density:", "Target mesh triangle density"],
+                    0.0..=12.0,
+                )
+            },
         ],
     };
     for (new, of, (attr, unset), [label, tip], range) in numbers {
-        ui.label(small(tr(label))).on_hover_text(tr(tip));
+        theme::strip_label(ui, small(tr(label))).on_hover_text(tr(tip));
         let id = ui.id().with(("puppet option", label));
         let held = ui.data(|d| d.get_temp::<f64>(id));
         let mut v = match (held, of.first()) {
             (Some(v), _) => v,
+            (None, Some(p)) if attr == triangles => number(p, attr)
+                .unwrap_or_else(|| (number(p, &density).unwrap_or(10.) * 35.).round()),
             (None, Some(p)) => number(p, attr).unwrap_or(unset),
             (None, None) => *new,
         };
@@ -565,6 +680,7 @@ fn puppet_options(
             .add(
                 egui::DragValue::new(&mut v)
                     .range(range)
+                    .clamp_existing_to_range(false)
                     .speed(if whole { 0.25 } else { 0.01 })
                     .max_decimals(if whole { 0 } else { 2 })
                     .suffix(if attr == "in_front" { "%" } else { "" }),
@@ -605,7 +721,7 @@ fn puppet_options(
 
 /// AE's Add menu of the shape and pen tools: `(item id, English title)`;
 /// `None` is a separator.
-const ADD_MENU: &[Option<(&str, &str)>] = &[
+pub(crate) const ADD_MENU: &[Option<(&str, &str)>] = &[
     Some(("group", "Group (empty)")),
     Some(("rect", "Rectangle")),
     Some(("ellipse", "Ellipse")),
@@ -669,7 +785,7 @@ pub(crate) fn add_menu(
     let session = common::session(cx.resources);
     let enabled = shape_layers || !group_targets(cx.stage, &session.lock()).is_empty();
     ui.add_enabled_ui(enabled, |ui| {
-        ui.label(small(tr("Add:")));
+        theme::strip_label(ui, small(tr("Add:")));
         let resp = icons::button(ui, Icon::PlayCircle, 20.0, false)
             .labeled(egui::WidgetType::Button, tr("Add"))
             .on_hover_text(tr("Add"))
@@ -701,7 +817,25 @@ pub(crate) fn add_menu_items(ui: &mut Ui, cx: &mut PanelContext<'_>, o: &ToolOpt
     };
     let session = common::session(cx.resources);
     let targets = add_targets(cx.stage, &session);
-    let mut params = json!({"targets": targets, "item": item});
+    {
+        let mut s = session.lock();
+        for target in &targets {
+            if let Some(layer) = query::owning_layer(cx.stage, target) {
+                s.open_groups
+                    .extend([layer.to_string(), format!("{layer}#contents")]);
+                for group in target.ancestors().chain(std::iter::once(target.clone())) {
+                    if cx
+                        .stage
+                        .prim(&group)
+                        .is_some_and(|p| p.is_a(&PrimType::SHAPE_GROUP))
+                    {
+                        s.open_groups.push(format!("{layer}#{group}"));
+                    }
+                }
+            }
+        }
+    }
+    let mut params = args!({"targets": targets, "item": item});
     match item {
         "fill" => params["color"] = json!(o.fill.color),
         "stroke" => {
@@ -719,12 +853,18 @@ fn small(text: &str) -> egui::RichText {
         .color(color::TEXT)
 }
 
-fn flyout_row(ui: &mut Ui, tool: Tool, current: bool, key: &str) -> Response {
-    let w = ui.available_width().max(200.0);
+fn flyout_row(ui: &mut Ui, tool: Tool, label: &str, current: bool, key: &str) -> bool {
+    let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 22.0), Sense::click());
-    let resp = resp.labeled_toggle(egui::WidgetType::RadioButton, tr(tool.name()), current);
+    let resp = resp.labeled_toggle(egui::WidgetType::RadioButton, label, current);
     let p = ui.painter();
-    if resp.hovered() {
+    // The toolbar still owns the press. Hit-test this frame’s popup geometry
+    // directly, including when a move and release arrive in the same frame.
+    let (over, released) = ui.input(|i| {
+        let over = i.pointer.interact_pos().is_some_and(|at| rect.contains(at));
+        (over, i.pointer.primary_released())
+    });
+    if over {
         p.rect_filled(rect, 2.0, color::ACCENT_DIM);
     }
     if current {
@@ -743,7 +883,7 @@ fn flyout_row(ui: &mut Ui, tool: Tool, current: bool, key: &str) -> Response {
     p.text(
         rect.left_center() + vec2(36.0, 0.0),
         Align2::LEFT_CENTER,
-        tr(tool.name()),
+        label,
         theme::body(),
         color::TEXT_STRONG,
     );
@@ -754,7 +894,7 @@ fn flyout_row(ui: &mut Ui, tool: Tool, current: bool, key: &str) -> Response {
         theme::body(),
         color::TEXT_DIM,
     );
-    resp
+    resp.clicked() || (over && released)
 }
 
 /// A toolbar separator whose left edge is at `x`: 2 × 22 pt, centered on
@@ -798,7 +938,7 @@ fn axis_modes(ui: &mut Ui, o: &mut ToolOptions) {
 /// inverts it while held). The two options next to it (extend layer edges,
 /// snap to features of collapsed and text layers) are not available yet.
 fn snapping(ui: &mut Ui, o: &mut ToolOptions) {
-    widgets::checkbox(ui, &mut o.snapping, tr("Snapping"));
+    widgets::strip_checkbox(ui, &mut o.snapping, tr("Snapping"));
     // AE's two snapping options, usable while Snapping is on: 24 pt buttons
     // 2 pt apart, 16 pt after the label.
     ui.add_space(10.0);
@@ -858,10 +998,25 @@ struct Mixed {
     width: bool,
 }
 
+/// What a click in them opens, for the stroke (else the fill).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Opens {
+    /// Fill Options / Stroke Options.
+    Options(bool),
+    /// The Gradient Editor.
+    Editor(bool),
+}
+
 /// Fill: [swatch] Stroke: [swatch] [width] px.
-fn paint_controls(ui: &mut Ui, o: &mut ToolOptions, mixed: Mixed) {
-    paint_control(ui, &mut o.fill, false, mixed.fill);
-    paint_control(ui, &mut o.stroke, true, mixed.stroke);
+fn paint_controls(
+    ui: &mut Ui,
+    cx: &mut PanelContext<'_>,
+    o: &mut ToolOptions,
+    mixed: Mixed,
+    targets: &SelectedPaint,
+) -> Option<Opens> {
+    let fill = paint_control(ui, cx, &mut o.fill, false, mixed.fill, &targets.fills);
+    let stroke = paint_control(ui, cx, &mut o.stroke, true, mixed.stroke, &targets.strokes);
     let mut w = egui::DragValue::new(&mut o.stroke_width)
         .range(0.0..=1000.0)
         .speed(0.25)
@@ -873,56 +1028,44 @@ fn paint_controls(ui: &mut Ui, o: &mut ToolOptions, mixed: Mixed) {
     ui.add_enabled(mixed.width || o.stroke.kind != PaintKind::None, w)
         .labeled(egui::WidgetType::DragValue, tr("Stroke Width"))
         .on_hover_text(tr("Stroke Width"));
+    fill.or(stroke)
 }
 
-/// The Fill and Stroke items of the selected shape layers: while one is
-/// selected, AE's swatches show them and edits change them.
+/// The fills and strokes of the selected shape layers, or of the shape groups
+/// selected in them: while one is selected, AE's swatches show them and edits
+/// change them.
 #[derive(Clone, Default)]
 struct SelectedPaint {
     /// A shape layer is selected.
     any: bool,
     fills: Vec<PrimPath>,
     strokes: Vec<PrimPath>,
-    /// The colour all `fills` have, all `strokes` have, and the stroke width
-    /// they all have (`None`: they differ), worked out with the rest: not
-    /// every item looked up each frame.
-    fill_color: Option<[f64; 4]>,
-    stroke_color: Option<[f64; 4]>,
+    /// What all `fills` are, all `strokes` are, and the stroke width they all
+    /// have (`None`: they differ, or there are none), worked out with the
+    /// rest: not every item looked up each frame.
+    fill: Option<Paint>,
+    stroke: Option<Paint>,
     stroke_width: Option<f64>,
 }
 
 impl SelectedPaint {
-    fn of(stage: &bae_model::Stage, layers: &[PrimPath]) -> Self {
-        let mut stack: Vec<PrimPath> = layers
+    fn of(stage: &bae_model::Stage, layers: &[PrimPath], groups: &[PrimPath]) -> Self {
+        let shapes: Vec<PrimPath> = layers
             .iter()
             .filter(|l| query::layer_kind(stage, l).as_deref() == Some("shape"))
             .cloned()
             .collect();
-        let mut out = SelectedPaint {
-            any: !stack.is_empty(),
-            ..SelectedPaint::default()
-        };
-        while let Some(path) = stack.pop() {
-            let Some(prim) = stage.prim(&path) else {
-                continue;
-            };
-            match prim.prim_type() {
-                Some(t) if *t == bae_model::PrimType::FILL => out.fills.push(path),
-                Some(t) if *t == bae_model::PrimType::STROKE => out.strokes.push(path),
-                _ => stack.extend(prim.children().into_iter().rev()),
-            }
+        let any = !shapes.is_empty();
+        let mut found = Self::under(stage, groups);
+        if found.0.is_empty() && found.1.is_empty() {
+            found = Self::under(stage, &shapes);
         }
-        let color = |items: &[PrimPath]| match Self::common(stage, items, "color") {
-            Some(Value::Color(c)) => Some(c),
-            _ => None,
-        };
-        out.fill_color = color(&out.fills);
-        out.stroke_color = color(&out.strokes);
-        out.stroke_width = match Self::common(stage, &out.strokes, "width") {
+        let (fills, strokes) = found;
+        let stroke_width = match Self::common(stage, &strokes, "width") {
             Some(Value::Float(w)) => Some(w),
             // The default of a Stroke item without a width opinion.
-            None if !out.strokes.is_empty()
-                && out.strokes.iter().all(|p| {
+            None if !strokes.is_empty()
+                && strokes.iter().all(|p| {
                     stage
                         .prim(p)
                         .is_some_and(|prim| prim.value("width").is_none())
@@ -932,7 +1075,34 @@ impl SelectedPaint {
             }
             _ => None,
         };
-        out
+        SelectedPaint {
+            any,
+            fill: Self::look(stage, &fills),
+            stroke: Self::look(stage, &strokes),
+            fills,
+            strokes,
+            stroke_width,
+        }
+    }
+
+    /// The fills and the strokes in `roots`, solid or gradients.
+    fn under(stage: &bae_model::Stage, roots: &[PrimPath]) -> (Vec<PrimPath>, Vec<PrimPath>) {
+        let mut stack = roots.to_vec();
+        let (mut fills, mut strokes) = (Vec::new(), Vec::new());
+        while let Some(path) = stack.pop() {
+            let Some(prim) = stage.prim(&path) else {
+                continue;
+            };
+            let is = |types: [PrimType; 2]| prim.prim_type().is_some_and(|t| types.contains(t));
+            if is([PrimType::FILL, PrimType::GRADIENT_FILL]) {
+                fills.push(path);
+            } else if is([PrimType::STROKE, PrimType::GRADIENT_STROKE]) {
+                strokes.push(path);
+            } else {
+                stack.extend(prim.children().into_iter().rev());
+            }
+        }
+        (fills, strokes)
     }
 
     /// No shape layer is selected.
@@ -948,42 +1118,99 @@ impl SelectedPaint {
         let first = values.next()??;
         values.all(|v| v.as_ref() == Some(&first)).then_some(first)
     }
+
+    /// What `items` are, if they are all of one type and color. The opacity
+    /// and the blending mode are the first one's.
+    fn look(stage: &bae_model::Stage, items: &[PrimPath]) -> Option<Paint> {
+        let first = item_paint(stage, items.first()?)?;
+        let same = |p: &PrimPath| {
+            let other = item_paint(stage, p)?;
+            let colors = match first.kind {
+                PaintKind::None => true,
+                PaintKind::Solid => other.color == first.color,
+                _ => other.gradient == first.gradient,
+            };
+            (other.kind == first.kind && colors).then_some(())
+        };
+        items[1..]
+            .iter()
+            .all(|p| same(p).is_some())
+            .then_some(first)
+    }
 }
 
-/// Fill and stroke of the selected shape layers: shows their common values
-/// ("?" when they differ or there are none) and writes an edit to every Fill
-/// or Stroke item of the selection as one undo step, as AE does.
+/// What a fill or stroke of a shape is; `None`: its color is not one (it has
+/// keyframes).
+fn item_paint(stage: &bae_model::Stage, item: &PrimPath) -> Option<Paint> {
+    use bae_motion::shape_paint::{Paint as Type, paint_of};
+    let view = stage.prim(item)?;
+    let value = |attr: &str| query::static_value(&view, attr);
+    let kind = match paint_of(stage, item)? {
+        Type::None => PaintKind::None,
+        Type::Solid => PaintKind::Solid,
+        Type::LinearGradient => PaintKind::LinearGradient,
+        Type::RadialGradient => PaintKind::RadialGradient,
+    };
+    let mut paint = Paint {
+        kind,
+        opacity: value("opacity").and_then(|v| v.as_f64()).unwrap_or(100.0),
+        ..Paint::default()
+    };
+    if let Some(mode) = value("blend_mode").as_ref().and_then(|v| v.as_str()) {
+        paint.blend_mode = mode.to_owned();
+    }
+    if kind == PaintKind::Solid {
+        let Some(Value::Color(c)) = view.value("color") else {
+            return None;
+        };
+        paint.color = *c;
+    } else if kind.is_gradient() {
+        let t = query::to_key_time(stage, item, bae_model::Time::ZERO);
+        paint.gradient = (&crate::dialogs::gradient_editor::colors_of(stage, item, t)).into();
+    }
+    Some(paint)
+}
+
+/// Fill and stroke of the selected shapes: shows what they have in common
+/// ("?" when they differ or there are none) and changes every one of them as
+/// one undo step, as AE does. The next shape drawn is like them.
 fn selection_paint_controls(
     ui: &mut Ui,
     cx: &mut PanelContext<'_>,
-    o: &ToolOptions,
+    o: &mut ToolOptions,
     paint: &SelectedPaint,
 ) {
-    let (fill, stroke, width) = (paint.fill_color, paint.stroke_color, paint.stroke_width);
-    let mut shown = o.clone();
-    let solid = |c: Option<[f64; 4]>, base: &Paint| Paint {
-        kind: PaintKind::Solid,
-        color: c.unwrap_or(base.color),
-        ..base.clone()
+    let (fill, stroke, width) = (&paint.fill, &paint.stroke, paint.stroke_width);
+    for (stroke, look) in [(false, fill), (true, stroke)] {
+        if let Some(look) = look {
+            o.paint_mut(stroke).adopt(look);
+        }
+    }
+    o.stroke_width = width.unwrap_or(o.stroke_width);
+    let mut before = o.clone();
+    let mixed = Mixed {
+        fill: fill.is_none(),
+        stroke: stroke.is_none(),
+        width: width.is_none(),
     };
-    shown.fill = solid(fill, &o.fill);
-    shown.stroke = solid(stroke, &o.stroke);
-    shown.stroke_width = width.unwrap_or(o.stroke_width);
-    let before = shown.clone();
-    paint_controls(
-        ui,
-        &mut shown,
-        Mixed {
-            fill: fill.is_none(),
-            stroke: stroke.is_none(),
-            width: width.is_none(),
-        },
-    );
-    let mut edits = Vec::new();
+    let opens = paint_controls(ui, cx, o, mixed, paint);
     let time = common::session(cx.resources).lock().active_time();
+    let items = |stroke: bool| if stroke { &paint.strokes } else { &paint.fills };
+    match opens {
+        // (Several different ones have no gradient to edit.)
+        Some(Opens::Editor(stroke)) if !(if stroke { mixed.stroke } else { mixed.fill }) => {
+            dialogs::gradient_editor(cx, items(stroke), time);
+        }
+        Some(Opens::Editor(stroke) | Opens::Options(stroke)) => {
+            let d = PaintOptions::new(stroke, items(stroke), o.paint_mut(stroke), time);
+            dialogs::open(cx.resources, Dialog::PaintOptions(Box::new(d)));
+        }
+        None => {}
+    }
+    let mut edits = Vec::new();
     let mut edit = |items: &[PrimPath], attr: &str, value: Value| {
         for p in items {
-            edits.push(json!({
+            edits.push(args!({
                 "path": p,
                 "attr": attr,
                 "time": query::to_key_time(cx.stage, p, time),
@@ -991,17 +1218,28 @@ fn selection_paint_controls(
             }));
         }
     };
-    if shown.fill.color != before.fill.color {
-        edit(&paint.fills, "color", Value::Color(shown.fill.color));
+    let mut types = Vec::new();
+    for stroke in [false, true] {
+        let (was, is, items) = (before.paint_mut(stroke), o.paint_mut(stroke), items(stroke));
+        if items.is_empty() {
+            continue;
+        }
+        if is.kind != was.kind {
+            let mut params = paint_options::set_paint(cx.stage, items, is, Some(&*was), time);
+            if is.color != was.color {
+                params["color"] = json!(is.color);
+            }
+            types.push(params);
+        }
     }
-    if shown.stroke.color != before.stroke.color {
-        edit(&paint.strokes, "color", Value::Color(shown.stroke.color));
+    if o.stroke_width != before.stroke_width {
+        edit(&paint.strokes, "width", Value::Float(o.stroke_width));
     }
-    if shown.stroke_width != before.stroke_width {
-        edit(&paint.strokes, "width", Value::Float(shown.stroke_width));
+    for params in types {
+        cx.invoke_with("shape.set_paint", params);
     }
     if !edits.is_empty() {
-        cx.invoke_with("attr.set_many", json!({ "edits": edits }));
+        cx.invoke_with("attr.set_many", args!({ "edits": edits }));
     }
 }
 
@@ -1016,112 +1254,154 @@ fn auto_open(ui: &mut Ui, cx: &mut PanelContext<'_>, o: &mut ToolOptions) {
     {
         cx.invoke_with(
             bae_ui::action::ids::OPEN_PANEL,
-            json!({"id": "properties", "toggle": true}),
+            args!({"id": "properties", "toggle": true}),
         );
     }
-    widgets::checkbox(ui, &mut o.auto_open_panels, tr("Auto-Open Panel"))
+    widgets::strip_checkbox(ui, &mut o.auto_open_panels, tr("Auto-Open Panel"))
         .on_hover_text(tr("Automatically open the utility panel for this tool."));
 }
 
-fn paint_control(ui: &mut Ui, paint: &mut Paint, stroke: bool, mixed: bool) {
+fn paint_control(
+    ui: &mut Ui,
+    cx: &mut PanelContext<'_>,
+    paint: &mut Paint,
+    stroke: bool,
+    mixed: bool,
+    items: &[PrimPath],
+) -> Option<Opens> {
     let (id, label, options, color_name) = if stroke {
         ("stroke", "Stroke:", "Stroke Options", "Stroke Color")
     } else {
         ("fill", "Fill:", "Fill Options", "Fill Color")
     };
     // The label opens Fill / Stroke Options (type, blend mode, opacity).
-    let lr = widgets::link(ui, tr(label)).on_hover_text(tr(options));
-    common::popup_menu(&lr, &mut |ui| {
-        ui.set_min_width(180.0);
-        ui.label(egui::RichText::new(tr(options)).strong());
-        for (kind, name, available) in [
-            (PaintKind::None, "None", true),
-            (PaintKind::Solid, "Solid Color", true),
-            (PaintKind::LinearGradient, "Linear Gradient", false),
-            (PaintKind::RadialGradient, "Radial Gradient", false),
-        ] {
-            ui.add_enabled_ui(available, |ui| {
-                if ui.radio(paint.kind == kind, tr(name)).clicked() {
-                    paint.kind = kind;
-                }
-            });
-        }
-        ui.horizontal(|ui| {
-            ui.label(tr("Opacity"));
-            ui.add(
-                egui::DragValue::new(&mut paint.opacity)
-                    .range(0.0..=100.0)
-                    .suffix("%"),
-            );
-        });
-        ui.add_enabled_ui(false, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(tr("Blend Mode"));
-                ui.label(tr("Normal"));
-            });
-        });
-    });
-    // The swatch: Alt/Option-click cycles the type, click picks the color.
+    let link = widgets::link(ui, tr(label)).on_hover_text(tr(options));
+    let mut opens = link.clicked().then_some(Opens::Options(stroke));
+    // The swatch: Alt/Option-click cycles the type, a click edits the color
+    // or the gradient.
     let (rect, resp) = ui.allocate_exact_size(vec2(22.0, 16.0), Sense::click());
+    #[cfg(test)]
+    ui.data_mut(|d| {
+        d.insert_temp(Id::new(("swatch", stroke)), rect);
+        d.insert_temp(Id::new(("options", stroke)), link.rect);
+    });
+    // A preview must not change the defaults for the next shape.
+    let session = common::session(cx.resources);
+    let preview = items.first().and_then(|first| {
+        if paint.kind.is_gradient() {
+            let g = dialogs::gradient_editor::preview(cx, first)?;
+            Some(Paint {
+                gradient: (&g).into(),
+                ..paint.clone()
+            })
+        } else if let Some(Value::Color(c)) = session.lock().preview_value(first, "color") {
+            Some(Paint {
+                color: *c,
+                ..paint.clone()
+            })
+        } else {
+            None
+        }
+    });
+    let shown = preview.as_ref().unwrap_or(paint);
+    let show_mixed = mixed && preview.is_none();
     let hex = {
-        let c = color32(paint.color);
+        let c = color32(shown.color);
         format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
     };
     // Several different values: AE shows "?".
-    let value = if mixed { "?" } else { hex.as_str() };
+    let gradient = match paint.kind {
+        PaintKind::LinearGradient => Some("Linear Gradient"),
+        PaintKind::RadialGradient => Some("Radial Gradient"),
+        _ => None,
+    };
+    let value = match gradient {
+        _ if show_mixed => "?",
+        Some(name) => tr(name),
+        None => hex.as_str(),
+    };
     let resp = resp
         .labeled_value(egui::WidgetType::ColorButton, tr(color_name), value)
         .on_hover_text(tr(color_name));
-    paint_swatch(ui, rect, paint, stroke, mixed, resp.hovered());
+    paint_swatch(ui, rect, shown, stroke, show_mixed, resp.hovered());
     let alt = ui.input(|i| i.modifiers.alt);
     if resp.clicked() && alt {
-        paint.kind = match paint.kind {
-            PaintKind::None => PaintKind::Solid,
-            _ => PaintKind::None,
-        };
-        return;
+        paint.kind = paint.kind.next();
+        return opens;
+    }
+    let edits_gradient = resp.clicked() && gradient.is_some();
+    if edits_gradient {
+        opens = Some(Opens::Editor(stroke));
     }
     let mut rgba = paint.color;
     let picker = Id::new(("paint_color", id));
-    let edit =
-        color_picker::swatch_picker(ui.ctx(), picker, resp.clicked(), tr(color_name), &mut rgba);
-    // Changed with OK only: one step to undo.
+    let edit = color_picker::swatch_picker(
+        ui.ctx(),
+        picker,
+        resp.clicked() && !edits_gradient,
+        tr(color_name),
+        &mut rgba,
+    );
+    if edit != ColorEdit::None
+        && paint.kind == PaintKind::Solid
+        && let Some((first, rest)) = items.split_first()
+    {
+        let change = match edit {
+            ColorEdit::Live([r, g, b, _]) => common::Edit::Live(Value::Color([r, g, b, 1.0])),
+            ColorEdit::Commit([r, g, b, _]) if mixed || [r, g, b, 1.0] != paint.color => {
+                common::Edit::Commit(Value::Color([r, g, b, 1.0]))
+            }
+            _ => common::Edit::Cancel,
+        };
+        let time = session.lock().active_time();
+        common::apply_edit_with(cx, &session, first, "color", time, change, rest);
+    }
     if let ColorEdit::Commit([r, g, b, _]) = edit {
         paint.color = [r, g, b, 1.0];
         if paint.kind == PaintKind::None {
             paint.kind = PaintKind::Solid;
         }
     }
+    opens
 }
 
 fn paint_swatch(ui: &Ui, rect: Rect, paint: &Paint, stroke: bool, mixed: bool, hovered: bool) {
     let p = ui.painter();
-    let c = color32(paint.color);
     match paint.kind {
         // AE: the selection's items differ (or there are none).
         _ if mixed => {
-            p.rect_filled(rect, 1.0, Color32::WHITE);
+            p.rect_filled(rect, 1.0, color::APP_BG);
             p.text(
                 rect.center(),
                 Align2::CENTER_CENTER,
                 "?",
                 egui::FontId::proportional(rect.height() - 2.0),
-                Color32::BLACK,
+                color::TEXT_STRONG,
             );
         }
         PaintKind::None => {
-            p.rect_filled(rect, 1.0, Color32::WHITE);
+            p.rect_filled(rect, 1.0, color::BUTTON_ON);
             p.line_segment(
                 [rect.left_bottom(), rect.right_top()],
                 Stroke::new(1.5, Color32::from_rgb(220, 30, 30)),
             );
         }
-        _ if stroke => {
-            p.rect_filled(rect, 1.0, c);
-            p.rect_filled(rect.shrink(4.0), 0.0, color::PANEL);
+        PaintKind::LinearGradient | PaintKind::RadialGradient => {
+            let g = paint.gradient.parse();
+            if paint.kind == PaintKind::LinearGradient {
+                crate::panels::paint_gradient(p, rect, &g);
+            } else {
+                paint_radial(p, rect, &g);
+            }
+            if stroke {
+                p.rect_filled(rect.shrink(4.0), 0.0, color::PANEL);
+            }
         }
-        _ => {
-            p.rect_filled(rect, 1.0, c);
+        PaintKind::Solid => {
+            theme::paint_true_color(p, rect, color32(paint.color));
+            if stroke {
+                p.rect_filled(rect.shrink(4.0), 0.0, color::PANEL);
+            }
         }
     }
     let border = if hovered {
@@ -1135,6 +1415,29 @@ fn paint_swatch(ui: &Ui, rect: Rect, paint: &Paint, stroke: bool, mixed: bool, h
         Stroke::new(1.0, border),
         egui::StrokeKind::Outside,
     );
+}
+
+/// A radial gradient's colors, from the middle of `r` to its sides.
+fn paint_radial(p: &egui::Painter, r: Rect, g: &bae_model::gradient::GradientColors) {
+    const N: (u32, u32) = (16, 10);
+    let mut mesh = theme::true_color_mesh(p.ctx());
+    for y in 0..=N.1 {
+        for x in 0..=N.0 {
+            let part = vec2(x as f32 / N.0 as f32, y as f32 / N.1 as f32);
+            let at = r.min + part * r.size();
+            let far = (at - r.center()).length() / (r.width() / 2.0);
+            let [cr, cg, cb] = color_picker::to_8bit(g.color_at(f64::from(far)));
+            let c = Color32::from_rgb(cr, cg, cb);
+            mesh.vertices.push(theme::true_color_vertex(at, c));
+            if x > 0 && y > 0 {
+                let i = y * (N.0 + 1) + x;
+                let up = i - N.0 - 1;
+                mesh.add_triangle(up - 1, up, i);
+                mesh.add_triangle(up - 1, i, i - 1);
+            }
+        }
+    }
+    p.add(mesh);
 }
 
 /// Double-clicking Selection / Rotation: reset Scale / Rotation of the selected
@@ -1154,7 +1457,7 @@ fn reset_selected(cx: &mut PanelContext<'_>, attr: &str) {
             } else {
                 Value::Float(0.0)
             };
-            json!({
+            args!({
                 "path": l,
                 "attr": attr,
                 "time": query::to_key_time(cx.stage, l, time),
@@ -1163,6 +1466,6 @@ fn reset_selected(cx: &mut PanelContext<'_>, attr: &str) {
         })
         .collect();
     if !edits.is_empty() {
-        cx.invoke_with("attr.set_many", json!({ "edits": edits }));
+        cx.invoke_with("attr.set_many", args!({ "edits": edits }));
     }
 }

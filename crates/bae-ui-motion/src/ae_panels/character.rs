@@ -18,16 +18,121 @@ use egui::{Align2, Color32, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
 use serde_json::{Value as Json, json};
 
 use crate::common;
-use bae_ui_panels::fonts;
-pub(crate) use bae_ui_panels::fonts::{
-    self as font_menu, missing_label, shown_style, style_name, whole_catalog, with_fonts,
-};
-use bae_ui_panels::values::trimmed;
+pub(crate) mod font_menu;
+
+/// The installed fonts, scanned once in the background ([`prewarm`]) so the
+/// panel never waits for the scan.
+static FONTS: std::sync::OnceLock<std::sync::Mutex<bae_text::FontSystem>> =
+    std::sync::OnceLock::new();
+
+#[cfg(test)]
+pub(crate) fn hold_fonts() -> std::sync::MutexGuard<'static, bae_text::FontSystem> {
+    FONTS.get().expect("prewarmed fonts").lock().unwrap()
+}
+
+#[cfg(test)]
+pub(crate) fn register_fixture_font(data: Vec<u8>) {
+    FONTS
+        .get_or_init(|| std::sync::Mutex::new(bae_text::FontSystem::new()))
+        .lock()
+        .unwrap()
+        .register_font_data(data);
+}
 
 /// Starts scanning the installed fonts on a background thread (at startup,
-/// before the Character panel first needs them).
+/// before the Character panel first needs them). The font menu then indexes
+/// the families on the same font system.
 pub(crate) fn prewarm() {
-    crate::render::text_preview::start_worker(fonts::read);
+    crate::render::text_preview::start_worker(|| {
+        let fonts = FONTS.get_or_init(|| {
+            let mut fonts = bae_text::FontSystem::new();
+            bae_text::layout_text(&mut fonts, &bae_text::layout::vertical_warmup_document());
+            std::sync::Mutex::new(fonts)
+        });
+        // Its own thread: it goes on drawing sample pages on request.
+        let spawned = std::thread::Builder::new()
+            .name("bae-font-menu".into())
+            .spawn(move || {
+                bae_gpu::warm_up::lower_priority();
+                // The menu says which fonts are missing: it has them all. (Before the fonts are
+                // locked for the index: texts are measured with them.)
+                bae_text::read_font_names();
+                font_menu::index(fonts);
+            });
+        if let Err(error) = spawned {
+            tracing::warn!(%error, "could not start the font menu index");
+        }
+    });
+}
+
+/// Runs `f` with the installed fonts; `None`: they are still being scanned, or
+/// used right now.
+pub(crate) fn with_fonts<T>(f: impl FnOnce(&mut bae_text::FontSystem) -> T) -> Option<T> {
+    let mut fonts = FONTS.get()?.try_lock().ok()?;
+    Some(f(&mut fonts))
+}
+
+/// The installed fonts changed (the app hears it from the OS): they are
+/// scanned again in the background, then text is laid out and drawn again
+/// (a missing font that is now installed draws) and the font menu lists the
+/// families anew.
+pub fn installed_fonts_changed() {
+    bae_text::reload_system_fonts(|| {
+        bae_gpu::warm_up::request_redraw();
+        // This thread goes on drawing the menu's sample pages.
+        if let Some(fonts) = FONTS.get() {
+            font_menu::index(fonts);
+        }
+    });
+}
+
+/// The font index, once it has the faces of all fonts, those of opened
+/// projects too: a package brings its own, and they are indexed when it opens.
+pub(crate) fn whole_catalog() -> Option<std::sync::Arc<font_menu::Catalog>> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    /// The project fonts an index was made for last.
+    static ASKED: AtomicUsize = AtomicUsize::new(0);
+    if !bae_text::fonts_are_known() {
+        return None;
+    }
+    let catalog = font_menu::catalog().filter(|c| c.indexed())?;
+    if catalog.has_project_fonts() {
+        return Some(catalog);
+    }
+    let count = bae_text::project_font_count();
+    if ASKED.swap(count, Ordering::Relaxed) != count
+        && let Some(fonts) = FONTS.get()
+    {
+        // It goes on drawing the menu's sample pages.
+        let spawned = std::thread::Builder::new()
+            .name("bae-font-menu".into())
+            .spawn(move || {
+                bae_gpu::warm_up::lower_priority();
+                font_menu::index(fonts);
+            });
+        if let Err(error) = spawned {
+            tracing::warn!(%error, "could not index the project's fonts");
+        }
+    }
+    None
+}
+
+/// The fonts, waited for if another thread has them: one may be laying text out or resolving a
+/// font for a moment (they are only set once their scan is done). `None`: not after `wait`.
+fn free_fonts(
+    wait: std::time::Duration,
+) -> Option<std::sync::MutexGuard<'static, bae_text::FontSystem>> {
+    let fonts = FONTS.get()?;
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        match fonts.try_lock() {
+            Ok(fonts) => return Some(fonts),
+            Err(std::sync::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_micros(200));
+            }
+            Err(_) => return None,
+        }
+    }
 }
 
 /// Use the warmed font collection for a pointer hit without waiting for a font scan.
@@ -46,9 +151,7 @@ pub(crate) fn hit_layout(doc: &TextDocument) -> Option<bae_text::TextLayout> {
     if let Some(layout) = recent.get(doc) {
         return Some(layout.clone());
     }
-    // Another thread may be laying text out or resolving a font for a moment
-    // (the fonts are only set once their scan is done): wait that long.
-    let mut fonts = fonts::soon(std::time::Duration::from_millis(20))?;
+    let mut fonts = free_fonts(std::time::Duration::from_millis(20))?;
     let layout = bae_text::layout_text(&mut fonts, doc);
     recent.insert(doc, layout.clone());
     Some(layout)
@@ -69,12 +172,30 @@ pub(crate) fn font_axes(name: &str) -> Vec<bae_text::FontAxis> {
     if let Some((_, axes)) = known.iter().find(|(n, _)| n == name) {
         return axes.clone();
     }
-    let Some(mut fonts) = fonts::soon(std::time::Duration::ZERO) else {
+    let Some(Ok(mut fonts)) = FONTS.get().map(|f| f.try_lock()) else {
         return Vec::new();
     };
     let axes = fonts.axes(name);
     known.push((name.to_owned(), axes.clone()));
     axes
+}
+
+/// Where the variable font `name` is on its axes, in the order of [`font_axes`]. `None`: it is
+/// not known at the moment, another thread has the fonts.
+pub(crate) fn font_place(name: &str) -> Option<Vec<f32>> {
+    let mut fonts = free_fonts(std::time::Duration::from_millis(20))?;
+    let bae_text::FontMatch::Found(face) = fonts.resolve(name) else {
+        return Some(Vec::new());
+    };
+    let place = face.instance.map(|i| i.variation).unwrap_or_default();
+    Some(place.into_iter().map(|(_, value)| value).collect())
+}
+
+/// The font `name` at `values` on its axes, by its name. (What the user has typed is not to be
+/// lost because another thread has the fonts just then: this waits longer.)
+pub(crate) fn font_at(name: &str, values: &[f32]) -> Option<String> {
+    let mut fonts = free_fonts(std::time::Duration::from_secs(1))?;
+    fonts.name_on_axes(name, values)
 }
 
 /// AE's size and leading presets (px).
@@ -140,6 +261,46 @@ fn current_doc(
     }
 }
 
+/// A missing font as the font menu shows it: its name in brackets (AE),
+/// once the installed fonts are known (`scanned`). Mixed fonts show nothing.
+pub(crate) fn missing_label(scanned: bool, not_installed: bool, font: &str) -> Option<String> {
+    (scanned && not_installed && !font.is_empty()).then(|| format!("[{font}]"))
+}
+
+/// The style of the font `name`, found as `face`: for a variable font with
+/// its axes set by hand, their values.
+pub(crate) fn shown_style(face: &bae_text::FontFace, name: &str) -> String {
+    let by_hand = (face.instance.as_ref()).and_then(|i| i.set_by_hand(name));
+    by_hand.map_or_else(|| style_name(face), str::to_owned)
+}
+
+/// The style name of a face for the style menu (`Helvetica-BoldOblique` → "Bold Oblique").
+pub(crate) fn style_name(face: &bae_text::FontFace) -> String {
+    if let Some(instance) = &face.instance {
+        return instance.style.clone();
+    }
+    let suffix = face
+        .postscript_name
+        .split_once('-')
+        .map(|(_, s)| s.to_owned())
+        .unwrap_or_default();
+    if suffix.is_empty() {
+        return if face.italic {
+            "Italic".into()
+        } else {
+            "Regular".into()
+        };
+    }
+    let mut out = String::new();
+    for (i, c) in suffix.chars().enumerate() {
+        if i > 0 && c.is_uppercase() && !out.ends_with(' ') {
+            out.push(' ');
+        }
+        out.push(c);
+    }
+    out
+}
+
 impl Panel for CharacterPanel {
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let session = common::session(cx.resources);
@@ -185,12 +346,6 @@ impl Panel for CharacterPanel {
             .as_deref()
             .and_then(|c| c.lookup(&font).map(|(i, face)| (&c.families[i], face)));
         let family = active.map_or(font.as_str(), |(f, _)| f.name.as_str());
-        let english =
-            crate::prefs::current(cx.resources).bool(bae_prefs::keys::SHOW_ENGLISH_FONT_NAMES);
-        let missing = missing_label(catalog.is_some(), active.is_none(), &font);
-        let family_shown = missing
-            .as_deref()
-            .unwrap_or_else(|| active.map_or(font.as_str(), |(f, _)| f.shown(english)));
         let face_style = active
             .and_then(|(_, face)| face)
             .map(|face| shown_style(face, &font))
@@ -202,16 +357,17 @@ impl Panel for CharacterPanel {
         let top = ui.cursor().min;
         ui.horizontal(|ui| {
             ui.add_space(4.0);
-            let resp = combo(ui, family_shown, 122.0, tr("Set the font family"));
-            bae_ui::a11y::value_source(&resp, bae_ui::a11y::VERBATIM_VALUE);
-            family_menu(&resp, id.with("family"), cx, family, english, &mut change);
+            font_menu::family_field(ui, id.with("family"), cx, &font, 122.0);
             if let Some(rgb) = color_picker::eyedropper_button(ui, id.with("eyedropper")) {
                 merge(&mut change, self.front_color(Some(rgb)));
             }
         });
         ui.horizontal(|ui| {
             ui.add_space(4.0);
-            let resp = combo(ui, &face_style, 122.0, tr("Set the font style"));
+            // (A variable font has its axes at the end of the row.)
+            let axes = super::axes::has(&font);
+            let room = if axes { super::axes::BUTTON_W } else { 0.0 };
+            let resp = combo(ui, &face_style, 122.0 - room, tr("Set the font style"));
             bae_ui::a11y::value_source(&resp, bae_ui::a11y::VERBATIM_VALUE);
             let faces = active.map_or(&[][..], |(f, _)| f.faces());
             style_menu(
@@ -223,6 +379,11 @@ impl Panel for CharacterPanel {
                 family,
                 &mut change,
             );
+            if axes {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                super::axes::button(ui, id, &font, &mut change, &mut gesture);
+                ui.spacing_mut().item_spacing.x = 6.0;
+            }
             // Set to black / white (AE's two small swatches under the eyedropper).
             let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
             let black = Rect::from_min_size(r.min, vec2(18.0, 8.0));
@@ -387,51 +548,15 @@ impl Panel for CharacterPanel {
                 change["stroke_width"] = json!(v);
             }
             at_x(ui, 94.0);
-            // The layer's Fill & Stroke when it is not Per Character Palette,
-            // else the characters' own order.
-            let layer_order = layers.first().map_or(FillAndStroke::PerCharacter, |l| {
-                query::attr_spec(cx.stage, l, bae_motion::text::FILL_AND_STROKE)
-                    .and_then(|s| s.value.as_ref()?.as_str())
-                    .map_or(FillAndStroke::PerCharacter, FillAndStroke::from_token)
-            });
-            let per_character = selected.character(|s| s.stroke_over_fill);
-            let shown = match (layer_order, per_character) {
-                (FillAndStroke::AllFillsOverAllStrokes, _) => tr("All Fills Over All Strokes"),
-                (FillAndStroke::AllStrokesOverAllFills, _) => tr("All Strokes Over All Fills"),
-                (_, Some(true)) => tr("Stroke Over Fill"),
-                (_, Some(false)) => tr("Fill Over Stroke"),
-                (_, None) => "",
-            };
-            let resp = combo_sized(ui, shown, vec2(RIGHT - 94.0, 19.0), tr("Stroke"));
-            egui::Popup::menu(&resp)
-                .id(id.with("stroke_order"))
-                .show(|ui| {
-                    // The first two are the characters' order (the layer back
-                    // to Per Character Palette), the last two the layer's.
-                    for (label, over, order) in [
-                        ("Fill Over Stroke", Some(false), FillAndStroke::PerCharacter),
-                        ("Stroke Over Fill", Some(true), FillAndStroke::PerCharacter),
-                        (
-                            "All Fills Over All Strokes",
-                            None,
-                            FillAndStroke::AllFillsOverAllStrokes,
-                        ),
-                        (
-                            "All Strokes Over All Fills",
-                            None,
-                            FillAndStroke::AllStrokesOverAllFills,
-                        ),
-                    ] {
-                        let current =
-                            layer_order == order && (over.is_none() || per_character == over);
-                        if ui.selectable_label(current, tr(label)).clicked() {
-                            if let Some(over) = over {
-                                change["stroke_over_fill"] = json!(over);
-                            }
-                            change["fill_and_stroke"] = json!(order);
-                        }
-                    }
-                });
+            stroke_order(
+                ui,
+                cx.stage,
+                &about,
+                id,
+                RIGHT - 94.0,
+                tr("Stroke"),
+                &mut change,
+            );
         });
         ui.add_space(4.0);
         divider(ui);
@@ -769,47 +894,129 @@ pub(crate) enum Gesture {
     Ended,
 }
 
-/// The font family menu of `resp` (AE: Recent Fonts first): the picked
-/// family's default face goes to `change["font"]`.
-pub(crate) fn family_menu(
-    resp: &egui::Response,
-    id: Id,
-    cx: &PanelContext<'_>,
-    family: &str,
-    english: bool,
-    change: &mut Json,
-) {
-    let picked = fonts::family_menu(resp, id, family, english, || {
-        let prefs = crate::prefs::current(cx.resources);
-        let height = match prefs.str("type.font_preview_size") {
-            "medium" => 26.0,
-            "large" => 34.0,
-            "extra_large" => 42.0,
-            _ => 20.0,
-        };
-        let count = prefs.str("type.recent_fonts_count").parse().unwrap_or(0);
-        let recent = crate::dialogs::project_fonts::recent(cx.resources, count);
-        (height, recent)
-    });
-    if let Some((family, face)) = picked {
-        change["font"] = json!(face);
-        crate::dialogs::project_fonts::selected(cx.resources, &family);
+#[derive(Clone, Copy, Default, PartialEq)]
+struct FontScroll {
+    smoothing: bool,
+    gesture: bae_ui::wheel::ScrollGesture,
+}
+
+/// Only a closed field under the pointer takes the wheel. An open menu
+/// keeps it for scrolling through the list.
+fn font_steps(resp: &egui::Response, id: Id) -> isize {
+    use egui::{Event::MouseWheel, MouseWheelUnit::Point};
+    let ctx = &resp.ctx;
+    let hovered = resp.hovered() && !egui::Popup::is_any_open(ctx);
+    let owner = id.with("font scroll");
+    let last = ctx.data(|d| d.get_temp::<FontScroll>(owner).unwrap_or_default());
+    if !hovered && last == FontScroll::default() {
+        return 0;
     }
+    let mut scroll = last;
+    let take = ctx.input_mut(|i| {
+        let now = i.time;
+        let mut take = scroll.smoothing;
+        let over = hovered && !i.pointer.any_down();
+        // Keep a trackpad flick's momentum out of both the field and the
+        // surrounding ScrollArea, even if the pointer has moved away.
+        i.events.retain(|e| {
+            let MouseWheel {
+                unit, phase, delta, ..
+            } = e
+            else {
+                return true;
+            };
+            let momentum = *unit == Point && !scroll.gesture.advance(*phase, now);
+            if delta.y != 0. {
+                take = over || momentum;
+            }
+            !momentum
+        });
+        if take {
+            i.smooth_scroll_delta.y = 0.;
+        }
+        scroll.smoothing = take && i.is_scrolling();
+        if let bae_ui::wheel::ScrollGesture::Released(end) = scroll.gesture
+            && now - end > 0.080
+        {
+            scroll.gesture = Default::default();
+        }
+        take
+    });
+    if scroll != last {
+        ctx.data_mut(|d| d.insert_temp(owner, scroll));
+    }
+    if !take || !hovered {
+        return 0;
+    }
+    let steps = bae_ui::dock::wheel_notches(ctx, id.with("font wheel"));
+    ctx.input_mut(|i| {
+        i.events
+            .retain(|e| !matches!(e, MouseWheel { delta, .. } if delta.y != 0.))
+    });
+    steps
 }
 
 /// The font style menu of `resp`: the faces of the current family.
 pub(crate) fn style_menu(
     resp: &egui::Response,
     id: Id,
-    cx: &PanelContext<'_>,
+    cx: &mut PanelContext<'_>,
     faces: &[bae_text::FontFace],
     current: &str,
     family: &str,
     change: &mut Json,
 ) {
-    if let Some(face) = fonts::style_menu(resp, id, faces, current) {
-        change["font"] = json!(face);
-        crate::dialogs::project_fonts::selected(cx.resources, family);
+    let steps = font_steps(resp, id);
+    if steps != 0
+        && let Some(i) = faces.iter().position(|f| style_name(f) == current)
+    {
+        let next = i.saturating_add_signed(steps).min(faces.len() - 1);
+        if next != i {
+            change["font"] = json!(faces[next].postscript_name);
+        }
+    }
+    let mut hovered = None;
+    egui::Popup::menu(resp).id(id).show(|ui| {
+        // Measure only while open, with the popup's own button font and padding.
+        // Set both bounds so switching to a shorter family can shrink the same popup.
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let names: Vec<_> = faces.iter().map(style_name).collect();
+        let longest = names
+            .iter()
+            .map(|name| {
+                ui.painter()
+                    .layout_no_wrap(name.clone(), font.clone(), Color32::WHITE)
+                    .size()
+                    .x
+            })
+            .fold(0.0, f32::max);
+        let width = (longest + 2.0 * ui.spacing().button_padding.x).ceil();
+        let available = ui.ctx().content_rect().width() - ui.spacing().menu_margin.sum().x - 8.0;
+        bae_ui::native_menu::scroll_within_window(ui, |ui| {
+            ui.set_width(width.min(available.max(1.0)));
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+            for (face, name) in faces.iter().zip(&names) {
+                let response = ui.selectable_label(name == current, name);
+                bae_ui::a11y::value_source(&response, bae_ui::a11y::VERBATIM_VALUE);
+                if response.hovered() {
+                    hovered = Some(face.postscript_name.as_str());
+                }
+                if response.clicked() {
+                    change["font"] = json!(face.postscript_name);
+                    crate::dialogs::project_fonts::selected(cx.resources, family);
+                }
+            }
+        });
+    });
+    let ctx = &resp.ctx;
+    let key = id.with("preview");
+    let mut previous = ctx.data_mut(|d| d.remove_temp::<String>(key));
+    if !egui::Popup::is_id_open(ctx, id) {
+        hovered = None;
+    }
+    font_menu::preview_face(ctx, cx, &mut previous, hovered);
+    if let Some(font) = previous {
+        ctx.data_mut(|d| d.insert_temp(key, font));
     }
 }
 
@@ -897,6 +1104,16 @@ pub(crate) fn number_shown(
     (resp.changed() && Some(v) != model).then_some(v)
 }
 
+/// `v` with up to `decimals` places and no trailing zeros (“72”, “86.4”).
+pub(crate) fn trimmed(v: f64, decimals: usize) -> String {
+    let s = format!("{v:.decimals$}");
+    if s.contains('.') {
+        s.trim_end_matches('0').trim_end_matches('.').to_owned()
+    } else {
+        s
+    }
+}
+
 /// The ▾ after a value with AE's presets; `auto` adds "Auto" first (NaN).
 pub(crate) fn presets(
     ui: &mut Ui,
@@ -913,7 +1130,7 @@ pub(crate) fn presets(
         bae_ui::theme::color::ICON,
     );
     let mut picked = None;
-    egui::Popup::menu(&resp).id(id).show(|ui| {
+    bae_ui::native_menu::show_popup(egui::Popup::menu(&resp).id(id), &mut |ui| {
         if let Some(a) = auto
             && ui.button(a).clicked()
         {
@@ -1039,6 +1256,69 @@ pub(crate) fn combo(ui: &mut Ui, current: &str, width: f32, label: &str) -> egui
     combo_sized(ui, current, vec2(width, 22.0), label)
 }
 
+/// Character and Properties share the order of the four text painting modes.
+pub(crate) fn stroke_order(
+    ui: &mut Ui,
+    stage: &Stage,
+    selection: &super::text_menu::Selection,
+    id: Id,
+    width: f32,
+    label: &str,
+    change: &mut Json,
+) {
+    // The layer's Fill & Stroke when it is not Per Character Palette,
+    // else the characters' own order.
+    let layer_order = selection
+        .layers
+        .first()
+        .map_or(FillAndStroke::PerCharacter, |l| {
+            query::attr_spec(stage, l, bae_motion::text::FILL_AND_STROKE)
+                .and_then(|s| s.value.as_ref()?.as_str())
+                .map_or(FillAndStroke::PerCharacter, FillAndStroke::from_token)
+        });
+    let per_character = selection.styles().character(|s| s.stroke_over_fill);
+    let shown = match (layer_order, per_character) {
+        (FillAndStroke::AllFillsOverAllStrokes, _) => tr("All Fills Over All Strokes"),
+        (FillAndStroke::AllStrokesOverAllFills, _) => tr("All Strokes Over All Fills"),
+        (_, Some(true)) => tr("Stroke Over Fill"),
+        (_, Some(false)) => tr("Fill Over Stroke"),
+        (_, None) => "",
+    };
+    let resp = combo_sized(ui, shown, vec2(width, 19.0), label);
+    bae_ui::native_menu::show_popup(
+        egui::Popup::menu(&resp).id(id.with("stroke_order")),
+        &mut |ui| {
+            // The first two are the characters' order (the layer back
+            // to Per Character Palette), the last two the layer's.
+            for (label, over, order) in [
+                ("Fill Over Stroke", Some(false), FillAndStroke::PerCharacter),
+                ("Stroke Over Fill", Some(true), FillAndStroke::PerCharacter),
+                (
+                    "All Fills Over All Strokes",
+                    None,
+                    FillAndStroke::AllFillsOverAllStrokes,
+                ),
+                (
+                    "All Strokes Over All Fills",
+                    None,
+                    FillAndStroke::AllStrokesOverAllFills,
+                ),
+            ] {
+                if order == FillAndStroke::AllFillsOverAllStrokes {
+                    ui.separator();
+                }
+                let current = layer_order == order && (over.is_none() || per_character == over);
+                if ui.selectable_label(current, tr(label)).clicked() {
+                    if let Some(over) = over {
+                        change["stroke_over_fill"] = json!(over);
+                    }
+                    change["fill_and_stroke"] = json!(order);
+                }
+            }
+        },
+    );
+}
+
 fn combo_sized(ui: &mut Ui, current: &str, size: egui::Vec2, label: &str) -> egui::Response {
     let width = size.x;
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
@@ -1075,6 +1355,146 @@ mod tests {
         assert_eq!(trimmed(86.4, 1), "86.4");
         assert_eq!(trimmed(-0.5, 2), "-0.5");
         assert_eq!(trimmed(100.0, 0), "100");
+    }
+
+    #[test]
+    fn short_character_panel_keeps_its_offset_while_stepping_fonts() {
+        use egui::{Event, Modifiers, MouseWheelUnit, TouchPhase};
+        let ctx = bae_ui::testing::ctx_with_fonts();
+        let wheel = |unit, y, phase| Event::MouseWheel {
+            unit,
+            delta: vec2(0., y),
+            phase,
+            modifiers: Modifiers::NONE,
+        };
+        let frame = |x, mut events: Vec<Event>| {
+            events.insert(0, Event::PointerMoved(pos2(x, 15.)));
+            let mut steps = 0;
+            let mut offset = 0.;
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(220., 42.))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let area = egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .max_height(38.)
+                        .show(ui, |ui| {
+                            // The unused space beside the field belongs to the panel.
+                            ui.set_min_width(185.);
+                            let resp = combo(ui, "Regular", 120., "Style");
+                            steps = font_steps(&resp, Id::new("style"));
+                            ui.add_space(300.);
+                        });
+                    offset = area.state.offset.y;
+                },
+            )
+            .textures_delta
+            .clear();
+            (steps, offset)
+        };
+        frame(45., vec![]);
+        assert_eq!(
+            frame(
+                45.,
+                vec![wheel(MouseWheelUnit::Line, -1., TouchPhase::Move)]
+            ),
+            (1, 0.)
+        );
+        for _ in 0..10 {
+            assert_eq!(frame(150., vec![]), (0, 0.));
+        }
+        for (dy, steps) in [(-12., 0), (-38., 1), (-5., 0), (-2., 0)] {
+            assert_eq!(
+                frame(
+                    45.,
+                    vec![wheel(MouseWheelUnit::Point, dy, TouchPhase::Move)]
+                ),
+                (steps, 0.)
+            );
+        }
+        for (x, phase, delta) in [
+            (45., TouchPhase::End, 0.),
+            (45., TouchPhase::Start, -50.),
+            (150., TouchPhase::Move, -60.),
+            (150., TouchPhase::End, 0.),
+        ] {
+            assert_eq!(
+                frame(x, vec![wheel(MouseWheelUnit::Point, delta, phase)]),
+                (0, 0.)
+            );
+        }
+        assert!(
+            frame(
+                150.,
+                vec![wheel(MouseWheelUnit::Line, -1., TouchPhase::Move)]
+            )
+            .1 > 0.
+        );
+    }
+
+    #[test]
+    fn font_style_popup_fits_the_longest_name_and_shrinks_with_the_family() {
+        let ctx = bae_ui::testing::ctx_with_fonts();
+        ctx.global_style_mut(|s| s.wrap_mode = Some(egui::TextWrapMode::Truncate));
+        let stage = Stage::new();
+        let author = bae_model::AuthorId::new("user:test").unwrap();
+        let resources = bae_app::Resources::new();
+        let panel = bae_ui::PanelId::new("character");
+        let mut requests = bae_ui::PanelRequests::default();
+        let mut cx = PanelContext::new(
+            &panel,
+            "Character",
+            &stage,
+            &author,
+            &resources,
+            &mut requests,
+        );
+        let id = Id::new("styles");
+        let face = |style: &str| bae_text::FontFace {
+            family: "Test".into(),
+            postscript_name: format!("Test-{style}"),
+            weight: 400.0,
+            italic: false,
+            width: 1.0,
+            instance: None,
+        };
+        let faces = [
+            face("Regular"),
+            face("特粗斜体加宽样式特粗斜体加宽样式特粗斜体加宽样式"),
+            face("Bold"),
+        ];
+        let mut width = |faces: &[bae_text::FontFace]| {
+            let mut size = 0.0;
+            let mut needed = 0.0_f32;
+            for _ in 0..3 {
+                let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    let resp = combo(ui, "Regular", 94.0, "Style");
+                    egui::Popup::open_id(ui.ctx(), id);
+                    style_menu(&resp, id, &mut cx, faces, "Regular", "Test", &mut json!({}));
+                    size = egui::Popup::menu(&resp)
+                        .id(id)
+                        .get_expected_size()
+                        .unwrap()
+                        .x;
+                    for face in faces {
+                        let font = egui::TextStyle::Button.resolve(ui.style());
+                        needed = needed.max(
+                            ui.painter()
+                                .layout_no_wrap(style_name(face), font, Color32::WHITE)
+                                .size()
+                                .x,
+                        );
+                    }
+                });
+                output.textures_delta.clear();
+            }
+            assert!(size >= needed, "menu {size}, text {needed}");
+            size
+        };
+        assert!(width(&faces) > width(&faces[..1]));
     }
 
     #[test]

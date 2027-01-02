@@ -31,16 +31,31 @@ pub struct UiEvent {
     pub interface: Interface,
     /// Where the pointer is, in the coordinates of `frame`.
     pub point: [i32; 2],
+    /// Local (0,0) in global logical points, when the window position is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen_origin: Option<[i32; 2]>,
     /// Which click it is in a row (2: a double-click).
     pub clicks: u32,
     /// Keys held.
     pub modifiers: Modifiers,
 }
 
+/// A square of display pixels in the BAE window receiving the event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScreenArea {
+    /// Center in global logical points.
+    pub point: [i32; 2],
+    /// Side in physical pixels.
+    pub side: u16,
+}
+
 /// Colours of BAE's interface, which a control is to fit into: red, green,
 /// blue. They change with the skin and the Color Theme.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Interface {
+    /// Current extended tool ID as of the input event.
+    #[serde(default = "arrow")]
+    pub tool: u8,
     /// Behind the controls.
     pub panel: [u8; 3],
     /// Text.
@@ -55,11 +70,22 @@ pub struct Interface {
     pub button: [u8; 3],
     /// Fields, dark edges.
     pub field: [u8; 3],
+    /// Left inset and height of a custom parameter title in panel coordinates.
+    #[serde(default)]
+    pub title: [i32; 2],
+    /// Pending input for a control that scrolled out of view.
+    #[serde(default)]
+    pub dont_draw: bool,
+}
+
+const fn arrow() -> u8 {
+    1
 }
 
 impl Interface {
     /// As it is without a skin.
     pub const DARK: Self = Interface {
+        tool: arrow(),
         panel: [0x1d; 3],
         text: [0xb1; 3],
         disabled: [0x5a; 3],
@@ -67,6 +93,8 @@ impl Interface {
         frame: [0x3d; 3],
         button: [0x2a; 3],
         field: [0x0e; 3],
+        title: [0; 2],
+        dont_draw: false,
     };
 }
 
@@ -80,6 +108,8 @@ pub enum Window {
     Comp,
     /// The layer on its own.
     Layer,
+    /// A separate preview port, when opened by a client.
+    Preview,
 }
 
 /// How the panel shows the layer.
@@ -108,6 +138,9 @@ pub enum UiEventKind {
     /// The pointer moved over it: the plug-in may mark what it is on. Drawn again
     /// only if the plug-in says so ([`UiAnswer::same`]).
     Hover,
+    /// The pointer is over it no more, as with [`UiEventKind::Hover`]; [`UiEvent::point`] is
+    /// where it was.
+    Left,
     /// The button went down on it.
     Click,
     /// The pointer moved with the button down, after a click the plug-in wants
@@ -116,9 +149,32 @@ pub enum UiEventKind {
         /// The button is up now.
         last: bool,
     },
+    /// A key went down, while the plug-in's control or its handles have the keys. The
+    /// plug-in says whether it did something with it ([`UiAnswer::handled`]): else it is
+    /// BAE's. The number AE has for it.
+    Key(u32),
+    /// Nothing happened for a moment. AE (26.2.1) says so about thirty times a second, for
+    /// the handles over the picture of the panel that is used, not for the controls in Effect
+    /// Controls.
+    Idle,
+    /// The panel with the picture is the one that is used now, or no more.
+    Active(bool),
 }
 
 impl UiEventKind {
+    /// The plug-in says whether anything is drawn again.
+    pub fn is_quiet(self) -> bool {
+        matches!(
+            self,
+            UiEventKind::Hover | UiEventKind::Left | UiEventKind::Idle | UiEventKind::Active(_)
+        )
+    }
+
+    /// The plug-in may change parameters.
+    pub fn may_change(self) -> bool {
+        self.is_press() || matches!(self, UiEventKind::Key(_))
+    }
+
     /// The button is down, or was until now.
     pub fn is_press(self) -> bool {
         matches!(self, UiEventKind::Click | UiEventKind::Drag { .. })
@@ -141,6 +197,9 @@ pub struct Modifiers {
 /// What a plug-in made of a [`UiEvent`], besides the parameters it changed.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct UiAnswer {
+    /// Host-side generation of the refresh requested with this drawing.
+    #[serde(skip)]
+    pub refreshed: Option<u64>,
     /// The control as it looks now.
     pub drawing: Vec<DrawCmd>,
     /// It looks as before: there is no `drawing`.
@@ -154,6 +213,31 @@ pub struct UiAnswer {
     /// It had a window of its own open meanwhile: BAE's comes to the front
     /// again.
     pub window: bool,
+    /// The pointer it wants there (AE's number of it, 0: any).
+    #[serde(default)]
+    pub cursor: i32,
+    /// A toolbar selection requested by the plug-in, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<u8>,
+    /// What it writes into the Info panel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub info: Option<Info>,
+    /// It did something with the click or the key (`PF_EO_HANDLED_EVENT`).
+    #[serde(default)]
+    pub handled: bool,
+    /// The picture is not to be drawn again before the button is up
+    /// (`PF_EO_NEVER_UPDATE`).
+    #[serde(default)]
+    pub holds_picture: bool,
+}
+
+/// What a plug-in shows in the Info panel while the user works with its controls.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Info {
+    /// A colour (red, green, blue, alpha).
+    pub color: Option<[u8; 4]>,
+    /// Its lines, from the top.
+    pub lines: Vec<String>,
 }
 
 /// Straight red, green, blue, alpha.

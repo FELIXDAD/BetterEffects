@@ -356,9 +356,15 @@ fn solid_color_names_the_new_solid() {
 fn layer_settings_edits_the_selected_solid_in_one_undo_step() {
     let mut h = gui();
     comp_with(&mut h, &["motion.layer.new.null"]);
-    // A null has no Solid Settings: the item is greyed, the shortcut idle.
-    assert!(!h.state().menu_item("motion.layer.layer_settings").enabled);
+    // Layer Settings edits the null's solid source too.
+    let source = solid_of(&h, &h.state().layers()[0]);
+    assert!(h.state().menu_item("motion.layer.layer_settings").enabled);
     key(&mut h, Modifiers::COMMAND | Modifiers::SHIFT, Key::Y);
+    assert_eq!(
+        solid_dialog(&h),
+        Some((source.name, source.width, source.height))
+    );
+    key(&mut h, Modifiers::NONE, Key::Escape);
     assert!(!dialog_open(&h));
     new_solid(&mut h);
     let layer = h.state().layers()[0].clone();
@@ -584,7 +590,8 @@ fn import_with_cmd_i_and_by_dropping_files_on_the_project_panel() {
     assert_eq!(names(&h), ["logo.png"]);
     let (undo, _) = h.state().doc.undo_state();
     assert_eq!(undo.as_deref(), Some("Import"));
-    // A frame of a numbered sequence dropped on the Project panel.
+    // A picture dropped on the Project panel is that one, numbered or not; its folder has
+    // the sequence.
     let over_project =
         find_text(&h, "Name").expect("Project panel").center() + egui::vec2(0.0, 80.0);
     send(&mut h, Event::PointerMoved(over_project));
@@ -594,7 +601,7 @@ fn import_with_cmd_i_and_by_dropping_files_on_the_project_panel() {
             dir.path().join("clip_0001.png"),
         )));
     settle(&mut h);
-    assert_eq!(names(&h), ["logo.png", "clip_[0001-0002].png"]);
+    assert_eq!(names(&h), ["logo.png", "clip_0001.png"]);
     key(&mut h, Modifiers::COMMAND, Key::Z);
     assert_eq!(names(&h), ["logo.png"]);
 }

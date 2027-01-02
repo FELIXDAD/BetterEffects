@@ -14,11 +14,6 @@ use super::nested::Nested;
 use super::{AudioMix, Footage, Input, Place, Track, comp_item, duration_of};
 use crate::audio::{footage_with_sound, imported_from};
 
-/// How long before it is heard a clip's file is opened, and how long after
-/// that it is closed.
-pub(super) const BEFORE: Time = Time(2 * Time::FLICKS_PER_SECOND);
-pub(super) const AFTER: Time = Time(5 * Time::FLICKS_PER_SECOND);
-
 /// A clip as long as it is heard without a break.
 struct Heard<'t> {
     clip: &'t Clip,
@@ -109,7 +104,7 @@ impl AudioMix {
     pub(super) fn clips_of(
         stage: &Stage,
         sequence: &PrimPath,
-        (place, solo): (Place<'_>, bool),
+        (place, switches): (Place<'_>, super::Switches),
         outer: &mut Vec<PrimPath>,
     ) -> Self {
         let Some(timeline) = Timeline::read(stage, sequence) else {
@@ -119,7 +114,7 @@ impl AudioMix {
             let all = timeline.tracks.iter();
             all.filter(|t| t.info.kind == TrackKind::Audio)
         };
-        let alone = solo && audio().any(|t| t.info.solo);
+        let alone = switches.solo && audio().any(|t| t.info.solo);
         let frame = timeline.sequence.frame_rate.frame_duration();
         let mut tracks = Vec::new();
         for track in audio().filter(|t| !t.info.muted && (t.info.solo || !alone)) {
@@ -131,7 +126,7 @@ impl AudioMix {
             };
             let track_pan = balance(&track.info.path);
             for h in heard(track) {
-                let Some(input) = input(stage, h.clip, (place, solo), outer) else {
+                let Some(input) = input(stage, h.clip, (place, switches), outer) else {
                     continue;
                 };
                 let (own, level) = level_of(stage, &h.clip.path, "audio:level");
@@ -159,6 +154,7 @@ impl AudioMix {
                     glides: None,
                     effects: crate::audio_fx::Rack::read(stage, &h.clip.path),
                     late: true,
+                    goes: Default::default(),
                     whose: Some(Whose {
                         clip: h.clip.path.clone(),
                         track: track.info.path.clone(),
@@ -201,7 +197,7 @@ fn timing(h: &Heard<'_>, frame: Time) -> LayerTiming {
 fn input(
     stage: &Stage,
     clip: &Clip,
-    (place, solo): (Place<'_>, bool),
+    (place, switches): (Place<'_>, super::Switches),
     outer: &mut Vec<PrimPath>,
 ) -> Option<Input> {
     let mut source = clip.source.clone()?;
@@ -223,7 +219,7 @@ fn input(
         return Some(Input::File(footage));
     }
     let inner = comp_item(stage, &source)?;
-    let mix = AudioMix::nested(stage, &inner, &[], (place, solo), outer);
+    let mix = AudioMix::nested(stage, &inner, &[], (place, switches), outer);
     let long = duration_of(stage, &inner);
     (!mix.is_empty()).then(|| Input::Comp(Nested::new(mix, long)))
 }

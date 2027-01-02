@@ -16,6 +16,17 @@ pub fn link(program: &str, name: &str) {
     println!("cargo:rerun-if-changed={}", res.display());
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+    // (Only what Apple's linker links: others do not know the option.)
+    let on_a_mac = env::var("HOST").is_ok_and(|host| host.ends_with("apple-darwin"));
+    if target_os == "macos" && on_a_mac && env::var("PROFILE").as_deref() == Ok("release") {
+        println!("cargo:rustc-link-arg-bins=-Wl,-no_function_starts");
+    }
+    // (Only x86-64 has a linker by default that can: rustc's own, LLD.)
+    let target_arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
+    let release = env::var("PROFILE").is_ok_and(|profile| profile == "release");
+    if target_os == "linux" && target_arch == "x86_64" && release {
+        println!("cargo:rustc-link-arg-bins=-Wl,--icf=all");
+    }
     if target_os != "windows" || target_env != "msvc" {
         return;
     }

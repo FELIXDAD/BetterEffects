@@ -66,6 +66,7 @@ impl Builder<'_, '_> {
             time_step: comp.frame_rate.frame_duration(),
             linear: self.linear,
             gamma_22: self.gamma_22,
+            ocio: self.ocio,
             purpose: self.purpose,
             float: !self.clamp,
             input: crate::Store::Cut,
@@ -96,7 +97,10 @@ impl Builder<'_, '_> {
         if bounds.is_empty() {
             return Ok(());
         }
-        let matte = match layer.track_matte {
+        // AE-CMP-407: with Layer Styles enabled, a projected 3D layer
+        // ignores its track matte even if every individual style is off.
+        // Skip the matte before it can cull the entire projected source.
+        let matte = match layer.track_matte.filter(|_| !frame.layer_3d) {
             Some(tm) => match self.matte(comp, tm.layer, bounds, scale, depth, visiting)? {
                 Some(node) => Some(MatteRef {
                     node,

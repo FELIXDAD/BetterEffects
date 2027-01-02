@@ -1,0 +1,6 @@
+[plugin]
+name = "竖屏安全框"
+description = "标出竖屏合成中间宽高各 80% 的区域。"
+
+[viewer_guide.portrait]
+name = "竖屏安全框"

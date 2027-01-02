@@ -105,7 +105,7 @@ pub fn web_safe(rgb: [f64; 3]) -> [f64; 3] {
     rgb.map(|c| (c.clamp(0.0, 1.0) * 5.0).round() / 5.0)
 }
 
-fn color32(rgb: [f64; 3]) -> Color32 {
+pub fn color32(rgb: [f64; 3]) -> Color32 {
     let [r, g, b] = to_8bit(rgb);
     Color32::from_rgb(r, g, b)
 }
@@ -527,21 +527,43 @@ fn picker_body(ui: &mut Ui, id: Id, st: &mut PickerState, channel: &mut Channel)
             });
             ui.add_space(4.0);
             crate::widgets::checkbox(ui, &mut st.web_only, tr("Only Web Colors"));
+            let entries = crate::data::installed();
+            if entries.iter().any(|e| e.kind == "palette") {
+                crate::widgets::menu_button(ui, tr("Palettes"), |ui| {
+                    for entry in entries.iter() {
+                        if let Some(p) = entry.payload.downcast_ref::<crate::data::Palette>() {
+                            ui.label(&entry.name);
+                            ui.horizontal_wrapped(|ui| {
+                                for &[_, r, g, b] in &p.stops {
+                                    let color = [r, g, b];
+                                    if ui
+                                        .add(
+                                            egui::Button::new("")
+                                                .fill(color32(color))
+                                                .min_size(egui::Vec2::splat(18.)),
+                                        )
+                                        .on_hover_text(to_hex(color))
+                                        .clicked()
+                                    {
+                                        st.color.set_rgb(color);
+                                        st.hex = None;
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        }
+                    }
+                });
+            }
         });
 
         ui.add_space(10.0);
         // OK / Cancel stacked at the top right (Adobe picker layout).
         ui.vertical(|ui| {
-            let ok = egui::Button::new(egui::RichText::new(tr("OK")).color(color::TEXT_STRONG))
-                .fill(color::ACCENT_DIM)
-                .min_size(vec2(72.0, 22.0));
-            if ui.add(ok).clicked() {
+            if crate::dialog::pill_width(ui, tr("OK"), true, true, 72.0).clicked() {
                 out = Outcome::Ok;
             }
-            let cancel =
-                egui::Button::new(egui::RichText::new(tr("Cancel")).color(color::TEXT_STRONG))
-                    .min_size(vec2(72.0, 22.0));
-            if ui.add(cancel).clicked() {
+            if crate::dialog::pill_width(ui, tr("Cancel"), false, true, 72.0).clicked() {
                 out = Outcome::Cancel;
             }
         });
@@ -885,8 +907,34 @@ pub fn swatch_picker(
 enum Dropper {
     /// Waiting for the click (crosshair over the window).
     Aiming,
-    /// Screenshot requested at this point (points) in this pass.
-    Waiting(Pos2, u64),
+    /// Screenshot requested at this point (points), at so many pixels a
+    /// point, in this pass of the main window.
+    Waiting(Pos2, f32, u64),
+}
+
+/// The eyedropper that waits for its click in any of the app's windows, and
+/// the main window's pass that last said so.
+fn aiming_id() -> Id {
+    Id::new("bae-eyedropper-aiming")
+}
+
+fn main_pass(ctx: &egui::Context) -> u64 {
+    ctx.cumulative_pass_nr_for(egui::ViewportId::ROOT)
+}
+
+/// At the end of each window's pass where floating panels are OS windows: an
+/// eyedropper that waits (in whichever window) takes a click in this one.
+pub fn aim_in_window(ctx: &egui::Context) {
+    let Some((id, said)) = ctx.data(|d| d.get_temp::<(Id, u64)>(aiming_id())) else {
+        return;
+    };
+    if main_pass(ctx) > said + 1 || ctx.data(|d| d.get_temp::<Dropper>(id)) != Some(Dropper::Aiming)
+    {
+        // Its panel is closed, or it has its click.
+        ctx.data_mut(|d| d.remove::<(Id, u64)>(aiming_id()));
+        return;
+    }
+    aim(ctx, id);
 }
 
 /// Passes to wait for a screenshot before giving up (backend without support).
@@ -925,31 +973,18 @@ pub fn eyedropper(ctx: &egui::Context, id: Id) -> Option<[f64; 3]> {
                 ctx.data_mut(|d| d.remove::<Dropper>(id));
                 return None;
             }
-            let rect = ctx.content_rect();
-            let clicked = egui::Area::new(id.with("aim"))
-                .order(Order::Tooltip)
-                .fixed_pos(rect.min)
-                .show(ctx, |ui| {
-                    let resp = ui.allocate_rect(rect, Sense::click());
-                    ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
-                    resp.clicked()
-                        .then(|| resp.interact_pointer_pos())
-                        .flatten()
-                })
-                .inner;
-            if let Some(pos) = clicked {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                    id.value(),
-                )));
-                let pass = ctx.cumulative_pass_nr();
-                ctx.data_mut(|d| d.insert_temp(id, Dropper::Waiting(pos, pass)));
-                ctx.request_repaint();
+            if ctx.embed_viewports() {
+                aim(ctx, id);
+            } else {
+                // Every window takes the click (`aim_in_window`).
+                let pass = main_pass(ctx);
+                ctx.data_mut(|d| d.insert_temp(aiming_id(), (id, pass)));
             }
             None
         }
-        Dropper::Waiting(pos, since) => {
-            let ppp = ctx.pixels_per_point();
-            let sampled = ctx.input(|i| {
+        Dropper::Waiting(pos, ppp, since) => {
+            // (The shell answers in the main window's input.)
+            let sampled = ctx.input_for(egui::ViewportId::ROOT, |i| {
                 i.raw.events.iter().find_map(|e| match e {
                     egui::Event::Screenshot {
                         user_data, image, ..
@@ -968,7 +1003,7 @@ pub fn eyedropper(ctx: &egui::Context, id: Id) -> Option<[f64; 3]> {
                 ctx.data_mut(|d| d.remove::<Dropper>(id));
                 return rgb;
             }
-            if ctx.cumulative_pass_nr() > since + SCREENSHOT_PASSES {
+            if main_pass(ctx) > since + SCREENSHOT_PASSES {
                 tracing::debug!("eyedropper: no screenshot from the backend");
                 ctx.data_mut(|d| d.remove::<Dropper>(id));
             } else {
@@ -979,8 +1014,33 @@ pub fn eyedropper(ctx: &egui::Context, id: Id) -> Option<[f64; 3]> {
     }
 }
 
+/// The crosshair over the whole window of this pass; a click asks for its picture.
+fn aim(ctx: &egui::Context, id: Id) {
+    let rect = ctx.content_rect();
+    let clicked = egui::Area::new(id.with("aim"))
+        .order(Order::Tooltip)
+        .fixed_pos(rect.min)
+        .show(ctx, |ui| {
+            let resp = ui.allocate_rect(rect, Sense::click());
+            ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+            resp.clicked()
+                .then(|| resp.interact_pointer_pos())
+                .flatten()
+        })
+        .inner;
+    if let Some(pos) = clicked {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+            id.value(),
+        )));
+        let waiting = Dropper::Waiting(pos, ctx.pixels_per_point(), main_pass(ctx));
+        ctx.data_mut(|d| d.insert_temp(id, waiting));
+        ctx.request_repaint();
+        ctx.request_repaint_of(egui::ViewportId::ROOT);
+    }
+}
+
 /// The pixel at `pos` (points) of a screenshot.
-fn sample(image: &egui::ColorImage, pos: Pos2, pixels_per_point: f32) -> Option<[f64; 3]> {
+pub fn sample(image: &egui::ColorImage, pos: Pos2, pixels_per_point: f32) -> Option<[f64; 3]> {
     let [w, h] = image.size;
     let x = (pos.x * pixels_per_point).floor() as isize;
     let y = (pos.y * pixels_per_point).floor() as isize;

@@ -43,6 +43,7 @@ const ZH: &[(&str, &str)] = &[
     ("Text", "文本"),
     ("Solid", "纯色"),
     ("Null", "空"),
+    ("Pre-comp Transform", "预合成变换"),
     ("Camera", "摄像机"),
     // Layer > New > 3D Shape (AE 26 zh_CN EGG/LStr/2523–2528).
     ("Cube Mesh Layer", "立方体网格图层"),
@@ -97,7 +98,8 @@ const ZH: &[(&str, &str)] = &[
     ("Twist", "扭转"),
     ("Wiggle Paths", "摆动路径"),
     ("Wiggle Transform", "摆动变换"),
-    ("Zig Zag", "Z 字形"),
+    ("Zig Zag", "锯齿"),
+    ("Animator", "动画制作工具"),
     // Pen-drawn shapes and masks.
     ("Shape", "形状"),
     ("Path", "路径"),

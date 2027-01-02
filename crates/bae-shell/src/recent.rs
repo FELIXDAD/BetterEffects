@@ -6,10 +6,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, mpsc};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use bae_model::ColdSort as _;
 use serde::{Deserialize, Serialize};
 
 /// How many projects the list keeps.
-const KEPT: usize = 20;
+pub(crate) const KEPT: usize = 20;
 const FILE_NAME: &str = "recent-projects.json";
 
 /// One project of the list.
@@ -61,9 +62,7 @@ pub fn note(dirs: &bae_platform::AppDirs, path: &Path) {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     let list = noted(read(&file), path, opened);
-    let written = std::fs::create_dir_all(dirs.state.as_path())
-        .and_then(|()| std::fs::write(&file, serde_json::to_string(&list).unwrap()));
-    if let Err(error) = written {
+    if let Err(error) = write(dirs, &list) {
         tracing::debug!("recent projects: {error}");
     }
 }
@@ -85,6 +84,37 @@ pub fn note_aside(
     });
 }
 
+/// Adds `more` to the list, each where its time puts it; the paths that were not there.
+pub fn add(dirs: &bae_platform::AppDirs, more: &[(PathBuf, u64)]) -> std::io::Result<Vec<PathBuf>> {
+    let mut list = read(&file(dirs));
+    let mut new = Vec::new();
+    for (path, opened) in more {
+        if list.iter().all(|r| r.path != *path) {
+            new.push(path.clone());
+            list.push(RecentProject {
+                path: path.clone(),
+                opened: *opened,
+            });
+        }
+    }
+    list.cold_sort_by(|a, b| b.opened.cmp(&a.opened));
+    list.truncate(KEPT);
+    write(dirs, &list)?;
+    new.retain(|path| list.iter().any(|r| r.path == *path));
+    Ok(new)
+}
+
+/// Takes `paths` off the list.
+pub fn remove(dirs: &bae_platform::AppDirs, paths: &[PathBuf]) -> std::io::Result<()> {
+    let mut list = read(&file(dirs));
+    list.retain(|r| !paths.contains(&r.path));
+    write(dirs, &list)
+}
+
+fn write(dirs: &bae_platform::AppDirs, list: &[RecentProject]) -> std::io::Result<()> {
+    bae_platform::settings::write_atomic(&file(dirs), &serde_json::to_vec(list)?)
+}
+
 /// Waits until what [`note_aside`] was asked for is written, but not for a
 /// share that does not answer: before BAE ends.
 pub fn finish() {
@@ -93,7 +123,7 @@ pub fn finish() {
     let _ = rx.recv_timeout(Duration::from_secs(1));
 }
 
-fn aside(job: impl FnOnce() + Send + 'static) {
+pub(crate) fn aside(job: impl FnOnce() + Send + 'static) {
     type Job = Box<dyn FnOnce() + Send>;
     static JOBS: OnceLock<mpsc::Sender<Job>> = OnceLock::new();
     let jobs = JOBS.get_or_init(|| {
@@ -122,6 +152,20 @@ fn noted(mut list: Vec<RecentProject>, path: &Path, opened: u64) -> Vec<RecentPr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn projects_are_added_by_their_time_and_removed() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = bae_platform::AppDirs::under_root(root.path().to_owned());
+        let [one, two, three] = ["/p/1.aep", "/p/2.bae", "/p/3.aep"].map(PathBuf::from);
+        add(&dirs, &[(two.clone(), 20)]).unwrap();
+        let more = [(one.clone(), 10), (two.clone(), 5), (three.clone(), 30)];
+        assert_eq!(add(&dirs, &more).unwrap(), [one.clone(), three.clone()]);
+        let list = || -> Vec<_> { read(&file(&dirs)).into_iter().map(|r| r.path).collect() };
+        assert_eq!(list(), [three.clone(), two.clone(), one.clone()]);
+        remove(&dirs, &[one, three]).unwrap();
+        assert_eq!(list(), [two]);
+    }
 
     #[test]
     fn newest_first_once_each_at_most_kept() {

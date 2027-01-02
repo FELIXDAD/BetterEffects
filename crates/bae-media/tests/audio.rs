@@ -143,6 +143,174 @@ fn wav_decodes_exactly_with_random_access() {
 }
 
 #[test]
+fn standalone_pcm_keeps_every_sample() {
+    let dir = tempfile::tempdir().unwrap();
+    use bae_media::{pcm::Pcm, wav::SoundWriter};
+    let samples = quantized(&signal(48001));
+    for kind in ["wav", "aiff"] {
+        let path = dir.path().join(format!("clip.{kind}"));
+        let mut writer = SoundWriter::create(&path, kind, RATE, 2, Pcm::Int16, None).unwrap();
+        for part in samples.chunks(2048) {
+            writer.write_interleaved(part).unwrap();
+        }
+        writer.finish().unwrap();
+        let mut file = FileAudio::open(&path).unwrap();
+        assert_eq!(file.info().frame_count, Some(48001));
+        let out = file.read(0, 48002).unwrap();
+        assert_eq!(out.frames(), 48001);
+        assert_samples_close(&out.samples, &samples, 0.0);
+    }
+}
+
+// A render reads successive blocks. Preserve even the last complete stereo
+// frame in a partial packet, then mix silence up to the end of the layer.
+fn check_short_mix(path: &Path, samples: &[f32]) {
+    let (stage, comp) = footage_comp(path, &[], &[]);
+    let mut mix = bae_media::mix::AudioMix::from_stage(&stage, &comp);
+    let mut out = vec![[1.; 2]; 3 * RATE as usize + 32];
+    for (i, block) in out.chunks_mut(RATE as usize).enumerate() {
+        mix.render(i as i64 * i64::from(RATE), RATE, block).unwrap();
+    }
+    let (heard, tail) = out.as_flattened().split_at(samples.len());
+    assert_samples_close(heard, samples, 0.);
+    assert!(tail.iter().all(|&s| s == 0.));
+    let mut again = [[0.; 2]; 16];
+    mix.render(0, RATE, &mut again).unwrap();
+    assert_eq!(again, out[..16]);
+}
+
+fn short_pcm(kind: &str) {
+    use bae_media::{pcm::Pcm, wav::SoundWriter};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(format!("short.{kind}"));
+    let frames = 3 * RATE as usize;
+    let samples = quantized(&signal(frames));
+    for missing in [8, 4 * RATE as usize, 2] {
+        let mut writer = SoundWriter::create(&path, kind, RATE, 2, Pcm::Int16, None).unwrap();
+        writer.write_interleaved(&samples).unwrap();
+        let len = writer.finish().unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(len - missing as u64)
+            .unwrap();
+        assert_eq!(audio::probe(&path)[0].frame_count, Some(frames as u64));
+        check_short_mix(&path, &samples[..2 * (frames - missing.div_ceil(4))]);
+    }
+}
+
+#[test]
+fn truncated_wav() {
+    short_pcm("wav");
+}
+
+#[test]
+fn truncated_aiff() {
+    short_pcm("aiff");
+}
+
+fn write_flac(file: &Path, total: u64) {
+    use symphonia::core::checksum::{Crc8Ccitt, Crc16Ansi};
+    use symphonia::core::io::Monitor;
+
+    // STREAMINFO: 48 kHz mono, 16 bits, fixed 192-sample blocks and a short tail.
+    let mut bytes = b"fLaC\x80\0\0\x22".to_vec();
+    bytes.extend([0, 192, 0, 192, 0, 0, 0, 0, 0, 0]);
+    bytes.extend(((u64::from(RATE) << 44) | (15 << 36) | total).to_be_bytes());
+    bytes.extend([0; 16]);
+    for (number, samples) in [(0, 192), (1, 192), (2, 73)] {
+        let mut frame = vec![0xff, 0xf8, 0x6a, 0x08, number, samples - 1];
+        let mut header = Crc8Ccitt::new(0);
+        header.process_buf_bytes(&frame);
+        frame.extend([header.crc(), 0, 0x20, 0]); // Constant 0.25.
+        let mut crc = Crc16Ansi::new(0);
+        crc.process_buf_bytes(&frame);
+        bytes.extend(frame);
+        bytes.extend(crc.crc().to_be_bytes());
+    }
+    std::fs::write(file, bytes).unwrap();
+}
+
+#[test]
+fn flac_without_a_sample_count_includes_the_short_last_block() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("stream.flac");
+    write_flac(&file, 0);
+    let mut source = FileAudio::open(&file).unwrap();
+    assert_eq!(source.info().frame_count, Some(457));
+    assert_eq!(audio::probe(&file)[0], *source.info());
+    assert_eq!(source.read(3 * u64::from(RATE), 1).unwrap().frames(), 0);
+    assert_eq!(source.read(0, 512).unwrap().samples, [0.25; 457]);
+}
+
+#[test]
+fn rewinding_a_short_flac_reads_past_the_first_block() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("rewind.flac");
+    write_flac(&file, 457);
+    let mut source = FileAudio::open(&file).unwrap();
+    assert_eq!(source.read(384, 73).unwrap().frames(), 73);
+    assert_eq!(source.read(0, 457).unwrap().samples, [0.25; 457]);
+}
+
+#[test]
+fn truncated_flac_keeps_complete_blocks_and_mixes_silence_after_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("short.flac");
+    write_flac(&file, 4 * u64::from(RATE));
+    let mut source = FileAudio::open(&file).unwrap();
+    assert_eq!(source.read(3 * u64::from(RATE), 1).unwrap().frames(), 0);
+    check_short_mix(&file, &[0.25; 2 * 457]);
+}
+
+#[test]
+fn truncated_mp3() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("short.mp3");
+    let mut audio = std::fs::read(fixture("no-length.mp3")).unwrap();
+    audio.truncate(audio.len() - 8);
+    // The mono MPEG-2 fixture has 169 frames of 576 samples. Also try a
+    // Xing header declaring 256 frames, and seek straight into the gap.
+    let mut tag = [0; 36];
+    tag[..4].copy_from_slice(&audio[..4]);
+    tag[13..25].copy_from_slice(b"Xing\0\0\0\x01\0\0\x01\0");
+    for prefix in [&[][..], &tag[..]] {
+        std::fs::write(&path, [prefix, &audio].concat()).unwrap();
+        let mut file = FileAudio::open(&path).unwrap();
+        if !prefix.is_empty() {
+            assert_eq!(file.info().frame_count, Some(256 * 576));
+            assert_eq!(file.read(255 * 576, 100).unwrap().frames(), 0);
+        }
+        let valid = file.read(0, 256 * 576).unwrap();
+        assert_eq!(valid.frames(), 168 * 576);
+        assert!(valid.samples.iter().any(|v| v.abs() > 0.05));
+    }
+}
+
+#[test]
+#[ignore = "requires a CAF decoder"]
+fn truncated_caf() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("short.caf");
+    let samples = quantized(&signal(3 * RATE as usize));
+    let mut bytes = b"caff\0\x01\0\0desc".to_vec();
+    bytes.extend(32_u64.to_be_bytes());
+    bytes.extend(f64::from(RATE).to_be_bytes());
+    bytes.extend(b"lpcm");
+    for field in [2_u32, 4, 1, 2, 16] {
+        bytes.extend(field.to_be_bytes());
+    }
+    bytes.extend(b"data");
+    bytes.extend((4 + 2 * samples.len() as u64).to_be_bytes());
+    bytes.extend([0; 4]);
+    let valid = &samples[..samples.len() - 4];
+    bae_media::pcm::Pcm::Int16.write(valid, &mut bytes);
+    std::fs::write(&path, bytes).unwrap();
+    check_short_mix(&path, valid);
+}
+
+#[test]
 fn waveform_from_file_matches_memory() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("wave.wav");
@@ -349,6 +517,100 @@ fn footage_comp(
     (stage, PrimPath::new("/comp").unwrap())
 }
 
+#[test]
+fn project_mix_rate_limits_bandwidth_without_changing_the_output_clock() {
+    use bae_media::mix::AudioMix;
+    use bae_model::{AuthorId, CommandRegistry, Value};
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("two-tones.wav");
+    let samples: Vec<_> = (0..RATE)
+        .flat_map(|i| {
+            let angle = std::f64::consts::TAU * f64::from(i) / f64::from(RATE);
+            [1000., 16000.].map(|hz| (0.25 * (angle * hz).sin()) as f32)
+        })
+        .collect();
+    write_wav(&path, 2, &samples);
+    let (mut stage, comp) = footage_comp(&path, &[], &[]);
+    let mut original = AudioMix::from_stage(&stage, &comp);
+    let reg = CommandRegistry::with_builtins();
+    let user = AuthorId::new("user:test").unwrap();
+    reg.execute(
+        &mut stage,
+        &user,
+        "prim.create",
+        json!({"path":"/project","prim_type":"Project"}),
+    )
+    .unwrap();
+    reg.execute(
+        &mut stage,
+        &user,
+        "attr.set",
+        json!({"path":"/project","attr":"ae:audioSampleRate","value":Value::Float(22050.)}),
+    )
+    .unwrap();
+    let mut mix = AudioMix::from_stage(&stage, &comp);
+    let mut source = vec![[0.; 2]; 4096];
+    original.render(547, RATE, &mut source).unwrap();
+    let mut heard = source.clone();
+    for (i, part) in heard.chunks_mut(137).enumerate() {
+        mix.render(547 + i as i64 * 137, RATE, part).unwrap();
+    }
+    assert!(source.iter().any(|s| s[1].abs() > 0.2));
+    assert!(heard.iter().all(|s| s[1].abs() < 0.001));
+    for (a, b) in heard.iter().zip(&source) {
+        assert!((a[0] - b[0]).abs() < 0.001);
+    }
+    assert_ne!(original.content(), mix.content());
+    let mut seek = [[0.; 2]; 128];
+    mix.render(1011, RATE, &mut seek).unwrap();
+    assert_eq!(seek, heard[464..592]);
+}
+
+#[test]
+#[ignore = "timing of one second of preview"]
+fn time_twenty_tracks_on_a_44100_hz_device() {
+    use bae_media::mix::AudioMix;
+    use bae_model::{AuthorId, CommandRegistry, PrimPath, Value};
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tracks.wav");
+    write_wav(&path, 2, &signal(2 * RATE as usize));
+    let (mut stage, comp) = footage_comp(&path, &[], &[]);
+    let reg = CommandRegistry::with_builtins();
+    let user = AuthorId::new("user:test").unwrap();
+    for i in 1..20 {
+        let path = format!("/comp/layers/track{i}");
+        reg.execute(
+            &mut stage,
+            &user,
+            "prim.create",
+            json!({"path":path,"prim_type":"Layer"}),
+        )
+        .unwrap();
+        for (attr, value) in [
+            ("source", Value::PrimRef(PrimPath::new("/clip").unwrap())),
+            ("out_point", Value::Time(Time::from_seconds(2.))),
+        ] {
+            reg.execute(
+                &mut stage,
+                &user,
+                "attr.set",
+                json!({"path":path,"attr":attr,"value":value}),
+            )
+            .unwrap();
+        }
+    }
+    let mut mix = AudioMix::from_stage(&stage, &comp);
+    let mut output = vec![[0.; 2]; 44_100];
+    let begin = std::time::Instant::now();
+    for (i, block) in output.chunks_mut(512).enumerate() {
+        mix.render(i as i64 * 512, 44100, block).unwrap();
+    }
+    eprintln!("20 tracks 48 kHz to 44.1 kHz: {:?}", begin.elapsed());
+    assert!(output.iter().any(|frame| frame[0] > 9.));
+}
+
 /// Footage that loops is heard without a gap, a click or a sample too many: the
 /// samples AE 26.2.1 renders at 48 kHz around each seam (each says where in the
 /// file it is from).
@@ -491,5 +753,134 @@ fn sound_that_loops_goes_on_at_the_next_sample() {
         let usual = steps(2000..10_000);
         assert!(usual > 0.01);
         assert!(steps(10_000..heard.len()) < usual * 1.01, "{stretch}");
+    }
+}
+
+/// Movies whose picture and sound begin apart (`fixtures/generate_offsets.sh`): the source
+/// begins with the first picture, and the sound is where the movie has it (After Effects
+/// 26.2.1). One in fragments has its sound at all.
+#[test]
+fn sound_begins_where_the_movie_has_it() {
+    tone_begins("late-sound.mp4", 1.0, 1.6);
+    tone_begins("late-picture.mp4", 0.48, 1.58);
+    tone_begins("fragmented.mp4", 1.0, 1.6);
+    tone_begins("pieces.mp4", 1.0, 1.6);
+}
+
+/// An MP3 file with a varying bit rate that does not say its length: 3 s of silence, 3 of noise.
+#[test]
+fn an_mp3_without_a_length_is_counted() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let path = fixtures.join("no-length.mp3");
+    let mut source = FileAudio::open(&path).unwrap();
+    let info = source.info().clone();
+    let length = info.frame_count.unwrap() as f64 / f64::from(info.sample_rate);
+    assert!((6.0..6.2).contains(&length), "{length} s");
+    assert_eq!(audio::probe(&path)[0], info);
+    // The end is there.
+    let late = source
+        .read(u64::from(info.sample_rate) * 11 / 2, 2000)
+        .unwrap();
+    assert_eq!(late.frames(), 2000);
+    assert!(late.samples.iter().any(|v| v.abs() > 0.05));
+}
+
+/// 24 bits with the high byte first, as QuickTime has them: 440 Hz at half of full scale.
+#[test]
+fn a_movie_says_which_byte_is_first() {
+    let mut source = FileAudio::open(&fixture("high-byte-first.mov")).unwrap();
+    let sound = source.read(0, 4800).unwrap();
+    assert_eq!((sound.sample_rate, sound.frames()), (RATE, 4800));
+    for (i, heard) in sound.samples.iter().enumerate() {
+        let tone = (i as f64 * 440.0 / 48_000.0 * std::f64::consts::TAU).sin() * 0.5;
+        assert!(
+            (f64::from(*heard) - tone).abs() < 1e-5,
+            "{i}: {heard}, not {tone}"
+        );
+    }
+}
+
+/// Bytes of an MP3 in a file of another kind are not its sound: rather none than noise. An MP3
+/// by another name is one.
+#[test]
+fn what_is_found_by_chance_is_not_played() {
+    let dir = tempfile::tempdir().unwrap();
+    let mp3 = std::fs::read(fixture("no-length.mp3")).unwrap();
+    let pieces = mp3
+        .chunks(90)
+        .flat_map(|piece| [piece, &[1, 2, 3, 4]].concat());
+    let pieces: Vec<u8> = pieces.collect();
+    let front = [&[7; 3000][..], &mp3].concat();
+    for (name, bytes, heard) in [
+        ("other.dts", &pieces, false),
+        ("other.dv", &pieces, false),
+        ("other.mka", &pieces, false),
+        ("junk-in-front.mp3", &front, true),
+        ("damaged.mp3", &pieces, true),
+        ("damaged.MP2", &pieces, true),
+        ("really-mp3.dts", &mp3, true),
+        ("really-mp3.m4a", &mp3, true),
+    ] {
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        let opened = FileAudio::open(&path);
+        assert_eq!(opened.is_ok(), heard, "{name}: {opened:?}");
+    }
+}
+
+/// The same where the system decodes the sound: HE-AAC, and on Windows Matroska and transport
+/// streams. (The HE-AAC encoder puts 65 ms more before the sound than these files say, of which
+/// 20 are known. After Effects 26.2.1 has the tones at 0.999 and 0.523 s; in the transport
+/// streams at 0.978 and 0.459, a packet before where they were.)
+#[cfg(any(windows, target_vendor = "apple"))]
+#[test]
+fn sound_of_the_system_begins_where_the_movie_has_it() {
+    let mut movies = vec![("late-sound-he.mp4", 1.044), ("late-picture-he.mp4", 0.524)];
+    if cfg!(windows) {
+        movies.extend([("late-sound.mkv", 1.0), ("late-picture.mkv", 0.48)]);
+        movies.extend([("late-sound.ts", 1.0), ("late-picture.ts", 0.48)]);
+    }
+    for (file, tone) in movies {
+        let mut source = FileAudio::open(&fixture(file)).unwrap();
+        assert_eq!(source.info().codec, "system", "{file}");
+        heard_at(file, &mut source, tone, 0.012);
+    }
+}
+
+fn fixture(file: &str) -> std::path::PathBuf {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    fixtures.join(file)
+}
+
+/// In the time of the source `file` the tone begins at `tone`, and the source is `length` long.
+fn tone_begins(file: &str, tone: f64, length: f64) {
+    let path = fixture(file);
+    let mut source = FileAudio::open(&path).unwrap();
+    assert_eq!(audio::probe(&path)[0], *source.info(), "{file}");
+    let frames = source.info().frame_count.unwrap() as f64 / f64::from(RATE);
+    assert!((frames - length).abs() < 0.03, "{file}: {frames} s");
+    heard_at(file, &mut source, tone, 0.005);
+}
+
+/// The tone in `source` begins at `tone`, give or take `near`, wherever it is read from.
+fn heard_at(file: &str, source: &mut FileAudio, tone: f64, near: f64) {
+    assert_eq!(source.info().sample_rate, RATE, "{file}");
+    // (Media Foundation has two channels of HE-AAC in one.)
+    let channels = usize::from(source.info().channels);
+    let whole = source.read(0, u64::from(RATE) * 3).unwrap().samples;
+    let heard = whole.iter().position(|v| v.abs() > 0.1);
+    let heard = heard.unwrap_or_else(|| panic!("{file} is silent")) / channels;
+    let heard = heard as f64 / f64::from(RATE);
+    assert!((heard - tone).abs() < near, "{file}: heard at {heard} s");
+    // (Windows' reader leaves out the last group of packets of a transport stream, here 0.32 s.)
+    let length = whole.len() / channels;
+    assert!(length > 60_000, "{file}: {length} samples");
+    // In the silence, across the beginning, after a jump back.
+    for start in [56_000, 100, 22_000, 47_000, 0, 30_000] {
+        let part = source.read(start, 4000).unwrap().samples;
+        let same = &whole[start as usize * channels..(start as usize + 4000) * channels];
+        let apart = |(a, b): (&f32, &f32)| (a - b).abs() > 2e-3;
+        assert_eq!(part.len(), 4000 * channels, "{file} at {start}");
+        assert!(!part.iter().zip(same).any(apart), "{file} at {start}");
     }
 }

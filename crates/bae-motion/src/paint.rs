@@ -42,7 +42,7 @@ fn hundred() -> f64 {
     100.0
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Deserialize, Serialize, JsonSchema)]
 pub struct AddStrokeParams {
     pub layer: PrimPath,
     /// `brush`, `clone` or `eraser`.
@@ -115,6 +115,32 @@ pub struct AddStroke;
 
 impl Command for AddStroke {
     type Params = AddStrokeParams;
+    bae_model::read_command_params!(AddStrokeParams {
+        layer,
+        tool = brush,
+        points,
+        times = default,
+        time,
+        duration = default,
+        frames = default,
+        draw_time = default,
+        color = white,
+        diameter = default,
+        angle = default,
+        hardness = hundred,
+        roundness = hundred,
+        spacing = default,
+        opacity = hundred,
+        flow = hundred,
+        channels = default,
+        mode = default,
+        erase = default,
+        clone_source = default,
+        clone_offset = default,
+        clone_time_shift = default,
+        clone_lock_time = default,
+        clone_time = default,
+    });
     type Output = AddStrokeOutput;
     const ID: &'static str = "paint.add_stroke";
     const TITLE: &'static str = "Paint Stroke";
@@ -161,60 +187,9 @@ impl Command for AddStroke {
             StrokeDuration::SingleFrame => p.time + frame,
             StrokeDuration::Custom => p.time + Time(frame.0 * i64::from(p.frames.max(1))),
         };
-        let n_points = p.points.len();
-        let path = BezierPath {
-            vertices: p.points.clone(),
-            in_tangents: vec![[0.0, 0.0]; n_points],
-            out_tangents: vec![[0.0, 0.0]; n_points],
-            closed: false,
-            ..BezierPath::default()
-        };
-        let diameter = p.diameter.unwrap_or(10.0);
-        let values = [
-            ("name", Value::String(format!("{base} {n}"))),
-            ("tool", Value::Enum(p.tool.clone())),
-            ("path", Value::Bezier(path.into())),
-            ("color", Value::Color(p.color)),
-            ("diameter", Value::Float(diameter)),
-            ("angle", Value::Float(p.angle)),
-            ("hardness", Value::Float(p.hardness)),
-            ("roundness", Value::Float(p.roundness)),
-            ("spacing", Value::Float(p.spacing.unwrap_or(25.0))),
-            ("opacity", Value::Float(p.opacity)),
-            ("flow", Value::Float(p.flow)),
-            ("in_point", Value::Time(p.time)),
-            ("out_point", Value::Time(out_point)),
-        ];
-        for (attr, v) in values {
-            set(tx, &stroke, attr, v)?;
-        }
-        if let Some(timing) = drawn_timing(&p.times, n_points) {
-            set(tx, &stroke, "timing", Value::FloatList(timing))?;
-        }
-        for (attr, v) in [
-            ("channels", &p.channels),
-            ("mode", &p.mode),
-            ("erase", &p.erase),
-        ] {
-            if let Some(v) = v {
-                set(tx, &stroke, attr, Value::Enum(v.clone()))?;
-            }
-        }
-        if p.tool == "clone" {
-            set(tx, &stroke, "clone:offset", Value::Vec2(p.clone_offset))?;
-            set(
-                tx,
-                &stroke,
-                "clone:time_shift",
-                Value::Time(p.clone_time_shift),
-            )?;
-            if let Some(source) = &p.clone_source {
-                set(tx, &stroke, "clone:source", Value::PrimRef(source.clone()))?;
-            }
-            if p.clone_lock_time {
-                set(tx, &stroke, "clone:lock_time", Value::Bool(true))?;
-                set(tx, &stroke, "clone:time", Value::Time(p.clone_time))?;
-            }
+        set(tx, &stroke, "name", Value::String(format!("{base} {n}")))?;
+        for (attr, value) in p.attributes(out_point) {
+            set(tx, &stroke, attr, value)?;
         }
         if p.duration == StrokeDuration::WriteOn {
             tx.ensure_spec(&stroke)?;
@@ -229,6 +204,60 @@ impl Command for AddStroke {
             }
         }
         Ok(AddStrokeOutput { effect, stroke })
+    }
+}
+
+impl AddStrokeParams {
+    /// Evaluated brush properties shared by the layer preview and the command.
+    pub fn attributes(&self, out_point: Time) -> Vec<(&'static str, Value)> {
+        let p = self;
+        let n_points = p.points.len();
+        let path = BezierPath {
+            vertices: p.points.clone(),
+            in_tangents: vec![[0.0, 0.0]; n_points],
+            out_tangents: vec![[0.0, 0.0]; n_points],
+            closed: false,
+            ..BezierPath::default()
+        };
+        let diameter = p.diameter.unwrap_or(10.0);
+        let mut values = vec![
+            ("tool", Value::Enum(p.tool.clone())),
+            ("path", Value::Bezier(path.into())),
+            ("color", Value::Color(p.color)),
+            ("diameter", Value::Float(diameter)),
+            ("angle", Value::Float(p.angle)),
+            ("hardness", Value::Float(p.hardness)),
+            ("roundness", Value::Float(p.roundness)),
+            ("spacing", Value::Float(p.spacing.unwrap_or(25.0))),
+            ("opacity", Value::Float(p.opacity)),
+            ("flow", Value::Float(p.flow)),
+            ("in_point", Value::Time(p.time)),
+            ("out_point", Value::Time(out_point)),
+        ];
+        if let Some(timing) = drawn_timing(&p.times, n_points) {
+            values.push(("timing", Value::FloatList(timing)));
+        }
+        for (attr, v) in [
+            ("channels", &p.channels),
+            ("mode", &p.mode),
+            ("erase", &p.erase),
+        ] {
+            if let Some(v) = v {
+                values.push((attr, Value::Enum(v.clone())));
+            }
+        }
+        if p.tool == "clone" {
+            values.push(("clone:offset", Value::Vec2(p.clone_offset)));
+            values.push(("clone:time_shift", Value::Time(p.clone_time_shift)));
+            if let Some(source) = &p.clone_source {
+                values.push(("clone:source", Value::PrimRef(source.clone())));
+            }
+            if p.clone_lock_time {
+                values.push(("clone:lock_time", Value::Bool(true)));
+                values.push(("clone:time", Value::Time(p.clone_time)));
+            }
+        }
+        values
     }
 }
 
@@ -305,6 +334,7 @@ pub struct ExtendStroke;
 
 impl Command for ExtendStroke {
     type Params = ExtendStrokeParams;
+    bae_model::read_command_params!(ExtendStrokeParams { stroke, points });
     type Output = ();
     const ID: &'static str = "paint.extend_stroke";
     const TITLE: &'static str = "Paint Stroke";
@@ -349,6 +379,11 @@ pub struct SetSpan;
 
 impl Command for SetSpan {
     type Params = SetSpanParams;
+    bae_model::read_command_params!(SetSpanParams {
+        stroke,
+        in_point = default,
+        out_point = default,
+    });
     type Output = ();
     const ID: &'static str = "paint.set_span";
     const TITLE: &'static str = "Stroke Duration";

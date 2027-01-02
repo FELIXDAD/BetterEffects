@@ -12,11 +12,21 @@ publish.workspace = true
 # Read and write the preferences file with bae-platform's SettingsFile. Domain crates
 # that only read preferences leave it off (no platform dependency).
 file = ["dep:bae-platform", "dep:serde", "dep:tracing"]
+# Only the workbench and the plug-in checker read skin files.
+skin = ["dep:flate2", "dep:toml", "dep:kurbo", "dep:roxmltree", "dep:image"]
+
+[build-dependencies]
+flate2 = { workspace = true, optional = true }
 
 [dependencies]
+flate2 = { workspace = true, optional = true }
 bae-platform = { workspace = true, optional = true }
+image = { workspace = true, optional = true, features = ["png"] }
+kurbo = { workspace = true, optional = true }
+roxmltree = { version = "0.21.2", optional = true }
 serde = { workspace = true, optional = true }
 serde_json.workspace = true
+toml = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
 
 [dev-dependencies]

@@ -127,7 +127,7 @@ fn on_cores<T: Sync, R: Send>(items: &[T], run: impl Fn(&T) -> R + Sync) -> Vec<
 }
 
 /// (Packed the fastest way: a third less time than the next one, for files 3% larger.)
-fn png([width, height]: [u32; 2], pixels: &[u8]) -> io::Result<Vec<u8>> {
+pub(super) fn png([width, height]: [u32; 2], pixels: &[u8]) -> io::Result<Vec<u8>> {
     let mut out = Vec::new();
     let mut png = png::Encoder::new(&mut out, width, height);
     png.set_color(png::ColorType::Rgba);

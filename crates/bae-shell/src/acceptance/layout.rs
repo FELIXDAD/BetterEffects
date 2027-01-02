@@ -104,12 +104,8 @@ fn layout_problems(h: &Ui) -> Vec<String> {
                     .take_while(|p| p.role() != Role::Pane)
                     .find(|p| p.role() == Role::ScrollView)
             {
-                // Only the options below Preview's fixed controls can scroll.
-                if panel == "preview" {
-                    bounds.max.y += view.scroll_y_max().expect("preview scroll range") as f32;
-                } else {
-                    bounds.max.y = bounds.max.y.max(a.rect.top() + a.content.y + 1.0);
-                }
+                // Only the options and queue items below their fixed controls scroll.
+                bounds.max.y += view.scroll_y_max().expect("inner scroll range") as f32;
             }
             if r.width() <= 0.0 || r.height() <= 0.0 || bounds.contains_rect(r) {
                 continue;
@@ -470,7 +466,16 @@ fn narrow_windows_scroll_instead_of_clipping() {
             widgets(pane, &mut nodes);
             for n in nodes {
                 let r = rect_of(&n, ppp);
-                if r.width() > 0.0 && r.height() > 0.0 && !a.rect.expand(2.0).contains_rect(r) {
+                let mut reachable = a.rect.expand(2.0);
+                if panel == "render_queue"
+                    && let Some(view) = std::iter::successors(n.parent(), |p| p.parent())
+                        .take_while(|p| p.role() != Role::Pane)
+                        .find(|p| p.role() == Role::ScrollView)
+                {
+                    reachable.max.x += view.scroll_x_max().unwrap_or_default() as f32;
+                    reachable.max.y += view.scroll_y_max().unwrap_or_default() as f32;
+                }
+                if r.width() > 0.0 && r.height() > 0.0 && !reachable.contains_rect(r) {
                     clipped.push(format!(
                         "{panel}: {:?} {:?} {r:?} outside {:?}",
                         n.role(),
@@ -635,4 +640,40 @@ fn render_queue_content_is_inset_from_the_panel_edges() {
             );
         }
     }
+}
+
+#[test]
+fn feedback019_only_render_items_scroll_below_current_render() {
+    let mut h = gui_sized(Gui::new(), vec2(1920., 1009.));
+    comp_with(&mut h, &["motion.layer.new.solid"]);
+    key(&mut h, Modifiers::COMMAND | Modifiers::CTRL, Key::M);
+    let path = h.state().active_comp().unwrap();
+    let comp = bae_motion::query::comp_info(h.state().stage(), &path).unwrap();
+    let queue = h.state().render_queue();
+    for _ in 0..10 {
+        queue.lock().add(&comp, &std::env::temp_dir());
+    }
+    settle(&mut h);
+    let area = panel_areas(&h.ctx)
+        .into_iter()
+        .find(|p| p.panel.as_str() == "render_queue")
+        .unwrap()
+        .rect;
+    let bar = |h: &Ui| h.get_by_label("Current Render").rect();
+    let item = |h: &Ui| queue_control(h, 1, "Output To").unwrap().rect();
+    let (fixed, before) = (bar(&h), item(&h));
+    assert!(area.contains_rect(fixed));
+    send(&mut h, Event::PointerMoved(area.center()));
+    send(
+        &mut h,
+        Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0., -110.),
+            phase: egui::TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+        },
+    );
+    settle(&mut h);
+    assert!(item(&h).top() < before.top() - 10.);
+    assert_eq!(bar(&h), fixed);
 }

@@ -178,6 +178,14 @@ pub struct AddPropertyParams {
 
 impl Command for AddProperty {
     type Params = AddPropertyParams;
+    bae_model::read_command_params!(AddPropertyParams {
+        path,
+        attr,
+        comp = default,
+        name = default,
+        parent = default,
+        index = default,
+    });
     type Output = EntryOutput;
     const ID: &'static str = "essential.add";
     const TITLE: &'static str = "Add Property to Essential Graphics";
@@ -248,6 +256,7 @@ pub struct AddGroupParams {
 
 impl Command for AddGroup {
     type Params = AddGroupParams;
+    bae_model::read_command_params!(AddGroupParams { comp, name = default, index = default });
     type Output = EntryOutput;
     const ID: &'static str = "essential.add_group";
     const TITLE: &'static str = "Add Group";
@@ -282,6 +291,12 @@ pub struct AddCommentParams {
 
 impl Command for AddComment {
     type Params = AddCommentParams;
+    bae_model::read_command_params!(AddCommentParams {
+        comp,
+        text = default,
+        parent = default,
+        index = default,
+    });
     type Output = EntryOutput;
     const ID: &'static str = "essential.add_comment";
     const TITLE: &'static str = "Add Comment";
@@ -339,6 +354,7 @@ pub struct RenameParams {
 
 impl Command for Rename {
     type Params = RenameParams;
+    bae_model::read_command_params!(RenameParams { path, name });
     type Output = ();
     const ID: &'static str = "essential.rename";
     const TITLE: &'static str = "Rename Essential Property";
@@ -347,7 +363,7 @@ impl Command for Rename {
 
     fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<(), CommandError> {
         entry(tx.stage(), &p.path)?;
-        set(tx, &p.path, "name", Value::String(p.name))
+        crate::rename::rename(tx, &p.path, &p.name)
     }
 }
 
@@ -365,6 +381,7 @@ pub struct MoveParams {
 
 impl Command for Move {
     type Params = MoveParams;
+    bae_model::read_command_params!(MoveParams { path, parent = default, index });
     type Output = EntryOutput;
     const ID: &'static str = "essential.move";
     const TITLE: &'static str = "Reorder Essential Properties";
@@ -398,6 +415,7 @@ pub struct RemoveParams {
 
 impl Command for Remove {
     type Params = RemoveParams;
+    bae_model::read_command_params!(RemoveParams { paths });
     type Output = ();
     const ID: &'static str = "essential.remove";
     const TITLE: &'static str = "Remove Essential Property";

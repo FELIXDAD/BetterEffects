@@ -50,34 +50,38 @@ fn matte_of(stage: &Stage, layers: &[PrimPath], layer: &PrimPath) -> Option<Prim
         })
 }
 
+/// By name, and what is in a folder after it.
 fn all_items(stage: &Stage) -> Vec<Json> {
-    let mut rows = Vec::new();
-    let mut stack: Vec<_> = stage
-        .children(&PrimPath::root())
-        .into_iter()
-        .rev()
-        .map(|p| (p, None::<PrimPath>))
-        .collect();
-    while let Some((path, parent)) = stack.pop() {
-        let Some(v) = stage.prim(&path) else { continue };
-        let kind = item_kind(&v);
-        let container = crate::host::is_container(&path);
-        if let Some(kind) = kind.filter(|_| !container) {
+    fn beside(stage: &Stage, paths: Vec<PrimPath>) -> Vec<PrimPath> {
+        let inside = |path: PrimPath| {
+            let v = stage.prim(&path)?;
+            let own = item_kind(&v).is_none() || crate::host::is_container(&path);
+            Some(match own {
+                true if v.is_a(&PrimType::LAYER) => Vec::new(),
+                true => beside(stage, stage.children(&path)),
+                false => vec![path],
+            })
+        };
+        paths.into_iter().filter_map(inside).flatten().collect()
+    }
+    fn add(stage: &Stage, paths: Vec<PrimPath>, parent: Option<&PrimPath>, rows: &mut Vec<Json>) {
+        let mut items = beside(stage, paths);
+        let name = |p: &PrimPath| query::display_name_of(stage, p);
+        items.sort_by(|a, b| by_name(&name(a), &name(b)));
+        for path in items {
+            let v = stage.prim(&path).unwrap();
+            let kind = item_kind(&v);
             rows.push(json!({ "path": path, "type": kind, "name": query::display_name(&v), "parent": parent,
                 "audio": bool_attr(&v, "has_audio", false) }));
+            if kind != Some("comp") {
+                let folder = (kind == Some("folder")).then_some(&path);
+                add(stage, stage.children(&path), folder, rows);
+            }
         }
-        if kind == Some("comp") || v.is_a(&PrimType::LAYER) {
-            continue;
-        }
-        let folder = (kind == Some("folder") && !container).then_some(&path);
-        stack.extend(
-            stage
-                .children(&path)
-                .into_iter()
-                .rev()
-                .map(|p| (p, folder.cloned())),
-        );
     }
+    let mut rows = Vec::new();
+    let top = stage.children(&PrimPath::root());
+    add(stage, top, None, &mut rows);
     rows
 }
 
@@ -194,12 +198,21 @@ const SCRIPT: &str = r#"
         }
         // What the script still has of a layer that moved or is gone.
         for (k = 0; k < 4 && held.length; k++) {
-            var layer = one(held), path = { path: layer.primPath }, info = told(function () { return host("layer", path); });
+            var layer = one(held), readName = dice(2);
+            // A local remove retires the wrapper even if Undo restores its path.
+            // A remote edit can instead leave a live wrapper pointing at a missing path.
+            if ("_removed" in layer) {
+                same("a removed layer's validity", isValid(layer), false);
+                same("a removed layer's name", told(function () { return layer.name; }), "Object is invalid");
+                same("a removed layer's index", told(function () { return layer.index; }), "Object is invalid");
+                continue;
+            }
+            var path = { path: layer.primPath }, info = told(function () { return host("layer", path); });
             var place = function () {
                 var now = host("pathNow", path);
                 for (var c = 0; c < all.comps.length; c++) if (all.comps[c].path === info.comp) return placeOf(all.comps[c].layers, now) + 1;
             };
-            if (dice(2)) same("a held layer's name", told(function () { return layer.name; }), info.comp ? info.name : info);
+            if (readName) same("a held layer's name", told(function () { return layer.name; }), info.comp ? info.name : info);
             same("a held layer's index", told(function () { return layer.index; }), info.comp ? place() : info);
         }
         n = all.items.length;
@@ -224,7 +237,7 @@ const SCRIPT: &str = r#"
         if (!comp && kind < 16) kind = 16;
         var layers = comp ? comp.layers : null, count = comp ? comp.numLayers : 0;
         var layer = count ? comp.layer(1 + dice(count)) : null;
-        if (!layer && (kind < 0 || kind > 3 && kind < 16)) kind = 0;
+        if (!layer && (kind < 0 || (kind > 3 && kind < 16))) kind = 0;
         var folders = those(all.items, isFolder);
         switch (kind) {
             case 0: layers.addNull(); break;
@@ -407,6 +420,71 @@ fn members_follow_undo_and_what_others_do() {
     }
 }
 
+/// Items are counted by their names, those that are the same as they were made; a folder has its
+/// own after it. A new name is a new place at once, in the middle of a loop, too. (All of it is
+/// what AE 26.2.1 says.)
+#[test]
+fn items_are_in_the_order_of_their_names() {
+    let _turn = COLLECTING.read().unwrap_or_else(|e| e.into_inner());
+    let script = Script::new();
+    let source = r#"
+        var p = app.project, a = p.items, said = [];
+        function names(x) { var r = []; for (var i = 1; i <= x.numItems; i++) r.push(x.item(i).name); return r.join("|"); }
+        function tell() { said.push(names(p)); }
+        function comp(n) { return a.addComp(n, 16, 16, 1, 1, 25); }
+        var A = comp("a"), B = comp("b"), C = comp("c"), F = a.addFolder("bb"); tell();
+        A.name = "z"; tell();
+        A.name = "B"; tell();
+        var X = comp("b"); X.name = "x"; X.name = "b"; tell();
+        said.push(p.item(1).id === A.id && p.item(2).id === B.id && p.item(3).id === X.id);
+        C.parentFolder = F; var D = comp("d"); D.parentFolder = F; comp("a2").parentFolder = F; tell();
+        said.push(names(F), names(p.rootFolder));
+        F.name = "0"; tell();
+        D.parentFolder = p.rootFolder; tell();
+        for (var i = 1; i <= p.numItems; i++) if (p.item(i) instanceof CompItem && p.item(i).name.charAt(0) != "_") p.item(i).name = "_" + p.item(i).name;
+        tell();
+        comp("Shot 10"); comp("shot 2"); tell();
+        said"#;
+    let said = script.run(&mut Stage::new(), json!({ "source": source }));
+    let ae = json!([
+        "a|b|bb|c",
+        "b|bb|c|z",
+        "B|b|bb|c",
+        "B|b|b|bb|c",
+        true,
+        "B|b|b|bb|a2|c|d",
+        "a2|c|d",
+        "B|b|b|bb",
+        "0|a2|c|d|B|b|b",
+        "0|a2|c|B|b|b|d",
+        "0|_a2|_c|_B|_b|_b|_d",
+        "0|_a2|_c|_B|_b|_b|_d|shot 2|Shot 10",
+    ]);
+    assert_eq!(said, ae);
+}
+
+/// A script that makes, names and asks for items by turns does not wait for all of them each time.
+#[test]
+fn many_items_are_counted_as_they_are_made() {
+    let _turn = COLLECTING.read().unwrap_or_else(|e| e.into_inner());
+    let script = Script::new();
+    let source = r#"
+        var p = app.project, wrong = 0, f;
+        for (var i = 0; i < 1500; i++) {
+            f = p.items.addFolder("x" + (1500 - i));
+            if (p.item(1).name != f.name) wrong++;
+            if (i % 3 == 0) { f.name = "y" + i; if (p.item(p.numItems).name.charAt(0) != "y") wrong++; }
+        }
+        wrong"#;
+    let started = std::time::Instant::now();
+    let wrong = script.run(
+        &mut Stage::new(),
+        json!({ "source": source, "time_limit": 300.0 }),
+    );
+    println!("1500 items, each asked for: {:?}", started.elapsed());
+    assert_eq!(wrong, json!(0));
+}
+
 /// Two people can each put one of two comps into the other.
 #[test]
 fn comps_in_each_other_have_an_end() {
@@ -466,7 +544,7 @@ const PARTS: &str = r#"
         same(what, member && member._path, row.path);
         same(what + "'s name", member.name, row.name);
         same(what + "'s place", member.propertyIndex, place);
-        if (dice(6) === 0) held.push([member, what]);
+        if (dice(6) === 0) held.push({ member: member });
     }
     function look() {
         var all = groups(), i;
@@ -480,9 +558,16 @@ const PARTS: &str = r#"
             }
         }
         if (held.length) {
-            var member = one(held)[0], place = 0, parent = member.parentProperty;
-            for (i = 1; i <= parent.numProperties; i++) if (parent.property(i)._path === member._path) place = i;
-            same("a held one's place", member.propertyIndex, place);
+            var saved = one(held), member = saved.member;
+            if (saved.removed) {
+                same("a removed member's validity", isValid(member), false);
+                same("a removed member's parent", told(function () { return member.parentProperty; }), "Object is invalid");
+                same("a removed member's place", told(function () { return member.propertyIndex; }), "Object is invalid");
+            } else {
+                var place = 0, parent = member.parentProperty;
+                for (i = 1; i <= parent.numProperties; i++) if (parent.property(i)._path === member._path) place = i;
+                same("a held one's place", member.propertyIndex, place);
+            }
         }
         var keys = (host("keys", { path: shapes.primPath, attr: "transform:opacity", count: 1e9 }) || { rows: [] }).rows, p = shapes.opacity;
         var marks = whole("markers", shapes.primPath), m = shapes.property("Marker");
@@ -509,13 +594,21 @@ const PARTS: &str = r#"
         if (!member && kind > 4 && kind < 10) kind = 0;
         switch (kind) {
             case 0: case 1:
-                for (var i = 0; i < 4; i++) group.addProperty(group.matchName === "ADBE Mask Parade" ? "Mask" : group.matchName === "ADBE Effect Parade" ? "ADBE Gaussian Blur 2"
-                    : group.matchName === "ADBE Text Animators" ? "ADBE Text Animator" : one(["ADBE Vector Group", "ADBE Vector Shape - Rect", "ADBE Vector Graphic - Fill"]));
+                for (var i = 0; i < 4; i++) group.addProperty(group.matchName === "ADBE Mask Parade" ? "Mask" : (group.matchName === "ADBE Effect Parade" ? "ADBE Gaussian Blur 2"
+                    : (group.matchName === "ADBE Text Animators" ? "ADBE Text Animator" : one(["ADBE Vector Group", "ADBE Vector Shape - Rect", "ADBE Vector Graphic - Fill"]))));
                 break;
             case 2: contents.addProperty("ADBE Vector Group"); break;
-            case 5: member.remove(); break;
+            case 5:
+                var path = member._path;
+                member.remove();
+                // Removing a group also retires its children. Later additions can reuse the path.
+                for (var i = 0; i < held.length; i++) {
+                    var old = held[i].member._path;
+                    if (old === path || old.indexOf(path + "/") === 0) held[i].removed = true;
+                }
+                break;
             case 6: member.moveTo(1 + dice(count)); break;
-            case 7: held.push([member.duplicate()]); break;
+            case 7: held.push({ member: member.duplicate() }); break;
             case 8: member.name = one(["a", "b", "x y"]); break;
             case 9: member.enabled = !member.enabled; break;
             case 10: case 11: for (var i = 0; i < 5; i++) p.setValueAtTime(dice(400) / 25, dice(100)); break;

@@ -18,7 +18,9 @@ const OPS: usize = 128;
 pub fn small_blocks(update: Vec<u8>) -> Vec<u8> {
     /// Bytes of an update not worth it: less than a block of those.
     const SMALL: usize = 4 * 1024;
-    if update.len() <= SMALL {
+    if update.len() <= SMALL
+        && !matches!(update_blocks(&update), Ok(Some(blocks)) if blocks.iter().any(|(_, n)| *n > OPS))
+    {
         return update;
     }
     update_in_small_blocks(update.clone(), OPS).unwrap_or(update)
@@ -51,6 +53,9 @@ pub struct UpdateParts {
 }
 
 impl UpdateParts {
+    /// Budget for one import. An indivisible operation can be larger.
+    pub const MAX_BYTES: usize = loro_internal::encoding::IMPORT_BYTES;
+
     pub fn new(update: Vec<u8>) -> Self {
         UpdateParts {
             left: 0..update.len(),
@@ -65,8 +70,8 @@ impl UpdateParts {
     }
 
     /// The next part, an update of its own, with as many blocks as have `max`
-    /// operations, at least one; and how many it has. How long they take to
-    /// import goes by that, not by the bytes: hundreds of layers alike take few.
+    /// operations, at least one. Stop at the byte limit even for a handful
+    /// of operations: one tracked effect can hold millions of samples.
     /// Of what is no update of blocks, a snapshot, `max` is said.
     pub fn take(&mut self, max: usize) -> (Vec<u8>, usize) {
         if self.blocks.is_none() {
@@ -75,7 +80,7 @@ impl UpdateParts {
                 return (self.take_rest(), max);
             };
             let ops = blocks.iter().map(|(_, ops)| ops).sum();
-            if ops <= max {
+            if ops <= max && self.update.len() <= Self::MAX_BYTES {
                 return (self.take_rest(), ops);
             }
             blocks.reverse();
@@ -85,7 +90,9 @@ impl UpdateParts {
         let start = self.left.start;
         let blocks = self.blocks.as_mut().expect("looked for");
         let (mut end, mut ops) = blocks.pop().unwrap_or((self.left.end, 0));
-        while let Some((next, more)) = blocks.pop_if(|(_, more)| ops + *more <= max) {
+        while let Some((next, more)) = blocks.pop_if(|(next, more)| {
+            ops + *more <= max && *next - start <= Self::MAX_BYTES - UPDATE_BLOCKS_START
+        }) {
             end = next;
             ops += more;
         }
@@ -107,6 +114,42 @@ impl UpdateParts {
 mod tests {
     use super::*;
     use loro::{ExportMode, LoroDoc};
+
+    #[test]
+    fn large_values_bound_both_updates_and_converted_snapshots() {
+        let doc = LoroDoc::new();
+        let m = doc.get_map("m");
+        for (i, n) in [660_000, 660_000, 1_300_000, 660_000]
+            .into_iter()
+            .enumerate()
+        {
+            m.insert(&i.to_string(), "x".repeat(n)).unwrap();
+        }
+        doc.commit();
+        let all = doc.export(ExportMode::all_updates()).unwrap();
+        let snapshot = doc.export(ExportMode::Snapshot).unwrap();
+        for bytes in [
+            small_blocks(all),
+            snapshot_as_update(&snapshot, &doc.oplog_vv()).unwrap(),
+        ] {
+            let mut parts = UpdateParts::new(bytes);
+            let restored = LoroDoc::new();
+            let mut count = 0;
+            while parts.left() > 0 {
+                let (chunk, ops) = parts.take(usize::MAX);
+                assert!(
+                    chunk.len() <= 1 << 20 || ops == 1,
+                    "{} bytes, {ops} ops",
+                    chunk.len()
+                );
+                restored.import(&chunk).unwrap();
+                count += 1;
+            }
+            assert_eq!(count, 4);
+            assert_eq!(doc.oplog_vv(), restored.oplog_vv());
+            assert!(doc.get_deep_value() == restored.get_deep_value());
+        }
+    }
 
     /// An update of two people's edits, some made on top of the other's.
     fn edited() -> (LoroDoc, Vec<u8>) {

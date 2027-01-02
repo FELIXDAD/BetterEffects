@@ -11,6 +11,7 @@ use bae_model::{PrimPath, Time};
 use bae_motion::query::CompInfo;
 use bae_ui::Accessible as _;
 use bae_ui::icons::{self, Icon};
+use bae_ui::native_menu::{check, picked};
 use bae_ui::theme::{self, color};
 use bae_ui::{PanelContext, tr};
 use egui::{Align2, Rect, Sense, Ui, Vec2, pos2, vec2};
@@ -39,7 +40,8 @@ fn field(ui: &mut Ui, text: &str, width: f32) -> egui::Response {
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
         let ink = bae_ui::widgets::field_frame(p, rect, resp.hovered(), ui.is_enabled());
-        p.with_clip_rect(rect.shrink2(vec2(2.0, 0.0))).text(
+        theme::strip_text(
+            &p.with_clip_rect(rect.shrink2(vec2(2.0, 0.0))),
             pos2(rect.left() + 7.0, rect.center().y),
             Align2::LEFT_CENTER,
             text,
@@ -79,13 +81,15 @@ fn active_title(camera: Option<&str>) -> String {
 }
 
 /// The popup's reset line: AE's `Reset Camera 1` for the active camera layer
-/// (`Reset Hero Camera` when its name lacks "Camera"), else `Reset 3D View`.
+/// (`Reset Hero Camera` when its name lacks "Camera"), `Reset Default Camera`
+/// without one, else `Reset 3D View`.
 fn reset_title(current: View3d, camera: Option<&str>) -> String {
     match (current, camera) {
         (View3d::Active, Some(name)) if name.contains(tr("Camera")) || name.contains("Camera") => {
             tr("Reset @0").replace("@0", name)
         }
         (View3d::Active, Some(name)) => tr("Reset @0 Camera").replace("@0", name),
+        (View3d::Active | View3d::Default, _) => tr("Reset Default Camera").to_owned(),
         _ => tr("Reset 3D View").to_owned(),
     }
 }
@@ -169,10 +173,11 @@ pub(crate) fn magnification(
             *edit = Some(number(zoom.unwrap_or(mag)));
             ui.data_mut(|d| d.remove::<bool>(ui.id().with("zoom_edit")));
         }
-        ui.painter().text(
+        theme::strip_text(
+            ui.painter(),
             pos2(zr.left() + 21.0, zr.center().y),
             Align2::LEFT_CENTER,
-            format!("{} %", number(zoom.unwrap_or(mag))),
+            &format!("{} %", number(zoom.unwrap_or(mag))),
             theme::body(),
             color::ACCENT,
         );
@@ -195,17 +200,14 @@ pub(crate) fn magnification(
         };
         for (fit, label) in fits {
             let on = zoom.is_none() && fit_all.is_none_or(|all| all == (*fit == Zoom::Fit));
-            if ui.radio(on, tr(label)).clicked() {
+            if picked(&ui.radio(on, tr(label))) {
                 out = Some(*fit);
                 ui.close();
             }
         }
         ui.separator();
         for (m, label) in MAGNIFICATIONS {
-            if ui
-                .radio(zoom.is_some_and(|z| (z - m).abs() < 1e-3), label)
-                .clicked()
-            {
+            if picked(&ui.radio(zoom.is_some_and(|z| (z - m).abs() < 1e-3), label)) {
                 out = Some(Zoom::To(m));
                 ui.close();
             }
@@ -215,11 +217,22 @@ pub(crate) fn magnification(
 }
 
 /// The preview time in a field. Whether it was clicked, which opens Go to Time.
-pub(crate) fn preview_time(ui: &mut Ui, info: &CompInfo, time: Time) -> bool {
-    let tc = common::timecode(info, time);
+pub(crate) fn preview_time(
+    ui: &mut Ui,
+    info: &CompInfo,
+    time: Time,
+    style: common::TimeStyle,
+) -> bool {
+    let tc = style.format(
+        info.frame_rate.as_f64(),
+        common::frame_of(info, time),
+        Some(common::frame_of(info, info.display_start)),
+        false,
+    );
     let (rect, resp) = ui.allocate_exact_size(vec2(70.0, 19.0), Sense::click());
     bae_ui::widgets::field_frame(ui.painter(), rect, resp.hovered(), true);
-    ui.painter().text(
+    theme::strip_text(
+        ui.painter(),
         rect.center(),
         Align2::CENTER_CENTER,
         &tc,
@@ -249,10 +262,13 @@ pub(super) fn bottom_bar(
     ui.painter().rect_filled(bar, 0.0, color::PANEL);
     let mut child = ui.new_child(
         egui::UiBuilder::new()
-            .max_rect(bar.shrink2(vec2(6.0, 4.0)))
+            // Reserve the whole row before the first widget. Otherwise a taller
+            // icon or skin field expands the cursor below earlier controls.
+            .max_rect(bar.shrink2(vec2(6.0, 0.0)))
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
     let ui = &mut child;
+    ui.spacing_mut().interact_size.y = ui.spacing().interact_size.y.min(bar.height());
     ui.spacing_mut().item_spacing.x = 6.0;
     let alt = ui.input(|i| i.modifiers.alt);
 
@@ -292,19 +308,41 @@ pub(super) fn bottom_bar(
             .map_or_else(|| tr("Custom"), |n| tr(n))
     };
     let resp = field(ui, shown, 92.0).on_hover_text(tr("Resolution/Down Sample Factor Popup"));
+    // The wheel over it steps it, a notch a step; a trackpad's small movements add up to one.
+    let rest = resp.id.with("wheel");
+    if resp.hovered() && !egui::Popup::is_any_open(ui.ctx()) {
+        let by_notches = super::Magnification {
+            trackpad_zooms: true,
+            ..Default::default()
+        };
+        let turned = super::wheel(ui, by_notches).notches;
+        if turned != 0.0 {
+            let turned = turned + ui.data(|d| d.get_temp(rest)).unwrap_or(0.0);
+            ui.data_mut(|d| d.insert_temp(rest, turned.fract()));
+            let current = if auto {
+                super::render_factor_auto(mag)
+            } else {
+                factor
+            }
+            .clamp(1, 4);
+            let next = (current as i32 - turned.trunc() as i32).clamp(1, 4) as u32;
+            if next != current {
+                super::set_resolution(cx, session, [next; 2], false);
+            }
+        }
+    } else {
+        ui.data_mut(|d| d.remove_temp::<f32>(rest));
+    }
     common::popup_menu(&resp, &mut |ui| {
         for (i, name) in names.iter().enumerate() {
             let step = i as u32 + 1;
-            if ui
-                .radio(!auto && !custom && factor == step, tr(name))
-                .clicked()
-            {
+            if picked(&ui.radio(!auto && !custom && factor == step, tr(name))) {
                 super::set_resolution(cx, session, [step; 2], false);
                 ui.close();
             }
         }
         ui.separator();
-        if ui.radio(!auto && custom, tr("Custom...")).clicked() {
+        if picked(&ui.radio(!auto && custom, tr("Custom..."))) {
             crate::dialogs::open(
                 cx.resources,
                 crate::dialogs::Dialog::CustomResolution {
@@ -314,7 +352,7 @@ pub(super) fn bottom_bar(
             );
             ui.close();
         }
-        if ui.radio(auto, tr("Auto")).clicked() {
+        if picked(&ui.radio(auto, tr("Auto"))) {
             session.lock().fixed_resolution = false;
             ui.close();
         }
@@ -340,22 +378,17 @@ pub(super) fn bottom_bar(
         let was = draft;
         common::popup_menu(&resp, &mut |ui| {
             for (f, name) in super::display::Fast::ALL {
-                if ui.radio(d.fast == f, tr(name)).clicked() {
+                if picked(&ui.radio(d.fast == f, tr(name))) {
                     d.fast = f;
                     ui.close();
                 }
                 // AE's order: Off, Adaptive Resolution, Draft 3D, Wireframe.
-                if f == super::display::Fast::Adaptive
-                    && ui.checkbox(&mut draft, tr("Draft 3D")).clicked()
-                {
+                if f == super::display::Fast::Adaptive && check(ui, &mut draft, tr("Draft 3D")) {
                     ui.close();
                 }
             }
             ui.separator();
-            if ui
-                .button(tr("Adaptive Resolution Preferences..."))
-                .clicked()
-            {
+            if picked(&ui.button(tr("Adaptive Resolution Preferences..."))) {
                 cx.invoke_with(
                     bae_ui::settings::ACTION,
                     serde_json::json!({"page": "previews"}),
@@ -412,7 +445,7 @@ pub(super) fn bottom_bar(
             }
         }
         // Choose grid and guide options (Alt/Option-click: Title/Action Safe).
-        super::guides::options_button(ui, &mut opts, true);
+        super::guides::options_button(ui, &mut opts, Some((cx, &info.path)));
     }
     session.lock().view_options = opts;
     if room(ui, 90.0) {
@@ -437,17 +470,17 @@ pub(super) fn bottom_bar(
         } else {
             common::popup_menu(&resp, &mut |ui| {
                 for (i, name) in super::display::CHANNELS.iter().enumerate() {
-                    if ui.radio(d.channel == i as u32, tr(name)).clicked() {
+                    if picked(&ui.radio(d.channel == i as u32, tr(name))) {
                         d.channel = i as u32;
                         ui.close();
                     }
                 }
                 ui.separator();
-                if ui.checkbox(&mut d.colorize, tr("Colorize")).clicked() {
+                if check(ui, &mut d.colorize, tr("Colorize")) {
                     ui.close();
                 }
                 ui.separator();
-                if ui.button(tr("Set Project Working Space...")).clicked() {
+                if picked(&ui.button(tr("Set Project Working Space..."))) {
                     crate::dialogs::project_settings(cx);
                     ui.close();
                 }
@@ -471,6 +504,7 @@ pub(super) fn bottom_bar(
         if ui
             .add(
                 bae_ui::widgets::HotNumber::new(&mut exposure)
+                    .in_strip()
                     .speed(0.05)
                     .range(-40.0..=40.0)
                     .decimals(1)
@@ -508,7 +542,7 @@ pub(super) fn bottom_bar(
         }
     }
     divider(ui);
-    if preview_time(ui, info, time) {
+    if preview_time(ui, info, time, common::TimeStyle::read(cx.stage)) {
         crate::dialogs::go_to_time(cx, session);
     }
     divider(ui);
@@ -537,7 +571,7 @@ pub(super) fn bottom_bar(
             let resp = field(ui, tr(shown), 70.0).on_hover_text(tr("Select view layout"));
             common::popup_menu(&resp, &mut |ui| {
                 for (k, title) in layouts {
-                    if ui.radio(n == k, tr(title)).clicked() {
+                    if picked(&ui.radio(n == k, tr(title))) {
                         cx.invoke_with(
                             super::view3d::ids::LAYOUT,
                             serde_json::json!({ "views": k }),
@@ -547,7 +581,7 @@ pub(super) fn bottom_bar(
                 }
                 ui.separator();
                 let mut shared = super::view3d::shares_options(cx.resources);
-                if ui.checkbox(&mut shared, tr("Share View Options")).clicked() {
+                if check(ui, &mut shared, tr("Share View Options")) {
                     cx.invoke(super::view3d::ids::SHARE);
                     ui.close();
                 }
@@ -571,7 +605,7 @@ pub(super) fn bottom_bar(
                     View3d::Active => active_title(camera_name),
                     other => tr(other.title()).to_owned(),
                 };
-                if ui.radio(current == view, title).clicked() {
+                if picked(&ui.radio(current == view, title)) {
                     cx.invoke_with(
                         super::view3d::ids::SWITCH,
                         serde_json::json!({ "view": view.key() }),
@@ -580,14 +614,14 @@ pub(super) fn bottom_bar(
                 }
             }
             ui.separator();
-            if ui.button(reset_title(current, camera_name)).clicked() {
+            if picked(&ui.button(reset_title(current, camera_name))) {
                 cx.invoke(super::view3d::ids::RESET);
                 ui.close();
             }
             // AE: the active camera layer's settings ("Camera 1 Settings...").
             if current == View3d::Active
                 && let Some((name, layer)) = camera
-                && ui.button(settings_title(name)).clicked()
+                && picked(&ui.button(settings_title(name)))
             {
                 crate::dialogs::layer_settings(cx, session, layer);
                 ui.close();
@@ -596,7 +630,8 @@ pub(super) fn bottom_bar(
     }
     // BAE's own hint (no GPU): only when it fits.
     if !v.on_gpu && ui.available_width() > 120.0 {
-        ui.label(
+        theme::strip_label(
+            ui,
             egui::RichText::new(tr("Preview (simplified)"))
                 .font(theme::small())
                 .color(color::TEXT_DIM),
@@ -610,7 +645,7 @@ pub(crate) fn divider(ui: &mut Ui) {
     let x = ui.cursor().left();
     ui.painter().vline(
         x.round() + 0.5,
-        ui.max_rect().shrink2(vec2(0.0, 2.0)).y_range(),
+        egui::Rangef::point(ui.max_rect().center().y).expand(7.5),
         egui::Stroke::new(1.0, color::FIELD_BORDER),
     );
     ui.add_space(4.0);
@@ -618,3 +653,61 @@ pub(crate) fn divider(ui: &mut Ui) {
 
 /// Index of Alpha in [`super::display::CHANNELS`].
 const ALPHA: u32 = 4;
+
+#[test]
+fn magnification_menu_picks_the_released_row_and_ignores_a_return_to_the_arrow() {
+    use egui::{Event, Modifiers, PointerButton, Pos2, RawInput};
+    let ctx = bae_ui::testing::ctx_with_fonts();
+    ctx.enable_accesskit();
+    let frame = |events| {
+        let mut chosen = None;
+        let mut out = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600., 800.))),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                chosen = chosen.or(magnification(ui, Some(1.), Some(true), 1., &mut None));
+            },
+        );
+        out.textures_delta.clear();
+        let target = out
+            .platform_output
+            .accesskit_update
+            .unwrap()
+            .nodes
+            .into_iter()
+            .find_map(|(_, node)| {
+                let b = node.bounds()?;
+                (node.label()? == "3200%")
+                    .then_some(pos2((b.x0 + b.x1) as f32 * 0.5, (b.y0 + b.y1) as f32 * 0.5))
+            });
+        (chosen, target)
+    };
+    let mouse = |pos, pressed| {
+        vec![
+            Event::PointerMoved(pos),
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            },
+        ]
+    };
+    let arrow = pos2(83., 10.);
+    frame(vec![Event::PointerMoved(arrow)]);
+    frame(mouse(arrow, true));
+    let row = frame(vec![]).1.expect("open while still down");
+    assert_eq!(frame(vec![Event::PointerMoved(row)]).0, None);
+    assert_eq!(frame(mouse(arrow, false)).0, None);
+    assert!(frame(vec![]).1.is_some());
+    frame(mouse(arrow, true));
+    frame(mouse(arrow, false));
+    assert!(frame(vec![]).1.is_none());
+    frame(mouse(arrow, true));
+    let row = frame(vec![]).1.unwrap();
+    assert_eq!(frame(mouse(row, false)).0, Some(Zoom::To(32.)));
+    assert_eq!(frame(vec![]), (None, None));
+}

@@ -1,0 +1,28 @@
+schema_version = 1
+
+[plugin]
+id = "org.bae.bspline"
+version = "1.0.0"
+api = "1.2"
+host = ">=0.2.18"
+name = "B-Spline Pen"
+description = "Draw a cubic B-spline as an editable mask or shape path."
+authors = ["BAE"]
+license = "Apache-2.0"
+
+[market]
+kind = "tool"
+category = "mask-path"
+about = "Draw a cubic B-spline as an editable mask or shape path."
+changes = "First version."
+repository = "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/examples/bspline"
+
+[permissions]
+project = "write"
+storage = true
+
+[[tool]]
+id = "bspline"
+name = "B-Spline Pen"
+replaces = "path.pen"
+entry = "tool.js"

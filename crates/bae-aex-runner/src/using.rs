@@ -285,10 +285,10 @@ pub(crate) fn comp_layers(match_name: &str) -> Vec<CompLayer> {
 
 fn comp_info(downsample: u32) -> CompInfo {
     CompInfo {
-        project: None,
         preserve_frame_rate: false,
         label: 0,
         comment: String::new(),
+        default_camera: None,
         id: 50,
         name: "comp".into(),
         width: SIZE[0],
@@ -308,6 +308,7 @@ fn comp_info(downsample: u32) -> CompInfo {
         hide_shy_layers: false,
         preserve_resolution: false,
         downsample,
+        ..CompInfo::default()
     }
 }
 
@@ -507,6 +508,7 @@ impl Use {
 
     fn dialog(&self, action: DialogAction, state: &State) -> Dialog {
         Dialog {
+            disabled: false,
             action,
             instance: 1,
             owner: 0,
@@ -611,7 +613,7 @@ fn fixed(v: bae_aex_host::geometry::Fixed) -> f64 {
 }
 
 /// A new effect's value of `p`.
-fn default_of(p: &ParamDescriptor) -> ParamValue {
+pub fn default_of(p: &ParamDescriptor) -> ParamValue {
     let [w, h] = SIZE.map(f64::from);
     match &p.kind {
         ParamKind::Layer { default_self: true } => ParamValue::Layer(1),
@@ -1209,6 +1211,7 @@ impl Use {
     fn controls(&mut self, base: &State) {
         let mut places: Vec<(String, UiEvent)> = Vec::new();
         let event = |param, over, [w, h]: [i32; 2]| UiEvent {
+            screen_origin: None,
             param,
             panel: 1,
             over,
@@ -1236,6 +1239,19 @@ impl Use {
                 to_frame: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
             };
             places.push(("over the picture".into(), event(HANDLES, Some(over), size)));
+            for (window, name) in [
+                (Window::Layer, "over the layer"),
+                (Window::Preview, "in a preview"),
+            ] {
+                if let Some(request) = self.module.requested_port(window) {
+                    let dimensions =
+                        std::array::from_fn(|i| if request[i] > 0 { request[i] } else { size[i] });
+                    places.push((
+                        name.into(),
+                        event(HANDLES, Some(Over { window, ..over }), dimensions),
+                    ));
+                }
+            }
         }
         for (name, event) in places {
             let mut editors = Editors::default();

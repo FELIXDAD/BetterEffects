@@ -19,6 +19,8 @@ use bae_render::effect::{FRAME_INTERPOLATOR_ID, registry_id};
 #[derive(Default)]
 pub(crate) struct EffectsInUse {
     seen: Option<Seen>,
+    /// The fonts looked at last, and how often they were others in a project with text.
+    fonts: (u64, u64),
 }
 
 struct Seen {
@@ -57,8 +59,16 @@ impl EffectsInUse {
         if seen.generation != registry.generation() {
             let now = registry.snapshot();
             let used = seen.used.get_or_insert_with(|| used_effects(stage));
-            let same = |id: &String| match (seen.table.get(id), now.get(id)) {
-                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            // (An AE project has only the beginning of a long name.)
+            let find = |table: &RegistrySnapshot<dyn Effect>, id: &str| {
+                let whole = || {
+                    let ids = table.iter().map(|e| e.id().as_ref());
+                    table.get(bae_model::effect::whole_name(id, ids)?)
+                };
+                table.get(id).or_else(whole).cloned()
+            };
+            let same = |id: &String| match (find(&seen.table, id), find(&now, id)) {
+                (Some(a), Some(b)) => Arc::ptr_eq(&a, &b),
                 (None, None) => true,
                 _ => false,
             };
@@ -67,13 +77,36 @@ impl EffectsInUse {
                 seen.table = now;
             }
         }
-        seen.table.generation()
+        // (And one was found to look at other layers.)
+        seen.table.generation() + (bae_render::effect::lookers_found() << 40)
     }
+}
+
+impl EffectsInUse {
+    /// The version of the fonts frames of `stage` depend on, `now` being [`bae_text::fonts_version`]:
+    /// one that came changes no picture without text.
+    pub(crate) fn fonts(&mut self, stage: &Stage, now: u64) -> u64 {
+        if self.fonts.0 != now {
+            self.fonts.0 = now;
+            self.fonts.1 += u64::from(has_text(stage));
+        }
+        self.fonts.1
+    }
+}
+
+fn has_text(stage: &Stage) -> bool {
+    let is_text = |layer: &bae_model::Sublayer| {
+        let mut specs = layer.paths().filter_map(|path| layer.spec(path));
+        specs.any(|spec| spec.attrs.contains_key("text:source"))
+    };
+    let mut projects = stage.attached_projects();
+    stage.sublayers().any(is_text)
+        || projects.any(|key| stage.attached_project(key).is_some_and(has_text))
 }
 
 /// The registry ids of every effect in the project and those it links to,
 /// switched on or not, in any comp and any sublayer.
-fn used_effects(stage: &Stage) -> HashSet<String> {
+pub(crate) fn used_effects(stage: &Stage) -> HashSet<String> {
     fn add(stage: &Stage, out: &mut HashSet<String>) {
         for layer in stage.sublayers() {
             for path in layer.paths() {

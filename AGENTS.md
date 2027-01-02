@@ -1,5 +1,7 @@
 # 给开发 Agent 的规则
 
+替用户改他自己那份 BAE、不参与本仓库开发的，先看 [`docs/user/change-bae.md`](docs/user/change-bae.md)：多数想法做成插件或脚本就行。
+
 开始工作前必须读：
 
 1. `docs/VISION.md`：要做什么、为什么
@@ -13,7 +15,7 @@
 - 所有对工程数据的修改都通过 `bae-model` 的 Command。不要在界面或其他 crate 里直接改数据。
 - 命令只能定义在不依赖界面和 GPU 的 crate 里。界面 crate 只调用命令。
 - `bae-model`、`bae-anim`、`bae-sync` 和各领域命令 crate 不能依赖 GPU、窗口或平台 API。
-- 新增依赖前先看有没有已经在用的同类库；PR 里写明 release 体积增加了多少（`cargo xtask size` 的结果）。单个 PR 让可执行文件增加超过 0.3 MiB 时，还要写明理由和已经做过的去浪费措施（见 `docs/ARCHITECTURE.md` 第 11 节）。不允许打包 Chromium/CEF、Node.js、Qt、静态链接的 FFmpeg、OpenColorIO、OpenUSD 这类大型运行时。唯一例外是 AE 的 CEP 扩展面板：用操作系统自带的 WebView（macOS WKWebView、Windows WebView2），不打包，只在打开 CEP 面板时加载（见 `docs/ARCHITECTURE.md` 第 11 节）。
+- 新增依赖前先看有没有已经在用的同类库；PR 里写明 release 体积增加了多少（`cargo xtask size` 的结果）。单个 PR 让可执行文件增加超过 0.3 MiB 时，还要写明理由和已经做过的去浪费措施（见 `docs/ARCHITECTURE.md` 第 11 节）。不允许打包 Chromium/CEF、Node.js、Qt、静态链接的 FFmpeg、OpenColorIO、OpenUSD 这类大型运行时。AE 的 CEP 面板和 BAE 扩展面板除外：用操作系统自带的 WebView（macOS WKWebView、Windows WebView2），不打包，只在打开这些面板时加载（见 `docs/ARCHITECTURE.md` 第 11 节）。
 - 代码、标识符、代码注释用英文。面向用户的文档用中文；界面文字走 i18n，中英文都要有。
 - 不复制 Adobe 的图标、图片、示例工程、SDK 代码或头文件（无论来自 AE、Ai、Pr 安装包、Adobe 网站还是其他地方），不用 Adobe 的应用图标、启动画面和标志。唯一例外：Adobe 以 Apache-2.0 开源发布的 Spectrum 1 图标（`@adobe/spectrum-css-workflow-icons` 1.5.4、`@adobe/react-spectrum-ui` 1.2.1），只用 `tools/icons/fetch_spectrum.py` 获取，许可证文件见 `assets/icons/spectrum/`。许可证全文、版权声明和 NOTICE 随仓库提交，也随安装包发布。可以参考公开文档、脚本 API 文档和界面布局。
 - 不提交大于 1MB 的二进制文件。测试素材尽量用脚本生成。
@@ -26,6 +28,7 @@
 - 不要 force push 到 `dev` 或 `main`。
 - 仓库是公开的：本机路径里的用户名、电脑名、私人邮箱、编译产物都不许提交。每个 clone 装一次推送前的检查，它会拦下来：
   `cp tools/git/pre-push tools/git/prepush-check.sh "$(git rev-parse --git-common-dir)/hooks/"`。提交时写出文件名，不用 `git add -A`。
+- 项目叫 BetterEffects，简称 BAE。0.2.7 以前的旧名字不许再出现在文件、文件名和注释里，推送前的检查也会拦；旧分支接到最新的 `dev` 以后照着改。
 
 ## 构建与测试
 

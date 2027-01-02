@@ -3,25 +3,45 @@
 //! Each craft keeps this as its own view state ([`bae_ui::Craft::save_view`]: motion the
 //! open comps, the active one and the current time of each). On save it is written into
 //! `project.json` under `"view"` (the manifest keeps fields it does not know, so
-//! older builds and programs without the craft preserve it); it is not project data, so
-//! it does not go through a command and does not mark the project as changed. On open
-//! each craft gets it back ([`bae_ui::Craft::project_opened`]).
+//! older builds preserve it); it is not project data, so it does not go through
+//! a command and does not mark the project as changed. An After Effects project
+//! is read and written with it in AE's own way ([`bae_host::view`]). On open it
+//! is restored; a project without a record (or whose recorded comps are gone)
+//! opens its first composition.
 //!
 //! The shell and the acceptance harness both run file commands through
 //! [`run_file_command`] / [`confirm_quit`], so they cannot drift apart.
 
+use std::sync::Arc;
+
 use bae_app::App;
-#[cfg(windows)]
-use bae_model::PrimPath;
-use bae_model::Stage;
-use bae_ui::{Craft, Invocation};
+pub use bae_host::view::{MANIFEST_KEY, OpenComp, ViewState};
+use bae_model::{PrimPath, Stage};
+use bae_ui::Craft;
+use bae_ui::Invocation;
+use bae_ui_motion::SharedSession;
 use serde_json::{Map, Value};
 
 use crate::document::Document;
 use crate::files::{self, FileDialogs, FileOutcome};
 
-/// `project.json` key of the saved view.
-pub const MANIFEST_KEY: &str = "view";
+/// The motion workspace's view now (`None` without a motion session).
+pub fn capture(app: &App) -> Option<ViewState> {
+    let session = app.resource::<SharedSession>()?;
+    let s = session.lock();
+    Some(ViewState {
+        comps: s
+            .open_comps
+            .iter()
+            .map(|c| OpenComp {
+                path: c.clone(),
+                time: s.time(c),
+            })
+            .collect(),
+        active: s.active_comp.clone(),
+        closed_folders: Some(s.closed_folders.clone()),
+    })
+}
 
 fn crafts(app: &App) -> Vec<std::sync::Arc<dyn Craft>> {
     app.get_registry::<dyn Craft>()
@@ -41,37 +61,89 @@ fn saved_view(doc: &Document) -> Map<String, Value> {
 /// still exists.
 pub fn restore(app: &App, doc: &Document) {
     let stage = doc.stage();
+    // Both scans only read effect names. Share the immutable prim specs and
+    // one set of indexes, without exporting or importing the Loro history.
+    let read = || stage.shared_reading_copy();
     #[cfg(windows)]
-    prepare_project_effects(app, doc);
-    read_project_plugins_first(app, stage);
+    prepare_project_effects(app, read);
+    read_project_plugins_first(app, read);
     let view = saved_view(doc);
     let project = bae_ui::Opened {
         resources: app.resources(),
         stage,
-        place: doc.location(),
+        place: doc
+            .location()
+            .or_else(|| doc.recovered().and_then(|_| doc.kept_at())),
         view: &view,
         from: doc.origin(),
     };
     for craft in crafts(app) {
         craft.project_opened(&project);
     }
+    if let Some(session) = app.resource::<SharedSession>() {
+        let saved = doc
+            .manifest_field(MANIFEST_KEY)
+            .and_then(ViewState::from_record);
+        let mut s = session.lock();
+        s.closed_folders = saved
+            .as_ref()
+            .and_then(|view| view.closed_folders.clone())
+            .unwrap_or_else(|| {
+                // A project without a saved folder view opens with every folder closed.
+                bae_motion::items::items(stage)
+                    .into_iter()
+                    .filter(|item| {
+                        stage
+                            .prim(item)
+                            .is_some_and(|p| p.is_a(&bae_model::PrimType::FOLDER))
+                    })
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .into()
+            });
+        s.times_restored();
+        if let Some(tabs) = doc
+            .manifest_field(MANIFEST_KEY)
+            .and_then(|v| v.get("timelines"))
+        {
+            s.restore_tabs(stage, tabs);
+        }
+    }
 }
 
 /// The installed AE plug-ins that the project uses are read before the
 /// others, also while the user plays.
-fn read_project_plugins_first(app: &App, stage: &Stage) {
+fn read_project_plugins_first(app: &App, read: impl FnOnce() -> Arc<Stage>) {
     let Some(pending) = app.resource::<bae_app::PendingRegistrations>() else {
         return;
     };
-    let (pending, read) = (pending.clone(), stage.snapshot_reader());
+    let (pending, stage) = (pending.clone(), read());
     let spawned = std::thread::Builder::new()
         .name("bae-project-plugins".into())
-        .spawn(move || match read() {
-            Ok(stage) => pending.first(effects_used(&stage)),
-            Err(error) => tracing::warn!("the project's plug-ins: {error}"),
+        .spawn(move || {
+            let names = effects_used(&stage);
+            drop(stage);
+            pending.first(names);
         });
     if let Err(error) = spawned {
         tracing::warn!("the project's plug-ins: {error}");
+    }
+}
+
+/// Reads the installed AE plug-ins that the project uses, for a command that waits for no
+/// others: what is not there afterwards is not on this computer, or does not start.
+pub(crate) fn read_plugins_used(stage: &Stage) {
+    let Some(pending) = bae_app::PendingRegistrations::published() else {
+        return;
+    };
+    let mut names = effects_used(stage);
+    names.retain(|name| {
+        let known = bae_effects::registries::definition(name);
+        bae_aex::catalog::is_needed(name, known.as_deref())
+    });
+    // (The scanner's threads read some of them meanwhile.)
+    pending.first(names.clone());
+    for name in &names {
+        pending.resolve(name);
     }
 }
 
@@ -96,12 +168,12 @@ fn effects_used(stage: &Stage) -> Vec<String> {
 }
 
 #[cfg(windows)]
-pub(crate) fn prepare_project_effects(app: &App, doc: &Document) {
+pub(crate) fn prepare_project_effects(app: &App, read: impl FnOnce() -> Arc<Stage>) {
     use bae_gpu::{GpuContext, wgpu};
     let Some(gpu) = app.resource::<std::sync::Arc<GpuContext>>() else {
         return;
     };
-    let stage = doc.stage();
+    let stage = read();
     let path = PrimPath::new(bae_motion::project_settings::PROJECT).unwrap();
     let high_precision = stage
         .prim(&path)
@@ -117,6 +189,42 @@ pub(crate) fn prepare_project_effects(app: &App, doc: &Document) {
     bae_effects::prepare_project(gpu.clone(), stage, format);
 }
 
+/// An idle effect saves the current file through File > Save. It cannot
+/// choose another path or consent to dropping data on the user's behalf.
+/// Never consume another save's reply or queue a second save behind it.
+#[cfg(any(test, windows, target_os = "macos"))]
+pub fn save_for_effect(
+    app: &mut App,
+    doc: &mut Document,
+    workspace: &mut crate::ui::Workspace,
+) -> Result<String, String> {
+    if doc.is_saving() {
+        return Err("save already in progress".into());
+    }
+    if doc.read_only() || doc.versions().lock().viewing.is_some() {
+        return Err("read-only project".into());
+    }
+    if doc.save_destination().is_none() {
+        return Err("no project file".into());
+    }
+    match run_file_command(
+        app,
+        doc,
+        workspace,
+        &mut files::NoDialogs,
+        &Invocation::new(bae_ui::action::ids::SAVE),
+        None,
+    ) {
+        Some(FileOutcome::Saved) => Ok(String::new()),
+        Some(FileOutcome::Saving) => {
+            let done = doc.wait_save().ok_or("no save result")?;
+            done.result.map_err(|e| e.to_string())?;
+            Ok(String::new())
+        }
+        _ => Err("project was not saved".into()),
+    }
+}
+
 /// Run a file command with the view saved into the project and, when another
 /// project is open afterwards, restored from it. A script that asked for the
 /// other project goes on.
@@ -126,8 +234,9 @@ pub fn run_file_command(
     workspace: &mut crate::ui::Workspace,
     dialogs: &mut dyn FileDialogs,
     inv: &Invocation,
+    template: Option<&std::path::Path>,
 ) -> Option<FileOutcome> {
-    let outcome = file_command(app, doc, workspace, dialogs, inv);
+    let outcome = file_command(app, doc, workspace, dialogs, inv, template);
     let script = inv.params.get("script_window").and_then(|v| v.as_u64());
     if let Some(id) = script.filter(|_| inv.id != bae_ui::action::ids::SAVE)
         && let Some(requests) = app.resource::<bae_ui_motion::script_services::Requests>()
@@ -151,6 +260,7 @@ fn file_command(
     workspace: &mut crate::ui::Workspace,
     dialogs: &mut dyn FileDialogs,
     inv: &Invocation,
+    template: Option<&std::path::Path>,
 ) -> Option<FileOutcome> {
     // Another project empties the queue. Scripts are not asked, as with
     // unsaved changes.
@@ -170,9 +280,6 @@ fn file_command(
     }
     remember(app, doc);
     workspace.remember_project_workspace(doc);
-    let prefs = app
-        .resource::<std::sync::Arc<bae_prefs::PrefsStore>>()
-        .map(|store| store.current());
     let outcome = match script_save(app, inv) {
         Some(save) => {
             let (outcome, text) =
@@ -189,15 +296,10 @@ fn file_command(
             }
             Some(outcome)
         }
-        None => files::run(
-            doc,
-            dialogs,
-            inv,
-            prefs.as_deref().and_then(files::template_path),
-        ),
+        None => files::run(doc, dialogs, inv, template),
     };
     if let Some(location) = app.resource::<bae_ui::files::ProjectFile>() {
-        location.set(doc.location().map(std::path::Path::to_owned));
+        doc.tell(location);
     }
     if outcome == Some(FileOutcome::Replaced) {
         project_opened(app, doc, workspace);
@@ -253,7 +355,7 @@ pub fn open_read_project(
     workspace.remember_project_workspace(doc);
     doc.replace_read(opened, from_ae);
     if let Some(location) = app.resource::<bae_ui::files::ProjectFile>() {
-        location.set(doc.location().map(std::path::Path::to_owned));
+        doc.tell(location);
     }
     project_opened(app, doc, workspace);
     let project = bae_host::files::project_path(path);
@@ -304,7 +406,7 @@ pub fn confirm_quit(
 }
 
 /// The name of the composition the render queue renders.
-fn rendering(app: &App) -> Option<String> {
+pub fn rendering(app: &App) -> Option<String> {
     app.resource::<bae_ui_motion::SharedRenderQueue>()?
         .lock()
         .rendering()
@@ -325,6 +427,7 @@ fn stop_rendering(app: &App, dialogs: &mut dyn FileDialogs) -> bool {
     }
     if let Some(queue) = app.resource::<bae_ui_motion::SharedRenderQueue>() {
         queue.lock().stop();
+        tracing::info!("quitting: waiting for the render queue to close its output files");
         let deadline = std::time::Instant::now() + RENDER_STOPS;
         while queue.lock().is_running() && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(10));
@@ -342,6 +445,14 @@ fn remember(app: &App, doc: &mut Document) {
     for craft in crafts {
         craft.save_view(&mut view);
     }
+    if let Some(own) = capture(app).map(|view| view.to_record()) {
+        if let Some(extra) = own.as_object() {
+            view.extend(extra.clone());
+        }
+    }
+    if let Some(session) = app.resource::<SharedSession>() {
+        view.insert("timelines".into(), session.lock().tab_state());
+    }
     doc.set_manifest_field(MANIFEST_KEY, Some(Value::Object(view)));
 }
 
@@ -354,6 +465,7 @@ mod tests {
 
     use super::*;
     use crate::document::Outcome;
+    use bae_model::Time;
 
     fn app_and_doc() -> (App, Document) {
         let mut builder = bae_app::AppBuilder::new();
@@ -400,7 +512,7 @@ mod tests {
                     read.send((name, wanted)).unwrap();
                 })
             });
-            scanner.run_paced(entries, 1, move |_| !wait.load(told));
+            scanner.run_paced(entries, 1, || 1, move |_| !wait.load(told));
         });
         let next = || reads.recv_timeout(std::time::Duration::from_secs(5));
         assert_eq!(next(), Ok(("Vendor Fuse", true)));
@@ -409,9 +521,75 @@ mod tests {
         scan.join().unwrap();
     }
 
+    /// An effect in another project that this one references is one of its own: what is
+    /// referenced there in turn, too.
+    #[test]
+    fn effects_of_referenced_projects_are_used() {
+        let registry = bae_model::CommandRegistry::with_builtins();
+        let author = bae_model::AuthorId::new("user:test").unwrap();
+        // A robot with one effect, and a friend from another project.
+        let project = |effect: &str, friend: Option<(&str, Stage)>| {
+            let mut stage = Stage::new();
+            let mut run = |id: &str, params: serde_json::Value| {
+                registry.execute(&mut stage, &author, id, params).unwrap();
+            };
+            let create = |path: &str, kind: &str| json!({"path": path, "prim_type": kind});
+            run("prim.create", create("/robot", "Layer"));
+            run("prim.create", create("/robot/effect", "Effect"));
+            run(
+                "attr.set",
+                json!({"path": "/robot/effect", "attr": "match_name",
+                    "value": {"type": "string", "value": effect}}),
+            );
+            if let Some((file, other)) = friend {
+                run("prim.create", create("/robot/friend", "Layer"));
+                let from = json!([{"project": file, "prim": "/robot"}]);
+                run(
+                    "prim.set_references",
+                    json!({"path": "/robot/friend", "references": from}),
+                );
+                stage.attach_project(file, other);
+            }
+            stage
+        };
+        let far = project("Vendor Far", None);
+        let near = project("Vendor Near", Some(("Far.bae", far)));
+        let own = project("Vendor Own", Some(("Near.bae", near)));
+        let snapshot = own.reading_copy();
+        drop(own);
+        let mut used = effects_used(&snapshot);
+        used.sort_unstable();
+        assert_eq!(used, ["Vendor Far", "Vendor Near", "Vendor Own"]);
+    }
+
     fn active(app: &App) -> Option<String> {
         let s = app.resource::<SharedSession>().unwrap().lock();
         s.active_comp.as_ref().map(ToString::to_string)
+    }
+
+    #[test]
+    fn saved_folder_state_distinguishes_all_open_from_an_old_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Folders.bae");
+        let (mut app, mut doc) = app_and_doc();
+        run(&mut doc, "folder.create", json!({"name":"A"}));
+        run(&mut doc, "folder.create", json!({"name":"B","parent":"/A"}));
+        for (view, expected) in [
+            (json!({"comps":[]}), json!(["/A", "/A/B"])),
+            (json!({"closed_folders":["/A/B"]}), json!(["/A/B"])),
+            (json!({"closed_folders":[]}), json!([])),
+        ] {
+            doc.set_manifest_field(MANIFEST_KEY, Some(view));
+            doc.save_as(&path).unwrap();
+            doc.open(&path).unwrap();
+            restore(&mut app, &doc);
+            remember(&app, &mut doc);
+            assert!(!doc.is_dirty());
+            assert_eq!(
+                doc.manifest_field(MANIFEST_KEY).unwrap()["closed_folders"],
+                expected
+            );
+        }
     }
 
     #[test]
@@ -430,6 +608,7 @@ mod tests {
             let info = query::comp_info(doc.stage(), &b).unwrap();
             s.open_comp(&b);
             s.set_time(&info, Time(Time::FLICKS_PER_SECOND));
+            s.graph_editor = true;
             s.open_comp(&a);
         }
         remember(&app, &mut doc);
@@ -443,6 +622,77 @@ mod tests {
         assert_eq!(s.open_comps, [b.clone(), a.clone()]);
         assert_eq!(s.active_comp.as_ref(), Some(&a));
         assert_eq!(s.time(&b), Time(Time::FLICKS_PER_SECOND));
+        assert!(!s.graph_editor);
+        drop(s);
+        let mut s = app2.resource::<SharedSession>().unwrap().lock();
+        s.open_comp(&b);
+        assert!(s.graph_editor);
+    }
+
+    /// The comps that were open and their times come back from an `.aep`, too, new or saved
+    /// again, with comps in folders among them.
+    #[test]
+    fn an_ae_project_opens_with_the_comps_that_were_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("View.aep");
+        let (app, mut doc) = app_and_doc();
+        run(&mut doc, "folder.create", json!({"name": "Shots"}));
+        for name in ["A", "B", "C", "D"] {
+            run(&mut doc, "comp.create", json!({"name": name, "fps": 25}));
+        }
+        run(
+            &mut doc,
+            "item.move",
+            json!({"items": ["/comps/B"], "folder": "/Shots"}),
+        );
+        let comp = |doc: &Document, name: &str| {
+            let stage = doc.stage();
+            let mut comps = query::comps(stage).into_iter();
+            comps
+                .find(|c| query::display_name_of(stage, c) == name)
+                .unwrap()
+        };
+        let time = |frame: i64| Time(Time::FLICKS_PER_SECOND / 25 * frame);
+        let show = |app: &App, doc: &mut Document, comps: &[(&str, i64)], front: &str| {
+            let session = app.resource::<SharedSession>().unwrap().clone();
+            let mut s = session.lock();
+            for open in s.open_comps.clone() {
+                s.close_comp(&open);
+            }
+            for (name, frame) in comps {
+                let path = comp(doc, name);
+                s.open_comp(&path);
+                let info = query::comp_info(doc.stage(), &path).unwrap();
+                s.set_time(&info, time(*frame));
+            }
+            s.open_comp(&comp(doc, front));
+            drop(s);
+            remember(app, doc);
+        };
+        let opened = |comps: &[(&str, i64)], front: &str| {
+            let (mut app, mut doc) = app_and_doc();
+            doc.open(&path).unwrap();
+            restore(&mut app, &doc);
+            let s = app.resource::<SharedSession>().unwrap().lock();
+            let tabs: Vec<_> = comps.iter().map(|(name, _)| comp(&doc, name)).collect();
+            assert_eq!(s.open_comps, tabs);
+            assert_eq!(s.active_comp, Some(comp(&doc, front)));
+            for (tab, (name, frame)) in tabs.iter().zip(comps) {
+                assert_eq!(s.time(tab), time(*frame), "{name}");
+            }
+            drop(s);
+            (app, doc)
+        };
+        let first = [("D", 0), ("B", 7), ("A", 24)];
+        show(&app, &mut doc, &first, "B");
+        doc.save_as(&path).unwrap();
+        assert!(!doc.is_dirty(), "the view is not project data");
+        let (app, mut doc) = opened(&first, "B");
+
+        let then = [("A", 3), ("C", 11)];
+        show(&app, &mut doc, &then, "C");
+        doc.save().unwrap();
+        opened(&then, "C");
     }
 
     /// Opening a project keeps the session that the script host and the audio

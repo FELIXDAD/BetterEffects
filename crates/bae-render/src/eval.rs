@@ -49,6 +49,52 @@ pub struct EvaluatorFrames<'a> {
 }
 
 impl crate::graph::CompFrames for EvaluatorFrames<'_> {
+    fn fixed_layer(&self, layer: &PrimPath, solid: bool) -> bool {
+        if self.stage.in_step() {
+            return false; // Its revision does not yet include the pending edits.
+        }
+        // Check the authored properties, including expressions and separated axes.
+        // Two matching samples cannot rule out motion elsewhere in the interval.
+        let fixed = |v: &PrimView<'_>| {
+            v.opinions().iter().all(|o| {
+                o.spec
+                    .attrs
+                    .values()
+                    .all(|a| !a.is_animated() && a.expression.is_none())
+            })
+        };
+        let mut path = layer;
+        for depth in 0..MAX_DEPTH {
+            let Some(view) = self.stage.prim(path) else {
+                return false;
+            };
+            if !view.is_a(&PrimType::LAYER)
+                || !fixed(&view)
+                || schema::auto_orient(|k| view.value(k).and_then(Value::as_str)) != "off"
+            {
+                return false;
+            }
+            if depth == 0 && solid {
+                let source = view.value("source").and_then(Value::as_prim_ref);
+                let Some(item) = source.and_then(|p| self.stage.prim(p)) else {
+                    return false;
+                };
+                if !item.is_a(&PrimType::ASSET)
+                    || item.value("kind").and_then(Value::as_str) != Some("solid")
+                    || !fixed(&item)
+                {
+                    return false;
+                }
+            }
+            match view.value("parent") {
+                None => return true,
+                Some(Value::PrimRef(parent)) if parent.parent() == layer.parent() => path = parent,
+                _ => return false,
+            }
+        }
+        false
+    }
+
     fn parameter_keys(&self, effect: &PrimPath, ids: &[u32]) -> Vec<crate::effect::ParameterKeys> {
         let Some(fx) = self.stage.prim(effect) else {
             return Vec::new();
@@ -154,6 +200,16 @@ impl crate::graph::CompFrames for EvaluatorFrames<'_> {
                         .is_some_and(|a| a.is_animated() || a.expression.is_some())
                 })
             })
+    }
+
+    fn moves(&self, mask: &PrimPath) -> bool {
+        self.stage.prim(mask).is_some_and(|m| {
+            let mut attrs = m.attr_names().into_iter();
+            attrs.any(|a| {
+                m.attr(a)
+                    .is_some_and(|a| a.is_animated() || a.expression.is_some())
+            })
+        })
     }
 
     fn parameters_at(
@@ -316,6 +372,11 @@ pub trait CompEvaluator {
         true
     }
 
+    /// Whether the comp's own guide layers are heard (Render Settings ▸ Guide Layers).
+    fn guides_count(&self) -> bool {
+        false
+    }
+
     /// Drops whatever `event` makes stale. Default: nothing is cached.
     fn invalidate(&mut self, _event: &StageEvent) {}
 
@@ -423,6 +484,7 @@ impl<'a> MockPass<'a> {
             layers: Vec::new(),
             // The mock evaluator draws every layer flat and unblurred.
             camera: None,
+            default_camera: None,
             lights: Vec::new(),
             motion_blur: None,
             working_space: crate::input::project_working_space(stage),
@@ -465,6 +527,7 @@ impl<'a> MockPass<'a> {
             let mut out = RenderLayer::new(layer.path().clone(), LayerContent::None);
             out.time = local;
             out.start_time = start;
+            out.sound = kind == "audio";
             out.time_scale = if stretch == 0.0 { 1.0 } else { stretch / 100.0 };
             out.in_point = in_point;
             out.out_point = out_point;
@@ -498,8 +561,17 @@ impl<'a> MockPass<'a> {
                 });
             if out.active {
                 out.content = self.content(layer, &kind, local, depth)?;
-                if boolean(layer, "effects_enabled", local).unwrap_or(true) {
-                    out.effects = self.effects(layer, local);
+                out.source = match sample(layer, "source", local) {
+                    Some(Value::PrimRef(path) | Value::AssetRef(path)) => stage
+                        .prim(&path)
+                        .is_some_and(|v| v.is_a(&PrimType::ASSET))
+                        .then_some(crate::input::Dependency { path, time: local }),
+                    _ => None,
+                };
+                out.effects = self.effects(layer, local);
+                if !boolean(layer, "effects_enabled", local).unwrap_or(true) {
+                    out.effects_off = !out.effects.is_empty();
+                    out.effects.clear();
                 }
                 out.layer_styles =
                     bae_model::layer_styles::effective_styles(self.stage, layer.path())
@@ -671,6 +743,9 @@ impl<'a> MockPass<'a> {
             })
             .collect();
         let effect = string(&fx, "match_name", local).unwrap_or_default();
+        if effect == bae_model::effect::stabilizer::MATCH_NAME {
+            saved_stabilization(&fx, local, &mut params);
+        }
         params.sort_by_key(|(id, _)| *id);
         Some(RenderEffect {
             effect,
@@ -991,17 +1066,7 @@ pub fn layer_curves(stage: &Stage, layer: &PrimPath) -> Option<crate::effect::La
             })
         })
         .collect();
-    let folder = layer.child("markers").ok()?;
-    let marker = |path: PrimPath| {
-        let v = stage.prim(&path)?;
-        (v.prim_type() == Some(&bae_model::PrimType::MARKER))
-            .then(|| v.value("time").and_then(Value::as_time))
-            .map(|t| t.unwrap_or(Time::ZERO))
-    };
-    let mut markers: Vec<_> = (stage.children(&folder).into_iter())
-        .filter_map(marker)
-        .collect();
-    markers.sort_unstable();
+    let markers = markers(stage, layer);
     let mut h = std::hash::DefaultHasher::new();
     format!("{curves:?} {markers:?}").hash(&mut h);
     Some(crate::effect::LayerCurves {
@@ -1010,6 +1075,69 @@ pub fn layer_curves(stage: &Stage, layer: &PrimPath) -> Option<crate::effect::La
         hash: h.finish(),
         made: Default::default(),
     })
+}
+
+/// The markers of `owner`, a comp or a layer, in the order of their times.
+fn markers(stage: &Stage, owner: &PrimPath) -> Vec<crate::effect::MarkerFacts> {
+    let Ok(folder) = owner.child("markers") else {
+        return Vec::new();
+    };
+    let marker = |path: PrimPath| {
+        let v = stage.prim(&path)?;
+        if v.prim_type() != Some(&bae_model::PrimType::MARKER) {
+            return None;
+        }
+        let time = |a| v.value(a).and_then(Value::as_time).unwrap_or(Time::ZERO);
+        let on = |a| v.value(a).and_then(Value::as_bool).unwrap_or(false);
+        let text = |a| v.value(a).and_then(Value::as_str).unwrap_or_default();
+        // (`bae_motion::markers::PARAMETER`, `EVENT_CUE_POINT`.)
+        let parameters = v.attr_names().into_iter().filter_map(|a| {
+            let name = a.strip_prefix("ae:param:")?;
+            Some((name.to_owned(), v.value(a)?.as_str()?.to_owned()))
+        });
+        Some(crate::effect::MarkerFacts {
+            time: time("time"),
+            duration: time("duration"),
+            comment: text("comment").to_owned(),
+            chapter: text("chapter").to_owned(),
+            url: text("url").to_owned(),
+            frame_target: text("frame_target").to_owned(),
+            cue_point_name: text("cue_point_name").to_owned(),
+            parameters: parameters.collect(),
+            label: int(&v, "label", Time::ZERO).unwrap_or(0),
+            event: on("ae:eventCuePoint"),
+            protected: on("protected_region"),
+        })
+    };
+    let mut all: Vec<_> = (stage.children(&folder).into_iter())
+        .filter_map(marker)
+        .collect();
+    all.sort_by_key(|m| m.time);
+    all
+}
+
+/// The project's working space, where an ICC profile can say it, and AE's name of it. `None`:
+/// Rec. 709 with a gamma of 2.4, which AE says a new project works in that has none.
+fn named_working_space(stage: &Stage) -> Option<(String, bae_color::ColorSpace)> {
+    let working = crate::input::project_working_space(stage);
+    if working.ocio.is_some() {
+        return None;
+    }
+    if working.space.is_none() {
+        let older = working.effects_at_gamma_22();
+        let srgb = bae_color::builtin::SRGB;
+        return older.then(|| ("sRGB IEC61966-2.1".to_owned(), srgb));
+    }
+    let space = working.buffer_space()?;
+    if !matches!(space.kind, bae_color::ColorSpaceKind::Rgb { .. }) {
+        return None;
+    }
+    let project = stage.prim(&PrimPath::new("/project").ok()?)?;
+    let mut name = string(&project, "working_space", Time::ZERO)?;
+    if working.linearize {
+        name.push_str(" (Linear)");
+    }
+    Some((name, space))
 }
 
 /// What AE's comp queries say of comp `path` (its settings, not animated).
@@ -1055,7 +1183,14 @@ pub fn comp_facts(stage: &Stage, path: &PrimPath) -> Option<crate::effect::CompF
         preserve_frame_rate: boolean(&view, "preserve_frame_rate", t).unwrap_or(false),
         label: int(&view, "label", t).unwrap_or(15),
         comment: string(&view, "comment", t).unwrap_or_default(),
+        default_camera: bae_anim::kept_camera(&view),
         project: None,
+        drop_frame: boolean(&view, "drop_frame", t).unwrap_or(false),
+        in_frames: (PrimPath::new("/project").ok())
+            .and_then(|p| string(&stage.prim(&p)?, "time_display", t))
+            .is_some_and(|shown| shown == "frames"),
+        markers: markers(stage, path),
+        working_space: named_working_space(stage),
     })
 }
 
@@ -1072,10 +1207,12 @@ pub fn layer_tree(stage: &Stage, layer: &PrimPath, time: Time) -> Option<crate::
         let view = stage.prim(path)?;
         // AE's properties exist whether set or not: the schema's animatable
         // attributes (of the layer's kind) in the schema's order, at their
-        // defaults when not set, then the other attributes that are set.
+        // defaults when not set, then the other attributes that are set. (A text animator has
+        // but the properties somebody added.)
         let kind = sample(&view, "kind", t).and_then(|v| v.as_str().map(str::to_owned));
         let mut names: Vec<String> = view
             .prim_type()
+            .filter(|t| **t != PrimType::TEXT_ANIMATOR)
             .map(schema::attr_defs)
             .unwrap_or_default()
             .into_iter()
@@ -1156,11 +1293,13 @@ pub fn layer_facts(stage: &Stage, layer: &PrimPath) -> Option<crate::effect::Lay
                 .then(|| crate::effect::SourceSound::of(&item)),
             label: int(&item, "label", t).unwrap_or(1),
             comment: string(&item, "comment", t).unwrap_or_default(),
+            footage: (kind != "pre_comp").then(|| footage_facts(&item)),
             path,
         })
     });
     Some(crate::effect::LayerFacts {
         name: string(&view, "name", t).unwrap_or_else(|| layer.name().to_owned()),
+        light: (kind == "light").then(|| (token("light:type", "spot"), prim_ref("light:source"))),
         kind: kind.clone(),
         parent: prim_ref("parent"),
         label: int(&view, "label", t).unwrap_or(0),
@@ -1184,6 +1323,40 @@ pub fn layer_facts(stage: &Stage, layer: &PrimPath) -> Option<crate::effect::Lay
         bicubic: token("sampling", "bilinear") == "bicubic",
         source,
     })
+}
+
+/// What footage or a solid is made of (an `Asset`).
+fn footage_facts(item: &PrimView<'_>) -> crate::effect::FootageFacts {
+    let text = |a| item.value(a).and_then(Value::as_str).unwrap_or_default();
+    let color = |a| match item.value(a) {
+        Some(Value::Color([r, g, b, _])) => Some([*r, *g, *b]),
+        _ => None,
+    };
+    let rate = |a| match item.value(a) {
+        Some(Value::FrameRate(r)) => Some(*r),
+        _ => None,
+    };
+    let moves = bae_model::asset::item_duration(item).is_some_and(|d| d > Time::ZERO)
+        && item.value("has_video").and_then(Value::as_bool) != Some(false);
+    let (own, assumed) = (
+        rate(bae_model::asset::attrs::FRAME_RATE),
+        rate("frame_rate"),
+    );
+    crate::effect::FootageFacts {
+        file: bae_model::asset::AssetFile::from_prim(item).map_or(String::new(), |f| f.original),
+        color: color("solid_color").filter(|_| text("kind") == "solid"),
+        rates: match moves {
+            true => [own.or(assumed), own.and(assumed)],
+            false => [None; 2],
+        },
+        alpha: text("alpha_mode").to_owned(),
+        inverted: item.value("invert_alpha").and_then(Value::as_bool) == Some(true),
+        matte: color("premultiply_color").unwrap_or_default(),
+        loops: item
+            .value(bae_model::asset::LOOP)
+            .and_then(Value::as_f64)
+            .unwrap_or(1.0),
+    }
 }
 
 fn float(view: &PrimView<'_>, attr: &str, t: Time) -> Option<f64> {
@@ -1218,5 +1391,21 @@ fn color(view: &PrimView<'_>, attr: &str, t: Time) -> Option<[f32; 4]> {
     match sample(view, attr, t)? {
         Value::Color(c) => Some(c.map(|v| v as f32)),
         _ => None,
+    }
+}
+
+pub(crate) fn saved_stabilization(fx: &PrimView<'_>, time: Time, params: &mut Vec<(u32, Value)>) {
+    use bae_model::effect::{
+        STATE_ATTR,
+        stabilizer::{QUALITY, saved},
+    };
+    if fx.value(saved::ORIGINAL).is_some()
+        && !params.iter().any(|(id, _)| *id == QUALITY)
+        && let Some(state @ Value::Bytes(_)) = fx.value(STATE_ATTR)
+    {
+        if let Some(frame) = fx.stage().saved_stabilization().frame(state, time) {
+            params.push((saved::STATE, frame));
+        }
+        params.push((saved::SOURCE_TIME, Value::Time(time)));
     }
 }

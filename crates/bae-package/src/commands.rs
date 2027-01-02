@@ -126,6 +126,7 @@ pub struct SetAssetFilesParams {
 
 impl Command for SetAssetFiles {
     type Params = SetAssetFilesParams;
+    bae_model::read_command_params!(SetAssetFilesParams { assets, revision = default });
     type Output = ();
     const ID: &'static str = "asset.set_files";
     const FILESYSTEM: bool = true;
@@ -175,6 +176,13 @@ fn yes() -> bool {
 
 impl Command for RelinkAsset {
     type Params = RelinkAssetParams;
+    bae_model::read_command_params!(RelinkAssetParams {
+        path,
+        file,
+        project = default,
+        find_others = yes,
+        path_mappings = default,
+    });
     type Output = RelinkPlan;
     const ID: &'static str = "asset.relink";
     const FILESYSTEM: bool = true;
@@ -315,6 +323,7 @@ pub struct UnpackParams {
 
 impl Command for Unpack {
     type Params = UnpackParams;
+    bae_model::read_command_params!(UnpackParams { package, output });
     type Output = UnpackReport;
     const ID: &'static str = "package.unpack";
     const FILESYSTEM: bool = true;

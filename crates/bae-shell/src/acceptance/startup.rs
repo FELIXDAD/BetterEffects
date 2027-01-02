@@ -9,6 +9,38 @@ use super::*;
 
 const WELCOME: &str = "Welcome to BAE";
 
+#[test]
+fn cold_start_uses_chinese_plugin_names_before_opening_a_window() {
+    if !in_child(
+        "acceptance::startup::cold_start_uses_chinese_plugin_names_before_opening_a_window",
+        &[("BAE_LANG", "zh")],
+    ) {
+        return;
+    }
+    let files = bae_plugin::MemorySource::new("studio").with_file(
+        "locales/zh-CN.toml",
+        "[data.studio]\nname = '上下两栏'\n[skin.studio]\nname = '墨色'\n[ae_script.studio]\nname = '对齐'",
+    );
+    let locale = bae_plugin::locale::Locale::read(&files).unwrap();
+    let name = |kind: &str| locale.get(&[kind, "studio", "name"]);
+
+    crate::i18n::init_for_plugins("system");
+    #[cfg(target_os = "linux")]
+    if !crate::i18n::chinese_fonts() {
+        assert_eq!(name("data"), None);
+        return;
+    }
+    assert_eq!(name("data"), Some("上下两栏"));
+    assert_eq!(name("skin"), Some("墨色"));
+    assert_eq!(name("ae_script"), Some("对齐"));
+    assert_eq!(crate::cep::locale(), "zh_CN");
+
+    crate::i18n::init_for_plugins("en");
+    assert_eq!(name("data"), None);
+    crate::i18n::init_for_plugins("zh-CN");
+    assert_eq!(name("data"), Some("上下两栏"));
+}
+
 fn first_launch() -> Ui {
     let mut g = Gui::new();
     g.workspace.start_without_project();
@@ -111,10 +143,23 @@ fn version_line_and_about() {
     let mut h = gui();
     h.state_mut().invoke(Invocation::new(ids::ABOUT));
     settle(&mut h);
-    assert!(find_text(&h, "About BAE").is_some());
+    // The page of Preferences, with what Help ▸ Check for Updates… does on it too.
+    assert!(h.state().workspace.preferences_open());
+    let license = bae_ui::tr("License: {license}").replace("{license}", "Apache-2.0");
+    assert!(h.query_by_label(&license).is_some());
+    assert!(find_text(&h, bae_platform::VERSION).is_some());
+    let _ = bae_platform::take_launches();
+    let repository = "github.com/FELIXDAD/BetterEffects";
+    let at = find_text(&h, repository).unwrap();
+    click_at(&mut h, at.center());
+    let opened = bae_platform::Launch::Open(bae_platform::links::REPOSITORY.into());
+    assert_eq!(bae_platform::take_launches(), [opened]);
+    let report = h.get_by_label(bae_ui::tr("Report a Problem...")).rect();
+    click_at(&mut h, report.center());
+    let asked = h.state_mut().workspace.take_settings_requests();
     assert!(
-        find_text(&h, &line).is_some(),
-        "About does not show {line:?}"
+        asked.contains(&crate::ui::about::REPORT.to_owned()),
+        "{asked:?}"
     );
 }
 
@@ -926,7 +971,7 @@ fn a_dropped_app_releases_its_session() {
 fn after_crash(copy: Option<&str>) -> Ui {
     let mut g = Gui::new();
     g.workspace
-        .offer_crash_repair(copy.map(std::path::PathBuf::from));
+        .offer_crash_repair(copy.map(std::path::PathBuf::from), false);
     let mut h = gui_with(g);
     settle(&mut h);
     assert!(
@@ -1055,7 +1100,7 @@ fn opening_or_importing_closes_home_for_good() {
 #[test]
 fn crash_repair_options_come_before_home() {
     let mut g = Gui::new();
-    g.workspace.offer_crash_repair(None);
+    g.workspace.offer_crash_repair(None, false);
     g.workspace.start_without_project();
     let mut h = gui_with(g);
     settle(&mut h);
@@ -1065,4 +1110,31 @@ fn crash_repair_options_come_before_home() {
     settle(&mut h);
     assert!(!crash_repair_open(&h));
     assert!(welcome_open(&h), "Home after Continue");
+}
+
+/// What the last session left is asked about as BAE starts, in the frame Home first comes in: the
+/// question is over Home, and its buttons work (a person saw only Home, while a screen reader
+/// heard the question).
+#[test]
+fn a_question_at_the_start_is_over_home() {
+    let copy = std::path::Path::new("/films/BAE Auto-Save/Film.aep auto-save 1.bae");
+    let mut g = Gui::new();
+    g.workspace.start_without_project();
+    let offer = crate::autosave::Offer::Copy(copy.to_owned());
+    g.workspace.alert(offer.alert());
+    let mut h = gui_with(g);
+    settle(&mut h);
+    assert!(welcome_open(&h));
+    let button = find_text(&h, crate::autosave::NOT_NEEDED).expect("the button");
+    let above = h.ctx.layer_id_at(button.center()).expect("a layer");
+    assert_eq!(above.id, egui::Id::new("bae.alert"));
+    click_at(&mut h, button.center());
+    settle(&mut h);
+    let forget = (h.state().dispatched.iter()).find(|i| i.id == crate::autosave::FORGET);
+    assert_eq!(
+        forget.map(|i| i.params["path"].clone()),
+        Some(serde_json::json!(copy))
+    );
+    assert!(h.state().workspace.current_alert().is_none());
+    assert!(welcome_open(&h));
 }

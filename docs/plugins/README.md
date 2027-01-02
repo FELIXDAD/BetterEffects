@@ -1,5 +1,7 @@
 # BAE 插件开发文档
 
+> **提交插件**：把做好的插件交到 BAE 的插件市场，照[插件市场提交指南](market.md)做（[English](market.en.md)）。
+
 BAE 的效果、导入导出器、命令、面板都可以由插件提供。内置功能和第三方插件走同一套注册接口：插件效果和内置效果在渲染图里是同一种节点，没有"二等公民"。
 
 规范性的设计文档是英文的 [`docs/spec/plugin-architecture.md`](../spec/plugin-architecture.md)（下文简称"规格"），本目录是面向插件作者的中文指南。
@@ -16,6 +18,8 @@ BAE 的效果、导入导出器、命令、面板都可以由插件提供。内�
 
 ## 文档目录
 
+- [替代钢笔和查看器辅助](viewer-tools.md) · [Pen replacements and viewer guides](viewer-tools.en.md)（API 1.2）
+
 | 文档 | 内容 |
 |---|---|
 | [快速开始](quickstart.md) | 十分钟写出第一个声明式效果（色调分离），检查、测试、安装 |
@@ -25,6 +29,8 @@ BAE 的效果、导入导出器、命令、面板都可以由插件提供。内�
 | [原生插件（Rust）](native-rust.md) | 用 `bae-plugin-sdk` 写原生效果：参数、渲染、线程、错误和 panic、调试 |
 | [脚本](scripting.md) | 运行 AE 风格脚本（文件 ▸ 脚本、脚本文件夹、MCP `script.run`）、支持的 AE 脚本 API、撤销与错误、和 AE 的差别 |
 | [CEP 扩展面板](cep.md) | 在 BAE 里打开 AE 的 HTML 扩展面板：扩展文件夹、加载规则（AEFT 版本、签名、PlayerDebugMode）、窗口 ▸ 扩展、已支持的 `__adobe_cep__` 接口、和 AE 的差别 |
+| [插件市场提交指南](market.md)（[English](market.en.md)） | 规定、一步一步的做法、怎么审、出错对照、四个最小样例 |
+| [种类和分类全表](market-kinds.md) | 市场收哪些种类，每种装到哪里，中英文名字和固定编号 |
 | [打包、安装与版本](publishing.md) | 插件目录、`.baeplugin` 包、版本选择、卸载与"缺失插件"占位、兼容性承诺 |
 
 ## 示例
@@ -60,4 +66,4 @@ DeclarativeEffect ──► bae_render::EffectLibrary   渲染图（和 07 的�
 
 原生效果走同一条路：`bae_plugin_entry` → `global_setup` / `define_params` 得到参数定义 → `NativeEffect`（GPU → CPU → 插件 → GPU 的渲染节点）注册进同一个 `EffectLibrary`。
 
-宿主代码在 `crates/bae-plugin`（`PluginHost` 负责发现、选版本、注册和卸载；`native` 模块负责原生插件）。应用里由 `PluginModule` 接入：插件效果发布在应用的运行时注册表 `bae_app::Registry<EffectDef>` 和 `Registry<dyn bae_render::Effect>` 里（所有者是 `Owner::Plugin(<插件 ID>)`），和内置模块注册的效果在一起；命令行有 `bae plugin check`、`bae plugin list`，以及进程外插件用的隐藏子命令 `bae plugin runner`。插件加载失败、崩溃、被停用时，`PluginRuntime::take_notices()` 给出提示，应用显示在状态栏。
+宿主代码在 `crates/bae-plugin`（`PluginHost` 负责发现、选版本、注册和卸载；`native` 模块负责原生插件）。应用里由 `PluginModule` 接入：插件效果发布在应用的运行时注册表 `bae_app::Registry<EffectDef>` 和 `Registry<dyn bae_render::Effect>` 里（所有者是 `Owner::Plugin(<插件 ID>)`），和内置模块注册的效果在一起；命令行有 `bae plugin check`、`bae plugin list`（安装、卸载、打包在 `crates/bae-market`），以及进程外插件用的隐藏子命令 `bae plugin runner`。插件加载失败、崩溃、被停用时，`PluginRuntime::take_notices()` 给出提示，应用显示在状态栏。

@@ -23,6 +23,10 @@ pub const VALIDATION_ENV: &str = "BAE_GPU_VALIDATION";
 /// the adapter: `load` or `filter` ([`GpuContext::loads_edge_texels`]).
 pub const EDGES_ENV: &str = "BAE_GPU_EDGES";
 
+/// Environment variable: no image is more texels to a side, where the adapter makes larger ones
+/// (Macs 32768, Windows 16384).
+pub const SIDE_ENV: &str = "BAE_GPU_SIDE";
+
 /// How the adapter (physical GPU) is chosen.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
 #[serde(rename_all = "kebab-case", tag = "kind", content = "value")]
@@ -80,6 +84,11 @@ pub struct GpuContextDescriptor {
     pub panic_on_uncaptured_error: bool,
     /// [`GpuContext::loads_edge_texels`] whatever the adapter.
     pub load_edge_texels: Option<bool>,
+    /// Windows' shader compiler does not optimize: for tests of large
+    /// shaders that no package has. (`WGPU_DEBUG=1` says it for every context.)
+    pub shaders_as_written: bool,
+    /// No image is more texels to a side, whatever the adapter makes.
+    pub largest_side: Option<u32>,
 }
 
 impl Default for GpuContextDescriptor {
@@ -96,6 +105,8 @@ impl Default for GpuContextDescriptor {
             validation: cfg!(debug_assertions),
             panic_on_uncaptured_error: cfg!(debug_assertions),
             load_edge_texels: None,
+            shaders_as_written: false,
+            largest_side: None,
         }
     }
 }
@@ -142,6 +153,9 @@ impl GpuContextDescriptor {
                 "filter" => self.load_edge_texels = Some(false),
                 _ => tracing::warn!("{EDGES_ENV}={value:?} is not `load` or `filter`"),
             }
+        }
+        if let Some(value) = env_value(SIDE_ENV) {
+            self.largest_side = value.parse().ok();
         }
         self
     }
@@ -202,10 +216,8 @@ impl fmt::Display for DeviceLostInfo {
 }
 
 /// Errors from GPU setup and surface management.
-#[derive(Debug, thiserror::Error)]
 pub enum GpuError {
     /// No adapter matched the descriptor.
-    #[error("no usable GPU adapter found (backends: {backends}; seen: {seen})")]
     NoAdapter {
         /// Backends that were searched.
         backends: String,
@@ -213,7 +225,6 @@ pub enum GpuError {
         seen: String,
     },
     /// The adapter lacks required features.
-    #[error("adapter `{adapter}` lacks required features: {missing}")]
     MissingFeatures {
         /// Adapter name.
         adapter: String,
@@ -221,33 +232,110 @@ pub enum GpuError {
         missing: wgpu::Features,
     },
     /// Device creation failed.
-    #[error("failed to create the GPU device: {0}")]
-    RequestDevice(#[from] wgpu::RequestDeviceError),
+    RequestDevice(wgpu::RequestDeviceError),
     /// Surface creation failed.
-    #[error("failed to create a window surface: {0}")]
-    CreateSurface(#[from] wgpu::CreateSurfaceError),
+    CreateSurface(wgpu::CreateSurfaceError),
     /// The surface cannot be presented by the selected adapter.
-    #[error("the window surface is not supported by adapter `{0}`")]
     SurfaceUnsupported(String),
     /// The surface was lost and must be recreated from the window.
-    #[error("the window surface was lost")]
     SurfaceLost,
     /// A surface / texture configuration is not supported.
-    #[error("unsupported configuration: {0}")]
     Unsupported(String),
     /// The system stopped the GPU's work each time it was tried
     /// ([`crate::stopped_submissions`]).
-    #[error("the system keeps stopping the GPU's work")]
     Stopped,
     /// The device was lost; recreate the context.
-    #[error("{0}")]
     DeviceLost(DeviceLostInfo),
     /// Mapping a buffer for readback failed.
-    #[error("buffer mapping failed: {0}")]
     Map(String),
     /// Waiting for the GPU failed.
-    #[error("waiting for the GPU failed: {0}")]
-    Poll(#[from] wgpu::PollError),
+    Poll(wgpu::PollError),
+}
+
+// Keep the wgpu error vtables (including shader validation) in this crate.
+// Otherwise each conversion to a dynamic error can pull in its own copy.
+impl std::error::Error for GpuError {
+    #[inline(never)]
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::RequestDevice(e) => Some(e),
+            Self::CreateSurface(e) => Some(e),
+            Self::Poll(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for GpuError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoAdapter { backends, seen } => write!(
+                f,
+                "no usable GPU adapter found (backends: {backends}; seen: {seen})"
+            ),
+            Self::MissingFeatures { adapter, missing } => {
+                write!(f, "adapter `{adapter}` lacks required features: {missing}")
+            }
+            Self::RequestDevice(e) => write!(f, "failed to create the GPU device: {e}"),
+            Self::CreateSurface(e) => write!(f, "failed to create a window surface: {e}"),
+            Self::SurfaceUnsupported(s) => {
+                write!(f, "the window surface is not supported by adapter `{s}`")
+            }
+            Self::SurfaceLost => f.write_str("the window surface was lost"),
+            Self::Unsupported(s) => write!(f, "unsupported configuration: {s}"),
+            Self::Stopped => f.write_str("the system keeps stopping the GPU's work"),
+            Self::DeviceLost(info) => write!(f, "{info}"),
+            Self::Map(s) => write!(f, "buffer mapping failed: {s}"),
+            Self::Poll(e) => write!(f, "waiting for the GPU failed: {e}"),
+        }
+    }
+}
+
+impl From<wgpu::RequestDeviceError> for GpuError {
+    fn from(error: wgpu::RequestDeviceError) -> Self {
+        Self::RequestDevice(error)
+    }
+}
+
+impl From<wgpu::CreateSurfaceError> for GpuError {
+    fn from(error: wgpu::CreateSurfaceError) -> Self {
+        Self::CreateSurface(error)
+    }
+}
+
+impl From<wgpu::PollError> for GpuError {
+    fn from(error: wgpu::PollError) -> Self {
+        Self::Poll(error)
+    }
+}
+
+// Keep the full device error (including shader validation) in one crate.
+// Derived Debug is inline, duplicating this chain in each wrapping error.
+impl fmt::Debug for GpuError {
+    #[inline(never)]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoAdapter { backends, seen } => f
+                .debug_struct("NoAdapter")
+                .field("backends", backends)
+                .field("seen", seen)
+                .finish(),
+            Self::MissingFeatures { adapter, missing } => f
+                .debug_struct("MissingFeatures")
+                .field("adapter", adapter)
+                .field("missing", missing)
+                .finish(),
+            Self::RequestDevice(e) => f.debug_tuple("RequestDevice").field(e).finish(),
+            Self::CreateSurface(e) => f.debug_tuple("CreateSurface").field(e).finish(),
+            Self::SurfaceUnsupported(s) => f.debug_tuple("SurfaceUnsupported").field(s).finish(),
+            Self::SurfaceLost => f.write_str("SurfaceLost"),
+            Self::Unsupported(s) => f.debug_tuple("Unsupported").field(s).finish(),
+            Self::Stopped => f.write_str("Stopped"),
+            Self::DeviceLost(info) => f.debug_tuple("DeviceLost").field(info).finish(),
+            Self::Map(s) => f.debug_tuple("Map").field(s).finish(),
+            Self::Poll(e) => f.debug_tuple("Poll").field(e).finish(),
+        }
+    }
 }
 
 type LostCallback = Arc<dyn Fn(&DeviceLostInfo) + Send + Sync>;
@@ -289,6 +377,67 @@ static OUT_OF_MEMORY: AtomicU64 = AtomicU64::new(0);
 /// errors no error scope caught), on every device of the process.
 pub fn out_of_memory_errors() -> u64 {
     OUT_OF_MEMORY.load(Ordering::Relaxed)
+}
+
+thread_local! {
+    /// What wgpu refused this thread for want of memory, and all errors it had here.
+    static HERE: std::cell::Cell<[u64; 2]> = const { std::cell::Cell::new([0; 2]) };
+}
+
+/// Whether what a thread makes and gives to the GPU is what it should be. What finds no
+/// memory is made all the same, and nothing is drawn with it: that is an error of its own,
+/// but not one for want of memory, and the picture is black, or an older one.
+#[derive(Clone, Copy, Debug)]
+pub struct Faults([u64; 2]);
+
+impl Faults {
+    /// From now on, on this thread. (wgpu tells on the thread that asked.)
+    #[must_use]
+    pub fn begin() -> Self {
+        Faults(HERE.get())
+    }
+
+    /// Something found no memory since; or there was any error, once anything ever did: it
+    /// may have been kept.
+    pub fn any(self) -> bool {
+        let [refused, errors] = HERE.get();
+        refused != self.0[0] || errors != self.0[1] && out_of_memory_errors() > 0
+    }
+
+    /// An allocation on this thread ran out of memory since this snapshot.
+    pub fn refused(self) -> bool {
+        HERE.get()[0] != self.0[0]
+    }
+
+    /// How many errors there were since, for the thread that waits for what this one did
+    /// ([`Self::add`]).
+    pub fn count(self) -> u64 {
+        HERE.get()[1] - self.0[1]
+    }
+
+    /// Errors of work that other threads did for this one count as its own.
+    pub fn add(errors: u64) {
+        let [refused, all] = HERE.get();
+        HERE.set([refused, all + errors]);
+    }
+}
+
+/// Counts one as refused on this thread, for tests (which leave out what is to be missing).
+pub fn simulate_out_of_memory() {
+    note_error(true);
+}
+
+/// Counts an error of wgpu's that is no want of memory, for tests.
+pub fn simulate_error() {
+    note_error(false);
+}
+
+fn note_error(memory: bool) {
+    let [refused, errors] = HERE.get();
+    HERE.set([refused + u64::from(memory), errors + 1]);
+    if memory {
+        OUT_OF_MEMORY.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 /// Handle returned by [`GpuContext::on_device_lost`]; pass it to
@@ -382,6 +531,55 @@ fn warm_up_shader_conversion(device: &wgpu::Device) {
 
 /// How many times a device is asked for before its error is returned.
 const DEVICE_ATTEMPTS: u32 = 3;
+
+/// A device on `adapter`, as `desc` wants it.
+fn open(
+    adapter: &wgpu::Adapter,
+    desc: &GpuContextDescriptor,
+) -> Result<(wgpu::AdapterInfo, wgpu::Device, wgpu::Queue), GpuError> {
+    let info = adapter.get_info();
+    let adapter_features = adapter.features();
+    if !adapter_features.contains(desc.required_features) {
+        return Err(GpuError::MissingFeatures {
+            adapter: info.name,
+            missing: desc.required_features - adapter_features,
+        });
+    }
+    let features = desc.required_features | (desc.optional_features & adapter_features);
+    let mut limits = match desc.limits {
+        LimitsPreference::Adapter => adapter.limits(),
+        LimitsPreference::Default => wgpu::Limits::default().using_resolution(adapter.limits()),
+        LimitsPreference::Downlevel => {
+            wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits())
+        }
+    };
+    if let Some(side) = desc.largest_side {
+        limits.max_texture_dimension_2d = limits.max_texture_dimension_2d.min(side);
+    }
+    let device_desc = wgpu::DeviceDescriptor {
+        label: Some(desc.label),
+        required_features: features,
+        required_limits: limits,
+        experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        memory_hints: desc.memory_hints.clone(),
+        trace: wgpu::Trace::Off,
+    };
+    let (device, queue) = {
+        // One device creation at a time in the process, and on D3D12 a first shader
+        // conversion before the device is handed out (#154): see `DEVICE_CREATION`.
+        // Native `request_device` is ready at once; blocking here keeps the guard
+        // out of this future, so `new_headless_async` stays `Send`.
+        let _creating = DEVICE_CREATION.lock();
+        crate::memory::begin(adapter, is_software(&info));
+        crate::software_card::begin(is_software(&info));
+        let (device, queue) = request_device(adapter, &device_desc)?;
+        if info.backend == wgpu::Backend::Dx12 {
+            warm_up_shader_conversion(&device);
+        }
+        (device, queue)
+    };
+    Ok((info, device, queue))
+}
 
 /// Asks for a device, and asks again when that fails. wgpu compiles shaders of its own
 /// inside `request_device`, and on macOS that fails ("Compilation failed", which wgpu
@@ -501,7 +699,8 @@ impl GpuContext {
         if !desc.allow_software_fallback && desc.adapter != AdapterSelection::Software {
             candidates.retain(|a| a.get_info().device_type != wgpu::DeviceType::Cpu);
         }
-        let adapter = match candidates.into_iter().next() {
+        let mut candidates = candidates.into_iter();
+        let mut adapter = match candidates.next() {
             Some(adapter) => adapter,
             None if desc.allow_software_fallback => instance
                 .request_adapter(&wgpu::RequestAdapterOptions {
@@ -514,41 +713,21 @@ impl GpuContext {
                 .map_err(|_| no_adapter(&desc, &adapters))?,
             None => return Err(no_adapter(&desc, &adapters)),
         };
-        let info = adapter.get_info();
-        let adapter_features = adapter.features();
-        if !adapter_features.contains(desc.required_features) {
-            return Err(GpuError::MissingFeatures {
-                adapter: info.name,
-                missing: desc.required_features - adapter_features,
-            });
-        }
-        let features = desc.required_features | (desc.optional_features & adapter_features);
-        let limits = match desc.limits {
-            LimitsPreference::Adapter => adapter.limits(),
-            LimitsPreference::Default => wgpu::Limits::default().using_resolution(adapter.limits()),
-            LimitsPreference::Downlevel => {
-                wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits())
-            }
-        };
-        let device_desc = wgpu::DeviceDescriptor {
-            label: Some(desc.label),
-            required_features: features,
-            required_limits: limits,
-            experimental_features: wgpu::ExperimentalFeatures::disabled(),
-            memory_hints: desc.memory_hints.clone(),
-            trace: wgpu::Trace::Off,
-        };
-        let (device, queue) = {
-            // One device creation at a time in the process, and on D3D12 a first shader
-            // conversion before the device is handed out (#154): see `DEVICE_CREATION`.
-            // Native `request_device` is ready at once; blocking here keeps the guard
-            // out of this future, so `new_headless_async` stays `Send`.
-            let _creating = DEVICE_CREATION.lock();
-            let (device, queue) = request_device(&adapter, &device_desc)?;
-            if info.backend == wgpu::Backend::Dx12 {
-                warm_up_shader_conversion(&device);
-            }
-            (device, queue)
+        let (info, device, queue) = loop {
+            let error = match open(&adapter, &desc) {
+                Ok(opened) => break opened,
+                Err(error) => error,
+            };
+            // A driver too old to make a device: the next card, at last Windows' own, which
+            // is the processor. (One the user chose is given up by whoever asked for it.)
+            let others =
+                desc.allow_software_fallback && !matches!(desc.adapter, AdapterSelection::Named(_));
+            let Some(next) = candidates.next().filter(|_| others) else {
+                return Err(error);
+            };
+            let (name, next_name) = (adapter.get_info().name, next.get_info().name);
+            tracing::warn!("no device on {name}, BAE takes {next_name}: {error}");
+            adapter = next;
         };
 
         crate::stopped::watch();
@@ -580,10 +759,10 @@ impl GpuContext {
                     return;
                 }
                 counter.fetch_add(1, Ordering::Relaxed);
+                note_error(matches!(error, wgpu::Error::OutOfMemory { .. }));
                 if matches!(error, wgpu::Error::OutOfMemory { .. }) {
                     // Not a bug: caches give memory back and BAE goes on
                     // (bae_media::memory watches the count).
-                    OUT_OF_MEMORY.fetch_add(1, Ordering::Relaxed);
                     tracing::error!("GPU out of memory: {error}");
                     return;
                 }
@@ -615,6 +794,8 @@ impl GpuContext {
             );
         }
         LIVE_CONTEXTS.lock().push(Arc::downgrade(&lost));
+        let alive = Arc::downgrade(&lost);
+        crate::memory::report(&device, move || alive.strong_count() > 0);
         let later_writes = Arc::<crate::LaterWrites>::default();
         let uniforms = Arc::new(crate::Uniforms::new(&device, later_writes.clone()));
         Ok(Arc::new(Self {
@@ -710,11 +891,13 @@ impl GpuContext {
     /// Windows' software adapter it shows, in Apple's GPUs it does not; those
     /// of others filter too, which is faster, until one is seen to need it.
     pub fn loads_edge_texels(&self) -> bool {
-        self.descriptor.load_edge_texels.unwrap_or_else(|| {
-            self.info.device_type == wgpu::DeviceType::Cpu
-                || self.info.name.contains("Microsoft Basic Render Driver")
-                || self.info.name.contains("WARP")
-        })
+        (self.descriptor.load_edge_texels).unwrap_or_else(|| self.is_software())
+    }
+
+    /// Whether the processor draws: there is no graphics card, or none that can be used. (Windows'
+    /// own does not always say so.)
+    pub fn is_software(&self) -> bool {
+        is_software(&self.info)
     }
 
     /// The descriptor the context was created with.
@@ -727,6 +910,23 @@ impl GpuContext {
         self.lost.lost.load(Ordering::Acquire)
     }
 
+    /// [`Self::is_lost`], asking the system as well: a driver that stopped is noticed here
+    /// before work on the device fails. To be asked right before work that ends the program
+    /// when it does (egui's buffers).
+    pub fn notice_loss(&self) -> bool {
+        if self.is_lost() {
+            return true;
+        }
+        let Some(message) = self.removed_reason() else {
+            return false;
+        };
+        self.lost.notify(DeviceLostInfo {
+            destroyed: false,
+            message,
+        });
+        true
+    }
+
     /// Loses the device as a driver reset does (the loss reported first,
     /// then the device gone), so tests can check that the app recovers.
     pub fn simulate_device_loss(&self) {
@@ -735,6 +935,27 @@ impl GpuContext {
             message: "simulated device loss".to_owned(),
         });
         self.device.destroy();
+    }
+
+    /// Takes the device away as the system does when a graphics card stops responding or its
+    /// driver is replaced, for tests: on D3D12 really removed, which `simulate_device_loss`
+    /// is not (Windows gives no other device while anything holds the removed one).
+    pub fn remove_device(&self) {
+        #[cfg(windows)]
+        {
+            use windows::core::Interface as _;
+            // SAFETY: only calls the live COM device; the guard is dropped before returning.
+            let removed = unsafe { self.device().as_hal::<wgpu::hal::api::Dx12>() }.and_then(|d| {
+                let device = d.raw_device();
+                let device = device.cast::<windows::Win32::Graphics::Direct3D12::ID3D12Device5>();
+                // SAFETY: as above.
+                device.map(|device| unsafe { device.RemoveDevice() }).ok()
+            });
+            if removed.is_some() {
+                return;
+            }
+        }
+        self.simulate_device_loss();
     }
 
     /// Why the device was lost, if it was.
@@ -820,6 +1041,18 @@ impl GpuContext {
         self.wait_until(|| done.load(Ordering::Acquire))
     }
 
+    /// [`Self::wait_idle`], for `limit` at most.
+    pub fn wait_idle_at_most(&self, limit: std::time::Duration) -> Result<(), GpuError> {
+        let (done, until) = (
+            Arc::new(AtomicBool::new(false)),
+            std::time::Instant::now() + limit,
+        );
+        let flag = done.clone();
+        self.queue
+            .on_submitted_work_done(move || flag.store(true, Ordering::Release));
+        self.wait_until(|| done.load(Ordering::Acquire) || std::time::Instant::now() >= until)
+    }
+
     /// Polls without blocking, sleeping briefly in between, until `ready`
     /// (e.g. a map callback ran). The device lock is only held during each
     /// poll, so presents on other threads are never held up.
@@ -898,7 +1131,16 @@ impl GpuContext {
 const MOST_OF_THE_BUDGET: u8 = 95;
 
 fn create_instance(desc: &GpuContextDescriptor) -> wgpu::Instance {
-    let mut flags = wgpu::InstanceFlags::from_build_config().with_env();
+    let mut flags = wgpu::InstanceFlags::from_build_config();
+    // With this flag, which builds with debug assertions have, Windows' shader compiler does
+    // not optimize: tests drew what a package did not (#2246). WGPU_DEBUG=1 still asks for it.
+    if cfg!(windows) {
+        flags.remove(wgpu::InstanceFlags::DEBUG);
+    }
+    let mut flags = flags.with_env();
+    if cfg!(windows) && desc.shaders_as_written {
+        flags.insert(wgpu::InstanceFlags::DEBUG);
+    }
     flags.set(wgpu::InstanceFlags::VALIDATION, desc.validation);
     if !desc.validation {
         flags.remove(wgpu::InstanceFlags::GPU_BASED_VALIDATION);
@@ -907,6 +1149,10 @@ fn create_instance(desc: &GpuContextDescriptor) -> wgpu::Instance {
     instance_desc.backends = desc.backends;
     instance_desc.flags = flags;
     instance_desc.memory_budget_thresholds.for_resource_creation = Some(MOST_OF_THE_BUDGET);
+    #[cfg(windows)]
+    if let Some(bytes) = crate::pretended_budget() {
+        wgpu_hal::dx12::budget_at_most(bytes);
+    }
     instance_desc.backend_options = wgpu::BackendOptions::from_env_or_default();
     instance_desc.backend_options.dx12.shader_compiler =
         dx12_compiler(std::env::var(DX12_COMPILER_ENV).ok().as_deref());
@@ -970,6 +1216,12 @@ fn no_adapter(desc: &GpuContextDescriptor, adapters: &[wgpu::AdapterInfo]) -> Gp
 }
 
 /// Orders adapters best-first for `selection`.
+fn is_software(info: &wgpu::AdapterInfo) -> bool {
+    info.device_type == wgpu::DeviceType::Cpu
+        || info.name.contains("Microsoft Basic Render Driver")
+        || info.name.contains("WARP")
+}
+
 fn sort_adapters(adapters: &mut [wgpu::Adapter], selection: &AdapterSelection) {
     adapters.sort_by_cached_key(|adapter| {
         let info = adapter.get_info();
@@ -1033,6 +1285,110 @@ pub fn device_type_name(device_type: wgpu::DeviceType) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gpu_error_preserves_display_and_sources() {
+        use std::error::Error as _;
+        let missing = wgpu::Features::empty();
+        let features = format!("adapter `A` lacks required features: {missing}");
+        for (error, expected) in [
+            (
+                GpuError::NoAdapter {
+                    backends: "Metal".into(),
+                    seen: "A".into(),
+                },
+                "no usable GPU adapter found (backends: Metal; seen: A)",
+            ),
+            (
+                GpuError::MissingFeatures {
+                    adapter: "A".into(),
+                    missing,
+                },
+                features.as_str(),
+            ),
+            (
+                GpuError::SurfaceUnsupported("A".into()),
+                "the window surface is not supported by adapter `A`",
+            ),
+            (GpuError::SurfaceLost, "the window surface was lost"),
+            (
+                GpuError::Stopped,
+                "the system keeps stopping the GPU's work",
+            ),
+            (GpuError::Map("x".into()), "buffer mapping failed: x"),
+            (
+                GpuError::Unsupported("x".into()),
+                "unsupported configuration: x",
+            ),
+            (
+                GpuError::DeviceLost(DeviceLostInfo {
+                    destroyed: false,
+                    message: "x".into(),
+                }),
+                "device lost: x",
+            ),
+        ] {
+            assert_eq!(error.to_string(), expected);
+            assert!(error.source().is_none());
+        }
+        let poll = wgpu::PollError::WrongSubmissionIndex(3, 5);
+        let expected = format!("waiting for the GPU failed: {poll}");
+        let error = GpuError::from(poll);
+        assert_eq!(error.to_string(), expected);
+        assert!(matches!(
+            error.source().unwrap().downcast_ref::<wgpu::PollError>(),
+            Some(wgpu::PollError::WrongSubmissionIndex(3, 5))
+        ));
+        let _: fn(wgpu::RequestDeviceError) -> GpuError = GpuError::from;
+        let _: fn(wgpu::CreateSurfaceError) -> GpuError = GpuError::from;
+    }
+
+    #[test]
+    fn gpu_error_debug_preserves_the_derived_text() {
+        let error = GpuError::NoAdapter {
+            backends: "Metal".into(),
+            seen: "a\n\"b\"".into(),
+        };
+        assert_eq!(
+            format!("{error:?}"),
+            r#"NoAdapter { backends: "Metal", seen: "a\n\"b\"" }"#
+        );
+        assert_eq!(
+            format!("{error:#?}"),
+            "NoAdapter {\n    backends: \"Metal\",\n    seen: \"a\\n\\\"b\\\"\",\n}"
+        );
+        let missing = wgpu::Features::empty();
+        let error = GpuError::MissingFeatures {
+            adapter: "GPU".into(),
+            missing,
+        };
+        assert_eq!(
+            format!("{error:?}"),
+            format!("MissingFeatures {{ adapter: \"GPU\", missing: {missing:?} }}")
+        );
+        let poll = GpuError::Poll(wgpu::PollError::WrongSubmissionIndex(3, 5));
+        assert_eq!(format!("{poll:?}"), "Poll(WrongSubmissionIndex(3, 5))");
+        let error = GpuError::DeviceLost(DeviceLostInfo {
+            destroyed: false,
+            message: "lost".into(),
+        });
+        assert_eq!(
+            format!("{error:#?}"),
+            "DeviceLost(\n    DeviceLostInfo {\n        destroyed: false,\n        message: \"lost\",\n    },\n)"
+        );
+        for (error, text) in [
+            (GpuError::Stopped, "Stopped"),
+            (GpuError::SurfaceLost, "SurfaceLost"),
+            (
+                GpuError::SurfaceUnsupported("a".into()),
+                r#"SurfaceUnsupported("a")"#,
+            ),
+            (GpuError::Unsupported("b".into()), r#"Unsupported("b")"#),
+            (GpuError::Map("c".into()), r#"Map("c")"#),
+        ] {
+            assert_eq!(format!("{error:?}"), text);
+        }
+    }
 
     #[test]
     fn headless_creation_future_is_send() {

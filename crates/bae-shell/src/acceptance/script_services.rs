@@ -4,6 +4,89 @@ use egui_kittest::kittest::Queryable as _;
 use serde_json::json;
 
 #[test]
+fn scripts_can_walk_pins_selected_with_the_puppet_tool() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = desktop(dir.path());
+    run(
+        &mut h,
+        r#"
+        var c = app.project.items.addComp("Pins", 300, 240, 1, 4, 25);
+        c.layers.addSolid([1,1,1], "Card", 300, 240, 1);
+        c.openInViewer();
+    "#,
+    );
+    let comp = query::comps(h.state().stage())[0].clone();
+    let layer = query::comp_layers(h.state().stage(), &comp)[0].clone();
+    h.state()
+        .app
+        .resource::<bae_ui_motion::SharedTools>()
+        .unwrap()
+        .lock()
+        .set(bae_ui_motion::Tool::PuppetPosition);
+    for y in [20, 100, 180] {
+        h.state_mut().doc.run(&Invocation::with_params(
+            "puppet.add_pin",
+            json!({
+                "layer": layer, "at": [80, y]
+            }),
+        ));
+    }
+    let effect = bae_motion::effect::effects_of(h.state().stage(), &layer)[0].clone();
+    let pins = bae_motion::puppet::pins_of(h.state().stage(), &effect);
+    for (picked, expected) in [
+        (vec![], ""),
+        (
+            vec![1],
+            "2:ADBE FreePin3,5:ADBE FreePin3 Mesh Atom,7:ADBE FreePin3 PosPin Atom",
+        ),
+        (
+            vec![2, 1, 0],
+            "2:ADBE FreePin3,5:ADBE FreePin3 Mesh Atom,7:ADBE FreePin3 PosPin Atom,8:ADBE FreePin3 PosPin Position,7:ADBE FreePin3 PosPin Atom,8:ADBE FreePin3 PosPin Position,7:ADBE FreePin3 PosPin Atom,8:ADBE FreePin3 PosPin Position",
+        ),
+    ] {
+        {
+            let session = h.state().session();
+            let mut s = session.lock();
+            s.open_comp(&comp);
+            s.selected_layers = vec![layer.clone()];
+            s.selected_props = pins
+                .iter()
+                .filter(|_| picked.len() > 1)
+                .map(|p| (p.clone(), "position".into()))
+                .collect();
+            s.selected_groups = picked
+                .into_iter()
+                .map(|i: usize| format!("{layer}#{}", pins[i]))
+                .collect();
+        }
+        run(
+            &mut h,
+            &format!(
+                r#"
+            var c = app.project.activeItem, l = c.selectedLayers[0];
+            if (c.selectedLayers.length !== 1 || !l) throw Error("layer");
+            var pins = l.effect(1).arap.mesh(1).deform;
+            if ([pins(1).position.value[1],pins(2).position.value[1],pins(3).position.value[1]].join() !== "180,100,20")
+                throw Error("wrong tool pin order");
+            function check(items) {{
+                var names = [];
+                for (var i = 0; i < items.length; ++i) {{
+                    var p = items[i];
+                    for (var n = 1; n <= p.propertyDepth; ++n)
+                        if (!p.propertyGroup(n)) throw Error("missing parent " + n);
+                    if (p.propertyGroup(p.propertyDepth + 1) !== null) throw Error("past layer");
+                    names.push(p.propertyDepth + ":" + p.matchName);
+                }}
+                if (names.join() !== "{expected}") throw Error("groups " + names.join());
+            }}
+            check(c.selectedProperties); check(l.selectedProperties);
+        "#
+            ),
+        );
+    }
+}
+
+#[test]
 fn script_locale_follows_the_desktop_in_file_and_session_runs() {
     let dir = tempfile::tempdir().unwrap();
     let mut ui = desktop_with(dir.path(), false);
@@ -265,6 +348,41 @@ fn scripts_save_frames_sample_past_the_layer_and_quit() {
     assert!(quit.load(std::sync::atomic::Ordering::Relaxed));
 }
 
+/// The numbers older scripts call menu commands by: the nine layer styles, read right after,
+/// Remove All, the settings page they send the user to; and one there is not stops no script.
+#[test]
+fn scripts_run_menu_commands_by_their_older_numbers() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = desktop_with(dir.path(), false);
+    run(
+        &mut h,
+        r#"
+        var c = app.project.items.addComp("S", 200, 200, 1, 2, 25), l = c.layers.addSolid([1, 0, 0], "s", 50, 50, 1);
+        c.openInViewer(); l.selected = true;
+        function on() {
+            for (var g = l.property("ADBE Layer Styles"), o = [], i = 2; i <= g.numProperties; i++) if (g.property(i).enabled) o.push(g.property(i).matchName.split("/")[0]);
+            return o;
+        }
+        for (var id = 9000; id <= 9008; id++) {
+            app.executeCommand(id);
+            if (on().length !== id - 8999) throw Error(id + ": " + on());
+            if (id === 9000 && on()[0] !== "dropShadow") throw Error("the first: " + on());
+        }
+        app.executeCommand(3744);
+        if (on().length) throw Error("left: " + on());
+        app.executeCommand(123456789);
+        l.name = "still running";
+        app.executeCommand(2359);
+        "#,
+    );
+    let names = |h: &Ui| {
+        let stage = h.state().doc.stage();
+        let layers = query::comp_layers(stage, &query::comps(stage)[0]);
+        query::display_name(&stage.prim(&layers[0]).unwrap())
+    };
+    assert_eq!(names(&h), "still running");
+}
+
 /// FMT's shape merge: `executeCommand` Copy and Paste of selected shape
 /// groups inside the run (the result read at once); a shape layer's pixels
 /// for `sampleImage`; `project.close(DO_NOT_SAVE_CHANGES)` closes at once, so
@@ -329,6 +447,199 @@ fn scripts_copy_paste_groups_sample_shapes_and_close_before_quitting() {
     );
     assert!(query::comps(h.state().doc.stage()).is_empty());
     assert!(!h.state().doc.is_dirty());
+}
+
+/// `app.executeCommand` between `beginUndoGroup` and `endUndoGroup` is undone
+/// with the rest (AE), whether the script has the app's window or a session.
+#[test]
+fn a_menu_command_a_script_runs_is_part_of_its_undo_step() {
+    use super::monkey::{difference, lines};
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = desktop(dir.path());
+    let app = &h.state().app;
+    let actions = app.resource::<bae_ui::Actions>().unwrap().clone();
+    let desktop = app.resource::<bae_ui_motion::script_services::Desktop>();
+    desktop.unwrap().use_actions(move |inv| actions.send(inv));
+    run(
+        &mut h,
+        "var c = app.project.items.addComp('S', 200, 100, 1, 2, 25); \
+         c.layers.addSolid([1, 0, 0], 'a', 50, 50, 1); c.openInViewer();",
+    );
+    let source = r#"
+        app.beginUndoGroup("Both");
+        var layer = app.project.activeItem.layer(1);
+        layer.property("Opacity").setValue(50);
+        layer.selected = true;
+        app.executeCommand(app.findMenuCommandId("Fit to Comp"));
+        app.endUndoGroup();
+    "#;
+    for params in [
+        json!({"source": source, "interactive": true}),
+        json!({"source": source, "session": "main"}),
+    ] {
+        h.state_mut().doc.clear_undo();
+        let before = lines(h.state().stage());
+        run_with(&mut h, params);
+        settle(&mut h);
+        let layer = h.state().layers()[0].clone();
+        let stage = h.state().stage();
+        let scale =
+            query::attr_spec(stage, &layer, "transform:scale").and_then(|s| s.value.clone());
+        assert_eq!(scale, Some(bae_model::Value::Vec3([400.0, 200.0, 100.0])));
+        assert_eq!(h.state().doc.undo_state().0.as_deref(), Some("Both"));
+        h.state_mut().dispatch(Invocation::new(ids::UNDO));
+        settle(&mut h);
+        assert_eq!(difference(&before, &lines(h.state().stage())), None);
+        assert_eq!(h.state().doc.undo_state().0, None);
+    }
+}
+
+/// A panel turns text into shapes: its script selects a copy of the text layer, runs the menu
+/// command, takes the new layer from the selection and removes the copy, all in one
+/// `evalScript`. (0.2.11 ran the command after the script, when the copy was gone: "Select a
+/// text layer first".) As in AE: the command works on what the script has just selected, the
+/// script goes on with what it made, and all of it is one undo step.
+#[test]
+fn a_menu_command_is_done_before_its_script_goes_on() {
+    use super::monkey::{difference, lines};
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = desktop(dir.path());
+    let app = &h.state().app;
+    let actions = app.resource::<bae_ui::Actions>().unwrap().clone();
+    let desktop = app.resource::<bae_ui_motion::script_services::Desktop>();
+    desktop.unwrap().use_actions(move |inv| actions.send(inv));
+    run(
+        &mut h,
+        "var c = app.project.items.addComp('S', 200, 100, 1, 2, 25); \
+         c.layers.addText('Words').name = 'Words'; c.layers.addSolid([1, 0, 0], 'Solid', 50, 50, 1); \
+         c.openInViewer();",
+    );
+    let source = r#"
+        app.beginUndoGroup("Shapes");
+        var c = app.project.activeItem, words = c.layer("Words"), copy = words.duplicate();
+        for (var i = 1; i <= c.numLayers; i++) c.layer(i).selected = false;
+        copy.selected = true;
+        c.time = 1;
+        app.executeCommand(app.findMenuCommandId("Create Shapes from Text"));
+        var made = c.selectedLayers[0];
+        if (!(made instanceof ShapeLayer) || c.numLayers !== 4)
+            throw Error("selected " + made.name + ", layers " + c.numLayers);
+        copy.remove();
+        made.name = "Made";
+        made.property("Opacity").setValue(50);
+        app.executeCommand(app.findMenuCommandId("Fit to Comp"));
+        if (made.property("Scale").value[0] === 100) throw Error("not fitted");
+        made.selected = false;
+        app.endUndoGroup();
+    "#;
+    for params in [
+        json!({"source": source, "session": "main"}),
+        json!({"source": source, "interactive": true}),
+    ] {
+        h.state_mut().doc.clear_undo();
+        let before = lines(h.state().stage());
+        run_with(&mut h, params);
+        settle(&mut h);
+        assert_eq!(h.state().layer_names(), ["Solid", "Made", "Words"]);
+        assert_eq!(h.state().doc.undo_state().0.as_deref(), Some("Shapes"));
+        h.state_mut().dispatch(Invocation::new(ids::UNDO));
+        settle(&mut h);
+        assert_eq!(difference(&before, &lines(h.state().stage())), None);
+        assert_eq!(h.state().doc.undo_state().0, None);
+    }
+}
+
+/// Undo and Redo by script are done at once too (AE 26.2.1): between undo groups, and inside an
+/// open one.
+#[test]
+fn undo_by_script_is_done_before_the_script_goes_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = desktop(dir.path());
+    let source = r#"
+        var c = app.project.items.addComp("U", 200, 200, 1, 4, 25), l = c.layers.addSolid([1, 0, 0], "s", 50, 50, 1);
+        c.openInViewer();
+        0
+    "#;
+    let mut page = |source: &str| {
+        let params = json!({"session": "main", "source": source});
+        let report = h.state_mut().run_script(params, true).1;
+        assert_eq!(
+            report["error"],
+            serde_json::Value::Null,
+            "{source}: {report}"
+        );
+        report["result"].clone()
+    };
+    page(source);
+    page("l.property('Opacity').setValue(70); 0");
+    page("l.property('Opacity').setValue(40); 0");
+    let said = page(
+        "var said = [], p = l.property('Opacity'); \
+         for (var i = 0; i < 2; i++) { app.executeCommand(16); said.push(p.value); } \
+         app.executeCommand(2035); said.push(p.value); said.join()",
+    );
+    assert_eq!(said, json!("70,100,70"));
+    let said = page(
+        "app.beginUndoGroup('open'); p.setValue(30); app.executeCommand(16); \
+         said = [p.value]; l.property('Rotation').setValue(5); app.endUndoGroup(); \
+         said.push(p.value, l.property('Rotation').value); app.executeCommand(16); \
+         said.push(p.value, l.property('Rotation').value); said.join()",
+    );
+    assert_eq!(said, json!("70,70,5,70,0"));
+}
+
+/// The menu commands that work on the selection, each chosen by a script right after it made
+/// a comp, set the time and selected something: what they do, and what the script then reads,
+/// are After Effects' (26.2.1, `menu-commands.ae.txt`). In an extension's page, with the
+/// Project panel in front as the dock has it: a click in a page is not heard there.
+#[test]
+fn menu_commands_by_script_do_what_they_do_in_after_effects() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = desktop(dir.path());
+    h.state_mut().workspace.focus_panel("project");
+    let source = include_str!("../../../../crates/bae-script/tests/compat/menu-commands.jsx");
+    let expected = include_str!("../../../../crates/bae-script/tests/compat/menu-commands.ae.txt");
+    let params = json!({"session": "main", "source": source, "time_limit": PATIENCE.as_secs()});
+    let report = h.state_mut().run_script(params, true).1;
+    assert_eq!(report["error"], serde_json::Value::Null, "{report}");
+    let said = report["result"].as_str().unwrap_or_default();
+    // The fixture uses ArialMT. A substitute changes the outlines and text bounds.
+    // Keep checking layer creation, order, selection and the rest of both commands.
+    let arial = bae_text::FontSystem::new().font_file("ArialMT").is_some();
+    fn without_geometry(line: &str) -> Option<(&str, &str)> {
+        let marker = if line.starts_with("2933 Create Masks from Text @text:") {
+            ", masks Mask "
+        } else if line.starts_with("10312 Center Anchor Point @text:") {
+            "anchorPoint 0,0,0 > "
+        } else {
+            return None;
+        };
+        let (before, rest) = line.split_once(marker)?;
+        let (_, after) = rest.split_once('}')?;
+        Some((before, after))
+    }
+    let other: Vec<String> = expected
+        .lines()
+        .zip(said.lines())
+        .filter(|(ae, ours)| {
+            ae != ours
+                && (arial
+                    || !matches!((without_geometry(ae), without_geometry(ours)),
+                        (Some(a), Some(b)) if a == b))
+        })
+        .map(|(ae, ours)| format!("AE  {ae}\nBAE {ours}\n"))
+        .collect();
+    assert!(
+        other.is_empty(),
+        "{} others:\n{}",
+        other.len(),
+        other.join("\n")
+    );
+    assert_eq!(said.lines().count(), expected.lines().count());
+    assert_eq!(
+        h.state().workspace.focused_kind().as_deref(),
+        Some("project")
+    );
 }
 
 #[test]
@@ -430,6 +741,34 @@ fn jsx_render_waits_for_all_output_modules() {
         let image = std::fs::read(dir.path().join(name)).unwrap();
         assert!(image.starts_with(b"\x89PNG\r\n\x1a\n"));
     }
+}
+
+#[test]
+fn removed_references_in_the_render_queue() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = desktop(dir.path());
+    run(
+        &mut h,
+        r#"
+        function gone(o, key) {
+            if (isValid(o) || Object.isValid(o)) throw Error("still valid: " + key);
+            try { var read = o[key]; throw Error("read " + key); }
+            catch (e) {
+                if (e.name !== "ReferenceError" || e.number !== 45 ||
+                    (e.message !== "Object is invalid" && e.message !== "对象无效")) throw e;
+            }
+        }
+        var c = app.project.items.addComp("C", 32, 32, 1, 1, 1), q = app.project.renderQueue;
+        var item = q.items.add(c), a = item.outputModule(1), b = item.outputModules.add();
+        var copy = q.item(1).outputModule(1);
+        a.remove();
+        gone(copy, "file"); gone(a, "name");
+        if (!isValid(b) || item.outputModule(1) !== b || !b.name) throw Error("sibling lost");
+        var other = q.item(1);
+        item.remove();
+        gone(other, "status"); gone(item, "comp"); gone(item, "numOutputModules"); gone(b, "name");
+        "#,
+    );
 }
 
 /// The scripts that run or wait.
@@ -860,6 +1199,100 @@ fn jsx_include_and_eval_file_run_other_scripts() {
     );
 }
 
+/// A real docked panel through the pointer, the event queue and the script
+/// runtime. A second click listener must not undo the first one's toggle.
+#[test]
+fn scriptui_each_click_reaches_its_listener_once() {
+    use egui::{Event, Modifiers, PointerButton};
+    let mut icon = Vec::new();
+    let mut png = png::Encoder::new(&mut icon, 4, 4);
+    png.set_color(png::ColorType::Rgba);
+    let mut writer = png.write_header().unwrap();
+    writer
+        .write_image_data(&[70, 120, 200, 255].repeat(16))
+        .unwrap();
+    writer.finish().unwrap();
+    let icon: String = icon.iter().map(|b| format!("\\x{b:02x}")).collect();
+    let dir = tempfile::tempdir().unwrap();
+    let dirs = bae_platform::AppDirs::under_root(dir.path());
+    let folder = dirs.data.join("Scripts/ScriptUI Panels");
+    std::fs::create_dir_all(&folder).unwrap();
+    let script = r#"(function(panel) {
+        var top = panel.add("statictext",[10,10,250,30],"Events");
+        var data = "PICTURE";
+        function watch(button) {
+            button.onClick = function() { top.text += "A"; };
+            button.addEventListener("click",function(e) {
+                top.text += e.altKey ? "a" : (e.shiftKey ? "s" : (e.ctrlKey ? "c" : e.button));
+            });
+        }
+        watch(panel.add("button",[10,40,58,72],"Test"));
+        watch(panel.add("iconbutton",[70,40,102,72],data));
+        watch(panel.add("image",[114,40,146,72],data));
+    })(this);"#;
+    std::fs::write(folder.join("Click.jsx"), script.replace("PICTURE", &icon)).unwrap();
+    let mut builder = AppBuilder::new();
+    builder.insert_resource(dirs);
+    let mut h = gui_with(Gui::with_app(crate::assemble_modules(builder).build()));
+    let id = h
+        .state()
+        .menu_items()
+        .into_iter()
+        .find(|i| i.title == "Click.jsx")
+        .unwrap()
+        .id;
+    assert!(h.state_mut().menu(&id));
+    let wait = |h: &mut Ui, expected: &str| {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        loop {
+            let shown = find_texts(h, |text| text == expected);
+            if let Some(rect) = shown.first() {
+                return *rect;
+            }
+            assert!(std::time::Instant::now() < until, "never saw {expected}");
+            settle(h);
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+    };
+    let mut expected = String::from("Events");
+    let title = wait(&mut h, &expected);
+    for dx in [24., 76., 120.] {
+        let pos = egui::pos2(title.min.x + dx, title.center().y + 36.);
+        drag(&mut h, pos, pos + egui::vec2(0., 54.), Modifiers::NONE);
+        click_at(&mut h, pos);
+        expected.push_str("A0");
+        wait(&mut h, &expected);
+        for (button, digit) in [
+            (PointerButton::Secondary, '2'),
+            (PointerButton::Middle, '1'),
+        ] {
+            for pressed in [true, false] {
+                send(
+                    &mut h,
+                    Event::PointerButton {
+                        pos,
+                        button,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                );
+            }
+            expected.push(digit);
+            wait(&mut h, &expected);
+        }
+    }
+    let pos = egui::pos2(title.min.x + 76., title.center().y + 36.);
+    for (keys, code) in [
+        (Modifiers::ALT, "Aa"),
+        (Modifiers::SHIFT, "As"),
+        (Modifiers::CTRL, "Ac"),
+    ] {
+        click_at_mods(&mut h, pos, keys);
+        expected.push_str(code);
+        wait(&mut h, &expected);
+    }
+}
+
 /// As in AE, a docked panel that never calls `layout.layout()` shows its
 /// controls at their bounds and leaves out those without; a number given as
 /// a control's text shows as text; an iconbutton draws
@@ -921,8 +1354,8 @@ fn scriptui_panel_controls_sit_at_their_bounds_with_icons_and_hover() {
     assert!(find_texts(&h, |t| t == "Without bounds").is_empty());
     // A number as the text shows as text, as in AE.
     wait_for(&mut h, "4217");
-    // The 4×4 icon, centered in the 32×32 button.
-    let center = top.min + egui::vec2(16.0, 76.0);
+    // The 4×4 icon, centered in the 32×32 button; the label is in the middle of its 20 pixels.
+    let center = egui::pos2(top.min.x + 16.0, top.center().y + 66.0);
     let textured = |shape: &egui::Shape| match shape {
         egui::Shape::Mesh(m) => {
             m.texture_id != egui::TextureId::default() && m.calc_bounds().contains(center)
@@ -1046,6 +1479,49 @@ fn scripts_read_the_timeline_selection_and_measure_layers() {
     assert_eq!(h.state().session().lock().active_comp, Some(other));
 }
 
+/// Whether a comp is the panel in front, which alone has its menu.
+fn comp_in_front(h: &Ui) -> bool {
+    let of = |l: &str| l.starts_with("Composition") && l.ends_with("Panel Menu");
+    h.query_by(|n| n.label().as_deref().is_some_and(of))
+        .is_some()
+}
+
+/// `comp.openInViewer()` brings the comp's panel to the front whatever was there, also for the
+/// comp that was open already, and it has the keyboard then (AE 26.2.1).
+#[test]
+fn a_comp_a_script_opens_comes_to_the_front() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = desktop(dir.path());
+    // (As the window does when it is made.)
+    let app = &h.state().app;
+    let actions = app.resource::<bae_ui::Actions>().unwrap().clone();
+    let desktop = app.resource::<bae_ui_motion::script_services::Desktop>();
+    desktop.unwrap().use_actions(move |inv| actions.send(inv));
+    let open = "var c = app.project.items.addComp('Film', 100, 100, 1, 5, 25); c.openInViewer();";
+    run(&mut h, open);
+    settle(&mut h);
+    assert!(comp_in_front(&h));
+    for other in ["footage", "layer", "flowchart"] {
+        h.state_mut().dispatch(Invocation::with_params(
+            bae_ui::action::ids::OPEN_PANEL,
+            json!({"id": other}),
+        ));
+        settle(&mut h);
+        assert!(!comp_in_front(&h), "{other} is");
+        let again = r#"var v = app.project.activeItem.openInViewer();
+            if (v.type !== ViewerType.VIEWER_COMPOSITION || !v.active) throw Error("viewer");"#;
+        run(&mut h, again);
+        settle(&mut h);
+        assert!(comp_in_front(&h), "over {other}");
+        // The spacebar is the comp's, not the footage's.
+        key(&mut h, Modifiers::NONE, Key::Space);
+        assert!(h.state().is_playing(), "over {other}");
+        key(&mut h, Modifiers::NONE, Key::Space);
+        settle(&mut h);
+        assert!(!h.state().is_playing());
+    }
+}
+
 /// A script session (a CEP page's `evalScript`) shows the system's folder
 /// and file dialogs, as in AE; ScriptUI windows stay unavailable there.
 #[test]
@@ -1110,7 +1586,7 @@ fn windows_script_text_encodings_and_line_feeds() {
         save("中文 3.txt", "UTF-8", "Macintosh");
         var f = new File("bom.txt");
         if (!f.open("r")) throw Error(f.error);
-        check(f.read(), "中文\r\n");
+        check(f.read(), "中文\n");
         f.close();
         "#,
     );
@@ -1338,12 +1814,8 @@ fn a_script_saves_an_ae_project_and_hears_what_is_not_in_it() {
     assert!(dialogs.unexpected.is_empty() && dialogs.errors.is_empty());
 }
 
-/// An agent's script saves after it ran; the agent's reply waits for that and
-/// says what is not in the file, or why there is none.
-#[test]
-fn an_agent_hears_how_its_scripts_save_went() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut h = desktop(dir.path());
+/// An AI in the app: runs its `script_run`s through its interface, and says what each saved.
+fn agent_of(h: &Ui) -> impl Fn(&mut Ui, String) -> serde_json::Value + use<> {
     let (send, asked) = std::sync::mpsc::channel();
     h.state()
         .app
@@ -1355,7 +1827,7 @@ fn an_agent_hears_how_its_scripts_save_went() {
     let server =
         bae_agent::BaeMcpServer::with_host(mailbox.clone(), crate::agent_host::app_options());
     // As `Shell::run_agent_calls`, and the app's actions after it.
-    let call = |h: &mut Ui, source: String| {
+    move |h: &mut Ui, source: String| {
         let server = server.clone();
         let reply =
             std::thread::spawn(move || server.call("script_run", json!({"source": source})));
@@ -1373,7 +1845,64 @@ fn an_agent_hears_how_its_scripts_save_went() {
         let reply = reply.structured.unwrap();
         assert_eq!(reply["output"]["error"], serde_json::Value::Null, "{reply}");
         reply["saved"].clone()
+    }
+}
+
+/// An AI's script opens a comp, a layer and footage while the user is in another panel: the comp
+/// is the active one, but the panel in front and the keyboard stay the user's.
+#[test]
+fn an_agents_script_leaves_the_panels_as_they_are() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = desktop(dir.path());
+    let two = "app.project.items.addComp('One', 100, 100, 1, 5, 25).openInViewer();
+        var c = app.project.items.addComp('Two', 100, 100, 1, 5, 25);
+        c.layers.addSolid([1, 0, 0], 'Red', 50, 50, 1);";
+    run(&mut h, two);
+    settle(&mut h);
+    let front = |h: &mut Ui, panel: &str| {
+        h.state_mut().dispatch(Invocation::with_params(
+            bae_ui::action::ids::OPEN_PANEL,
+            json!({"id": panel}),
+        ));
+        settle(h);
     };
+    let call = agent_of(&h);
+    // (The solid is footage to a script.)
+    let script = |opens: &str| {
+        format!(
+            "for (var i = 1; i <= app.project.numItems; i++) {{
+                var c = app.project.item(i);
+                if (c instanceof CompItem && c.name === 'Two') {{ {opens}; break; }}
+            }} 1"
+        )
+    };
+    front(&mut h, "footage");
+    assert!(!comp_in_front(&h));
+    call(&mut h, script("c.openInViewer()"));
+    settle(&mut h);
+    let active = h.state().session().lock().active_comp.clone().unwrap();
+    assert_eq!(query::display_name_of(h.state().stage(), &active), "Two");
+    assert!(!comp_in_front(&h));
+    key(&mut h, Modifiers::NONE, Key::Space);
+    assert!(!h.state().is_playing(), "the keyboard went to the comp");
+    front(&mut h, "composition");
+    for opens in [
+        "c.layer(1).openInViewer()",
+        "c.layer(1).source.openInViewer()",
+    ] {
+        call(&mut h, script(opens));
+        settle(&mut h);
+        assert!(comp_in_front(&h), "{opens}");
+    }
+}
+
+/// An agent's script saves after it ran; the agent's reply waits for that and
+/// says what is not in the file, or why there is none.
+#[test]
+fn an_agent_hears_how_its_scripts_save_went() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = desktop(dir.path());
+    let call = agent_of(&h);
     let save = |file: &str| {
         let file = json!(dir.path().join(file));
         format!("app.project.save(new File({file})); 1")

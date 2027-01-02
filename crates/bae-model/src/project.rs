@@ -20,7 +20,7 @@
 //! saves as before ([`ProjectContents::upgrade_folder`] makes it one file).
 
 use crate::ColdSort as _;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -35,16 +35,33 @@ use crate::path::PrimPath;
 use crate::stage::Stage;
 use crate::sublayer::Sublayer;
 
+/// File > Project Settings > Audio. Stored as a float in the existing AEP field.
+pub const AUDIO_RATE: &str = "ae:audioSampleRate";
+pub const AUDIO_RATES: [u32; 5] = [22_050, 32_000, 44_100, 48_000, 96_000];
+
+/// Preserve rates imported from other versions, including those outside the menu.
+pub fn audio_rate(stage: &Stage) -> u32 {
+    PrimPath::new("/project")
+        .ok()
+        .and_then(|path| stage.prim(&path))
+        .and_then(|v| v.value(AUDIO_RATE))
+        .and_then(crate::Value::as_f64)
+        .filter(|rate| (8000.0..=192000.0).contains(rate))
+        .map_or(48_000, |rate| rate.round() as u32)
+}
+
+mod compact;
 mod container;
+pub use compact::HistoryRewrite;
 mod contents;
 mod tail;
 
-pub use container::{CopyProgress, ProjectDocs, file_id, project_zip, tidy};
+pub use container::{CopyProgress, ProjectDocs, file_id, project_entry, project_zip, tidy};
 use contents::Origin;
 pub use contents::{
     ProjectContents, Saved, SideDocs, SideFolder, Upgrade, WriteJob, files_not_in, write_side_docs,
 };
-pub use tail::{ProjectZip, SavingLock, open_zip, write_at_end_from};
+pub use tail::{ProjectZip, SavingLock, open_zip, write_at_end_from, zip_entry};
 
 /// `format` value of `project.json`.
 pub const PROJECT_FORMAT: &str = "bae.project";
@@ -200,7 +217,7 @@ impl Default for ProjectManifest {
 
 /// Parse `project.json`, running migrations from older versions.
 pub fn parse_manifest(bytes: &[u8]) -> Result<ProjectManifest, ProjectError> {
-    let json: Json = crate::read_json(bytes).map_err(|e| ProjectError::Manifest(e.to_string()))?;
+    let json = crate::read_json_value(bytes).map_err(|e| ProjectError::Manifest(e.to_string()))?;
     let json = migrate(json, MIGRATIONS)?;
     serde_json::from_value(json).map_err(|e| ProjectError::Manifest(e.to_string()))
 }
@@ -351,6 +368,10 @@ impl Project {
                 .map(|l| (l.id().clone(), l.doc().clone()))
                 .collect(),
             skipped: self.skipped.clone(),
+            archive_of: stage
+                .sublayers()
+                .find_map(Sublayer::checkpoint_archive)
+                .map(Path::to_owned),
             files_of: self.location().map(Path::to_owned),
             holds_files: self.origin.as_ref().is_some_and(|o| o.holds_files),
             origin: self.origin.clone(),
@@ -366,6 +387,40 @@ impl Project {
     /// the next save would leave out again what it does not have.
     pub fn saved(&mut self, saved: &Saved) {
         self.take_in(saved, true);
+        self.stage.join_left_twins();
+    }
+
+    /// Whether the project has more than what `saved` wrote. Right after
+    /// [`Project::saved`] that is what putting together others' and ours
+    /// changed ([`Stage::join_left_twins`]): the file has it once the project
+    /// is saved again.
+    pub fn goes_beyond(&self, saved: &Saved) -> bool {
+        self.stage.sublayers().any(|layer| {
+            let written = saved.version(layer.id());
+            !written.is_some_and(|v| v.includes_vv(&layer.version()))
+        })
+    }
+
+    /// Saves again where it is while the last save, `saved`, took in what had
+    /// to be put together with ours. Everything is in the file without that,
+    /// too, and whoever opens it puts it together, so this does not fail.
+    pub fn settle(&mut self, mut saved: Saved) {
+        // (Others who save all the time may bring more every time.)
+        for _ in 0..3 {
+            if !self.goes_beyond(&saved) {
+                break;
+            }
+            self.sync_manifest();
+            let path = saved.path.clone();
+            match self.contents().write(&path, WriteJob::default()) {
+                Ok(again) => saved = again,
+                Err(error) => {
+                    tracing::warn!("{}: not put together: {error}", path.display());
+                    break;
+                }
+            }
+            self.saved(&saved);
+        }
     }
 
     /// [`Project::saved`] of a project edited together (bae-sync): the
@@ -406,10 +461,20 @@ impl Project {
             origin.stamp = None;
         }
         self.origin = Some(origin);
+        self.follow_archive(&saved.path);
+    }
+
+    fn follow_archive(&mut self, path: &Path) {
+        for layer in self.stage.sublayers.values_mut() {
+            if layer.doc().is_shallow() {
+                layer.use_checkpoint_archive(path);
+            }
+        }
     }
 
     /// The project's file has another name or place now, and is the same one.
     pub fn moved_to(&mut self, path: &Path) {
+        self.follow_archive(path);
         if let Some(origin) = &mut self.origin {
             origin.path = path.to_owned();
         }
@@ -438,6 +503,7 @@ impl Project {
         self.sync_manifest();
         let saved = self.contents().write(path.as_ref(), WriteJob::default())?;
         self.saved(&saved);
+        self.settle(saved);
         Ok(())
     }
 
@@ -591,6 +657,180 @@ pub fn sublayer_file(id: &SublayerId) -> String {
     format!("{SUBLAYERS}/{}.{SUBLAYER_EXT}", id.as_str())
 }
 
+// Older BAE projects stored distance from white. Only the exact static
+// white/zero pair is unambiguous enough to repair. AE imports do not pass
+// through the native project reader. Nothing is written to disk until Save.
+fn restore_white_mattes(stage: &mut Stage) {
+    use crate::commands::{SetAttr, SetAttrParams};
+    use crate::{AuthorId, Command, CommandError, Value};
+
+    let mut fixes = Vec::new();
+    for layer in stage.sublayers() {
+        for path in layer.paths_with("param:0031") {
+            let Some(prim) = stage.prim(path) else {
+                continue;
+            };
+            if prim.attr_source("param:0031") == Some(layer.id())
+                && crate::effect::static_unmult_matte(&prim) == Some((2, 0.))
+            {
+                // Keep an overriding white menu from changing the black
+                // matte underneath it when the override is removed.
+                let menu = prim.attr_source("param:0030");
+                let target = stage
+                    .layer_stack()
+                    .iter()
+                    .find(|id| *id == layer.id() || Some(*id) == menu)
+                    .unwrap_or(layer.id());
+                fixes.push((target.clone(), path.clone()));
+            }
+        }
+    }
+    if fixes.is_empty() {
+        return;
+    }
+    let target = stage.edit_target().clone();
+    let result = stage.transact(&AuthorId::system(), "Restore White Mattes", |tx| {
+        tx.allow_locked(|tx| {
+            for (layer, path) in fixes {
+                tx.set_edit_target(&layer)?;
+                SetAttr.run(
+                    tx,
+                    SetAttrParams {
+                        path,
+                        attr: "param:0031".into(),
+                        value: Value::Float(1.),
+                    },
+                )?;
+            }
+            Ok::<_, CommandError>(())
+        })
+    });
+    // The edit target is session state and is not rolled back with the edits.
+    stage
+        .set_edit_target(&target)
+        .expect("existing edit target");
+    if let Err(error) = result {
+        tracing::warn!("Restoring saved Unmult levels: {error}");
+    }
+}
+
+// Native Numbers effects used panel order through 0.2.16. AE imports already
+// stored the suffix of each match name, even on a type mismatch. A file with
+// a retained AE definition can also contain native instances. In that case
+// require positive evidence per instance. Always reject mixed layouts.
+fn restore_numbers(stage: &mut Stage) {
+    use crate::effect::param_attr;
+    use crate::{AuthorId, Op, PrimType, Value};
+
+    let has_definition = PrimPath::new("/project")
+        .ok()
+        .and_then(|path| stage.prim(&path))
+        .is_some_and(|p| p.attr("ae:effect_definition:ADBE_Numbers2").is_some());
+    let ids = [
+        (6, 7),
+        (7, 12),
+        (9, 14),
+        (10, 13),
+        (11, 6),
+        (12, 10),
+        (13, 11),
+        (14, 9),
+    ];
+    let mut fixes = Vec::new();
+    for layer in stage.sublayers() {
+        'effect: for path in layer.paths_with("match_name") {
+            if layer
+                .attr(path, "match_name")
+                .and_then(|a| a.value.as_ref())
+                .and_then(Value::as_str)
+                != Some("ADBE Numbers2")
+            {
+                continue;
+            }
+            let Some(prim) = stage.prim(path) else {
+                continue;
+            };
+            if !prim.is_a(&PrimType::EFFECT) || prim.attr_source("match_name") != Some(layer.id()) {
+                continue;
+            }
+            // New native effects store typed defaults at the new IDs. An old
+            // native effect might only have, for example, size at 0011.
+            let mut legacy = !has_definition;
+            for l in stage.sublayers() {
+                for (id, _) in ids {
+                    let Some(a) = l.attr(path, &param_attr(id)) else {
+                        continue;
+                    };
+                    for v in a.value.iter().chain(a.keyframes.values().map(|k| &k.value)) {
+                        match (id, v) {
+                            (6, Value::Vec2(_)) | (9, Value::Color(_)) | (14, Value::Bool(_)) => {
+                                legacy = true
+                            }
+                            (7, Value::Int(_))
+                            | (10..=12, Value::Float(_))
+                            | (13, Value::Bool(_)) => (),
+                            _ => continue 'effect,
+                        }
+                    }
+                }
+            }
+            if !legacy {
+                continue;
+            }
+            let old_defaults = [
+                (4, Value::Int(0)),
+                (8, Value::Color([1.; 4])),
+                (9, Value::Bool(true)),
+                (11, Value::Bool(false)),
+                (13, Value::Float(1.)),
+                (14, Value::Color([0., 0., 0., 1.])),
+            ];
+            let mut replace = |l: &crate::SublayerId, attr, spec| {
+                fixes.push((
+                    l.clone(),
+                    Op::SetAttr {
+                        path: path.clone(),
+                        attr,
+                        spec,
+                    },
+                ));
+            };
+            // Snapshot the whole permutation before replacing any opinion.
+            for l in stage.sublayers() {
+                for (from, to) in ids {
+                    let spec = l.attr(path, &param_attr(from));
+                    let attr = param_attr(to);
+                    if spec != l.attr(path, &attr) {
+                        replace(l.id(), attr, spec.cloned());
+                    }
+                }
+            }
+            for (to, default) in old_defaults {
+                let from = ids.iter().find(|(_, id)| *id == to).map_or(to, |p| p.0);
+                if prim.attr(&param_attr(from)).is_none() {
+                    replace(
+                        layer.id(),
+                        param_attr(to),
+                        Some(crate::AttrSpec::with_value(default)),
+                    );
+                }
+            }
+        }
+    }
+    if fixes.is_empty() {
+        return;
+    }
+    if let Err(error) = stage.transact(&AuthorId::system(), "Restore Numbers parameters", |tx| {
+        tx.allow_locked(|tx| {
+            fixes
+                .into_iter()
+                .try_for_each(|(layer, op)| tx.apply_to(&layer, op))
+        })
+    }) {
+        tracing::warn!("Restoring saved Numbers parameters: {error}");
+    }
+}
+
 fn open_inner(
     path: &Path,
     options: &OpenOptions,
@@ -602,19 +842,13 @@ fn open_inner(
     let stamp = container::stamp(path);
     let container::Contents {
         manifest,
-        blobs,
+        sublayers,
+        skipped,
         id,
         holds_files,
         unfinished,
     } = if path.is_dir() {
-        let (manifest, blobs) = read_dir(path)?;
-        container::Contents {
-            manifest,
-            blobs,
-            id: None,
-            holds_files: false,
-            unfinished: false,
-        }
+        read_dir(path)?
     } else if path.is_file() {
         container::read(path).map_err(|e| e.of(path))?
     } else {
@@ -625,19 +859,6 @@ fn open_inner(
             "{}: the last save did not finish; this is the one before",
             path.display()
         );
-    }
-    let mut sublayers = Vec::with_capacity(manifest.layer_stack.len());
-    let mut skipped = Vec::new();
-    let mut keys = BTreeSet::new();
-    for id in &manifest.layer_stack {
-        if !keys.insert(id.file_key()) {
-            skipped.push(id.clone());
-            continue;
-        }
-        let bytes = blobs
-            .get(id)
-            .ok_or_else(|| ProjectError::MissingSublayer(id.clone()))?;
-        sublayers.push(Sublayer::from_snapshot(id.clone(), bytes)?);
     }
     let mut project = Project {
         stage: Stage::from_sublayers(sublayers)?,
@@ -653,6 +874,8 @@ fn open_inner(
         skipped,
         unfinished,
     };
+    restore_white_mattes(&mut project.stage);
+    restore_numbers(&mut project.stage);
     if options.load_references && chain.len() < MAX_PROJECT_DEPTH {
         chain.push(fs::canonicalize(path).unwrap_or_else(|_| path.to_owned()));
         let base = project.base_dir().map(Path::to_owned).unwrap_or_default();
@@ -664,7 +887,8 @@ fn open_inner(
             }
             // Missing or broken referenced projects stay unresolved instead of
             // failing the open; `Stage::unresolved_references` reports them.
-            if let Ok(other) = open_inner(&target, options, chain) {
+            if let Ok(mut other) = open_inner(&target, options, chain) {
+                other.stage.join_left_twins();
                 project.stage.attach_project(key, other.stage);
             }
         }
@@ -707,24 +931,52 @@ fn referenced_projects(stage: &Stage) -> Vec<String> {
     keys
 }
 
-type Blobs = BTreeMap<SublayerId, Vec<u8>>;
+/// Import each layer before decompressing the next. The document can keep
+/// slices of its snapshot, but the opener never retains a second copy.
+fn read_layers(
+    path: &Path,
+    manifest: &ProjectManifest,
+    mut read: impl FnMut(&SublayerId) -> Result<Option<Vec<u8>>, ProjectError>,
+) -> Result<(Vec<Sublayer>, Vec<SublayerId>), ProjectError> {
+    let mut sublayers = Vec::with_capacity(manifest.layer_stack.len());
+    let mut skipped = Vec::new();
+    let mut keys = BTreeSet::new();
+    for id in &manifest.layer_stack {
+        if !keys.insert(id.file_key()) {
+            skipped.push(id.clone());
+            continue;
+        }
+        let bytes = read(id)?.ok_or_else(|| ProjectError::MissingSublayer(id.clone()))?;
+        let mut layer = Sublayer::from_owned_snapshot(id.clone(), bytes)?;
+        if layer.doc().is_shallow() {
+            layer.use_checkpoint_archive(path);
+        }
+        sublayers.push(layer);
+    }
+    Ok((sublayers, skipped))
+}
 
-fn read_dir(dir: &Path) -> Result<(ProjectManifest, Blobs), ProjectError> {
+fn read_dir(dir: &Path) -> Result<container::Contents, ProjectError> {
     let manifest_path = dir.join(MANIFEST);
     if !manifest_path.is_file() {
         return Err(ProjectError::NotAProject(dir.to_owned()));
     }
     let manifest = parse_manifest(&fs::read(&manifest_path).map_err(io_err(&manifest_path))?)?;
-    let mut blobs = Blobs::new();
-    // A listed snapshot that is not there fails the open in `open_inner`
-    // (`MissingSublayer`): the project never opens without one of its layers.
-    for id in &manifest.layer_stack {
+    let (sublayers, skipped) = read_layers(dir, &manifest, |id| {
         let file = dir.join(sublayer_file(id));
-        if file.is_file() {
-            blobs.insert(id.clone(), fs::read(&file).map_err(io_err(&file))?);
+        if !file.is_file() {
+            return Ok(None);
         }
-    }
-    Ok((manifest, blobs))
+        fs::read(&file).map(Some).map_err(io_err(&file))
+    })?;
+    Ok(container::Contents {
+        manifest,
+        sublayers,
+        skipped,
+        id: None,
+        holds_files: false,
+        unfinished: false,
+    })
 }
 
 /// `path` as macOS and Windows compare file names ([`crate::file_key`]): a
@@ -1050,7 +1302,7 @@ fn extract_embedded(package: &Path, dir: &Path) -> Result<(), ProjectError> {
     let new_folder = !dir.is_dir();
     let mut folders: BTreeSet<PathBuf> = BTreeSet::new();
     for i in 0..zip.len() {
-        let mut entry = zip.by_index(i)?;
+        let mut entry = zip_entry(&mut zip, i)?;
         if is_project_data(entry.name_raw()) {
             continue;
         }
@@ -1091,7 +1343,7 @@ pub fn extract_baez(path: impl AsRef<Path>, dir: impl AsRef<Path>) -> Result<(),
     let file = fs::File::open(path).map_err(io_err(path))?;
     let mut zip = project_zip(&file, path)?;
     for i in 0..zip.len() {
-        let mut entry = zip.by_index(i)?;
+        let mut entry = zip_entry(&mut zip, i)?;
         let Some(rel) = entry.enclosed_name() else {
             continue;
         };
@@ -1210,6 +1462,83 @@ mod tests {
             parse_manifest(wrong.to_string().as_bytes()),
             Err(ProjectError::Manifest(_))
         ));
+    }
+
+    #[test]
+    fn owned_snapshot_imports_one_layer_before_reading_the_next() {
+        let root = SublayerId::root();
+        let other = SublayerId::new("other").unwrap();
+        let alias = SublayerId::new("OTHER").unwrap();
+        let path = Path::new("Film.bae");
+        let manifest = ProjectManifest {
+            layer_stack: vec![other.clone(), alias.clone(), root.clone()],
+            ..Default::default()
+        };
+        let mut read = Vec::new();
+        let failed = read_layers(path, &manifest, |id| {
+            read.push(id.clone());
+            Ok(Some(vec![0; 20]))
+        });
+        assert!(failed.is_err());
+        assert_eq!(read.as_slice(), std::slice::from_ref(&other));
+        read.clear();
+        let layer = Sublayer::new(root.clone());
+        let snapshot = layer.export_snapshot().unwrap();
+        let (layers, skipped) = read_layers(path, &manifest, |id| {
+            read.push(id.clone());
+            Ok(Some(snapshot.clone()))
+        })
+        .unwrap();
+        assert_eq!(read, [other, root]);
+        assert_eq!(skipped, [alias]);
+        assert!(layers.iter().map(Sublayer::id).eq(read.iter()));
+    }
+
+    #[test]
+    fn owned_snapshot_preserves_clocks_checkpoints_and_first_edit() {
+        use loro::ExportMode;
+        let mut stage = Stage::new();
+        let commands = CommandRegistry::with_builtins();
+        let author = AuthorId::system();
+        let edit = |s: &mut Stage, path: &str| {
+            commands
+                .execute(
+                    s,
+                    &author,
+                    "prim.create",
+                    serde_json::json!({"path": path, "prim_type": "Layer"}),
+                )
+                .unwrap();
+        };
+        edit(&mut stage, "/One");
+        edit(&mut stage, "/Two");
+        let root = SublayerId::root();
+        let layer = stage.sublayer(&root).unwrap();
+        let doc = layer.doc();
+        let file = Path::new("Film.bae");
+        for (bytes, archive) in [
+            (layer.export_snapshot().unwrap(), None),
+            (doc.export(ExportMode::all_updates()).unwrap(), None),
+            (
+                doc.export(ExportMode::shallow_snapshot(&doc.oplog_frontiers()))
+                    .unwrap(),
+                Some(file),
+            ),
+        ] {
+            let mut input = Some(bytes);
+            let (layers, skipped) =
+                read_layers(file, &ProjectManifest::default(), |_| Ok(input.take())).unwrap();
+            assert!(skipped.is_empty());
+            assert_eq!(layers[0].version(), layer.version());
+            assert_eq!(layers[0].checkpoint_archive(), archive);
+            let mut reopened = Stage::from_sublayers(layers).unwrap();
+            let original = stage.flatten();
+            assert_eq!(reopened.flatten(), original);
+            edit(&mut reopened, "/Three");
+            assert!(reopened.prim(&PrimPath::new("/Three").unwrap()).is_some());
+            reopened.undo(&author).unwrap();
+            assert_eq!(reopened.flatten(), original);
+        }
     }
 
     #[test]

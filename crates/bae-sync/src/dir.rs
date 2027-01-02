@@ -35,14 +35,21 @@ use crate::error::SyncError;
 use crate::protocol::{DocKey, Message};
 use crate::transport::{LinkNotes, NotWritten, Transport};
 
+mod idle;
 pub(crate) mod live;
 mod read;
+mod resume;
 mod single;
+
+pub(crate) use resume::Resume;
+use resume::{Previous, Proof, Tail};
 
 pub use read::{LogsRead, read_logs};
 pub(crate) use single::file_error;
 use single::{FileBase, Place, place};
 pub use single::{Folded, Kept, discard, document_of, fold, fold_with, is_open};
+
+type WriteBody<'a> = dyn FnMut(&mut File, &Path, &[u8]) -> io::Result<(u64, Option<Tail>)> + 'a;
 
 /// `format` of a log header.
 pub const LOG_FORMAT: &str = "bae.sync.log";
@@ -103,6 +110,9 @@ pub struct DirConfig {
     pub poll_interval: Duration,
     /// Own logs smaller than this are never compacted.
     pub compact_min_bytes: u64,
+    /// Stop optional compaction above this log size or estimated history
+    /// size. Does not limit writes, repairs or takeover of departed logs.
+    pub compact_max_bytes: usize,
     /// Compact when the own log is this many times larger than right after the
     /// last compaction.
     pub compact_ratio: u64,
@@ -274,6 +284,7 @@ impl Default for DirConfig {
             live: false,
             poll_interval: Duration::from_secs(1),
             compact_min_bytes: 1 << 20,
+            compact_max_bytes: usize::MAX,
             compact_ratio: 4,
             full_check_every: 30,
             watch: true,
@@ -348,6 +359,7 @@ enum Repair {
 
 #[derive(Debug)]
 struct OwnLog {
+    proof: Proof,
     path: PathBuf,
     generation: String,
     /// Bytes written (and verified) so far.
@@ -385,6 +397,8 @@ enum SourceKind {
 
 #[derive(Debug)]
 struct Source {
+    proof: Proof,
+    logged: VersionVector,
     doc: DocKey,
     kind: SourceKind,
     generation: Option<String>,
@@ -544,6 +558,8 @@ enum OwnerLock {
 /// The shared-folder [`Transport`]. Its I/O is synchronous and may be slow on a
 /// NAS: run it on a background thread with [`crate::ThreadedTransport`].
 pub struct DirTransport {
+    resume: Option<Resume>,
+    previous: Option<Box<Previous>>,
     /// Documents to start a log of once nothing else is to do
     /// ([`start_log`](Self::start_log)).
     to_start: Vec<DocKey>,
@@ -556,6 +572,7 @@ pub struct DirTransport {
     /// What the logs of the others claim to hold, by document: compared with
     /// what the project's file has.
     others: BTreeMap<DocKey, VersionVector>,
+    missing_logs: Vec<(DocKey, ClientId, VersionVector)>,
     client: ClientId,
     config: DirConfig,
     /// Held while attached (one session per client ID). `None`: read-only.
@@ -619,6 +636,9 @@ pub struct DirTransport {
     scanned: bool,
     poll_now: bool,
     last_poll: Option<Instant>,
+    /// The last desktop scan outlasted the usual poll interval.
+    slow_scan: bool,
+    idle: idle::Idle,
     /// When the heartbeats were last looked at, with or without a scan.
     last_look: Option<Instant>,
     wake: Arc<AtomicBool>,
@@ -713,6 +733,7 @@ impl Drop for DirTransport {
                 .join(format!("{}.{PRESENCE_EXT}", self.client));
             let _ = fs::remove_file(path);
         }
+        self.save_positions();
     }
 }
 
@@ -902,11 +923,14 @@ impl DirTransport {
         leftovers: bool,
     ) -> Self {
         let mut t = DirTransport {
+            resume: None,
+            previous: None,
             to_start: Vec::new(),
             live: None,
             root,
             file: None,
             others: BTreeMap::new(),
+            missing_logs: Vec::new(),
             client,
             config,
             has_updates: lock.is_some(),
@@ -927,6 +951,8 @@ impl DirTransport {
             scanned: false,
             poll_now: true,
             last_poll: None,
+            slow_scan: false,
+            idle: idle::Idle::default(),
             last_look: None,
             wake: Arc::new(AtomicBool::new(false)),
             heard: Arc::default(),
@@ -1257,7 +1283,9 @@ impl DirTransport {
     }
 
     fn poll(&mut self) {
+        let started = Instant::now();
         self.stats.polls += 1;
+        self.idle.scan_ok = true;
         #[cfg(feature = "watch")]
         self.watch_new_dirs();
         let full = self.config.full_check_every > 0
@@ -1295,6 +1323,8 @@ impl DirTransport {
                 continue;
             }
             self.sources.entry(path.clone()).or_insert_with(|| Source {
+                proof: Proof::default(),
+                logged: VersionVector::new(),
                 doc,
                 kind: SourceKind::Log,
                 generation: None,
@@ -1331,6 +1361,8 @@ impl DirTransport {
             self.sources
                 .entry(history.clone())
                 .or_insert_with(|| Source {
+                    proof: Proof::default(),
+                    logged: VersionVector::new(),
                     doc: DocKey::History,
                     kind: SourceKind::Base,
                     generation: None,
@@ -1349,11 +1381,27 @@ impl DirTransport {
             if let Some(live) = &self.live {
                 live.announce(self.own.keys().cloned());
             }
+            self.previous = None;
             self.scanned = true;
             self.last_cleanup = Some(Instant::now());
             self.inbox.push_back(self.hello());
         } else if self.scanned {
             self.maybe_cleanup();
+        }
+        self.finish_scan(started.elapsed());
+    }
+
+    fn finish_scan(&mut self, took: Duration) {
+        // A remote scan can outlast the poll interval. If it found even
+        // one heartbeat, the I/O thread calls recv again to drain it.
+        // Repeating the scan there can starve the outgoing queue forever.
+        self.slow_scan = self.live.is_some() && took >= Duration::from_secs(1);
+        if self.slow_scan {
+            self.last_poll = Some(Instant::now());
+            self.last_look = self.last_poll;
+        }
+        if self.slow_scan || self.idle.armed {
+            self.check_idle_compaction();
         }
     }
 
@@ -1367,6 +1415,16 @@ impl DirTransport {
         let stamp = file.look()?;
         // Followed to its new name.
         let moved = file.notes != before;
+        if let Some(old) = self.previous.as_mut().and_then(|p| p.file.take())
+            && matches!(stamp, Some((_, Some(_))))
+            && old.seen == stamp
+        {
+            for (doc, version) in &old.versions {
+                self.folder.entry(doc.clone()).or_default().merge(version);
+            }
+            file.seen = stamp;
+            file.versions = old.versions;
+        }
         let docs = if stamp.is_none() || file.seen == stamp || SavingLock::is_held(&file.path) {
             // (While a save is written at its end, every look is another.)
             Vec::new()
@@ -1404,6 +1462,7 @@ impl DirTransport {
 
     fn note(&mut self, r: Result<(), SyncError>) {
         if let Err(e) = r {
+            self.idle.scan_ok = false;
             self.set_error(e.to_string());
         }
     }
@@ -1548,6 +1607,8 @@ impl DirTransport {
         self.sources.insert(
             path.clone(),
             Source {
+                proof: Proof::default(),
+                logged: VersionVector::new(),
                 doc,
                 kind: SourceKind::Log,
                 generation: None,
@@ -1609,8 +1670,8 @@ impl DirTransport {
         self.check_folder()?;
         let tmp = dir.join(format!("{}.tmp-{}", self.client, new_generation()));
         let write = || -> io::Result<()> {
-            fs::write(&tmp, &bytes)?;
-            fs::rename(&tmp, &path)
+            transient(&tmp, || fs::write(&tmp, &bytes))?;
+            transient(&path, || fs::rename(&tmp, &path))
         };
         write().map_err(|e| {
             let _ = fs::remove_file(&tmp);
@@ -1630,6 +1691,8 @@ impl DirTransport {
     /// Read a base snapshot of `doc` (a source from now on).
     fn read_base(&mut self, doc: DocKey, path: PathBuf, full: bool) {
         self.sources.entry(path.clone()).or_insert_with(|| Source {
+            proof: Proof::default(),
+            logged: VersionVector::new(),
             doc,
             kind: SourceKind::Base,
             generation: None,
@@ -1641,7 +1704,7 @@ impl DirTransport {
     }
 
     fn read_source(&mut self, path: &Path, full: bool) -> Result<(), SyncError> {
-        let meta = match fs::metadata(path) {
+        let meta = match transient(path, || fs::metadata(path)) {
             Ok(m) => m,
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 self.sources.remove(path);
@@ -1656,6 +1719,7 @@ impl DirTransport {
         }
         let mut out = Vec::new();
         let is_log = src.kind == SourceKind::Log;
+        let mut read = Ok(());
         match src.kind {
             SourceKind::Base => {
                 let bytes = fs::read(path).map_err(SyncError::io(path))?;
@@ -1671,9 +1735,10 @@ impl DirTransport {
                 });
             }
             SourceKind::Log => {
-                let mut f = open_log_to_read(path).map_err(SyncError::io(path))?;
+                let mut f =
+                    transient(path, || open_log_to_read(path)).map_err(SyncError::io(path))?;
                 let Some((header, header_len)) =
-                    read_header(&mut f).map_err(SyncError::io(path))?
+                    transient(path, || read_header(&mut f)).map_err(SyncError::io(path))?
                 else {
                     // Header not readable yet (or a newer format): try again later.
                     return Ok(());
@@ -1686,30 +1751,82 @@ impl DirTransport {
                         _ => return Ok(()),
                     }
                 }
-                if src.generation.as_deref() != Some(header.generation.as_str()) {
+                if let Some(old) = self.previous.as_mut().and_then(|p| p.sources.remove(path))
+                    && old.doc == src.doc
+                    && old.generation.as_ref() == Some(&header.generation)
+                    && old.offset >= header_len
+                    && stamp.0 >= old.offset
+                    && old
+                        .proof
+                        .matches(&mut f, old.offset)
+                        .map_err(SyncError::io(path))?
+                {
+                    self.folder
+                        .entry(src.doc.clone())
+                        .or_default()
+                        .merge(&old.logged);
+                    self.others
+                        .entry(src.doc.clone())
+                        .or_default()
+                        .merge(&old.logged);
+                    *src = old;
+                    src.seen = None;
+                }
+                if src.generation.as_deref() != Some(header.generation.as_str())
+                    || stamp.0 < src.offset
+                {
+                    src.logged = VersionVector::new();
                     src.generation = Some(header.generation);
                     src.offset = header_len;
+                    src.proof = if self.resume.is_some() {
+                        Proof::new(&f, None)
+                    } else {
+                        Proof::default()
+                    };
                 }
                 f.seek(SeekFrom::Start(src.offset))
                     .map_err(SyncError::io(path))?;
                 let mut buf = Vec::new();
-                f.read_to_end(&mut buf).map_err(SyncError::io(path))?;
+                // A failed read can still have returned whole records before
+                // the cut. Deliver those and retry only the unverified suffix.
+                let pending = stamp.0.saturating_sub(src.offset);
+                read = if self.live.is_some() && pending >= LOG_READ_CHUNK {
+                    read_through(&mut f, path, pending, &mut buf)
+                } else {
+                    transient(path, || f.read_to_end(&mut buf)).map(|_| ())
+                }
+                .map_err(SyncError::io(path));
                 let (payloads, consumed) = parse_records(&buf);
                 src.offset += consumed as u64;
+                src.proof.advance(&buf[..consumed]);
                 // Bytes after the last whole record: one still being written,
                 // or zeros where the length grew before the data arrived (an
                 // SMB client, #1242). Not data and not damage: read from
                 // there again on the next poll, even if the file looks the
                 // same then.
-                if consumed == buf.len() {
+                if read.is_ok() && consumed == buf.len() && src.offset >= stamp.0 {
                     src.seen = Some(stamp);
+                } else {
+                    src.seen = None;
                 }
                 if let Some(live) = &self.live
+                    && read.is_ok()
                     && consumed != 0
                 {
                     live.log(path, f, src.offset);
                 }
-                out.extend(payloads.into_iter().filter_map(|p| Message::decode(p).ok()));
+                for msg in payloads.into_iter().filter_map(|p| Message::decode(p).ok()) {
+                    if let Message::Updates { doc, version, .. }
+                    | Message::Snapshot { doc, version, .. } = &msg
+                        && *doc == src.doc
+                    {
+                        src.logged.merge(version);
+                    } else {
+                        // This position cannot be justified by this document alone.
+                        src.proof = Proof::default();
+                    }
+                    out.push(msg);
+                }
             }
         }
         for msg in out {
@@ -1721,7 +1838,7 @@ impl DirTransport {
             }
             self.deliver(msg);
         }
-        Ok(())
+        read
     }
 
     /// Watch the logs `owner` wrote to last without waiting for the next scan:
@@ -1770,7 +1887,8 @@ impl DirTransport {
         };
         let open = transient_for(wait, path, || File::open(path));
         let mut f = open.map_err(SyncError::io(path))?;
-        let header = read_header_kind(&mut f).map_err(SyncError::io(path))?;
+        let header =
+            transient_for(wait, path, || read_header_kind(&mut f)).map_err(SyncError::io(path))?;
         let mut doc = doc.clone();
         let doc = &mut doc;
         let (header, header_len) = match header {
@@ -1803,8 +1921,32 @@ impl DirTransport {
                 return Ok(());
             }
         };
+        let mut start = header_len;
+        let mut vmax = VersionVector::new();
+        let mut compacted = None;
+        let mut proof = Proof::default();
+        if let Some(old) = self.previous.as_mut().and_then(|p| p.own.remove(doc))
+            && old.path == path
+            && header.generation == old.generation
+            && old.len >= header_len
+            && old
+                .proof
+                .matches(&mut f, old.len)
+                .map_err(SyncError::io(path))?
+        {
+            start = old.len;
+            vmax = old.vmax;
+            compacted = Some(old.compacted_len);
+            proof = old.proof;
+        } else {
+            f.seek(SeekFrom::Start(header_len))
+                .map_err(SyncError::io(path))?;
+            if self.resume.is_some() || self.live.is_some() {
+                proof = Proof::new(&f, None);
+            }
+        }
         let mut buf = Vec::new();
-        f.read_to_end(&mut buf).map_err(SyncError::io(path))?;
+        transient_for(wait, path, || f.read_to_end(&mut buf)).map_err(SyncError::io(path))?;
         drop(f);
         let (payloads, consumed) = parse_records(&buf);
         let msgs: Vec<Message> = payloads
@@ -1815,14 +1957,17 @@ impl DirTransport {
             (Some(Message::Snapshot { .. }), Some(p)) => (RECORD_HEADER + p.len()) as u64,
             _ => 0,
         };
-        let good = header_len + consumed as u64;
+        let good = start + consumed as u64;
+        proof.advance(&buf[..consumed]);
         if consumed < buf.len() {
             transient(path, || OpenOptions::new().write(true).open(path))
                 .and_then(|f| f.set_len(good))
                 .map_err(SyncError::io(path))?;
             self.stats.repairs += 1;
         }
-        let mut vmax = VersionVector::new();
+        if compacted.is_some() {
+            self.folder.entry(doc.clone()).or_default().merge(&vmax);
+        }
         let mut foreign = msgs.len() < payloads.len();
         for msg in &msgs {
             match msg {
@@ -1843,7 +1988,8 @@ impl DirTransport {
                 path: path.to_owned(),
                 generation: header.generation,
                 len: good,
-                compacted_len: header_len + first_snapshot,
+                proof,
+                compacted_len: compacted.unwrap_or(header_len + first_snapshot),
                 snapshot_requested: None,
                 vmax,
                 foreign,
@@ -1863,7 +2009,7 @@ impl DirTransport {
     /// has received all of it (`SyncSession::is_caught_up`).
     fn on_hello(&mut self, versions: Vec<(DocKey, VersionVector)>) -> Result<(), SyncError> {
         if !self.scanned {
-            // The first scan delivers everything anyway.
+            self.confirm_positions(versions);
             return Ok(());
         }
         let theirs: BTreeMap<DocKey, VersionVector> = versions.into_iter().collect();
@@ -1873,6 +2019,26 @@ impl DirTransport {
             .filter(|(doc, v)| !theirs.get(*doc).is_some_and(|t| t.includes_vv(v)))
             .map(|(doc, _)| doc.clone())
             .collect();
+        // A combined folder version loses the name of a departed writer.
+        // Keep only concurrent, still missing logs, once per Hello.
+        let mut gaps = Vec::new();
+        if !missing.is_empty() {
+            for (path, src) in &self.sources {
+                if src.kind == SourceKind::Log
+                    && let Some(local) = theirs.get(&src.doc)
+                    && !local.includes_vv(&src.logged)
+                    && !src.logged.includes_vv(local)
+                    && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+                    && let Ok(owner) = ClientId::new(stem)
+                {
+                    gaps.push((src.doc.clone(), owner, src.logged.clone()));
+                }
+            }
+        }
+        if gaps != self.missing_logs {
+            self.missing_logs = gaps;
+            self.notes_changed();
+        }
         if let Some(file) = self.file.as_mut().filter(|_| !missing.is_empty()) {
             file.seen = None;
         }
@@ -1942,12 +2108,15 @@ impl DirTransport {
             // answer (`awaited`).
             own.snapshot_requested = Some(own.len);
         }
-        let threshold = self
-            .config
-            .compact_min_bytes
-            .max(own.compacted_len.saturating_mul(self.config.compact_ratio));
-        if own.len > threshold {
-            self.request_snapshot(doc);
+        let threshold = own.threshold(&self.config);
+        // On a slow share, replacing a growing log would force every peer
+        // catching up to start over. Repair and takeover are independent.
+        if own.len > threshold && own.len <= self.config.compact_max_bytes as u64 {
+            if self.slow_scan {
+                self.idle.armed |= own.len > threshold.saturating_mul(4);
+            } else if !self.idle.requested.contains_key(doc) {
+                self.request_snapshot(doc);
+            }
         }
         Ok(())
     }
@@ -1971,6 +2140,7 @@ impl DirTransport {
     /// (`unsplittable`) asks as for [`Repair::Large`], whatever made it fall
     /// behind: the snapshot to rewrite it with is no smaller.
     fn fell_behind(&mut self, doc: &DocKey, repair: Repair) {
+        self.idle.requested.remove(doc);
         if self.newer.contains_key(doc) {
             // Nothing is written for it at all.
             return;
@@ -2020,11 +2190,9 @@ impl DirTransport {
 
     /// An update of `doc` from our session is `size` bytes, larger than a
     /// log record: it is not written (readers would stop at it, and its
-    /// owner would cut it off as a torn tail). The session counts it as
-    /// written all the same, so the log now lacks those edits, and only a
-    /// snapshot could rewrite it. That snapshot holds the whole history,
-    /// this update's ops included, so it is no smaller and does not fit
-    /// either (spec 4.2). So none is asked for: `doc` is `too_large` at
+    /// owner would cut it off as a torn tail). After range splitting
+    /// even this single operation does not fit. Do not request the
+    /// entire history again: `doc` is `too_large` at
     /// once, as a repair's snapshot that did not fit would make it. Nothing
     /// more is written for it on this link and `close` fails; a snapshot
     /// that fits after all (one already on its way) still rewrites the log.
@@ -2049,7 +2217,7 @@ impl DirTransport {
     }
 
     /// A snapshot of `doc` from our session is `size` bytes, larger than a
-    /// log record, and this build cannot split it into several records. It
+    /// log record, and a segmented repair was inapplicable or impossible. It
     /// is not written, and this is no error either: an error ends a
     /// `ThreadedTransport`'s link, and the hub would reopen its project
     /// directory's link every 5 seconds, each time reading the whole
@@ -2176,6 +2344,7 @@ impl DirTransport {
     /// the log it rewrites) is over [`DirConfig::defer_exports_over`] and
     /// the app is busy, once it is quiet ([`release_deferred`](Self::release_deferred)).
     fn ask_for_snapshot(&mut self, doc: &DocKey, size: u64) {
+        self.idle.requested.remove(doc);
         if let Some(activity) = &self.config.activity
             && size > self.config.defer_exports_over
         {
@@ -2330,6 +2499,22 @@ impl DirTransport {
         version: &VersionVector,
         record: &[u8],
     ) -> Result<(), SyncError> {
+        self.write_fresh_with(doc, version, &|_| Ok(()), &mut |f, _, _| {
+            f.write_all(record)?;
+            Ok((record.len() as u64, Tail::of(record)))
+        })
+    }
+
+    // Both the single-record log and a segmented repair publish the same
+    // header and replace the file atomically. Keep one copy of this path.
+    #[inline(never)]
+    fn write_fresh_with(
+        &mut self,
+        doc: &DocKey,
+        version: &VersionVector,
+        check: &dyn Fn(&Path) -> io::Result<()>,
+        body: &mut WriteBody<'_>,
+    ) -> Result<(), SyncError> {
         let path = self.log_path(doc);
         #[cfg(test)]
         seam::hit(seam::Point::FreshWrite, &path);
@@ -2356,33 +2541,44 @@ impl DirTransport {
         };
         // Readers take headers up to `MAX_HEADER`; ours are a few hundred
         // bytes (document and client IDs are short).
-        let mut bytes = encode_record(
+        let bytes = encode_record(
             &serde_json::to_vec(&header).expect("header serializes"),
             MAX_HEADER,
         )
         .map_err(|e| SyncError::io(&path)(io::Error::other(format!("log header: {e}"))))?;
-        bytes.extend_from_slice(record);
         let tmp = dir.join(format!("{}.tmp-{generation}", self.client));
-        let write = || -> io::Result<()> {
+        let mut write = || -> io::Result<(u64, Proof)> {
             let mut f = File::create(&tmp)?;
             f.write_all(&bytes)?;
+            let (size, tail) = body(&mut f, &tmp, &bytes)?;
+            let len = bytes.len() as u64 + size;
+            let proof = if self.resume.is_some() || self.live.is_some() {
+                Proof::new(&f, tail)
+            } else {
+                Proof::default()
+            };
             bae_model::durable::sync_file(&f)?;
             drop(f);
-            transient(&path, || fs::rename(&tmp, &path))
+            transient(&path, || {
+                check(&path)?;
+                fs::rename(&tmp, &path)
+            })?;
+            Ok((len, proof))
         };
-        if let Err(e) = write() {
+        let (len, proof) = write().map_err(|e| {
             let _ = fs::remove_file(&tmp);
-            return Err(SyncError::io(&path)(e));
-        }
+            SyncError::io(&path)(e)
+        })?;
         let started = self
             .own
             .insert(
                 doc.clone(),
                 OwnLog {
+                    proof,
                     path,
                     generation,
-                    len: bytes.len() as u64,
-                    compacted_len: bytes.len() as u64,
+                    len,
+                    compacted_len: len,
                     snapshot_requested: None,
                     vmax: version.clone(),
                     foreign: false,
@@ -2393,6 +2589,114 @@ impl DirTransport {
             self.announce_logs();
         }
         Ok(())
+    }
+
+    /// A repair must work even when the complete snapshot is too large
+    /// for one record. Publish the entire sequence in one rename. Never
+    /// append a suffix to a broken log or replace an uncovered generation.
+    fn repair_in_parts(
+        &mut self,
+        doc: &DocKey,
+        version: &VersionVector,
+        data: &[u8],
+    ) -> Result<bool, SyncError> {
+        let Ok(source) = LoroDoc::from_snapshot(data) else {
+            return Ok(false);
+        };
+        if source.is_shallow() || source.oplog_vv() != *version || version.is_empty() {
+            return Ok(false);
+        }
+        match self.repair_from_doc(doc, version, &source) {
+            Err(SyncError::MessageTooLarge { .. }) => Ok(false),
+            result => result,
+        }
+    }
+
+    fn repair_from_doc(
+        &mut self,
+        doc: &DocKey,
+        version: &VersionVector,
+        source: &LoroDoc,
+    ) -> Result<bool, SyncError> {
+        self.read_back_own(doc)?;
+        if self
+            .own
+            .get(doc)
+            .is_some_and(|own| own.foreign || !version.includes_vv(&own.vmax))
+        {
+            return Ok(false);
+        }
+        let mut parts = crate::batches::Batches::new(&VersionVector::new(), version);
+        let limit = self.record_limit();
+        let mut count = 0;
+        let mut rejected = None;
+        let covered = self
+            .own
+            .get(doc)
+            .map(|own| (own.generation.clone(), own.len));
+        let check = |path: &Path| {
+            // A missing or truncated copy of this generation can be repaired.
+            // Never replace another generation or a suffix we have not read.
+            let mut file = match File::open(path) {
+                Ok(f) => f,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+                Err(e) => return Err(e),
+            };
+            let size = file.metadata()?.len();
+            if size == 0 {
+                return Ok(());
+            }
+            if let Some((generation, len)) = &covered
+                && size <= *len
+                && read_header(&mut file)?.is_some_and(|(h, _)| h.generation == *generation)
+            {
+                return Ok(());
+            }
+            Err(io::Error::other("log changed during repair"))
+        };
+        let result = self.write_fresh_with(doc, version, &check, &mut |f, tmp, header| {
+            let mut expected = blake3::Hasher::new();
+            expected.update(header);
+            let mut size = 0;
+            let mut tail = None;
+            while parts.pending() {
+                let msg = parts
+                    .next(source, doc, limit)
+                    .and_then(|msg| {
+                        crate::transport::check_size(&msg, Some(limit))?;
+                        Ok(msg)
+                    })
+                    .map_err(|e| {
+                        rejected = Some(e);
+                        io::Error::other("cannot encode repair record")
+                    })?;
+                let bytes = msg.encode();
+                drop(msg);
+                let record =
+                    encode_record(&bytes, limit).map_err(|e| io::Error::other(e.to_string()))?;
+                drop(bytes);
+                f.write_all(&record)?;
+                expected.update(&record);
+                tail = Tail::of(&record);
+                size += record.len() as u64;
+                count += 1;
+            }
+            f.flush()?;
+            let mut actual = blake3::Hasher::new();
+            io::copy(&mut File::open(tmp)?, &mut actual)?;
+            if actual.finalize() != expected.finalize() {
+                return Err(io::Error::other("incomplete repair log"));
+            }
+            Ok((size, tail))
+        });
+        if let Some(e) = rejected {
+            return Err(e);
+        }
+        result?;
+        self.stats.records_written += count;
+        self.stats.compactions += 1;
+        self.folder.entry(doc.clone()).or_default().merge(version);
+        Ok(true)
     }
 
     /// Start our log of `doc` before there is anything to write: that takes
@@ -3078,8 +3382,94 @@ impl DirTransport {
 }
 
 impl Transport for DirTransport {
+    fn send_snapshot_of(&mut self, doc: &DocKey, source: &LoroDoc) -> bool {
+        if self.idle.requested.remove(doc).is_some()
+            && !self.behind.contains_key(doc)
+            && !self.too_large.contains_key(doc)
+        {
+            self.compact_if_idle(doc, source);
+            return true;
+        }
+        if self.is_read_only() || source.is_shallow() {
+            return false;
+        }
+        let version = source.oplog_vv();
+        let needed = self.behind.contains_key(doc)
+            || self.too_large.contains_key(doc)
+            || !self
+                .folder
+                .get(doc)
+                .is_some_and(|v| v.includes_vv(&version));
+        // A queued compaction holds a live document. An upload may have
+        // raced ahead of the append that requested it. The session sends
+        // missing updates independently, even when we skip the snapshot.
+        let cap = self.config.compact_max_bytes;
+        if cap != usize::MAX
+            && !self.behind.contains_key(doc)
+            && !self.too_large.contains_key(doc)
+            && !self.absorbed.contains_key(doc)
+            && self
+                .own
+                .get(doc)
+                .is_some_and(|log| log.snapshot_requested.is_some())
+            && crate::batches::exceeds(
+                source,
+                &VersionVector::new().get_missing_span(&version),
+                cap,
+            )
+        {
+            self.awaited.remove(doc);
+            return true;
+        }
+        // A repair replaces the whole log atomically. Above 200 MiB bounded
+        // updates also load faster, without a single long import on the reader.
+        // Leave routine compaction of an up-to-date log on its own policy.
+        let budget = if needed {
+            self.record_limit().min(200 << 20)
+        } else {
+            self.record_limit()
+        };
+        if !crate::batches::exceeds(
+            source,
+            &VersionVector::new().get_missing_span(&version),
+            budget,
+        ) {
+            return false;
+        }
+        self.awaited.remove(doc);
+        let mut write = || -> Result<(), SyncError> {
+            if self.refuse_newer(doc)? || self.refuse_same_files(doc) {
+                return Ok(());
+            }
+            if !needed {
+                if self.unsplittable.insert(doc.clone()) {
+                    self.notes_changed();
+                }
+            } else if self.repair_from_doc(doc, &version, source)? {
+                self.settled(doc);
+            } else {
+                self.fell_behind(doc, Repair::Soon);
+            }
+            Ok(())
+        };
+        match write() {
+            Ok(()) => {}
+            Err(SyncError::MessageTooLarge { size, .. }) => self.oversized(doc, size),
+            Err(e) => {
+                self.set_error(e.to_string());
+                self.fell_behind(doc, Repair::Soon);
+            }
+        }
+        true
+    }
+
+    fn max_update_size(&self) -> Option<usize> {
+        Some(self.record_limit())
+    }
+
     fn notes(&self) -> LinkNotes {
         LinkNotes {
+            missing_logs: self.missing_logs.clone(),
             last_error: self.last_error.clone(),
             not_written: self.not_written(),
             updates_too_large: (self.large_updates.iter())
@@ -3117,6 +3507,7 @@ impl Transport for DirTransport {
         // Its log path is another document's log: not ours to delete.
         let shared = self.same_files.remove(doc).is_some();
         self.own.remove(doc);
+        self.idle.requested.remove(doc);
         self.behind.remove(doc);
         self.too_large.remove(doc);
         self.unsplittable.remove(doc);
@@ -3213,23 +3604,44 @@ impl Transport for DirTransport {
                         return Ok(());
                     }
                     self.fell_behind(&doc, Repair::Soon);
+                    if r.as_ref()
+                        .is_err_and(|e| busy_share(e) && self.resume.is_some())
+                    {
+                        // The normal repair path retains the unsaved edits.
+                        return Ok(());
+                    }
                 }
                 r
             }
-            Message::Snapshot { doc, version, .. } => {
+            Message::Snapshot { doc, version, data } => {
                 let doc = doc.clone();
                 self.awaited.remove(&doc);
                 if self.refuse_newer(&doc)? || self.refuse_same_files(&doc) {
                     return Ok(());
                 }
-                let record = match self.record_of(&msg) {
-                    Ok(record) => record,
+                let r = match self.record_of(&msg) {
+                    Ok(record) => self.compact(&doc, version, &record),
                     Err(size) => {
-                        self.snapshot_too_large(&doc, version, size);
-                        return Ok(());
+                        let needed = self.behind.contains_key(&doc)
+                            || self.too_large.contains_key(&doc)
+                            || !self
+                                .folder
+                                .get(&doc)
+                                .is_some_and(|v| v.includes_vv(version));
+                        match if needed {
+                            self.repair_in_parts(&doc, version, data)
+                        } else {
+                            Ok(false)
+                        } {
+                            Ok(true) => Ok(()),
+                            Ok(false) => {
+                                self.snapshot_too_large(&doc, version, size);
+                                return Ok(());
+                            }
+                            Err(e) => Err(e),
+                        }
                     }
                 };
-                let r = self.compact(&doc, &version.clone(), &record);
                 if r.is_ok() {
                     self.settled(&doc);
                 } else if self.newer.contains_key(&doc) {
@@ -3244,15 +3656,28 @@ impl Transport for DirTransport {
                     return Ok(());
                 } else {
                     self.fell_behind(&doc, Repair::Soon);
+                    if r.as_ref()
+                        .is_err_and(|e| busy_share(e) && self.resume.is_some())
+                    {
+                        // The normal repair path retains the unsaved edits.
+                        return Ok(());
+                    }
                 }
                 r
             }
             Message::SnapshotRequest { .. } => Ok(()),
-            Message::Presence { .. } => self.write_presence(&msg),
+            Message::Presence { .. } => match self.write_presence(&msg) {
+                Err(e) if busy_share(&e) => Ok(()),
+                result => result,
+            },
         }
     }
 
     fn recv(&mut self) -> Result<Option<Message>, SyncError> {
+        if self.previous.as_ref().is_some_and(|p| p.waiting) {
+            // The session sends its first Hello even before it is online.
+            return Ok(None);
+        }
         for owner in self.live.iter().flat_map(live::Live::dragging) {
             self.follow_logs(&owner);
         }
@@ -3280,8 +3705,13 @@ impl Transport for DirTransport {
             // meanwhile waits for it. While we drag, scan rarely, so that the
             // value we let go of goes out at once; what woke us is read then.
             let since = |t| now.saturating_duration_since(t);
-            let hold = self.live.as_ref().is_some_and(|l| l.drags(now))
-                && self.last_poll.is_some_and(|t| since(t) < WHILE_DRAGGING);
+            let hold = self.last_poll.is_some_and(|t| {
+                let age = since(t);
+                (age < WHILE_DRAGGING && self.live.as_ref().is_some_and(|l| l.drags(now)))
+                    || (self.slow_scan
+                        && age < Duration::from_secs(30)
+                        && (writing || age < Duration::from_secs(1)))
+            });
             let look = !hold && !writing && self.last_look.is_none_or(|t| since(t) >= every);
             // What somebody wrote is with their live file already.
             let heard =
@@ -3296,13 +3726,22 @@ impl Transport for DirTransport {
                 self.heard.store(false, Ordering::Relaxed);
                 self.last_poll = Some(now);
                 self.last_look = Some(now);
-                self.check_folder()?;
+                if let Err(e) = self.check_folder() {
+                    if busy_share(&e) {
+                        self.reread_at = Some(now + REREAD);
+                        return Ok(None);
+                    }
+                    return Err(e);
+                }
                 self.poll();
             } else if look && self.live.is_some() {
                 self.heard.store(false, Ordering::Relaxed);
                 self.last_look = Some(now);
-                self.check_folder()?;
-                self.poll_presence();
+                match self.check_folder() {
+                    Ok(()) => self.poll_presence(),
+                    Err(e) if busy_share(&e) => (),
+                    Err(e) => return Err(e),
+                }
             }
             self.rerequest_behind();
             self.release_deferred();
@@ -3427,7 +3866,17 @@ fn append_checked(own: &mut OwnLog, record: &[u8]) -> Result<bool, SyncError> {
     // torn tail after a crash is cut off on the next start, and the edits are
     // still in the session's documents. Rewrites (compaction) are synced because
     // a rename must never expose a file whose data is not on disk.
-    f.write_all(record).map_err(SyncError::io(&path))?;
+    // A refused write may follow a short successful write. Retry only
+    // the suffix that was not appended, never the entire record.
+    let mut rest = record;
+    while !rest.is_empty() {
+        match transient(&path, || f.write(rest)) {
+            Ok(0) => return Err(SyncError::io(&path)(io::ErrorKind::WriteZero.into())),
+            Ok(n) => rest = &rest[n..],
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(SyncError::io(&path)(e)),
+        }
+    }
     drop(f);
     // Defence in depth against a cleanup pass elsewhere (§4.7) that took us for
     // gone and deleted the log between the length check above and the write: on
@@ -3464,6 +3913,7 @@ fn append_checked(own: &mut OwnLog, record: &[u8]) -> Result<bool, SyncError> {
         _ => {}
     }
     own.len = expected;
+    own.proof.advance(record);
     Ok(true)
 }
 
@@ -3478,6 +3928,10 @@ const REREAD: Duration = Duration::from_secs(1);
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
 struct StillRefused(String);
+
+fn busy_share(e: &SyncError) -> bool {
+    matches!(e, SyncError::Io { source, .. } if source.kind() == io::ErrorKind::WouldBlock)
+}
 
 fn still_refused(e: &SyncError) -> bool {
     matches!(e, SyncError::Io { source, .. }
@@ -3511,11 +3965,11 @@ fn transient_for<T>(
     path: &Path,
     mut op: impl FnMut() -> io::Result<T>,
 ) -> io::Result<T> {
-    let start = Instant::now();
+    let mut start = None;
     loop {
         match op() {
             Err(e) if is_transient(&e, path) => {
-                let waited = start.elapsed();
+                let waited = start.get_or_insert_with(Instant::now).elapsed();
                 if waited >= wait {
                     let message =
                         format!("{e} (still refused after {:.1} s)", waited.as_secs_f64());
@@ -3530,7 +3984,10 @@ fn transient_for<T>(
 
 #[cfg(not(windows))]
 fn is_transient(e: &io::Error, _: &Path) -> bool {
-    e.kind() == io::ErrorKind::ResourceBusy
+    matches!(
+        e.kind(),
+        io::ErrorKind::ResourceBusy | io::ErrorKind::WouldBlock
+    )
 }
 
 /// A refusal that passes: a sharing or lock violation (32, 33: another
@@ -3566,7 +4023,7 @@ fn make_dir(dir: &Path) -> Result<(), SyncError> {
 /// `dir` is there and is a directory (following links): `NotFound`,
 /// `NotADirectory` or whatever else looking at it gave otherwise.
 fn require_dir(dir: &Path) -> Result<(), SyncError> {
-    match fs::metadata(dir) {
+    match transient(dir, || fs::metadata(dir)) {
         Ok(meta) if meta.is_dir() => Ok(()),
         Ok(_) => Err(SyncError::io(dir)(io::Error::from(
             io::ErrorKind::NotADirectory,
@@ -3676,12 +4133,12 @@ fn write_probe_path(project: &Path, client: &ClientId) -> PathBuf {
 
 /// Every record of the log at `path`, decoded.
 fn read_all_records(path: &Path) -> Result<Vec<Message>, SyncError> {
-    let mut f = open_log_to_read(path).map_err(SyncError::io(path))?;
-    let Some((_, _)) = read_header(&mut f).map_err(SyncError::io(path))? else {
+    let mut f = transient(path, || open_log_to_read(path)).map_err(SyncError::io(path))?;
+    let Some((_, _)) = transient(path, || read_header(&mut f)).map_err(SyncError::io(path))? else {
         return Ok(Vec::new());
     };
     let mut buf = Vec::new();
-    f.read_to_end(&mut buf).map_err(SyncError::io(path))?;
+    transient(path, || f.read_to_end(&mut buf)).map_err(SyncError::io(path))?;
     let (payloads, _) = parse_records(&buf);
     Ok(payloads
         .into_iter()
@@ -3968,6 +4425,30 @@ pub(crate) fn open_log_to_read(path: &Path) -> io::Result<File> {
     {
         bae_model::durable::open_uncached(path)
     }
+}
+
+// A growing log may never reach EOF on a slow share. Stop at this scan's
+// observed end. Bound each read too: a CIFS request interrupted after
+// several seconds should not cost the entire outstanding transfer.
+const LOG_READ_CHUNK: u64 = 4 << 20;
+
+fn read_through(
+    file: &mut impl Read,
+    path: &Path,
+    mut remaining: u64,
+    out: &mut Vec<u8>,
+) -> io::Result<()> {
+    while remaining > 0 {
+        let size = remaining.min(LOG_READ_CHUNK);
+        out.reserve(size as usize);
+        let mut part = file.by_ref().take(size);
+        transient(path, || part.read_to_end(out))?;
+        if part.limit() != 0 {
+            break;
+        }
+        remaining -= size;
+    }
+    Ok(())
 }
 
 fn checksum(payload: &[u8]) -> [u8; 8] {
@@ -4410,6 +4891,174 @@ mod tests {
     /// Everything the transport has for its session now, polling as needed.
     fn drain(t: &mut DirTransport) -> Vec<Message> {
         std::iter::from_fn(|| t.recv().unwrap()).collect()
+    }
+
+    #[cfg(feature = "test-nas")]
+    #[test]
+    fn five_reconnects_read_only_new_records_and_bounded_proofs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let (version, _, _, update) = two_versions();
+        let paths = ["me", "peer"].map(|id| dir.join(format!("updates/root/{id}.log")));
+        fs::create_dir_all(paths[0].parent().unwrap()).unwrap();
+        for path in &paths {
+            let mut bytes = header("root");
+            bytes.extend(record(snapshot(&version, &vec![7; 1024 * 1024])));
+            fs::write(path, bytes).unwrap();
+        }
+        let resume = Resume::default();
+        let connect = || {
+            let mut t = transport(dir, "me", quick());
+            t.resume_from(resume.clone());
+            t.on_hello(vec![(root(), version.clone())]).unwrap();
+            t.poll();
+            t
+        };
+        let mut link = connect();
+        assert_eq!(link.stats.records_read, 2);
+        let delta = record(updates(&version, &update));
+        let mut repeated = 0;
+        eprintln!("reconnect fixture {}", dir.display());
+        for cut in 1..=5 {
+            drop(link);
+            OpenOptions::new()
+                .append(true)
+                .open(&paths[1])
+                .unwrap()
+                .write_all(&delta)
+                .unwrap();
+            test_fs::READ_BYTES.set(0);
+            link = connect();
+            let read = test_fs::READ_BYTES.get();
+            let old = read - delta.len();
+            repeated += old;
+            eprintln!("cut={cut} read={read} fresh={} repeated={old}", delta.len());
+        }
+        eprintln!("five reconnects repeated={repeated}");
+        assert!(repeated < 5 * 2 * 1024);
+        assert_eq!(link.stats.records_read, 1);
+    }
+
+    #[test]
+    fn resume_rejects_replaced_rewritten_shorter_or_unimported_logs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let path = dir.join("updates/root/peer.log");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let b = blobs();
+        let snapshot = record(snapshot(&b.v1, &b.snap1));
+        let delta = record(updates(&b.v2, &b.update));
+        let original = [header("root"), snapshot.clone(), delta.clone()].concat();
+        for change in ["replace", "generation", "truncate", "tail", "pending"] {
+            fs::write(&path, &original).unwrap();
+            let resume = Resume::default();
+            let connect = |held: &VersionVector| {
+                let mut t = transport(dir, "me", quick());
+                t.resume_from(resume.clone());
+                if t.previous.is_some() {
+                    assert!(t.recv().unwrap().is_none());
+                }
+                t.on_hello(vec![(root(), held.clone())]).unwrap();
+                t.poll();
+                assert!(t.last_error().is_none(), "{:?}", t.last_error());
+                t
+            };
+            assert_eq!(connect(&b.v2).stats.records_read, 2);
+            match change {
+                "replace" => {
+                    let replacement = path.with_extension("tmp");
+                    fs::write(&replacement, &original).unwrap();
+                    fs::rename(replacement, &path).unwrap();
+                }
+                "generation" => {
+                    let bytes = [header("root"), snapshot.clone(), delta.clone()].concat();
+                    assert_eq!(bytes.len(), original.len());
+                    fs::write(&path, bytes).unwrap();
+                }
+                "truncate" => fs::write(&path, &original[..original.len() - delta.len()]).unwrap(),
+                "tail" => {
+                    let mut changed = original.clone();
+                    *changed.last_mut().unwrap() ^= 1;
+                    fs::write(&path, changed).unwrap();
+                }
+                _ => {}
+            }
+            let t = connect(if change == "pending" { &b.v1 } else { &b.v2 });
+            let expected = if matches!(change, "truncate" | "tail") {
+                1
+            } else {
+                2
+            };
+            assert_eq!(t.stats.records_read, expected, "{change}");
+            assert_eq!(
+                t.sources[&path].logged,
+                if expected == 2 {
+                    b.v2.clone()
+                } else {
+                    b.v1.clone()
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn resume_keeps_own_claims_and_repairs_only_our_torn_suffix() {
+        let tmp = tempfile::tempdir().unwrap();
+        let resume = Resume::default();
+        let b = blobs();
+        let connect = || {
+            let mut t = transport(tmp.path(), "me", quick());
+            t.resume_from(resume.clone());
+            t.on_hello(vec![(root(), b.v2.clone())]).unwrap();
+            t.poll();
+            t
+        };
+        let mut first = connect();
+        first.send(snapshot(&b.v1, &b.snap1)).unwrap();
+        first.send(updates(&b.v2, &b.update)).unwrap();
+        let path = first.log_path(&root());
+        let good = fs::read(&path).unwrap();
+        let peer = path.with_file_name("peer.log");
+        fs::write(&peer, &good).unwrap();
+        first.poll();
+        drop(first);
+        for p in [&path, &peer] {
+            OpenOptions::new()
+                .append(true)
+                .open(p)
+                .unwrap()
+                .write_all(b"torn")
+                .unwrap();
+        }
+        let mut second = connect();
+        assert_eq!(second.stats.repairs, 1);
+        assert_eq!(second.stats.records_read, 0);
+        assert_eq!(second.folder[&root()], b.v2);
+        assert_eq!(second.others[&root()], b.v2);
+        assert_eq!(second.own[&root()].vmax, b.v2);
+        assert_eq!(fs::read(path).unwrap(), good);
+        assert_eq!(fs::metadata(peer).unwrap().len(), good.len() as u64 + 4);
+        second.send(snapshot(&b.v1, &b.snap1)).unwrap();
+        assert_eq!(second.stats.snapshots_appended, 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resume_retries_a_busy_share_but_propagates_real_io_errors() {
+        let path = Path::new("log");
+        let mut calls = 0;
+        transient(path, || {
+            calls += 1;
+            if calls == 1 {
+                Err(io::ErrorKind::WouldBlock.into())
+            } else {
+                Ok(())
+            }
+        })
+        .unwrap();
+        assert_eq!(calls, 2);
+        let err = transient::<()>(path, || Err(io::ErrorKind::BrokenPipe.into())).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::BrokenPipe);
     }
 
     /// The first edit of someone who just opened the project: the others have
@@ -5323,6 +5972,226 @@ mod tests {
             })
             .collect();
         assert_eq!(read, [lower.clone(), lower]);
+    }
+
+    #[test]
+    fn a_growing_log_stops_at_the_observed_end_and_keeps_complete_records() {
+        let b = blobs();
+        let first = record(snapshot(&b.v1, &vec![7; LOG_READ_CHUNK as usize]));
+        let last = record(updates(&b.v2, &b.update));
+        let observed = first.len() + last.len() / 2;
+        let file = [first.as_slice(), last.as_slice()].concat();
+        let mut reader = file.as_slice();
+        let mut buf = Vec::new();
+        read_through(&mut reader, Path::new("log"), observed as u64, &mut buf).unwrap();
+        assert_eq!(buf.len(), observed);
+        assert_eq!(reader, &file[observed..]);
+        let (records, used) = parse_records(&buf);
+        assert_eq!(records.len(), 1);
+        assert_eq!(used, first.len());
+        let mut rest = &file[used..];
+        buf.clear();
+        // A shorter file must terminate the read even with a stale length.
+        read_through(&mut rest, Path::new("log"), observed as u64, &mut buf).unwrap();
+        assert_eq!(buf, last);
+        assert_eq!(parse_records(&buf).1, last.len());
+    }
+
+    #[test]
+    fn a_slow_scan_yields_to_writes_then_services_the_pending_wake() {
+        let tmp = tempfile::tempdir().unwrap();
+        let b = blobs();
+        let config = DirConfig {
+            compact_min_bytes: 1,
+            compact_ratio: 1,
+            poll_interval: Duration::from_secs(3600),
+            ..quick()
+        };
+        let mut t = transport(tmp.path(), "a", config);
+        let _front = t.start_live(Arc::new(|| {})).unwrap();
+        drain(&mut t);
+        let polls = t.stats().polls;
+        t.finish_scan(Duration::from_secs(3));
+        t.poll_soon();
+        assert!(t.recv().unwrap().is_none());
+        assert_eq!(t.stats().polls, polls);
+        t.send(updates(&b.v1, &b.snap1)).unwrap();
+        t.send(updates(&b.v2, &b.update)).unwrap();
+        assert!(t.inbox.is_empty(), "no optional rewrite during catch-up");
+        t.last_poll = Some(Instant::now() - Duration::from_secs(2));
+        assert!(t.recv().unwrap().is_none());
+        assert_eq!(t.stats().polls, polls);
+        t.last_poll = Some(Instant::now() - Duration::from_secs(31));
+        drain(&mut t);
+        assert_eq!(t.stats().polls, polls + 1);
+        t.finish_scan(Duration::from_millis(20));
+        t.send(updates(&b.v2, &b.update)).unwrap();
+        assert_eq!(requests(&mut t), 1);
+    }
+
+    fn slow_writer(dir: &Path) -> (DirTransport, Activity, LoroDoc) {
+        let clock = quiet_clock();
+        let mut t = transport(dir, "a", deferring(&clock, 0, Duration::ZERO));
+        let _front = t.start_live(Arc::new(|| {})).unwrap();
+        drain(&mut t);
+        t.finish_scan(Duration::from_secs(2));
+        let b = blobs();
+        t.send(updates(&b.v1, &b.snap1)).unwrap();
+        for _ in 0..16 {
+            t.send(updates(&b.v2, &b.update)).unwrap();
+        }
+        // Elapse the live writer's own cooldown without sleeping.
+        t.live.as_mut().unwrap().wrote = None;
+        assert!(t.idle.armed);
+        assert!(t.inbox.is_empty());
+        (t, clock, LoroDoc::from_snapshot(&b.snap2).unwrap())
+    }
+
+    fn quiet_scans(t: &mut DirTransport, clock: &Activity) -> usize {
+        for _ in 0..3 {
+            clock.advance(Duration::from_secs(2));
+            t.finish_scan(Duration::from_secs(2));
+        }
+        queued_requests(t)
+    }
+
+    #[test]
+    fn slow_compaction_needs_more_than_four_thresholds_and_quiet_scans() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut t, clock, doc) = slow_writer(tmp.path());
+        let original = t.own[&root()].len;
+        let threshold = t.own[&root()].threshold(&t.config);
+        for size in [threshold, 4 * threshold] {
+            t.own.get_mut(&root()).unwrap().len = size;
+            assert_eq!(quiet_scans(&mut t, &clock), 0);
+        }
+        t.own.get_mut(&root()).unwrap().len = original;
+        for _ in 0..4 {
+            clock.advance(Duration::from_secs(90));
+            clock.touch();
+            t.finish_scan(Duration::from_secs(2));
+            assert_eq!(queued_requests(&mut t), 0, "no forced export");
+        }
+        t.queued_bytes().store(100, Ordering::Release);
+        assert_eq!(quiet_scans(&mut t, &clock), 0);
+        t.queued_bytes().store(0, Ordering::Release);
+        let mut peer = transport(tmp.path(), "b", quick());
+        let _ = drain(&mut peer);
+        let generation = t.own[&root()].generation.clone();
+        assert_eq!(quiet_scans(&mut t, &clock), 1);
+        assert_eq!(quiet_scans(&mut t, &clock), 0);
+        assert!(t.send_snapshot_of(&root(), &doc));
+        assert_eq!(t.stats.compactions, 1);
+        assert_ne!(t.own[&root()].generation, generation);
+        assert_eq!(quiet_scans(&mut t, &clock), 0);
+        let copy = LoroDoc::new();
+        for msg in drain(&mut peer) {
+            if let Message::Snapshot { data, .. } = msg {
+                copy.import(&data).unwrap();
+            }
+        }
+        assert_eq!(copy.oplog_vv(), doc.oplog_vv());
+        assert_eq!(copy.get_deep_value(), doc.get_deep_value());
+        eprintln!(
+            "slow compaction: before={original} after={} replacements={}",
+            t.own[&root()].len,
+            t.stats.compactions
+        );
+    }
+
+    #[test]
+    fn slow_compaction_checks_peer_edits_and_rechecks_before_rename() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut t, clock, doc) = slow_writer(tmp.path());
+        let path = t.log_path(&root());
+        let before = fs::read(&path).unwrap();
+        let mut peer = transport(tmp.path(), "b", quick());
+        let mut state = crate::PresenceState::default();
+        state.extra.insert("preview".into(), serde_json::json!({}));
+        let presence = |state: crate::PresenceState, seq| Message::Presence {
+            client: ClientId::new("b").unwrap(),
+            seq,
+            ttl_ms: 60_000,
+            state: Some(serde_json::to_vec(&state).unwrap()),
+        };
+        peer.send(presence(state, 1)).unwrap();
+        assert_eq!(quiet_scans(&mut t, &clock), 0);
+        peer.send(presence(Default::default(), 2)).unwrap();
+        assert_eq!(quiet_scans(&mut t, &clock), 1);
+        let active = clock.clone();
+        seam::set(move |point, _| {
+            if point == seam::Point::FreshWrite {
+                active.touch()
+            }
+        });
+        assert!(t.send_snapshot_of(&root(), &doc));
+        seam::clear();
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert!(t.behind.is_empty());
+        assert_eq!(quiet_scans(&mut t, &clock), 0, "back off");
+        clock.advance(Duration::from_secs(30));
+        assert_eq!(quiet_scans(&mut t, &clock), 1);
+        let b = blobs();
+        peer.send(updates(&b.v1, &b.snap1)).unwrap();
+        assert!(t.send_snapshot_of(&root(), &doc));
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert_eq!(t.stats.compactions, 0);
+    }
+
+    #[test]
+    fn slow_compaction_keeps_an_uncovered_or_replaced_log() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut t, clock, doc) = slow_writer(tmp.path());
+        let path = t.log_path(&root());
+        let before = fs::read(&path).unwrap();
+        assert_eq!(quiet_scans(&mut t, &clock), 1);
+        assert!(t.send_snapshot_of(&root(), &LoroDoc::new()));
+        assert_eq!(fs::read(&path).unwrap(), before);
+        clock.advance(Duration::from_secs(30));
+        assert_eq!(quiet_scans(&mut t, &clock), 1);
+        seam::set(move |point, path| {
+            if point == seam::Point::FreshWrite {
+                fs::rename(path, path.with_extension("old")).unwrap();
+                fs::copy(path.with_extension("old"), path).unwrap();
+            }
+        });
+        assert!(t.send_snapshot_of(&root(), &doc));
+        seam::clear();
+        assert_eq!(t.stats.compactions, 0);
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert!(t.behind.is_empty());
+    }
+
+    #[cfg(feature = "test-nas")]
+    #[test]
+    fn slow_compaction_retries_after_an_outage_and_a_refused_rename() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut t, clock, doc) = slow_writer(tmp.path());
+        let path = t.log_path(&root());
+        let before = fs::read(&path).unwrap();
+        assert_eq!(quiet_scans(&mut t, &clock), 1);
+        // The second verification loses the share after the export.
+        seam::set(|point, _| {
+            if point == seam::Point::FreshWrite {
+                test_fs::FAIL_NEXT_LOG_OPEN.set(true);
+            }
+        });
+        assert!(t.send_snapshot_of(&root(), &doc));
+        seam::clear();
+        assert!(!test_fs::FAIL_NEXT_LOG_OPEN.get());
+        assert_eq!(fs::read(&path).unwrap(), before);
+        clock.advance(Duration::from_secs(30));
+        assert_eq!(quiet_scans(&mut t, &clock), 1);
+        let guard = test_fs::Reader::hold(&path);
+        assert!(t.send_snapshot_of(&root(), &doc));
+        drop(guard);
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert_eq!(t.stats.compactions, 0);
+        assert!(t.behind.is_empty());
+        clock.advance(Duration::from_secs(30));
+        assert_eq!(quiet_scans(&mut t, &clock), 1);
+        assert!(t.send_snapshot_of(&root(), &doc));
+        assert_eq!(t.stats.compactions, 1);
     }
 
     #[test]
@@ -6361,6 +7230,27 @@ mod tests {
             record_limit: LIMIT,
             ..quick()
         }
+    }
+
+    #[test]
+    fn a_segmented_repair_does_not_replace_a_concurrent_generation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let b = blobs();
+        let mut dir = transport(tmp.path(), "a", limited());
+        drain(&mut dir);
+        dir.send(updates(&b.v1, &b.snap1)).unwrap();
+        let path = dir.log_path(&root());
+        let other = [header("root"), record(updates(&b.v1, &b.snap1))].concat();
+        let replacement = other.clone();
+        seam::set(move |point, p| {
+            if point == seam::Point::FreshWrite {
+                replace(p, &replacement);
+            }
+        });
+        let result = dir.repair_in_parts(&root(), &b.v2, &b.snap2);
+        seam::clear();
+        assert!(result.unwrap_err().to_string().contains("log changed"));
+        assert_eq!(fs::read(path).unwrap(), other);
     }
 
     /// A message whose payload is `size` bytes of filler: what the transport

@@ -52,7 +52,7 @@ pub enum Op {
     SetEnv(u16, u16, Reg),
     GetGlobal(Reg, Atom),
     SetGlobal(Atom, Reg),
-    /// Host code: a global, else the host library's, else a
+    /// Host code: the host library's, else a global, else a
     /// ReferenceError.
     GetGlobalHost(Reg, Atom),
     /// Host code: a property, else the host library's member of the value
@@ -215,6 +215,8 @@ pub struct Code {
     pub locals: Vec<(Reg, Atom)>,
     /// The function's `.jsx` text: the script source and its range.
     pub text: Option<(Arc<str>, std::ops::Range<usize>)>,
+    /// The file it is in ([`Script::file`]).
+    pub file: Option<Arc<str>>,
     /// Host code ([`Script::host`]).
     pub host: bool,
     /// Entering it only fills registers: no activation, environment,
@@ -420,7 +422,17 @@ fn analyze(params: &[Name], body: &[Stmt]) -> Info {
         ..Default::default()
     };
     for s in body {
-        stmt_info(s, &mut info);
+        match &s.kind {
+            // (There from the start; the ones in a block from the block's:
+            // [`FnCompiler::statements`].)
+            StmtKind::Function(f) => {
+                let n = f.name.clone().expect("declared functions have names");
+                info.functions.retain(|(m, _)| *m != n);
+                info.functions.push((n, f.clone()));
+                nested_info(f, &mut info);
+            }
+            _ => stmt_info(s, &mut info),
+        }
     }
     info
 }
@@ -439,9 +451,9 @@ fn stmt_info(s: &Stmt, info: &mut Info) {
             }
         }
         StmtKind::Function(f) => {
-            let n = f.name.clone().expect("declared functions have names");
-            info.functions.retain(|(m, _)| *m != n);
-            info.functions.push((n, f.clone()));
+            let n = f.name.as_ref().expect("declared functions have names");
+            add(&mut info.vars, n);
+            info.used.insert(n.clone());
             nested_info(f, info);
         }
         StmtKind::Block(b) => b.iter().for_each(|s| stmt_info(s, info)),
@@ -564,6 +576,19 @@ fn nested_info(f: &Function, info: &mut Info) {
     }
 }
 
+/// Whether a call can be one of `$.evalFile`, whose file sees the variables of the function that
+/// calls it, as `eval` does (`$["evalFile"]`, and `$[…]` with what only the run knows, count too).
+fn loads_a_file(callee: &Expr) -> bool {
+    match callee {
+        Expr::Member(_, name) => &**name == "evalFile",
+        Expr::Index(object, index) => match &**index {
+            Expr::Lit(Lit::String(name)) => name.iter().copied().eq("evalFile".encode_utf16()),
+            _ => matches!(&**object, Expr::Name(n) if &**n == "$"),
+        },
+        _ => false,
+    }
+}
+
 fn expr_info(e: &Expr, info: &mut Info) {
     match e {
         Expr::Lit(_) | Expr::This | Expr::RegExp { .. } | Expr::Unsupported(_) => {}
@@ -582,7 +607,7 @@ fn expr_info(e: &Expr, info: &mut Info) {
             expr_info(i, info);
         }
         Expr::Call(callee, args) => {
-            if matches!(&**callee, Expr::Name(n) if &**n == "eval") {
+            if matches!(&**callee, Expr::Name(n) if &**n == "eval") || loads_a_file(callee) {
                 info.dynamic = true;
             }
             expr_info(callee, info);
@@ -679,10 +704,28 @@ struct FnCompiler<'a> {
     /// Script and eval code: where expression statements leave their
     /// value (the script's result), while it can still matter.
     completion: Option<Reg>,
-    /// The `.jsx` source the functions inside are in.
+    origin: Origin,
+}
+
+/// Where a script's functions are from.
+#[derive(Clone)]
+struct Origin {
+    /// The `.jsx` source.
     source: Option<Arc<str>>,
+    /// [`Script::file`].
+    file: Option<Arc<str>>,
     /// Host code ([`Script::host`]).
     host: bool,
+}
+
+impl Origin {
+    fn of(script: &Script) -> Self {
+        Origin {
+            source: script.source.clone(),
+            file: script.file.clone(),
+            host: script.host,
+        }
+    }
 }
 
 type R<T> = Result<T, SyntaxError>;
@@ -712,15 +755,7 @@ pub fn compile_script(script: &Script, atoms: &mut Atoms) -> R<Rc<Code>> {
             line: script.body.first().map_or(1, |s| s.line),
             text: None,
         };
-        compile_function(
-            &f,
-            atoms,
-            &[],
-            true,
-            false,
-            script.source.as_ref(),
-            script.host,
-        )
+        compile_function(&f, atoms, &[], true, false, Origin::of(script))
     })
 }
 
@@ -735,15 +770,7 @@ pub fn compile_body(script: &Script, atoms: &mut Atoms) -> R<Rc<Code>> {
             line: script.body.first().map_or(1, |s| s.line),
             text: None,
         };
-        compile_function(
-            &f,
-            atoms,
-            &[],
-            false,
-            false,
-            script.source.as_ref(),
-            script.host,
-        )
+        compile_function(&f, atoms, &[], false, false, Origin::of(script))
     })
 }
 
@@ -757,15 +784,7 @@ pub fn compile_eval(script: &Script, atoms: &mut Atoms) -> R<Rc<Code>> {
             line: script.body.first().map_or(1, |s| s.line),
             text: None,
         };
-        compile_function(
-            &f,
-            atoms,
-            &[],
-            false,
-            true,
-            script.source.as_ref(),
-            script.host,
-        )
+        compile_function(&f, atoms, &[], false, true, Origin::of(script))
     })
 }
 
@@ -775,8 +794,7 @@ fn compile_function(
     outer: &[Scope],
     is_script: bool,
     is_eval: bool,
-    source: Option<&Arc<str>>,
-    host: bool,
+    origin: Origin,
 ) -> R<Rc<Code>> {
     let info = analyze(&f.params, &f.body);
     let dynamic = info.dynamic || is_eval || outer.last().is_some_and(|s| s.dynamic);
@@ -808,12 +826,12 @@ fn compile_function(
             is_script,
             is_eval,
             locals: Vec::new(),
-            text: source.cloned().zip(f.text.clone()),
-            host,
+            text: origin.source.clone().zip(f.text.clone()),
+            file: origin.file.clone(),
+            host: origin.host,
             counted: None,
         },
-        source: source.cloned(),
-        host,
+        origin,
         atoms,
         scopes: outer,
         names: HashMap::new(),
@@ -854,6 +872,10 @@ fn compile_function(
         }
         if info.uses_arguments && !is_script && !is_eval {
             c.code.arguments = Some(slot(&mut c, "arguments"));
+        }
+        if let Some(n) = f.name.as_ref().filter(|n| !declared.contains(n)) {
+            let s = slot(&mut c, n);
+            c.code.callee = Some(s);
         }
         for (n, func) in &info.functions {
             let index = c.function(func)?;
@@ -941,6 +963,9 @@ fn compile_function(
         r
     });
     for (i, s) in body.iter().enumerate() {
+        if let StmtKind::Function(_) = s.kind {
+            continue;
+        }
         // A later top-level expression statement replaces whatever this
         // one leaves.
         let replaced = body[i + 1..]
@@ -976,6 +1001,7 @@ fn compile_function(
         && code.params.iter().all(|s| matches!(s, Slot::Reg(_)))
         && code.callee.is_none_or(|s| matches!(s, Slot::Reg(_)));
     // (Its strings and functions are counted on their own.)
+    let source = c.origin.source.as_ref();
     let source = source.filter(|_| outer.is_empty()).map_or(0, |s| s.len());
     let step = size_of::<Op>() + size_of::<u32>() + size_of::<PropCache>();
     let lines = size_of_val(&c.code.lines[..]);
@@ -1069,16 +1095,7 @@ impl FnCompiler<'_> {
                 });
             }
         }
-        let source = self.source.clone();
-        let code = compile_function(
-            f,
-            self.atoms,
-            &scopes,
-            false,
-            false,
-            source.as_ref(),
-            self.host,
-        )?;
+        let code = compile_function(f, self.atoms, &scopes, false, false, self.origin.clone())?;
         self.code.functions.push(code);
         Ok(self.code.functions.len() as u32 - 1)
     }
@@ -1148,7 +1165,7 @@ impl FnCompiler<'_> {
                 self.emit(Op::GetEnv(dst, depth, index));
             }
             Slot::Global(a) => {
-                self.emit(if self.host {
+                self.emit(if self.origin.host {
                     Op::GetGlobalHost(dst, a)
                 } else {
                     Op::GetGlobal(dst, a)
@@ -1162,7 +1179,7 @@ impl FnCompiler<'_> {
 
     /// `object.name` into `dst`.
     fn get_prop(&mut self, dst: Reg, object: Reg, a: Atom) {
-        self.emit(if self.host {
+        self.emit(if self.origin.host {
             Op::GetPropHost(dst, object, a)
         } else {
             Op::GetProp(dst, object, a)
@@ -1190,26 +1207,47 @@ impl FnCompiler<'_> {
 
     // ------------------------------------------------------------ statements
 
+    /// A block's statements. The functions it declares are there from its start, not before it, and
+    /// not at all when it is passed over (AE).
+    fn statements(&mut self, body: &[Stmt]) -> R<()> {
+        for s in body {
+            if let StmtKind::Function(f) = &s.kind {
+                self.declare(f)?;
+            }
+        }
+        for s in body {
+            if !matches!(s.kind, StmtKind::Function(_)) {
+                self.statement(s)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn declare(&mut self, f: &Arc<Function>) -> R<()> {
+        let mark = self.next_reg;
+        let index = self.function(f)?;
+        let t = self.temp();
+        self.emit(Op::Closure(t, index));
+        let slot = self.resolve(f.name.as_ref().expect("declared functions have names"));
+        self.store(slot, t);
+        self.next_reg = mark;
+        Ok(())
+    }
+
     fn statement(&mut self, s: &Stmt) -> R<()> {
         self.at_line(s.line);
         let mark = self.next_reg;
         let labels = std::mem::take(&mut self.pending_labels);
         match &s.kind {
-            StmtKind::Empty | StmtKind::Debugger | StmtKind::Function(_) => {}
+            StmtKind::Empty | StmtKind::Debugger => {}
+            StmtKind::Function(f) => self.declare(f)?,
             StmtKind::Expr(e) => self.effect(e, self.completion)?,
             StmtKind::Var { decls, .. } => self.declarations(decls)?,
             StmtKind::Block(body) => {
                 if labels.is_empty() {
-                    for s in body {
-                        self.statement(s)?;
-                    }
+                    self.statements(body)?;
                 } else {
-                    self.labeled_block(labels, |c| {
-                        for s in body {
-                            c.statement(s)?;
-                        }
-                        Ok(())
-                    })?;
+                    self.labeled_block(labels, |c| c.statements(body))?;
                 }
             }
             StmtKind::If {
@@ -1524,7 +1562,7 @@ impl FnCompiler<'_> {
                 let mark = self.next_reg;
                 let slot = self.resolve(n);
                 match slot {
-                    Slot::Reg(r) => self.expr(e, r)?,
+                    Slot::Reg(r) => self.local_value(n, e, r)?,
                     _ => {
                         let r = self.temp();
                         self.expr(e, r)?;
@@ -1721,9 +1759,7 @@ impl FnCompiler<'_> {
             self.open_handler(exception, scope)
         });
         let catch_handler = (!catches.is_empty()).then(|| self.open_handler(exception, scope));
-        for s in block {
-            self.statement(s)?;
-        }
+        self.statements(block)?;
         let mut ends = Vec::new();
         if let Some(h) = catch_handler {
             self.close_handler(h);
@@ -1754,9 +1790,7 @@ impl FnCompiler<'_> {
     /// A `finally` block leaves the try's result as it was.
     fn finally_body(&mut self, body: &[Stmt]) -> R<()> {
         let completion = self.completion.take();
-        for s in body {
-            self.statement(s)?;
-        }
+        self.statements(body)?;
         self.completion = completion;
         Ok(())
     }
@@ -1802,9 +1836,7 @@ impl FnCompiler<'_> {
                 }
                 None => None,
             };
-            for s in &c.body {
-                self.statement(s)?;
-            }
+            self.statements(&c.body)?;
             if pushed {
                 self.exits.pop();
                 self.emit(Op::RestoreScope(saved));
@@ -1864,9 +1896,7 @@ impl FnCompiler<'_> {
                 Some(j) => self.patch(j, at),
                 None => default_at = Some(at),
             }
-            for s in &c.body {
-                self.statement(s)?;
-            }
+            self.statements(&c.body)?;
         }
         let end = self.pc();
         self.patch(to_default, default_at.unwrap_or(end));
@@ -1948,8 +1978,17 @@ impl FnCompiler<'_> {
                 value,
             } if self.local(target).is_some() => {
                 let r = self.local(target).unwrap();
+                // (`x += x++` adds to what x was before.)
+                let old = match &**target {
+                    Expr::Name(n) if assigns_to(value, n) => {
+                        let old = self.temp();
+                        self.emit(Op::Move(old, r));
+                        old
+                    }
+                    _ => r,
+                };
                 let v = self.operand(value, None)?;
-                self.emit(Op::Binary(*op, r, r, v));
+                self.emit(Op::Binary(*op, r, old, v));
                 if let Some(c) = result {
                     self.emit(Op::Move(c, r));
                 }
@@ -1960,7 +1999,10 @@ impl FnCompiler<'_> {
                 value,
             } if self.local(target).is_some() => {
                 let r = self.local(target).unwrap();
-                self.expr(value, r)?;
+                match &**target {
+                    Expr::Name(n) => self.local_value(n, value, r)?,
+                    _ => self.expr(value, r)?,
+                }
                 if let Some(c) = result {
                     self.emit(Op::Move(c, r));
                 }
@@ -2044,6 +2086,19 @@ impl FnCompiler<'_> {
         }
         self.release(mark);
         Ok(())
+    }
+
+    /// Evaluates `e` into the local variable `n` in `r`. What `e` is so far must not be there while
+    /// `e` still asks for `n`, or when it throws.
+    fn local_value(&mut self, n: &Name, e: &Expr, r: Reg) -> R<()> {
+        let caught = self.open.iter().any(Option::is_some);
+        if writes_early(e) && (caught || mentions(e, n)) {
+            let v = self.temp();
+            self.expr(e, v)?;
+            self.emit(Op::Move(r, v));
+            return Ok(());
+        }
+        self.expr(e, r)
     }
 
     /// Evaluates `e` into `dst`.
@@ -2205,9 +2260,16 @@ impl FnCompiler<'_> {
                         self.store(slot, v);
                         self.emit(Op::Move(dst, v));
                     } else {
-                        let place = self.place(target)?;
+                        // The value comes first in AE: `b[i] = a[i++]` writes to the next place.
                         let v = self.temp();
-                        self.expr(value, v)?;
+                        let place = if self.origin.host {
+                            let place = self.place(target)?;
+                            self.expr(value, v)?;
+                            place
+                        } else {
+                            self.expr(value, v)?;
+                            self.place(target)?
+                        };
                         self.write_place(&place, v);
                         self.emit(Op::Move(dst, v));
                     }
@@ -2300,7 +2362,7 @@ impl FnCompiler<'_> {
                 slot => {
                     let f = self.temp();
                     match slot {
-                        Slot::Global(a) if self.host => {
+                        Slot::Global(a) if self.origin.host => {
                             self.emit(Op::GetGlobalHost(f, a));
                         }
                         Slot::Global(a) => {
@@ -2337,7 +2399,7 @@ impl FnCompiler<'_> {
                 let slot = self.resolve(n);
                 match slot {
                     Slot::Global(a) | Slot::Dynamic(a) => {
-                        self.emit(if self.host {
+                        self.emit(if self.origin.host {
                             Op::TypeofHost(dst, a)
                         } else {
                             Op::TypeofName(dst, a)
@@ -2483,6 +2545,61 @@ fn clone_exit(e: &Exit) -> Exit {
         Exit::Scope(r) => Exit::Scope(*r),
         Exit::Handler(h) => Exit::Handler(*h),
     }
+}
+
+/// Whether evaluating `e` into a register can write it before all of `e` is read: `x = a || x`
+/// must not have `a` in `x` when it gets to the second one.
+fn writes_early(e: &Expr) -> bool {
+    match e {
+        Expr::Logical(..) => true,
+        Expr::Cond(_, a, b) => writes_early(a) || writes_early(b),
+        Expr::Seq(items) => items.last().is_some_and(writes_early),
+        _ => false,
+    }
+}
+
+/// Whether `e` or an expression in it is one that `is` takes (functions in it are not looked into:
+/// a variable they use is in no register).
+fn within(e: &Expr, is: &dyn Fn(&Expr) -> bool) -> bool {
+    let any = |e: &Expr| within(e, is);
+    is(e)
+        || match e {
+            Expr::Lit(_)
+            | Expr::Name(_)
+            | Expr::This
+            | Expr::Accessor { .. }
+            | Expr::RegExp { .. }
+            | Expr::Function(_)
+            | Expr::Unsupported(_) => false,
+            Expr::Array(items) => items.iter().flatten().any(any),
+            Expr::Object(props) => props.iter().any(|(_, e)| any(e)),
+            Expr::Member(e, _) | Expr::Unary(_, e) | Expr::Update { target: e, .. } => any(e),
+            Expr::Index(a, b)
+            | Expr::Binary(_, a, b)
+            | Expr::Logical(_, a, b)
+            | Expr::Assign {
+                target: a,
+                value: b,
+                ..
+            } => any(a) || any(b),
+            Expr::Call(f, args) | Expr::New(f, args) => any(f) || args.iter().any(any),
+            Expr::Cond(a, b, c) => any(a) || any(b) || any(c),
+            Expr::Seq(items) => items.iter().any(any),
+        }
+}
+
+fn mentions(e: &Expr, n: &Name) -> bool {
+    within(e, &|e| matches!(e, Expr::Name(m) if m == n))
+}
+
+/// Whether evaluating `e` assigns the variable `n`.
+fn assigns_to(e: &Expr, n: &Name) -> bool {
+    within(e, &|e| match e {
+        Expr::Assign { target, .. } | Expr::Update { target, .. } => {
+            matches!(&**target, Expr::Name(m) if m == n)
+        }
+        _ => false,
+    })
 }
 
 /// Whether evaluating `e` cannot change a variable (no calls, assignments

@@ -8,6 +8,9 @@
 //! Color Theme recolor the tessellated frame ([`apply_appearance`]): a skin
 //! ([`crate::skin`]) maps every token to its own color for the same role.
 
+use crate::skin::SkinStyle;
+pub use crate::skin::background::{paint_backdrop, paint_panel};
+pub use crate::skin::metrics::finish_skin;
 use egui::{Color32, Context, FontData, FontDefinitions, FontFamily, FontId, Galley, TextStyle};
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
@@ -75,6 +78,9 @@ pub mod color {
     pub const SWITCH_BG: Color32 = rgb(0x0e, 0x0e, 0x0e);
     /// Underline of the active tab and active tab text.
     pub const TAB_ACTIVE: Color32 = rgb(0xd0, 0xd0, 0xd0);
+    /// Reserved source tokens, painted only when the skin supplies an override.
+    pub const SKIN_HEADER_FILL: Color32 = rgb(0x01, 0x37, 0xfd);
+    pub const SKIN_TAB_INK: Color32 = rgb(0xfd, 0x37, 0x01);
     pub const TAB_INACTIVE: Color32 = rgb(0xb0, 0xb0, 0xb0);
     pub const TAB_CLOSE: Color32 = rgb(0x96, 0x96, 0x96);
     /// Separator before the tab overflow chevron.
@@ -109,6 +115,8 @@ pub mod color {
     /// A selected item's name on [`NAME_FIELD`]: [`PANEL_DARK_TEXT`], one
     /// level bluer (invisible).
     pub const NAME_TEXT: Color32 = rgb(0x1e, 0x1e, 0x1f);
+    /// A guide layer's mark in the timeline: the turquoise of guides.
+    pub const GUIDE_LAYER: Color32 = rgb(0x45, 0xcb, 0xc3);
     pub const NAVIGATOR: Color32 = rgb(0x65, 0x66, 0x66);
     pub const WORK_AREA: Color32 = rgb(0x5e, 0x5f, 0x5f);
     pub const CACHE_GREEN: Color32 = rgb(0x10, 0xbf, 0x20);
@@ -205,8 +213,9 @@ pub fn layer_bar_color(label: usize, selected: bool) -> Color32 {
     }
     // With a skin, mixed into the skin's time graph; a mix that comes out
     // gray is left to the skin's mapping (it would map it again).
+    let mix = skin_style().timeline.bar_mix;
     if let Some(skin) = active_skin() {
-        let mixed = lerp(skin.skin.colors.surface, c, 0.62);
+        let mixed = lerp(skin.skin.colors.surface, c, mix);
         let (max, min) = (
             mixed.r().max(mixed.g()).max(mixed.b()),
             mixed.r().min(mixed.g()).min(mixed.b()),
@@ -215,7 +224,7 @@ pub fn layer_bar_color(label: usize, selected: bool) -> Color32 {
             return mixed;
         }
     }
-    lerp(color::TIMELINE_BG, c, 0.62)
+    lerp(color::TIMELINE_BG, c, mix)
 }
 
 pub fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
@@ -329,16 +338,85 @@ pub struct ActiveSkin {
 static SKIN: std::sync::RwLock<Option<std::sync::Arc<ActiveSkin>>> = std::sync::RwLock::new(None);
 static SKIN_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// Draws the UI in `skin` from the next frame on; `None` (or the Adobe
+type BindStyle = fn(SkinStyle);
+
+thread_local! {
+    // The workbench and its floating windows draw on the UI thread. A Copy
+    // snapshot lets a widget read one field without locking the palette.
+    pub(crate) static LOW_END: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static STYLE: std::cell::Cell<SkinStyle> = const { std::cell::Cell::new(SkinStyle::CLASSIC) };
+    static BINDINGS: std::cell::RefCell<Vec<BindStyle>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Resolved drawing values on this UI thread.
+#[inline]
+pub fn skin_style() -> SkinStyle {
+    STYLE.get()
+}
+
+/// Register a workspace's built-in painters. A skin can select a drawing
+/// style but cannot register code.
+pub fn on_skin_style_change(bind: BindStyle) {
+    BINDINGS.with_borrow_mut(|bindings| {
+        if !bindings.iter().any(|b| std::ptr::fn_addr_eq(*b, bind)) {
+            bindings.push(bind);
+        }
+    });
+    bind(skin_style());
+}
+
+fn bind_style(style: SkinStyle) {
+    STYLE.set(style);
+    crate::skin::chrome::apply(style);
+    let image = active_skin().and_then(|s| s.skin.resources.background.clone());
+    crate::skin::background::apply(style, image, LOW_END.get());
+    BINDINGS.with_borrow(|bindings| {
+        for bind in bindings {
+            bind(style);
+        }
+    });
+}
+
+/// Temporarily override widget metrics without touching global preferences.
+/// Useful for isolated previews and tests.
+pub fn with_skin_style<T>(style: SkinStyle, draw: impl FnOnce() -> T) -> T {
+    struct Restore(SkinStyle);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            bind_style(self.0);
+        }
+    }
+    let _restore = Restore(skin_style());
+    bind_style(style);
+    draw()
+}
+
+/// Use opaque panels without a texture on the low performance tier.
+/// Called at device creation and on preference changes, never during paint.
+pub fn set_skin_low_end(low: bool) {
+    if LOW_END.replace(low) != low {
+        bind_style(skin_style());
+    }
+}
+
+/// Draws the UI in `skin` from the next frame on; `None` (or the Classic
 /// skin): AE's colors, with Color Theme.
 pub fn set_skin(skin: Option<crate::skin::Skin>) {
     let skin = skin.filter(|s| s.id != crate::skin::ADOBE);
+    let style = skin
+        .as_ref()
+        .map_or(SkinStyle::CLASSIC, crate::skin::Skin::style);
     let mut current = SKIN
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if current.as_ref().map(|a| &a.skin) == skin.as_ref() {
+        drop(current);
+        if skin_style() != style {
+            bind_style(style);
+        }
         return;
     }
+    let resources = skin.as_ref().map(|s| s.resources.clone());
     *current = skin.map(|skin| {
         std::sync::Arc::new(ActiveSkin {
             look: crate::skin::Look::new(&skin),
@@ -346,9 +424,12 @@ pub fn set_skin(skin: Option<crate::skin::Skin>) {
         })
     });
     SKIN_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    drop(current);
+    crate::icons::bind(resources.as_deref());
+    bind_style(style);
 }
 
-/// The skin in use; `None`: the Adobe skin.
+/// The skin in use; `None`: the Classic skin.
 pub fn active_skin() -> Option<std::sync::Arc<ActiveSkin>> {
     SKIN.read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -361,7 +442,7 @@ pub fn skin_generation() -> u64 {
 }
 
 /// Whether the UI is light (dark text on light panels): a light skin, or
-/// the Adobe skin's Light theme. The native title bar and menus follow.
+/// the Classic skin's Light theme. The native title bar and menus follow.
 pub fn is_light() -> bool {
     match active_skin() {
         Some(skin) => skin.skin.light,
@@ -389,20 +470,54 @@ pub fn shade_text(c: Color32) -> Color32 {
     }
 }
 
-/// Keeps egui's selection (selected list rows, text selection) on the
-/// skin's quiet accent: AE's accent with the Adobe skin. Call once per frame.
-pub fn sync_skin(ui: &mut egui::Ui) {
-    let fill = if active_skin().is_some() {
-        color::ACCENT_DIM
+/// Keep the measured blue selection background, with ink that survives
+/// the color transformation applied to both list and text selections.
+pub(crate) fn selection_colors(a: Appearance, custom: bool) -> (Color32, Color32) {
+    if custom {
+        (color::ACCENT_DIM, color::TEXT_STRONG)
     } else {
-        color::ACCENT
+        (
+            color::ACCENT,
+            match a {
+                Appearance::Darkest => color::TEXT_STRONG,
+                Appearance::Dark => color::FIELD,
+                Appearance::Light => Color32::WHITE,
+            },
+        )
+    }
+}
+
+pub fn sync_skin(ui: &mut egui::Ui) {
+    let (fill, ink) = match active_skin() {
+        Some(active) => {
+            crate::skin::metrics::sync(ui, Some(&active.skin));
+            selection_colors(appearance(), true)
+        }
+        None => selection_colors(appearance(), false),
     };
-    if ui.visuals().selection.bg_fill == fill {
+    let selection = ui.visuals().selection;
+    if selection.bg_fill == fill && selection.stroke.color == ink {
         return;
     }
-    ui.ctx()
-        .all_styles_mut(|style| style.visuals.selection.bg_fill = fill);
-    ui.visuals_mut().selection.bg_fill = fill;
+    if fill == color::ACCENT {
+        crate::skin::metrics::sync(ui, None);
+    }
+    let apply = |v: &mut egui::Visuals| {
+        v.selection.bg_fill = fill;
+        v.selection.stroke.color = ink;
+    };
+    ui.ctx().all_styles_mut(|style| apply(&mut style.visuals));
+    apply(ui.visuals_mut());
+}
+
+/// The default appearance skips recoloring entirely. Custom skins and
+/// other appearances must see the distinct token before mapping to ink.
+pub fn on_accent() -> Color32 {
+    if appearance() == Appearance::Darkest && active_skin().is_none() {
+        Color32::WHITE
+    } else {
+        color::ON_ACCENT
+    }
 }
 
 /// A 1×1 white texture: meshes drawn with it keep their colors whatever the
@@ -451,7 +566,7 @@ pub fn set_appearance(a: Appearance) {
     APPEARANCE.store(a as u8, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// The Color Theme in use: the Adobe skin's; with another skin the UI is
+/// The Color Theme in use: the Classic skin's; with another skin the UI is
 /// painted in Darkest's tokens and the skin recolors them, so Darkest.
 pub fn appearance() -> Appearance {
     if SKIN
@@ -471,11 +586,31 @@ pub fn appearance() -> Appearance {
 /// `c` (premultiplied) as drawn with appearance `a`: only grays change; accent,
 /// label and image colors keep their values.
 pub fn adjust(c: Color32, a: Appearance) -> Color32 {
-    map_gray(c, |v| theme_gray(v, a))
+    adjust_text(c, a, false)
 }
 
 /// A text token as displayed in the workbench, including accessible contrast.
 pub fn adjust_text(c: Color32, a: Appearance, accessible: bool) -> Color32 {
+    // Tinted icons go through this path even when apply_appearance skips
+    // the frame. Leave their measured off-white unchanged in that case.
+    if a == Appearance::Darkest && !accessible {
+        return c;
+    }
+    // These role colors are deliberately close to gray. The built-in
+    // appearances must keep their meaning just as a custom skin does.
+    if c == color::ON_ACCENT
+        || (c.a() < 255 && c.b() == c.a() && c.r() == c.g() && c.r() < c.b() && c.b() - c.r() <= 5)
+    {
+        return Color32::from_white_alpha(c.a());
+    }
+    if a == Appearance::Light {
+        if c == color::ROW_SELECTED {
+            return Color32::from_gray(240);
+        }
+        if c == crate::dialog::OK_HOVER {
+            return Color32::from_rgb(0x0e, 0x61, 0xcb);
+        }
+    }
     map_gray(c, |g| {
         theme_gray(if accessible { contrast_text_gray(g) } else { g }, a)
     })
@@ -524,7 +659,7 @@ fn map_gray(c: Color32, f: impl Fn(f32) -> f32) -> Color32 {
 /// Applies the skin, or the current [`Appearance`], and Accessibility Color
 /// Contrast to a tessellated frame. Only meshes drawn with egui's own texture
 /// (shapes and text) change; images, icons (tinted when drawn, `icons`) and
-/// the viewer are left alone. The Adobe skin's Darkest without accessible
+/// the viewer are left alone. The Classic skin's Darkest without accessible
 /// contrast (AE's default) is drawn as measured.
 pub fn apply_appearance(prims: &mut [egui::ClippedPrimitive]) {
     let skin = active_skin();
@@ -533,8 +668,19 @@ pub fn apply_appearance(prims: &mut [egui::ClippedPrimitive]) {
     if skin.is_none() && a == Appearance::Darkest && !accessible {
         return;
     }
-    // Runs of vertices share a color (a rectangle, a word): map each once.
-    let mut last: Option<(Color32, bool, Color32)> = None;
+    recolor(prims, skin.as_ref().map(|s| &s.look), a, accessible);
+}
+
+fn recolor(
+    prims: &mut [egui::ClippedPrimitive],
+    look: Option<&crate::skin::Look>,
+    a: Appearance,
+    accessible: bool,
+) {
+    // Adjacent antialiased vertices alternate between the same solid and
+    // transparent colors. Keep both, and reuse them across glyphs and rows.
+    // The full RGBA key guards collisions. Transparent maps to itself.
+    let mut cache = [[(Color32::TRANSPARENT, Color32::TRANSPARENT); 256]; 2];
     for prim in prims {
         if let egui::epaint::Primitive::Mesh(mesh) = &mut prim.primitive
             && mesh.texture_id == egui::TextureId::default()
@@ -542,22 +688,60 @@ pub fn apply_appearance(prims: &mut [egui::ClippedPrimitive]) {
             for v in &mut mesh.vertices {
                 // Glyphs sample the font atlas; shapes use its white texel.
                 let text = accessible && v.uv != egui::epaint::WHITE_UV;
-                if let Some((from, was_text, to)) = last
-                    && from == v.color
-                    && was_text == text
-                {
-                    v.color = to;
-                    continue;
+                let rgba = u32::from_le_bytes(v.color.to_array());
+                let index = (rgba.wrapping_mul(0x9e37_79b9) >> 24) as usize;
+                let entry = &mut cache[usize::from(text)][index];
+                if entry.0 != v.color {
+                    let to = match look {
+                        Some(look) if text => look.map_with(v.color, contrast_text_gray),
+                        Some(look) => look.map(v.color),
+                        None => adjust_text(v.color, a, text),
+                    };
+                    *entry = (v.color, to);
                 }
-                let to = match &skin {
-                    Some(skin) if text => skin.look.map_with(v.color, contrast_text_gray),
-                    Some(skin) => skin.look.map(v.color),
-                    None => adjust_text(v.color, a, text),
-                };
-                last = Some((v.color, text, to));
-                v.color = to;
+                v.color = entry.1;
             }
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn skin_color_cache_keeps_text_alpha_and_collisions_distinct() {
+    let look = crate::skin::Look::new(crate::skin::preset("nord").unwrap());
+    for skin in [None, Some(&look)] {
+        let mut mesh = egui::epaint::Mesh::default();
+        let mut expected = Vec::new();
+        for gray in 0..=255 {
+            for alpha in [0, 112, 255] {
+                let c = Color32::from_rgba_unmultiplied(gray, gray, gray, alpha);
+                for text in [false, true, false] {
+                    mesh.vertices.push(egui::epaint::Vertex {
+                        pos: egui::Pos2::ZERO,
+                        uv: if text {
+                            egui::pos2(0.5, 0.5)
+                        } else {
+                            egui::epaint::WHITE_UV
+                        },
+                        color: c,
+                    });
+                    expected.push(match skin {
+                        Some(look) if text => look.map_with(c, contrast_text_gray),
+                        Some(look) => look.map(c),
+                        None => adjust_text(c, Appearance::Light, text),
+                    });
+                }
+            }
+        }
+        let mut frame = [egui::ClippedPrimitive {
+            clip_rect: egui::Rect::EVERYTHING,
+            primitive: egui::epaint::Primitive::Mesh(mesh),
+        }];
+        recolor(&mut frame, skin, Appearance::Light, true);
+        let egui::epaint::Primitive::Mesh(actual) = &frame[0].primitive else {
+            unreachable!()
+        };
+        assert!(actual.vertices.iter().map(|v| v.color).eq(expected));
     }
 }
 
@@ -584,6 +768,7 @@ pub mod metrics {
     pub const PANEL_PADDING: f32 = 8.0;
     /// AE uses Adobe Clean; SF at 11.5pt matches its text widths within ~1%.
     pub const FONT_SIZE: f32 = 11.5;
+    pub const CONTROL_RADIUS: u8 = 3;
     pub const SMALL_FONT_SIZE: f32 = 10.5;
 }
 
@@ -601,12 +786,52 @@ pub fn baseline_offset(galley: &Galley) -> f32 {
         .unwrap_or(galley.size().y * 0.8)
 }
 
+/// Top of a single-line label whose visible glyphs share the control strip's
+/// center. Keep the fractional origin until epaint snaps it to device pixels.
+pub fn strip_top(galley: &Galley, center: f32) -> f32 {
+    let ink = galley.mesh_bounds;
+    center
+        - if ink.is_positive() {
+            ink.center().y
+        } else {
+            galley.size().y * 0.5
+        }
+}
+
+/// A non-interactive control-strip label with the same accessibility as `Ui::label`.
+pub fn strip_label(ui: &mut egui::Ui, text: egui::RichText) -> egui::Response {
+    let (mut at, galley, response) = egui::Label::new(text).extend().layout_in_ui(ui);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), galley.text())
+    });
+    at.y = strip_top(&galley, ui.max_rect().center().y);
+    ui.painter().galley(at, galley, ui.visuals().text_color());
+    response
+}
+
+/// Paint a control-strip label. Preserve its layout width and horizontal anchor.
+pub fn strip_text(
+    p: &egui::Painter,
+    pos: egui::Pos2,
+    anchor: egui::Align2,
+    text: &str,
+    font: FontId,
+    color: Color32,
+) -> egui::Rect {
+    let galley = p.layout_no_wrap(text.to_owned(), font, color);
+    let mut at = anchor.anchor_size(pos, galley.size()).min;
+    at.y = strip_top(&galley, pos.y);
+    let rect = egui::Rect::from_min_size(at, galley.size());
+    p.galley(at, galley, color);
+    rect
+}
+
 pub fn body() -> FontId {
-    font(metrics::FONT_SIZE)
+    font(skin_style().font.size)
 }
 
 pub fn small() -> FontId {
-    font(metrics::SMALL_FONT_SIZE)
+    font(skin_style().font.small)
 }
 
 /// One UI font found on the system: the egui font name, the file's bytes (memory
@@ -619,6 +844,7 @@ pub struct SystemFont {
     pub index: u32,
     /// A variable font's `wght` for this face (`None`: the face as it is).
     pub weight: Option<f32>,
+    y_offset_factor: f32,
 }
 
 /// The UI's fonts, in fallback order. Nothing is bundled (egui's own fonts are off):
@@ -633,7 +859,19 @@ pub struct SystemFont {
 ///
 /// Found through fontique, the font database bae-text and parley use, once per process.
 pub fn system_ui_fonts() -> &'static [SystemFont] {
-    static FONTS: std::sync::OnceLock<Vec<SystemFont>> = std::sync::OnceLock::new();
+    &found_fonts().ui
+}
+
+/// The fonts found on this system.
+struct Found {
+    /// [`system_ui_fonts`].
+    ui: Vec<SystemFont>,
+    /// Those of [`Face`].
+    plain: Vec<SystemFont>,
+}
+
+fn found_fonts() -> &'static Found {
+    static FONTS: std::sync::OnceLock<Found> = std::sync::OnceLock::new();
     FONTS.get_or_init(find_system_ui_fonts)
 }
 
@@ -648,10 +886,10 @@ pub fn prefetch_system_ui_fonts() {
         });
 }
 
-fn find_system_ui_fonts() -> Vec<SystemFont> {
+fn find_system_ui_fonts() -> Found {
     let started = std::time::Instant::now();
     let fonts = find_system_ui_fonts_uncached();
-    let families: Vec<&str> = fonts.iter().map(|f| f.family).collect();
+    let families: Vec<&str> = fonts.ui.iter().map(|f| f.family).collect();
     tracing::info!(
         "UI fonts: {} ({:.1} ms)",
         families.join(", "),
@@ -660,7 +898,51 @@ fn find_system_ui_fonts() -> Vec<SystemFont> {
     fonts
 }
 
-fn find_system_ui_fonts_uncached() -> Vec<SystemFont> {
+#[cfg(target_os = "linux")]
+fn desktop_font() -> Option<String> {
+    // GTK uses a Pango description, KDE a comma-delimited QFont.
+    fn family(text: &str) -> Option<String> {
+        let name = text.trim().trim_matches(['\'', '"']);
+        let name = name.split(',').next()?.trim();
+        let name = match name.rsplit_once(' ') {
+            Some((name, size)) if size.parse::<f32>().is_ok() => name.trim_end(),
+            _ => name,
+        };
+        (!name.is_empty()).then(|| name.to_owned())
+    }
+
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP")
+        .unwrap_or_default()
+        .to_lowercase();
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::home_dir().map(|d| d.join(".config")));
+    let setting = |file: &str, key: &str| {
+        let contents = std::fs::read_to_string(config.as_ref()?.join(file)).ok()?;
+        contents.lines().find_map(|line| {
+            let (field, value) = line.split_once('=')?;
+            (field.trim() == key).then(|| family(value)).flatten()
+        })
+    };
+    if desktop.contains("kde")
+        && let Some(name) = setting("kdeglobals", "font")
+    {
+        return Some(name);
+    }
+    if (desktop.contains("gnome") || desktop.contains("unity"))
+        && let Ok(result) = std::process::Command::new("gsettings")
+            .args(["get", "org.gnome.desktop.interface", "font-name"])
+            .output()
+        && result.status.success()
+        && let Some(name) = family(&String::from_utf8_lossy(&result.stdout))
+    {
+        return Some(name);
+    }
+    setting("gtk-4.0/settings.ini", "gtk-font-name")
+        .or_else(|| setting("gtk-3.0/settings.ini", "gtk-font-name"))
+}
+
+fn find_system_ui_fonts_uncached() -> Found {
     use fontique::{
         Collection, CollectionOptions, FallbackKey, FamilyId, GenericFamily, Language, Script,
         SourceCache,
@@ -686,12 +968,36 @@ fn find_system_ui_fonts_uncached() -> Vec<SystemFont> {
         .first()
         .copied()
         .or_else(|| named(&mut collection, &["SF Pro", "Helvetica Neue", "Segoe UI"]));
+    #[cfg(target_os = "linux")]
+    let ui = desktop_font()
+        .and_then(|family| named(&mut collection, &[&family]))
+        .or_else(|| {
+            named(
+                &mut collection,
+                &["Inter", "Noto Sans", "Ubuntu", "Cantarell", "DejaVu Sans"],
+            )
+        })
+        .or(ui);
     let cjk = cjk.first().copied().or_else(|| {
         named(
             &mut collection,
             &["PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei"],
         )
     });
+    #[cfg(target_os = "linux")]
+    let cjk = named(
+        &mut collection,
+        &[
+            "Noto Sans CJK SC",
+            "Noto Sans SC",
+            "Source Han Sans SC",
+            "Source Han Sans CN",
+            "思源黑体",
+            "WenQuanYi Micro Hei",
+            "WenQuanYi Zen Hei",
+        ],
+    )
+    .or(cjk);
     let ja_locale = Language::parse("ja").ok();
     let japanese: Vec<FamilyId> = collection
         .fallback_families(FallbackKey::new(
@@ -724,16 +1030,24 @@ fn find_system_ui_fonts_uncached() -> Vec<SystemFont> {
         .find(|id| Some(*id) != cjk && Some(*id) != japanese)
         .or_else(|| named(&mut collection, &["Apple SD Gothic Neo", "Malgun Gothic"]))
         .filter(|id| Some(*id) != cjk && Some(*id) != japanese);
+    // Ubuntu and Noto Sans CJK lack the small triangles used in UI labels.
+    #[cfg(target_os = "linux")]
+    let symbols = named(&mut collection, &["DejaVu Sans"]).filter(|id| Some(*id) != ui);
+    #[cfg(not(target_os = "linux"))]
     let symbols = named(&mut collection, &["Apple Symbols", "Segoe UI Symbol"]);
 
     let mut out = Vec::new();
     for (name, id) in [
         ("ui-text", ui),
-        ("ui-cjk", cjk),
+        (CJK_TEXT, cjk),
         ("ui-ja", japanese),
         ("ui-ko", korean),
         ("ui-symbols", symbols),
     ] {
+        #[cfg(target_os = "linux")]
+        if name == "ui-symbols" && id.is_none() {
+            continue;
+        }
         let Some(family) = id.and_then(|id| collection.family(id)) else {
             tracing::warn!("no system font for {name}");
             continue;
@@ -753,12 +1067,16 @@ fn find_system_ui_fonts_uncached() -> Vec<SystemFont> {
             data: blob.data(),
             index: font.index(),
             weight: None,
+            y_offset_factor: 0.0,
         });
     }
     // The semibold faces of the UI and Chinese fonts (AE's bold labels): a
     // static Semibold / Bold face (Segoe UI Semibold, PingFang SC Semibold,
     // Hiragino Sans GB W6, Microsoft YaHei UI Bold), or the variable font at
     // wght 600 (SF Pro). The Chinese fallback may lack one (Heiti SC).
+    #[cfg(target_os = "linux")]
+    let bold_cjk = cjk;
+    #[cfg(not(target_os = "linux"))]
     let bold_cjk = named(
         &mut collection,
         &[
@@ -798,22 +1116,137 @@ fn find_system_ui_fonts_uncached() -> Vec<SystemFont> {
             data: blob.data(),
             index: font.index(),
             weight,
+            y_offset_factor: 0.0,
         });
     }
-    out
+    for face in &mut out {
+        face.y_offset_factor = ink_offset(face, face.data).unwrap_or_default();
+    }
+    let mut plain = Vec::new();
+    for face in [Face::Arial, Face::Tahoma, Face::Trebuchet] {
+        let family = named(&mut collection, face.families());
+        let family = family.and_then(|id| collection.family(id));
+        let font = family.as_ref().and_then(|family| {
+            let (width, style) = (fontique::FontWidth::NORMAL, fontique::FontStyle::Normal);
+            family.match_font(width, style, fontique::FontWeight::NORMAL, false)
+        });
+        let Some((font, blob)) = font.and_then(|f| Some((f, f.load(Some(&mut cache))?))) else {
+            continue;
+        };
+        let blob: &'static fontique::Blob<u8> = Box::leak(Box::new(blob));
+        plain.push(SystemFont {
+            name: face.name(),
+            family: face.families()[0],
+            data: blob.data(),
+            index: font.index(),
+            weight: None,
+            y_offset_factor: 0.0,
+        });
+    }
+    Found { ui: out, plain }
+}
+
+/// epaint centres each fallback's line box in the row. Move the ink to that
+/// same centre. Font coordinates point up, epaint's offset points down.
+fn ink_offset(face: &SystemFont, bytes: &[u8]) -> Option<f32> {
+    use skrifa::{
+        FontRef, MetadataProvider,
+        instance::{LocationRef, Size},
+    };
+
+    let sample = match face.name {
+        "ui-text" | BOLD_TEXT => 'H',
+        // In light faces the enclosing box of 国 can stop short of the
+        // main strokes. Use the full centre stem for running text and
+        // the heavy enclosure for the heavier face.
+        CJK_TEXT => '中',
+        BOLD_CJK => '国',
+        "ui-ja" => 'あ',
+        "ui-ko" => '한',
+        _ => return None,
+    };
+    let font = FontRef::from_index(bytes, face.index).ok()?;
+    let glyph = font.charmap().map(sample)?;
+    let size = Size::unscaled();
+    // Match epaint: default line metrics, outlines at the chosen weight.
+    let m = font.metrics(size, LocationRef::default());
+    let location = font.axes().location(face.weight.map(|w| ("wght", w)));
+    let ink = font.glyph_metrics(size, &location).bounds(glyph)?;
+    if m.units_per_em == 0 || ink.y_max <= ink.y_min {
+        return None;
+    }
+    let baseline = m.ascent + m.descent - m.leading;
+    Some((ink.y_max + ink.y_min - baseline) / (2.0 * f32::from(m.units_per_em)))
 }
 
 const BOLD_TEXT: &str = "ui-text-bold";
+const CJK_TEXT: &str = "ui-cjk";
 const BOLD_CJK: &str = "ui-cjk-bold";
 /// The egui family of [`bold`].
 const BOLD_FAMILY: &str = "ui-bold";
+const SMALL_TITLE_FAMILY: &str = "ui-small-dialog-title";
+
+/// The fonts of windows that are laid out with them, beside the UI's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Face {
+    /// Nearly everything.
+    Arial,
+    /// The name of a picture, above it.
+    Tahoma,
+    /// A few letters on a button.
+    Trebuchet,
+}
+
+impl Face {
+    fn name(self) -> &'static str {
+        match self {
+            Face::Arial => "face-arial",
+            Face::Tahoma => "face-tahoma",
+            Face::Trebuchet => "face-trebuchet",
+        }
+    }
+
+    /// It, and what is alike where the system does not have it.
+    fn families(self) -> &'static [&'static str] {
+        match self {
+            Face::Arial => &["Arial", "Liberation Sans"],
+            Face::Tahoma => &["Tahoma", "DejaVu Sans"],
+            Face::Trebuchet => &["Trebuchet MS", "Fira Sans"],
+        }
+    }
+}
+
+/// `face` at `size`; the UI's font where the system has nothing like it.
+pub fn face(ctx: &Context, face: Face, size: f32) -> FontId {
+    let family = FontFamily::Name(face.name().into());
+    match ctx.fonts(|f| f.definitions().families.contains_key(&family)) {
+        true => FontId::new(size, family),
+        false => font(size),
+    }
+}
 
 /// The UI font's semibold weight at `size` (AE's bold labels), when the
 /// system has one and `ctx` uses the UI fonts.
 pub fn bold(ctx: &Context, size: f32) -> Option<FontId> {
-    let family = FontFamily::Name(BOLD_FAMILY.into());
+    named_font(ctx, size, BOLD_FAMILY)
+}
+
+fn named_font(ctx: &Context, size: f32, name: &'static str) -> Option<FontId> {
+    let family = FontFamily::Name(name.into());
     ctx.fonts(|f| f.definitions().families.contains_key(&family))
         .then(|| FontId::new(size, family))
+}
+
+/// At 100% and 125% on Windows, YaHei Bold closes up dense strokes in
+/// 14.4 pt titles. Keep the Latin weight and use the regular CJK fallback.
+pub(crate) fn dialog_title_font(ctx: &Context, size: f32) -> FontId {
+    if cfg!(windows)
+        && size * ctx.pixels_per_point() < 20.0
+        && let Some(title) = named_font(ctx, size, SMALL_TITLE_FAMILY)
+    {
+        return title;
+    }
+    bold(ctx, size).unwrap_or_else(|| font(size))
 }
 
 /// Installs [`ui_font_definitions`] in `ctx`.
@@ -824,12 +1257,57 @@ pub fn install_fonts(ctx: &Context) {
 /// [`system_ui_fonts`] as egui's proportional and monospace families (the UI's
 /// monospace text also uses the system UI font, as AE does).
 pub fn ui_font_definitions() -> FontDefinitions {
+    ui_fonts(system_ui_fonts())
+}
+
+fn ui_fonts(faces: &[SystemFont]) -> FontDefinitions {
     let mut defs = FontDefinitions::empty();
     let mut names = Vec::new();
     let mut bold = Vec::new();
-    for font in system_ui_fonts() {
+    let mut latin_origin = 0.0;
+    for font in faces {
         let mut data = FontData::from_static(font.data);
         data.index = font.index;
+        // Keep the full measured slope at every weight. epaint snaps the
+        // baseline and the glyph origin separately. When the body face is
+        // already within one pixel at 1x, align that origin just inside the
+        // half-pixel boundary. This bias is in points, so it never grows
+        // with the font size or erases a large title's correction.
+        data.tweak.y_offset_factor = font.y_offset_factor;
+        let body = font.y_offset_factor * metrics::FONT_SIZE;
+        let edge = 0.5 - egui::emath::GUI_ROUNDING;
+        let mut origin = body.clamp(-edge, edge);
+        if matches!(font.name, "ui-text" | BOLD_TEXT) {
+            latin_origin = origin;
+        }
+        if body.abs() < 1.0 {
+            // On fractional Windows scales a nearly aligned fallback can
+            // snap one pixel later than the primary face. Share the body
+            // origin when the measured corrections point the same way.
+            if cfg!(windows) && font.name == CJK_TEXT && body * latin_origin > 0.0 {
+                origin = latin_origin;
+            }
+            data.tweak.y_offset = origin - body;
+        }
+        // A large correction can round against the baseline. Move the
+        // difference into the fallback's line metrics before layout, keeping
+        // the primary face's 1x origin and the full measured correction.
+        #[cfg(windows)]
+        if body.abs() >= 1.0 && matches!(font.name, CJK_TEXT | BOLD_CJK) {
+            data.tweak.y_offset_factor = latin_origin / metrics::FONT_SIZE;
+            data.baseline_shift_factor = font.y_offset_factor - data.tweak.y_offset_factor;
+            if font.name == BOLD_CJK {
+                // Small CJK glyphs use whole pixel sizes. Anchor the bold face
+                // at the snapped body size so the next size up does not shift
+                // the title by an extra pixel at 100%.
+                data.tweak.y_offset =
+                    latin_origin - metrics::FONT_SIZE.round() * data.tweak.y_offset_factor;
+            }
+        }
+        #[cfg(windows)]
+        if matches!(font.name, CJK_TEXT | BOLD_CJK) {
+            data.snap_small_glyphs = true;
+        }
         if let Some(w) = font.weight {
             data.tweak.coords = egui::epaint::text::VariationCoords::new([(b"wght", w)]);
         }
@@ -843,8 +1321,24 @@ pub fn ui_font_definitions() -> FontDefinitions {
     for family in [FontFamily::Proportional, FontFamily::Monospace] {
         defs.families.insert(family, names.clone());
     }
+    for font in &found_fonts().plain {
+        let mut data = FontData::from_static(font.data);
+        data.index = font.index;
+        // (Fitted to the pixels, thin strokes of theirs are gone: the N of Trebuchet's.)
+        data.tweak.hinting = Some(false);
+        defs.font_data.insert(font.name.to_owned(), data.into());
+        // (What it has no letters for.)
+        let family = std::iter::once(font.name.to_owned()).chain(names.iter().cloned());
+        defs.families
+            .insert(FontFamily::Name(font.name.into()), family.collect());
+    }
     if bold.iter().any(|n| n == BOLD_TEXT) {
         bold.extend(names.iter().cloned());
+        if cfg!(windows) && names.iter().any(|n| n == CJK_TEXT) {
+            let title = bold.iter().filter(|n| *n != BOLD_CJK).cloned().collect();
+            defs.families
+                .insert(FontFamily::Name(SMALL_TITLE_FAMILY.into()), title);
+        }
         defs.families
             .insert(FontFamily::Name(BOLD_FAMILY.into()), bold);
     }
@@ -859,6 +1353,8 @@ pub fn apply(ctx: &Context) {
         // One palette whatever the system's theme: the other appearances are
         // drawn by mapping its grays (`apply_appearance`).
         o.theme_preference = egui::ThemePreference::Dark;
+        // The workspace saves unclaimed zoom shortcuts as interface size steps.
+        o.zoom_with_keyboard = false;
         // The shell sets the native window theme from the workbench
         // appearance; egui would hand it back to the system's on the first
         // pass (a dark title bar over Light on a dark-mode Mac).
@@ -909,9 +1405,52 @@ pub fn apply(ctx: &Context) {
         w.active.weak_bg_fill = color::BUTTON_ON;
         w.active.fg_stroke.color = color::TEXT_STRONG;
         for s in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
-            s.corner_radius = egui::CornerRadius::same(3);
+            s.corner_radius = egui::CornerRadius::same(metrics::CONTROL_RADIUS);
         }
     });
+}
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::mixed_label;
+
+#[cfg(all(test, any(windows, target_os = "macos", target_os = "linux")))]
+mod tests;
+
+#[cfg(test)]
+#[test]
+fn small_dialog_titles_keep_latin_weight_and_follow_display_scale() {
+    let ctx = crate::testing::ctx_with_fonts();
+    for scale in [1.0, 1.25, 1.5, 2.0] {
+        let mut input = egui::RawInput::default();
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .native_pixels_per_point = Some(scale);
+        let mut output = ctx.run_ui(input, |_| {
+            let title = dialog_title_font(&ctx, 14.4);
+            let usual = bold(&ctx, 14.4).unwrap_or_else(|| font(14.4));
+            assert_eq!(title.size, usual.size);
+            ctx.fonts(|f| {
+                let defs = f.definitions();
+                if cfg!(windows)
+                    && scale <= 1.25
+                    && defs.font_data.contains_key(CJK_TEXT)
+                    && defs.font_data.contains_key(BOLD_TEXT)
+                {
+                    let faces = &defs.families[&title.family];
+                    assert_eq!(faces[0], BOLD_TEXT);
+                    assert!(faces.iter().any(|n| n == CJK_TEXT));
+                    assert!(!faces.iter().any(|n| n == BOLD_CJK));
+                } else {
+                    assert_eq!(title, usual);
+                }
+            });
+        });
+        output.textures_delta.clear();
+    }
 }
 
 #[cfg(test)]

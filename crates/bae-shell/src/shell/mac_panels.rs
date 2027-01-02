@@ -1,5 +1,7 @@
 //! Main-thread AppKit entry points and owned results from the modal panels.
-use bae_ui::files::ImportSelection;
+use std::ffi::c_char;
+
+use bae_ui::files::{ImportSelection, OpenRequest};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_foundation::{NSArray, NSString, NSURL};
@@ -11,14 +13,24 @@ use crate::i18n::tr;
 unsafe extern "C" {
     fn bae_import_panel(
         view: *mut AnyObject,
+        multiple: bool,
         labels: &NSArray<NSString>,
         sequence_extensions: &NSArray<NSString>,
         sequence_formats: &NSArray<NSString>,
+        in_series: extern "C" fn(*const c_char) -> bool,
         sequences: &mut bool,
         alphabetical: &mut bool,
         create_comp: &mut bool,
         kind: &mut isize,
     ) -> *mut NSArray<NSURL>;
+    fn bae_output_panel(
+        view: *mut AnyObject,
+        labels: &NSArray<NSString>,
+        checked: bool,
+    ) -> *mut NSArray<NSString>;
+    fn bae_video_display_id(display: u32) -> *mut NSString;
+    fn bae_video_rate(screen: *mut AnyObject) -> u32;
+    fn bae_video_window(view: *mut AnyObject, screen: *mut AnyObject, half: bool);
     fn bae_dock_progress(percent: i32);
     fn bae_prepare_notifications();
     fn bae_render_notification(title: &NSString);
@@ -35,6 +47,30 @@ fn view(window: Option<&Window>) -> *mut AnyObject {
     }
 }
 
+pub(super) fn video_display(m: &winit::monitor::MonitorHandle) -> Option<(String, String, u32)> {
+    use winit::platform::macos::MonitorHandleExtMacOS as _;
+    let screen = m.ns_screen()?.cast::<AnyObject>();
+    // SAFETY: the screen is in AppKit's current list. The +1 CFString is toll-free
+    // bridged to NSString and consumed by Retained.
+    unsafe {
+        let id = Retained::from_raw(bae_video_display_id(m.native_id()))?;
+        let name: Retained<NSString> = objc2::msg_send![screen, localizedName];
+        Some((id.to_string(), name.to_string(), bae_video_rate(screen)))
+    }
+}
+
+pub(super) fn video_window(
+    window: &Window,
+    m: &winit::monitor::MonitorHandle,
+    half: bool,
+) -> Option<()> {
+    use winit::platform::macos::MonitorHandleExtMacOS as _;
+    let screen = m.ns_screen()?;
+    // SAFETY: AppKit objects on the main thread. Order front without making key.
+    unsafe { bae_video_window(view(Some(window)), screen.cast(), half) };
+    Some(())
+}
+
 fn labels(text: &[&str]) -> Retained<NSArray<NSString>> {
     NSArray::from_retained_slice(
         &text
@@ -44,9 +80,17 @@ fn labels(text: &[&str]) -> Retained<NSArray<NSString>> {
     )
 }
 
-pub fn import(window: Option<&Window>, title: &str) -> ImportSelection {
+/// [`super::import_options::in_series`] of the file at `path`, as the panel asks it.
+extern "C" fn in_series(path: *const c_char) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    // SAFETY: the file system path of the panel's URL, which lives as long as this call.
+    let path = unsafe { std::ffi::CStr::from_ptr(path) };
+    super::import_options::in_series(std::ffi::OsStr::from_bytes(path.to_bytes()).as_ref())
+}
+
+pub fn import(window: Option<&Window>, request: &OpenRequest) -> ImportSelection {
     let labels = labels(&[
-        title,
+        &request.title,
         tr("Sequence not available"),
         tr("Create Composition"),
         tr("Force alphabetical order"),
@@ -69,9 +113,11 @@ pub fn import(window: Option<&Window>, title: &str) -> ImportSelection {
     let urls = unsafe {
         Retained::from_raw(bae_import_panel(
             view(window),
+            request.multiple,
             &labels,
             &extensions,
             &formats,
+            in_series,
             &mut sequences,
             &mut alphabetical,
             &mut create_comp,
@@ -93,6 +139,35 @@ pub fn import(window: Option<&Window>, title: &str) -> ImportSelection {
             _ => bae_model::psd::ImportKind::Footage,
         },
     }
+}
+
+/// Output To returns the original URL's path and the optional subfolder.
+pub(super) fn output(
+    window: Option<&Window>,
+    request: &bae_ui::files::SaveRequest,
+    folder: &str,
+    checked: bool,
+) -> Option<(std::path::PathBuf, Option<String>)> {
+    let dir = request
+        .directory
+        .as_deref()
+        .and_then(|d| d.to_str())
+        .unwrap_or_default();
+    let extension = request.filters.first()?.1.first()?;
+    let fields = labels(&[
+        &request.title,
+        tr("Save in subfolder"),
+        folder,
+        dir,
+        &request.file_name,
+        extension,
+    ]);
+    // SAFETY: Synchronous on the main thread. The panel returns nil on
+    // cancel or a retained array with the path and optionally the folder.
+    let picked = unsafe { Retained::from_raw(bae_output_panel(view(window), &fields, checked)) }?;
+    let path = picked.objectAtIndex(0).to_string().into();
+    let name = (picked.count() > 1).then(|| picked.objectAtIndex(1).to_string());
+    Some((path, name))
 }
 
 pub struct NotificationWarmUp;

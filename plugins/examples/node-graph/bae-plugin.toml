@@ -1,0 +1,20 @@
+schema_version = 1
+
+[plugin]
+id = "com.example.node-graph"
+name = "Node graph"
+description = "Apply a gain and invert effect, preview each stage and sample a pixel."
+version = "1.0.0"
+license = "Apache-2.0"
+api = "1.2"
+host = ">=0.2.18"
+
+[permissions]
+project = "write"
+render = true
+storage = true
+effects = true
+[[panel]]
+id = "node-graph"
+name = "Node graph"
+page = "index.html"

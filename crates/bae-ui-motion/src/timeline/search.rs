@@ -32,25 +32,30 @@ pub(super) fn matching(nodes: &[Node], needle: &str) -> Vec<Node> {
         .collect()
 }
 
-/// Every group id in `nodes` (all shown open).
-pub(super) fn group_ids(nodes: &[Node], out: &mut HashSet<String>) {
-    for n in nodes {
-        if let Node::Group { id, children, .. } = n {
-            out.insert(id.clone());
-            group_ids(children, out);
-        }
-    }
-}
-
 impl TimelinePanel {
     /// The field in the header row.
-    pub(super) fn search_ui(&mut self, ui: &mut Ui, rect: Rect) {
+    pub(super) fn search_ui(&mut self, ui: &mut Ui, head: Rect, cols: &Cols, time_right: f32) {
+        // Reuse the painted bounds, including any wide or fallback glyphs.
+        let left = head.left() + 100.0;
+        let left = if cfg!(target_os = "linux") {
+            left.max(time_right.ceil() + 7.0)
+        } else {
+            left
+        };
+        let right = (head.left() + 374.0).min(head.left() + cols.viewport - 6.5 * 24.0);
+        if right - left <= 60.0 {
+            return;
+        }
+        let rect = Rect::from_center_size(
+            pos2((left + right) * 0.5, header::control_y(head)),
+            vec2(right - left, widgets::SEARCH_HEIGHT),
+        );
         let mut child = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(rect)
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
-        let resp = widgets::search_field(&mut child, &mut self.search, rect.width());
+        let resp = widgets::strip_search(&mut child, &mut self.search, rect.width());
         if std::mem::take(&mut self.focus_search) {
             resp.request_focus();
         }

@@ -50,7 +50,7 @@ mod pose;
 mod shadow;
 pub(crate) mod shadowmap;
 mod steps;
-pub(crate) use steps::squeeze;
+pub(crate) use steps::{at_rest, discard_gpu_sample, squeeze};
 pub(crate) mod studio;
 pub(crate) mod submitter;
 use submitter::Submitter;
@@ -368,6 +368,8 @@ pub(crate) fn execute(
     timing: Timing<'_>,
     output: Option<crate::renderer::DisplayOutput>,
     probe: Option<(usize, &crate::probe::Pipeline)>,
+    // The node drawn now: where it stopped, when this fails.
+    drawing: &mut NodeId,
 ) -> Result<Executed, RenderError> {
     let timed = timing.cpu;
     let mut gpu_timer = timing.gpu;
@@ -437,7 +439,7 @@ pub(crate) fn execute(
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("bae-render.frame"),
     });
-    let mut needed = needed_nodes(graph, &pipelines.mesh());
+    let mut needed = needed_nodes(graph, &pipelines.mesh(), pipelines.owner);
     // Layers (and whole composites) drawn before: neither they nor what only
     // they read are drawn again.
     let mut hits = layers
@@ -538,8 +540,13 @@ pub(crate) fn execute(
     // drawn on the UI thread.
     let may_wait = paced || pool.is_output();
     let shared = steps::shared_memory(gpu);
-    let spare = pool.spare(steps::gpu_limit(), may_wait, shared);
-    let budget = steps::budget(gpu, spare, pooled.bytes - pooled.bytes_in_use);
+    let compact = pool.compact_preview();
+    let spare = if compact {
+        0
+    } else {
+        pool.spare(steps::gpu_limit(), may_wait, shared)
+    };
+    let budget = steps::budget(gpu, spare, pooled.bytes - pooled.bytes_in_use, compact);
     let plan = steps::plan(
         graph,
         &needed,
@@ -564,6 +571,7 @@ pub(crate) fn execute(
     let mut dropped = 0;
     // Views of images drawn with, which no other frame gets.
     let mut once = Vec::new();
+    let mut borrowed = Vec::new();
     crate::testing::note_frame_plan(crate::testing::FramePlan {
         steps: steps.len(),
         parts: steps.iter().filter(|s| !s.last).count(),
@@ -584,6 +592,7 @@ pub(crate) fn execute(
     let (mut recorded, mut in_parts) = (0, false);
     for (position, step) in steps.iter().enumerate() {
         let index = step.node;
+        *drawing = NodeId(index as u32);
         let node = &graph.nodes[index];
         let started = timed.then(std::time::Instant::now);
         if gpu_timed && let Some(t) = gpu_timer.as_deref() {
@@ -905,7 +914,7 @@ pub(crate) fn execute(
                     // Settings it cannot draw, as a colour profile BAE does not have: that
                     // is no reason for an export to end.
                     Err(RenderError::Other(why)) => {
-                        crate::effect::effect_failed(&fx.effect.def().name, &why);
+                        crate::effect::effect_unavailable(&fx.effect.def().name, &why);
                         input
                     }
                     // Nor is a picture larger than there is room for.
@@ -915,6 +924,7 @@ pub(crate) fn execute(
                     }
                     Err(e) => return Err(e),
                 };
+                late[index] |= crate::effect::frame_failed();
                 // An input it may overwrite can come back changed: what it
                 // holds is not that input's content any more.
                 if writable.contains(&true) {
@@ -943,6 +953,7 @@ pub(crate) fn execute(
                     MixCoverage::Alpha(id) => (id, None),
                     MixCoverage::Weight(w) => (mix.base, Some(w)),
                 };
+                let alpha = mix.alpha.map(input).transpose()?;
                 let images = [input(mix.base)?, input(mix.over)?, input(cover)?];
                 let target =
                     pool.acquire_target(device, format, node_pixels(node), node.pixel_scale)?;
@@ -954,7 +965,7 @@ pub(crate) fn execute(
                     &mut encoder,
                     format,
                     &target,
-                    [&images[0], &images[1], &images[2]],
+                    ([&images[0], &images[1], &images[2]], alpha.as_ref()),
                 );
                 ctx.passes += 1;
                 target
@@ -1031,6 +1042,7 @@ pub(crate) fn execute(
                     &mut pipelines.lock(),
                     device,
                     &mut encoder,
+                    ctx.pipelines.owner,
                     format,
                     sky,
                     graph.nodes[e.input.index()].key,
@@ -1286,7 +1298,8 @@ pub(crate) fn execute(
             // What the effect reading it may overwrite is not kept unless the
             // frame before drew the same (an edit above it, not playback):
             // then it is kept and the effect copies it.
-            && !(candidate && !l.overwritten_before.contains(&key) && {
+            // One the next frames read is, too.
+            && !(candidate && !l.overwritten_before.contains(&key) && !l.again.contains(&key) && {
                 overwritable.push(key);
                 true
             }) {
@@ -1304,9 +1317,9 @@ pub(crate) fn execute(
             late[index] |= incomplete | ctx.incomplete;
             incomplete |= earlier;
             // One still to change has no identity.
-            if (graph.traced || graph.time_dependent && intermediates.stats().budget > 0)
-                && !late[index]
-            {
+            if late[index] {
+                image.content_key = None;
+            } else if graph.traced || graph.time_dependent && intermediates.stats().budget > 0 {
                 use std::hash::{Hash, Hasher};
                 let mut identity = rustc_hash::FxHasher::default();
                 node.key.hash(&mut identity);
@@ -1319,6 +1332,24 @@ pub(crate) fn execute(
             outputs[index] = Some(image);
         } else {
             incomplete |= earlier;
+        }
+        // Free inputs whose last consumer this was.
+        if drawn[index] {
+            steps::for_each_read(graph, step, |id| {
+                if let Some(image) = &outputs[id.index()] {
+                    pool.hold_read(image, &mut borrowed);
+                }
+                let u = &mut uses[id.index()];
+                *u = u.saturating_sub(1);
+                if *u == 0 {
+                    let image = outputs[id.index()].take();
+                    once.extend(image.filter(|i| i.once).map(|i| i.view));
+                    // The GPU has it until it has drawn with it.
+                    dropped += plan.loose[id.index()];
+                    ctx.mask_outs[id.index()] = None;
+                    ctx.mesh_depths.remove(&id.index());
+                }
+            });
         }
         // Enough for the GPU to start on while the rest is recorded.
         recorded += 1;
@@ -1345,7 +1376,13 @@ pub(crate) fn execute(
                 }),
             );
             ctx.flush_writes();
-            submitter.send(gpu, done, std::mem::take(&mut recorded), paced);
+            submitter.send(
+                gpu,
+                done,
+                std::mem::take(&mut recorded),
+                paced,
+                std::mem::take(&mut borrowed),
+            );
             in_parts = true;
         }
         if wait {
@@ -1359,22 +1396,6 @@ pub(crate) fn execute(
         if let Some(started) = started {
             node_times[index] += started.elapsed();
         }
-        // Free inputs whose last consumer this was.
-        if !drawn[index] {
-            continue;
-        }
-        steps::for_each_read(graph, step, |id| {
-            let u = &mut uses[id.index()];
-            *u = u.saturating_sub(1);
-            if *u == 0 {
-                let image = outputs[id.index()].take();
-                once.extend(image.filter(|i| i.once).map(|i| i.view));
-                // The GPU has it until it has drawn with it.
-                dropped += plan.loose[id.index()];
-                ctx.mask_outs[id.index()] = None;
-                ctx.mesh_depths.remove(&id.index());
-            }
-        });
     }
     if !ctx.dof_batch.is_empty() {
         ctx.flush_dof(&mut encoder, format);
@@ -1398,16 +1419,22 @@ pub(crate) fn execute(
     });
     ctx.flush_writes();
     if in_parts {
-        submitter.send(gpu, encoder, recorded, paced);
+        submitter.send(gpu, encoder, recorded, paced, borrowed);
         submitter.wait()?;
     } else {
         // Parts of a frame that failed.
         submitter.wait()?;
         gpu.flush_writes();
         gpu.queue().submit([encoder.finish()]);
+        drop(borrowed);
     }
     ctx.pipelines.forget_views(&mut once);
     ctx.pipelines.end_frame();
+    if has_models(graph)
+        && let Some(models) = ctx.pipelines.mesh().lock().as_mut()
+    {
+        models.end_frame(ctx.pipelines.owner);
+    }
     // Buffers are larger than asked for: a test shall not miss what would not
     // fit in a larger frame.
     if cfg!(debug_assertions) && !crate::testing::few_records() {
@@ -1426,16 +1453,11 @@ pub(crate) fn execute(
     if gpu_timed && let Some(t) = gpu_timer {
         t.submitted();
     }
-    if !graph.incomplete
-        && !incomplete
-        && let Some(l) = &layers
-    {
+    let keep = !graph.incomplete && !incomplete && !crate::effect::frame_failed();
+    if keep && let Some(l) = &layers {
         l.cache.insert(fresh);
     }
-    if !graph.incomplete
-        && !incomplete
-        && let Some(cache) = tiles
-    {
+    if keep && let Some(cache) = tiles {
         for (key, hash, image) in surfaces {
             let bytes = image.byte_size();
             let deps = cache.comp.dependencies();
@@ -1573,6 +1595,7 @@ fn effect_params<'a>(
     params.aligned_layer_roi = fx.aligned_layer_roi;
     params.scene = fx.scene.as_deref();
     params.comp_layers = fx.comp_layers.as_deref().unwrap_or(&[]);
+    params.comp_table = fx.comp_layers.as_ref();
     params.comp = fx.comp_facts.as_deref();
     params.pictures = fx.pictures;
     params.aside = fx.frame.comp_time != graph.time;
@@ -1583,6 +1606,8 @@ fn effect_params<'a>(
         params.mask_paths = &samples.paths;
         params.history = &samples.history;
         params.history_at = &samples.history_at;
+        params.moments = &samples.moments;
+        params.masks_move = samples.masks_move;
         params.ahead = &samples.ahead;
         params.parameter_keys = &samples.parameter_keys;
         params.document = samples.document;
@@ -1720,9 +1745,15 @@ fn whole(
     Ok(own)
 }
 
+fn has_models(graph: &RenderGraph) -> bool {
+    let model = |n: &Node| matches!(n.kind, NodeKind::Mesh(_) | NodeKind::Sky(_));
+    graph.nodes.iter().any(model)
+}
+
 fn needed_nodes(
     graph: &RenderGraph,
     mesh: &parking_lot::Mutex<Option<mesh::MeshPipelines>>,
+    owner: u64,
 ) -> Vec<bool> {
     let n = graph.nodes.len();
     // Read on the way to the output; read only by built environment maps.
@@ -1730,18 +1761,14 @@ fn needed_nodes(
     let mut env_only = vec![false; n];
     reached[graph.output.index()] = true;
     // Without models there is nothing to wait for (another thread draws some).
-    let models = graph
-        .nodes
-        .iter()
-        .any(|n| matches!(n.kind, NodeKind::Mesh(_) | NodeKind::Sky(_)));
-    let mut mesh = if models {
+    let mut mesh = if has_models(graph) {
         Some(mesh.lock())
     } else {
         mesh.try_lock()
     };
     let mut mesh = mesh.as_mut().and_then(|p| p.as_mut());
     if let Some(p) = &mut mesh {
-        p.begin_frame();
+        p.begin_frame(owner);
     }
     for index in (0..n).rev() {
         let node = &graph.nodes[index];
@@ -1769,7 +1796,7 @@ fn needed_nodes(
             let key = graph.nodes[e.input.index()].key;
             if mesh
                 .as_mut()
-                .is_some_and(|p| p.has_env(key, e.width, linear))
+                .is_some_and(|p| p.has_env(owner, key, e.width, linear))
             {
                 env_only[e.input.index()] = true;
             } else {

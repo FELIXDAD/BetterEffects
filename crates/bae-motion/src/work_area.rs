@@ -39,6 +39,12 @@ fn yes() -> bool {
 
 impl Command for LiftWorkArea {
     type Params = LiftWorkAreaParams;
+    bae_model::read_command_params!(LiftWorkAreaParams {
+        comp,
+        layers = default,
+        extract = default,
+        above = yes,
+    });
     type Output = LayersOutput;
     const ID: &'static str = "comp.lift_work_area";
     const TITLE: &'static str = "Lift Work Area";

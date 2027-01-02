@@ -289,16 +289,39 @@ pub fn to_time_string(t: f64) -> String {
     format!("{} GMT{}", clock(local), zone(local - t))
 }
 
+/// `Wednesday, January 01 2020 10:20:30`, whatever AE's language.
 pub fn to_locale_string(t: f64) -> String {
-    to_string(t)
+    valid!(t);
+    format!("{} {}", to_locale_date_string(t), to_locale_time_string(t))
 }
 
 pub fn to_locale_date_string(t: f64) -> String {
-    to_date_string(t)
+    valid!(t);
+    let t = local_from_utc(t);
+    format!(
+        "{}, {} {:02} {}",
+        DAYS[week_day(t) as usize],
+        MONTHS[month_from_time(t) as usize],
+        date_from_time(t) as i64,
+        year_text(year_from_time(t))
+    )
 }
 
 pub fn to_locale_time_string(t: f64) -> String {
-    to_time_string(t)
+    valid!(t);
+    clock(local_from_utc(t))
+}
+
+/// As scripts write a date into JSON (`json2.js`, without the milliseconds); none for no date.
+pub fn json(t: f64) -> Option<String> {
+    let (year, month, date) = (year_from_time(t), month_from_time(t), date_from_time(t));
+    let (hour, min, sec) = (hour_from_time(t), min_from_time(t), sec_from_time(t));
+    t.is_finite().then(|| {
+        format!(
+            "{year}-{:02}-{date:02}T{hour:02}:{min:02}:{sec:02}Z",
+            month + 1.0
+        )
+    })
 }
 
 /// `Thursday, 02 Jan 2020 00:00:00 GMT`

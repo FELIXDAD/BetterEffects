@@ -23,7 +23,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bae_model::loro::{
-    ContainerID, Frontiers, ID, IdSpan, Lamport, LoroDoc, LoroValue, PeerID, TreeID, VersionVector,
+    ChangeMeta, ContainerID, Frontiers, ID, IdSpan, Lamport, LoroDoc, LoroValue, PeerID, TreeID,
+    VersionVector,
 };
 use bae_model::{
     AttrSpec, AuthorId, EventOrigin, Expression, Keyframe, PrimPath, Stage, StageEvent, Sublayer,
@@ -63,15 +64,11 @@ impl Element {
         };
         let s: &str = s;
         match self {
-            Element::Value => serde_json::from_str::<Value>(s)
-                .ok()
-                .map(ElementValue::Value),
+            Element::Value => Value::from_stored_json(s).map(ElementValue::Value),
             Element::Expression => serde_json::from_str::<Expression>(s)
                 .ok()
                 .map(ElementValue::Expression),
-            Element::Keyframe(_) => serde_json::from_str::<Keyframe>(s)
-                .ok()
-                .map(ElementValue::Keyframe),
+            Element::Keyframe(_) => Keyframe::from_stored_json(s).map(ElementValue::Keyframe),
         }
     }
 }
@@ -424,7 +421,8 @@ impl ConflictTracker {
             };
             let doc = layer.doc();
             let peer = doc.peer_id();
-            let end = doc.oplog_vv().get(&peer).copied().unwrap_or(0);
+            let version = doc.oplog_vv();
+            let end = version.get(&peer).copied().unwrap_or(0);
             // The ops since the last local event (for a sublayer not seen
             // yet, the last commit).
             let start = match self.local_seen.insert(id.clone(), (peer, end)) {
@@ -450,8 +448,8 @@ impl ConflictTracker {
                 let (upto, checked) = match doc.get_change(ID::new(peer, at)) {
                     Some(c) => {
                         let len = i32::try_from(c.len).unwrap_or(i32::MAX);
-                        let past = doc
-                            .frontiers_to_vv(&c.deps)
+                        let past = tip_base(doc, &version, &c)
+                            .or_else(|| doc.frontiers_to_vv(&c.deps))
                             .unwrap_or_else(|| doc.oplog_vv());
                         (c.id.counter.saturating_add(len).clamp(at + 1, end), past)
                     }
@@ -1082,7 +1080,7 @@ pub struct DetachedMerge {
     /// The stage's Loro peer per sublayer: the copy's documents get new ones,
     /// and "ours" are the ops of these.
     peers: Vec<(SublayerId, PeerID)>,
-    read: Box<dyn FnOnce() -> Result<Stage, bae_model::ModelError> + Send>,
+    read: Box<dyn FnOnce() -> Result<Stage, SyncError> + Send>,
 }
 
 impl std::fmt::Debug for DetachedMerge {
@@ -1105,7 +1103,7 @@ impl DetachedMerge {
                 .sublayers()
                 .map(|l| (l.id().clone(), l.doc().peer_id()))
                 .collect(),
-            read: stage.snapshot_reader(),
+            read: history::checked_reader(stage),
         }
     }
 
@@ -1134,6 +1132,24 @@ fn age(r: &Recent, mark: Option<Instant>, now: Instant) -> Duration {
         Some(t) if r.edited_at < t => t.saturating_duration_since(r.edited_at),
         _ => now.saturating_duration_since(r.edited_at),
     }
+}
+
+// A sole tip at the end of this change means every other operation is
+// an ancestor. Remove the entire Loro change, including any earlier commits
+// coalesced into it, rather than just the span observed in this frame.
+fn tip_base(doc: &LoroDoc, version: &VersionVector, change: &ChangeMeta) -> Option<VersionVector> {
+    let end = change
+        .id
+        .counter
+        .checked_add(i32::try_from(change.len).ok()?)?;
+    if version.get(&change.id.peer) != Some(&end)
+        || doc.oplog_frontiers().as_single() != Some(ID::new(change.id.peer, end - 1))
+    {
+        return None;
+    }
+    let mut base = version.clone();
+    base.set_end(change.id);
+    Some(base)
 }
 
 /// Whether `version` holds ops of a peer other than `ours` that `known` does
@@ -1457,6 +1473,12 @@ struct MyEdit {
 /// The stage's peers change when the project is reopened, so `since` must
 /// come from this stage, not from before a restart.
 pub fn merge_summary(stage: &Stage, since: &ProjectVersion) -> Result<MergeSummary, SyncError> {
+    // Two past stages may coexist during diff. Refuse before any replay;
+    // the shell logs this error and keeps the individual conflict notices.
+    let (total, changed) = history::view_sizes(stage, Some(since));
+    if total > history::PREPARE_LIMIT {
+        history::check_memory(changed.saturating_mul(2))?;
+    }
     let now = ProjectVersion::current(stage);
     // What we had right before merging, and that plus all of the others' ops.
     let mut before = ProjectVersion::default();
@@ -1837,3 +1859,6 @@ fn summarize_layer(
     out.prims.extend(prims);
     Ok(())
 }
+
+#[cfg(test)]
+mod tip_tests;

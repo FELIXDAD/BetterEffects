@@ -16,9 +16,12 @@ bae-app.workspace = true
 bae-model.workspace = true
 # Layer and item names in the list of changes.
 bae-motion.workspace = true
+# Check available memory before loading an older document.
+bae-platform.workspace = true
 bae-sync.workspace = true
 bae-ui.workspace = true
 # Local date and time of versions (already linked through bae-ui-motion).
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 egui.workspace = true
 serde_json.workspace = true
+uuid.workspace = true

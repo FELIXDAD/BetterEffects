@@ -197,6 +197,39 @@ fn check_audio_display(
         signal
     );
     assert!(!fx.eval.audio_preparation_pending());
+
+    // The same sound in a comp of its own, which the layer shows (AE 26.2.1 draws the same).
+    let inner = fx.comp();
+    fx.run(
+        "layer.create",
+        json!({"kind":"audio","comp":inner,"source":asset}),
+    );
+    let shows = fx.run(
+        "layer.create",
+        json!({"kind":"pre_comp","comp":comp,"source":inner}),
+    )["path"]
+        .clone();
+    fx.param(&effect, 1, json!({"type":"prim_ref","value":shows}));
+    let alpha = |fx: &mut Fx, y, time| {
+        let time = Time::from_seconds(time);
+        fx.pixel_at(&comp, x, y, time).unwrap()[3]
+    };
+    assert_eq!(alpha(&mut fx, y, 0.1), 0);
+    assert!(alpha(&mut fx, y, 0.5) > 128);
+    // Where the layer begins does not matter, its direction does: backwards there is not even
+    // the line of silence.
+    let set = |fx: &mut Fx, attr: &str, value: Json| {
+        fx.run(
+            "attr.set",
+            json!({"path": shows, "attr": attr, "value": value}),
+        );
+    };
+    let late = serde_json::to_value(bae_model::Value::Time(Time::from_seconds(0.8))).unwrap();
+    set(&mut fx, "in_point", late);
+    assert!(alpha(&mut fx, y, 0.5) > 128);
+    assert!(alpha(&mut fx, 16, 0.1) > 128);
+    set(&mut fx, "stretch", json!({"type":"float","value":-100.0}));
+    assert_eq!(alpha(&mut fx, 16, 0.1), 0);
 }
 
 #[test]
@@ -655,5 +688,218 @@ fn every_builtin_applies_animates_renders_and_undoes() {
             "{}: undo leaves effects",
             def.match_name
         );
+    }
+}
+
+#[test]
+fn unmult_white_background_in_a_saved_project_keeps_the_picture() {
+    use bae_model::{Keyframe, Value};
+    let mut fx = Fx::new();
+    let comp = fx.comp();
+    let layer = fx.solid(&comp, [0.75, 0.5, 0.25], [64, 32]);
+    let white = |fx: &mut Fx, layer: &PrimPath| {
+        let path = fx.apply(layer, "ADBE Unmult");
+        fx.param(&path, 30, json!(Value::Int(2)));
+        path
+    };
+    let effect = white(&mut fx, &layer);
+    let other = fx.comp();
+    let plate = fx.solid(&other, [0.5; 3], [64, 32]);
+    let custom = white(&mut fx, &plate);
+    fx.param(&custom, 31, json!(Value::Float(0.25)));
+    let keyed = white(&mut fx, &plate);
+    fx.run(
+        "key.set",
+        json!({"path":keyed, "attr":"param:0031", "time":0, "keyframe":Keyframe::linear(0.)}),
+    );
+    let expressed = white(&mut fx, &plate);
+    fx.run(
+        "attr.set_expression",
+        json!({"path":expressed, "attr":"param:0030", "source":"2"}),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unmult.bae");
+    let mut project = Project::from_stage(std::mem::take(&mut fx.stage));
+    project.save_as(&path).unwrap();
+    for _ in 0..2 {
+        project = Project::open(&path).unwrap();
+        let level = |path| {
+            project
+                .stage
+                .prim(path)
+                .unwrap()
+                .value("param:0031")
+                .cloned()
+        };
+        assert_eq!(level(&effect), Some(Value::Float(1.)));
+        assert_eq!(level(&custom), Some(Value::Float(0.25)));
+        assert_eq!(level(&keyed), Some(Value::Float(0.)));
+        assert_eq!(level(&expressed), Some(Value::Float(0.)));
+        project.save().unwrap();
+    }
+    fx.stage = project.stage;
+    // The old white matte left a half, a quarter and zero after subtracting
+    // the common white contribution, with three quarters coverage.
+    if let Some(pixel) = fx.pixel(&comp, 32, 16) {
+        for (got, expected) in pixel.into_iter().zip([170, 85, 0, 191]) {
+            assert!(got.abs_diff(expected) <= 2, "{pixel:?}");
+        }
+    }
+}
+
+#[test]
+fn numbers_reopen_legacy_attributes_once_and_leave_mixed_layouts_alone() {
+    use bae_model::{Keyframe, Value};
+    let mut fx = Fx::new();
+    let comp = fx.comp();
+    let layer = fx.solid(&comp, [0.5; 3], [64, 32]);
+    let old = fx.apply(&layer, "ADBE Numbers2");
+    let mixed = fx.apply(&layer, "ADBE Numbers2");
+    let current = fx.apply(&layer, "ADBE Numbers2");
+    for path in [&old, &mixed] {
+        for (id, v) in [
+            (6, Value::Vec2([8., 10.])),
+            (7, Value::Int(2)),
+            (9, Value::Color([1., 0., 0., 1.])),
+            (10, Value::Float(2.5)),
+            (11, Value::Float(55.)),
+            (12, Value::Float(4.)),
+            (13, Value::Bool(false)),
+            (14, Value::Bool(true)),
+        ] {
+            fx.param(path, id, json!(v));
+        }
+    }
+    fx.param(&mixed, 7, json!(Value::Vec2([0., 0.])));
+    fx.param(&current, 6, json!(Value::Float(36.)));
+    fx.param(&current, 7, json!(Value::Vec2([4., 2.])));
+    fx.run(
+        "key.set",
+        json!({"path":old,"attr":"param:0011","time":0,"keyframe":Keyframe::linear(49.)}),
+    );
+    fx.run(
+        "attr.set_expression",
+        json!({"path":old,"attr":"param:0012","source":"2"}),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("numbers.bae");
+    let mut project = Project::from_stage(fx.stage);
+    project.save_as(&file).unwrap();
+    for _ in 0..2 {
+        project = Project::open(&file).unwrap();
+        let p = project.stage.prim(&old).unwrap();
+        assert_eq!(p.value("param:0007"), Some(&Value::Vec2([8., 10.])));
+        assert_eq!(p.value("param:0009"), Some(&Value::Bool(true)));
+        assert_eq!(p.value("param:0011"), Some(&Value::Bool(false)));
+        assert_eq!(p.value("param:0012"), Some(&Value::Int(2)));
+        assert_eq!(p.value("param:0013"), Some(&Value::Float(2.5)));
+        assert_eq!(p.value("param:0014"), Some(&Value::Color([1., 0., 0., 1.])));
+        assert_eq!(
+            p.attr("param:0006").unwrap().keyframes[&Time::ZERO].value,
+            Value::Float(49.)
+        );
+        assert_eq!(
+            p.attr("param:0010")
+                .unwrap()
+                .expression
+                .as_ref()
+                .unwrap()
+                .source,
+            "2"
+        );
+        assert_eq!(
+            project.stage.prim(&mixed).unwrap().value("param:0011"),
+            Some(&Value::Float(55.))
+        );
+        assert_eq!(
+            project.stage.prim(&current).unwrap().value("param:0006"),
+            Some(&Value::Float(36.))
+        );
+        project.save().unwrap();
+    }
+}
+
+#[test]
+fn numbers_sparse_project_keeps_the_old_default_picture() {
+    use bae_model::{Value, effect::param_attr};
+    let mut fx = Fx::new();
+    let comp = p(
+        fx.run("comp.create", json!({"width":640,"height":360,"fps":25}))["path"]
+            .as_str()
+            .unwrap(),
+    );
+    let layer = fx.solid(&comp, [0., 0., 0.25], [640, 360]);
+    let effect = fx.apply(&layer, "ADBE Numbers2");
+    let draw = |fx: &mut Fx| {
+        let r = fx.renderer.as_mut()?;
+        let rc = fx.eval.evaluate(&fx.stage, &comp, Time::ZERO).unwrap();
+        let f = r.render_frame(&rc, &RenderRequest::full()).unwrap();
+        Some(r.read_rgba8(&f, OutputAlpha::Premultiplied).unwrap().data)
+    };
+    let defaults = draw(&mut fx);
+    if let Some(frame) = &defaults {
+        assert_eq!(&frame[..4], &[0; 4]);
+        assert!(frame.as_chunks::<4>().0.contains(&[255, 0, 0, 255]));
+    }
+    for (id, value) in [
+        (4, Value::Int(0)),
+        (8, Value::Color([1.; 4])),
+        (9, Value::Bool(true)),
+        (11, Value::Bool(false)),
+        (13, Value::Float(1.)),
+        (14, Value::Color([0., 0., 0., 1.])),
+    ] {
+        fx.param(&effect, id, json!(value));
+    }
+    let old = draw(&mut fx);
+    for id in 4..=14 {
+        fx.run("attr.clear", json!({"path":effect,"attr":param_attr(id)}));
+    }
+    fx.param(&effect, 6, json!(Value::Vec2([320., 180.])));
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("old.bae");
+    Project::from_stage(std::mem::take(&mut fx.stage))
+        .save_as(&file)
+        .unwrap();
+    fx.stage = Project::open(&file).unwrap().stage;
+    let prim = fx.stage.prim(&effect).unwrap();
+    assert_eq!(prim.value("param:0009"), Some(&Value::Bool(true)));
+    assert_eq!(prim.value("param:0004"), Some(&Value::Int(0)));
+    assert!(old == draw(&mut fx));
+}
+
+#[test]
+fn numbers_native_single_override_moves_even_without_a_saved_point_or_color() {
+    use bae_model::{Value, effect::param_attr};
+    let mut fx = Fx::new();
+    let comp = fx.comp();
+    let layer = fx.solid(&comp, [0.5; 3], [64, 32]);
+    let cases = [
+        (11, 6, Value::Float(55.)),
+        (12, 10, Value::Float(7.)),
+        (7, 12, Value::Int(4)),
+        (13, 11, Value::Bool(true)),
+        (10, 13, Value::Float(3.)),
+    ];
+    let mut paths = Vec::new();
+    for (from, _, v) in &cases {
+        let path = fx.apply(&layer, "ADBE Numbers2");
+        for id in 4..=14 {
+            fx.run("attr.clear", json!({"path":path,"attr":param_attr(id)}));
+        }
+        fx.param(&path, *from, json!(v));
+        paths.push(path);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("single.bae");
+    Project::from_stage(fx.stage).save_as(&file).unwrap();
+    for _ in 0..2 {
+        let mut project = Project::open(&file).unwrap();
+        for (path, (_, to, v)) in paths.iter().zip(&cases) {
+            let effect = project.stage.prim(path).unwrap();
+            assert_eq!(effect.value(&param_attr(*to)), Some(v));
+            assert_eq!(effect.value("param:0009"), Some(&Value::Bool(true)));
+        }
+        project.save().unwrap();
     }
 }

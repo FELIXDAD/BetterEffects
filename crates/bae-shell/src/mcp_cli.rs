@@ -14,6 +14,7 @@ use bae_app::{AppBuilder, AppModule};
 use bae_model::DynCommand;
 use bae_platform::AppDirs;
 use bae_platform::cli::{self, CliSubcommand};
+use clap::parser::ValueSource;
 use clap::{Arg, ArgAction};
 
 use crate::i18n::tr;
@@ -21,6 +22,9 @@ use crate::windowless::{self, Opened};
 
 /// Said when `bae mcp` ends with edits that are in no file.
 pub const LOST: &str = "The project had changes that were not saved: they are gone. A script saves it: app.project.save(new File(path)).";
+
+/// Said to `--attach` with a `--permission` that is less than what the window gives.
+pub const NOT_LESS: &str = "An agent that connects to the open window edits the project as you do: it cannot be limited to proposals or to reading. For that, run bae mcp PROJECT without --attach. To connect to the window, leave out --permission.";
 
 pub struct McpCliModule;
 
@@ -38,6 +42,51 @@ fn create(path: &Path, mut opened: Opened) -> anyhow::Result<Opened> {
         .map_err(|error| anyhow::anyhow!(crate::file_error::describe_save_error(path, &error)))?;
     opened.ae = None;
     Ok(opened)
+}
+
+/// The empty file in the place of a project that is being made.
+struct Placeholder(PathBuf);
+
+impl Drop for Placeholder {
+    fn drop(&mut self) {
+        // The project was not made.
+        if self.0.metadata().is_ok_and(|m| m.is_file() && m.len() == 0) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+}
+
+/// If the project at `path` is this process's to make: its place. Of two
+/// sessions that start on a new project at the same moment one makes it, and
+/// the other opens that: both would write an empty one, the second over the
+/// first.
+fn ours_to_make(path: &Path) -> anyhow::Result<Option<Placeholder>> {
+    let ours = || Ok(Some(Placeholder(path.to_owned())));
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut new = std::fs::OpenOptions::new();
+    match new.write(true).create_new(true).open(path) {
+        Ok(_) => return ours(),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => {
+            let error = bae_model::ProjectError::Io {
+                path: path.to_owned(),
+                source: e,
+            };
+            let said = crate::file_error::describe_save_error(path, &error);
+            return Err(anyhow::anyhow!(said));
+        }
+    }
+    // Empty until whoever makes it has written it. (Or for good, if that one is gone.)
+    let is_empty = || path.metadata().is_ok_and(|m| m.is_file() && m.len() == 0);
+    for _ in 0..200 {
+        if !is_empty() {
+            return Ok(None);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    ours()
 }
 
 impl AppModule for McpCliModule {
@@ -115,6 +164,10 @@ impl AppModule for McpCliModule {
         .with_run(|ctx| {
             let m = ctx.matches;
             if m.get_flag("attach") {
+                let given = m.value_source("permission") == Some(ValueSource::CommandLine);
+                let level = m.get_one::<String>("permission");
+                let all = level.is_some_and(|l| l == Permission::AnyLayer.as_str());
+                anyhow::ensure!(!given || all, "{}", tr(NOT_LESS));
                 let dirs = ctx
                     .app
                     .resource::<AppDirs>()
@@ -123,7 +176,10 @@ impl AppModule for McpCliModule {
                 return Ok(ExitCode::SUCCESS);
             }
             let path = m.get_one::<PathBuf>("project");
-            let existed = path.is_some_and(|path| path.exists());
+            let makes = m.get_flag("create");
+            let makes = path.filter(|path| makes && !crate::files::is_ae_project(path));
+            let place = makes.map(|path| ours_to_make(path)).transpose()?.flatten();
+            let existed = place.is_none() && path.is_some_and(|path| path.exists());
             // (With the named versions a shared folder's logs hold; the workspace
             // reads only `history.loro` otherwise.)
             let Opened {
@@ -234,9 +290,16 @@ impl AppModule for McpCliModule {
                 workspace.history = history;
             }
             let workspace = workspace.shared();
+            let tracks = crate::agent_track::AgentTracks::new(ctx.app, frames.clone(), false);
+            let effects = bae_effects::registries::ae_effect_lookup(ctx.app.resources());
             let mut server = BaeMcpServer::new(workspace.clone(), options)
                 .with_renderer(frames)
+                .with_effects(bae_agent::EffectLookup::new(move |name| {
+                    effects(name).map(Arc::new)
+                }))
+                .with_analyses(Arc::new(tracks))
                 .with_audit_log(Arc::new(audit))
+                .with_footage_reader(Arc::new(bae_ui_motion::import::read_footage))
                 // Autosave failures in the app's words (issue #111).
                 .with_save_error_text(Arc::new(|path, error| {
                     crate::file_error::describe_save_error(path, error)
@@ -276,4 +339,30 @@ fn attach(state_dir: &std::path::Path) -> anyhow::Result<()> {
         std::io::stdout().lock(),
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use bae_model::DynCommand;
+
+    /// A release build has what agents read about the parameters as text; a test of
+    /// `bae-agent` compares it with the types of the commands it knows. That is all of them.
+    #[test]
+    fn no_command_of_the_app_is_without_its_schema() {
+        let text = include_str!("../../../crates/bae-model/command-schemas.txt");
+        let mut app = crate::app_builder().build();
+        let commands = app.registry::<dyn DynCommand>().snapshot();
+        let all = bae_agent::agent_registry(commands.iter().map(|e| e.item().clone()));
+        let without: Vec<&str> = all
+            .infos()
+            .filter(|info| info.owner.is_none())
+            .map(|info| info.id.as_str())
+            .filter(|id| !text.lines().any(|line| line.split('\t').next() == Some(id)))
+            .collect();
+        assert!(
+            without.is_empty(),
+            "Name the crate of {without:?} in crates/bae-agent/tests/command_schemas.rs, \
+             then run: cargo xtask schemas"
+        );
+    }
 }

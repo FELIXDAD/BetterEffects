@@ -50,7 +50,12 @@ macro_rules! missing {
 
 #[rustfmt::skip]
 mod ae_suites;
+#[macro_use]
+mod padding;
 mod aegp;
+pub mod aeio;
+#[cfg(target_os = "macos")]
+mod bundle;
 mod color;
 mod crash;
 mod drawbot;
@@ -62,13 +67,17 @@ mod gpu;
 pub mod host;
 #[cfg(test)]
 mod interface;
+pub mod interrupt;
 mod lens;
 mod masking;
 mod opengl;
 mod param_utils;
 mod paths;
 mod sample;
+#[cfg(test)]
+mod shape;
 mod spy;
+pub mod stay;
 #[rustfmt::skip]
 mod suite_table;
 mod trace;
@@ -76,7 +85,8 @@ mod trace;
 pub mod using;
 
 pub use aegp::{
-    Script, discover, discovered, has_idle_hooks, idle, over, set_idle_stamp, with_scripts,
+    Script, commands, described_commands, discover, discovered, has_idle_hooks, idle, over, script,
+    set_idle_stamp, wants_idle_time, with_scripts,
 };
 pub use crash::{ending, report_crashes};
 pub use trace::timing_on;

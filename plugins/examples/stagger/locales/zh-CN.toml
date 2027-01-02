@@ -1,0 +1,6 @@
+[plugin]
+name = "错开图层"
+description = "把选中的图层依次错开 0.1 秒，示范 API 1.1 面板的兼容用法。"
+
+[panel.stagger]
+name = "错开图层"

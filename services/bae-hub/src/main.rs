@@ -1,5 +1,6 @@
 //! `bae-hub`: the BAE collaboration hub. See `deploy/README.md` for deployment.
 
+mod options;
 use std::io::IsTerminal;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -76,11 +77,11 @@ fn healthcheck(addr: Option<SocketAddr>) -> ExitCode {
     match bae_hub::probe::get(addr, "/healthz", None, Duration::from_secs(3)) {
         Ok(r) if r.status == 200 => ExitCode::SUCCESS,
         Ok(r) => {
-            eprintln!("bae-hub at {addr} answered {}", r.status);
+            eprintln!("bae-hub answered {}", r.status);
             ExitCode::FAILURE
         }
         Err(e) => {
-            eprintln!("bae-hub at {addr} is not reachable: {e}");
+            eprintln!("bae-hub is not reachable: {e}");
             ExitCode::FAILURE
         }
     }
@@ -91,7 +92,20 @@ fn run(args: ServeArgs) -> ExitCode {
     match serve(args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            tracing::error!("{e:#}");
+            // Configuration errors may include a line from hub.toml or a
+            // rejected environment variable. Keep those out of service logs.
+            if let Some(bae_hub::HubError::Config(_)) = e.downcast_ref::<bae_hub::HubError>() {
+                tracing::error!("invalid configuration, check hub.toml and the environment");
+            } else {
+                tracing::error!(
+                    "cannot start bae-hub ({})",
+                    if e.is::<std::io::Error>() {
+                        "I/O error"
+                    } else {
+                        "startup failed"
+                    }
+                );
+            }
             ExitCode::FAILURE
         }
     }
@@ -114,17 +128,14 @@ fn init_logging(level: LevelFilter) {
 }
 
 fn serve(args: ServeArgs) -> anyhow::Result<()> {
-    let (mut config, report) = config::load(&args.data, args.config.as_deref(), |k| {
+    let (mut config, report) = options::load(&args.data, args.config.as_deref(), |k| {
         std::env::var(k).ok()
     })?;
     if let Some(listen) = args.listen {
         config.listen = listen;
     }
-    if let Some(token) = &report.generated_token {
-        tracing::warn!(
-            "no access configured: generated a write token and saved it in {}\n\n    team token: {token}\n\nGive it to the team (BAE: connect to hub). It is shown only once; it stays in that file.",
-            report.config_path.display()
-        );
+    if report.generated_token.is_some() {
+        tracing::warn!("access configured for the first time. Read the write token from hub.toml");
     }
     signal::install();
     let hub = bae_hub::start(config)?;

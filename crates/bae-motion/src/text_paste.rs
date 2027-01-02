@@ -20,18 +20,27 @@ use crate::util::ensure_unlocked;
 /// The Source Text value of `layer` that is shown at key time `time` (the
 /// keyframe at or before it when Source Text is animated).
 pub fn document_at(stage: &bae_model::Stage, layer: &PrimPath, time: Time) -> Option<TextDocument> {
+    document_ref_at(stage, layer, time).cloned()
+}
+
+/// Borrow Source Text without copying all its runs when inspecting a selection.
+pub fn document_ref_at<'a>(
+    stage: &'a bae_model::Stage,
+    layer: &PrimPath,
+    time: Time,
+) -> Option<&'a TextDocument> {
     let spec = query::attr_spec(stage, layer, SOURCE)?;
     let value = if spec.is_animated() {
         spec.keyframes
             .range(..=time)
             .next_back()
             .or_else(|| spec.keyframes.iter().next())
-            .map(|(_, k)| k.value.clone())
+            .map(|(_, k)| &k.value)
     } else {
-        spec.value.clone()
+        spec.value.as_ref()
     };
     match value {
-        Some(Value::TextDocument(d)) => Some(*d),
+        Some(Value::TextDocument(d)) => Some(d.as_ref()),
         _ => None,
     }
 }
@@ -59,6 +68,13 @@ pub struct PasteTextFormattingParams {
 
 impl Command for PasteTextFormatting {
     type Params = PasteTextFormattingParams;
+    bae_model::read_command_params!(PasteTextFormattingParams {
+        layers,
+        time = default,
+        range = default,
+        style,
+        paragraph = default,
+    });
     type Output = ();
     const ID: &'static str = "text.paste_formatting";
     const TITLE: &'static str = "Paste Text Formatting Only";
@@ -93,6 +109,7 @@ impl Command for PasteTextFormatting {
                     attr: SOURCE.into(),
                     time,
                     value: Value::TextDocument(Box::new(doc)),
+                    exact: false,
                 },
             )?;
         }

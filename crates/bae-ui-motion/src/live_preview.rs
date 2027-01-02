@@ -27,14 +27,40 @@ pub(crate) struct LiveScene {
     pub effects: Option<PreviewEffects>,
 }
 
+/// A panel view has no effect on a camera layer. A drag of a project
+/// camera also changes the matrix reported to effects in this preview.
+#[derive(Clone, PartialEq)]
+pub(crate) struct PreviewCamera {
+    pub camera: bae_render::Camera,
+    pub layer: Option<PrimPath>,
+}
+
+impl PreviewCamera {
+    pub fn view(camera: bae_render::Camera) -> Self {
+        Self {
+            camera,
+            layer: None,
+        }
+    }
+}
+
+/// Only the new path crosses to the renderer. The shared evaluated comp
+/// stays untouched, even when it contains many layers.
+#[derive(Clone, PartialEq)]
+pub(crate) struct DraftMask {
+    pub layer: PrimPath,
+    pub shape: bae_model::BezierPath,
+}
+
 /// One frame to render: the comp evaluated with the dragged value (this
 /// thread converts it for the renderer, so the UI thread never does).
 pub(crate) struct LiveJob {
     pub scene: Arc<LiveScene>,
     /// Shared with the viewer that evaluated it (no copy per edit).
     pub comp: Arc<bae_anim::EvaluatedComp>,
-    /// A 3D view other than Active Camera.
-    pub camera: Option<bae_render::Camera>,
+    pub draft_mask: Option<DraftMask>,
+    /// A panel view or a camera being dragged.
+    pub camera: Option<PreviewCamera>,
     /// The dragged values (effects reading other frames and motion-blur
     /// samples evaluate them too).
     pub overrides: Vec<bae_anim::AttrOverride>,
@@ -192,11 +218,24 @@ impl LivePreview {
 
     /// Starts the thread; `false` if it cannot run.
     fn start(&mut self) -> bool {
+        self.start_with(None, true)
+    }
+
+    pub(crate) fn panel(
+        gpu: Arc<GpuContext>,
+        port: Option<Arc<dyn bae_render::Effect>>,
+        pixels: bool,
+    ) -> Option<Self> {
+        let mut live = Self::new(gpu);
+        live.start_with(port, !pixels).then_some(live)
+    }
+
+    fn start_with(&mut self, port: Option<Arc<dyn bae_render::Effect>>, extended: bool) -> bool {
         if !self.running {
             let (gpu, shared) = (self.gpu.clone(), self.shared.clone());
             let spawned = std::thread::Builder::new()
                 .name("bae-live-preview".into())
-                .spawn(move || worker(gpu, shared));
+                .spawn(move || worker(gpu, shared, port, extended));
             self.running = spawned.is_ok();
         }
         self.running
@@ -263,10 +302,15 @@ impl Drop for LivePreview {
     }
 }
 
-fn worker(gpu: Arc<GpuContext>, shared: Arc<Shared>) {
+fn worker(
+    gpu: Arc<GpuContext>,
+    shared: Arc<Shared>,
+    port: Option<Arc<dyn bae_render::Effect>>,
+    extended: bool,
+) {
     let mut engine = RenderEngine::new(gpu, 0);
     // Its frames are the viewer's while a value is dragged.
-    engine.extended = true;
+    engine.extended = extended;
     // A worker: its frames never hold the UI's frames back on the GPU.
     engine.renderer.yield_to_ui(true);
     let mut scene: Option<(Arc<LiveScene>, Arc<Stage>)> = None;
@@ -274,6 +318,7 @@ fn worker(gpu: Arc<GpuContext>, shared: Arc<Shared>) {
     // for the window and the one being made.
     let mut targets: Vec<OutputTarget> = Vec::new();
     loop {
+        let mut rests = false;
         let (mut job, asked, forgotten, left) = {
             let mut state = shared.state.lock().unwrap();
             loop {
@@ -284,12 +329,27 @@ fn worker(gpu: Arc<GpuContext>, shared: Arc<Shared>) {
                 if let Some(job) = next.or_else(|| state.warm.take()) {
                     break (job, state.asked, state.forgotten, state.left);
                 }
-                state = shared.wake.wait(state).unwrap();
+                if rests {
+                    state = shared.wake.wait(state).unwrap();
+                    continue;
+                }
+                let wait = shared.wake.wait_timeout(state, bae_render::Renderer::RESTS);
+                let woken;
+                (state, woken) = wait.unwrap();
+                if woken.timed_out() {
+                    drop(state);
+                    engine.renderer.rest();
+                    rests = true;
+                    state = shared.state.lock().unwrap();
+                }
             }
         };
         let took = std::time::Instant::now();
         if !prepare(&mut engine, &mut scene, &job.scene, &shared) {
             continue;
+        }
+        if let Some(port) = &port {
+            engine.renderer.effects_mut().register(port.clone());
         }
         let prepared = took.elapsed();
         let stage = scene.as_ref().unwrap().1.clone();
@@ -297,13 +357,30 @@ fn worker(gpu: Arc<GpuContext>, shared: Arc<Shared>) {
             .anim
             .set_overrides(std::mem::take(&mut job.overrides));
         bae_render::CompEvaluator::set_image_samples(&mut engine.anim, job.samples.clone());
-        let rc = match engine.anim.convert(&stage, &job.comp, 0) {
-            Ok(rc) => with_camera(rc, job.camera),
+        let mut rc = match engine.anim.convert(&stage, &job.comp, 0) {
+            Ok(rc) => with_camera(rc, job.camera.as_ref()),
             Err(e) => {
                 tracing::warn!("live preview: {e}");
                 continue;
             }
         };
+        if let Some(draft) = job.draft_mask.take()
+            && let Some(layer) = rc.layers.iter_mut().find(|l| l.path == draft.layer)
+            && let Ok(path) = draft.layer.child("masks")
+        {
+            // The folder itself cannot be an existing mask's path.
+            layer.masks.push(bae_render::RenderMask {
+                path,
+                shape: draft.shape,
+                mode: bae_render::MaskMode::Add,
+                inverted: false,
+                opacity: 1.0,
+                feather: [0.; 2],
+                expansion: 0.,
+                linear_falloff: false,
+                motion: Vec::new(),
+            });
+        }
         let converted = took.elapsed();
         if let Some(samples) = &job.samples
             && samples.has_requests()
@@ -520,10 +597,16 @@ fn prepare(
     true
 }
 
-/// `rc` seen through `camera` (a 3D view other than Active Camera; the
-/// output never changes).
-pub(crate) fn with_camera(mut rc: RenderComp, camera: Option<bae_render::Camera>) -> RenderComp {
-    if let Some(camera) = camera {
+/// Only change the converted frame, never the project or the shared evaluation.
+pub(crate) fn with_camera(mut rc: RenderComp, preview: Option<&PreviewCamera>) -> RenderComp {
+    if let Some(preview) = preview {
+        let camera = preview.camera;
+        // Use the path: collapsing precomps can change the layer indices.
+        if let Some(path) = &preview.layer
+            && let Some(l) = rc.layers.iter_mut().find(|l| &l.path == path)
+        {
+            l.world_3d = Some(camera.world);
+        }
         rc.camera = Some(camera);
         if let Some(blur) = &mut rc.motion_blur {
             let blur = std::sync::Arc::make_mut(blur);

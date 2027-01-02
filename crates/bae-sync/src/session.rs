@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use bae_model::loro::{Counter, PeerID, VersionVector};
 use bae_model::{StageEvent, UpdateParts};
 
+use crate::batches::Batches;
 use crate::client::ClientId;
 use crate::docs::{DocSet, Imported};
 use crate::error::SyncError;
@@ -24,6 +25,7 @@ struct Arrived {
     doc: DocKey,
     version: VersionVector,
     data: UpdateParts,
+    work: Option<crate::SnapshotWork>,
 }
 
 /// How many operations of updates are imported at once at least (a block), with
@@ -167,6 +169,7 @@ impl InFlight {
 #[derive(Debug)]
 struct TooLarge {
     lacked: Vec<(PeerID, Counter)>,
+    edit: Option<String>,
     /// The local version whose update did not fit.
     local: VersionVector,
 }
@@ -182,6 +185,7 @@ impl TooLarge {
             .collect();
         TooLarge {
             lacked,
+            edit: None,
             local: local.clone(),
         }
     }
@@ -220,6 +224,9 @@ pub struct SessionConfig {
     /// At most this many received messages are handled per [`SyncSession::pump`],
     /// so one pump never stalls the thread that owns the stage for long.
     pub max_messages_per_pump: usize,
+    /// Start importing once this many bytes of document data arrived in
+    /// this pump. Always take the entire last message. Unlimited by default.
+    pub receive_bytes_per_pump: u64,
     /// About how long one [`SyncSession::pump`] imports what arrived
     /// (measured, not a limit: at least one block of an update is imported
     /// each time). A large update, hundreds of layers somebody pasted, is
@@ -307,6 +314,7 @@ impl SessionConfig {
             client,
             hello_interval: Some(Duration::from_secs(5)),
             max_messages_per_pump: 256,
+            receive_bytes_per_pump: u64::MAX,
             import_budget: None,
             max_snapshots_per_pump: 2,
             min_send_interval: Duration::ZERO,
@@ -402,12 +410,16 @@ pub struct SyncSession {
     import_rate: f64,
     remote_client: Option<ClientId>,
     remote_protocol: Option<u32>,
+    legacy_gap: bool,
     last_hello: Option<Instant>,
     last_send: Option<Instant>,
     /// Documents announced in our last `Hello`.
     announced: BTreeSet<DocKey>,
     /// Flow control stopped before this document: the next send starts here.
     next_doc: Option<DocKey>,
+    /// Unsent ranges paused by flow control. No document or payload is retained.
+    batches: rustc_hash::FxHashMap<DocKey, Batches>,
+    exporter: crate::exporter::Exporter,
     /// Snapshot requests taken off the transport and not answered yet
     /// ([`SessionConfig::max_snapshots_per_pump`]), oldest first, each
     /// document once and only documents we have (so never more than we have
@@ -484,10 +496,13 @@ impl SyncSession {
             import_rate: START_RATE,
             remote_client: None,
             remote_protocol: None,
+            legacy_gap: false,
             last_hello: None,
             last_send: None,
             announced: BTreeSet::new(),
             next_doc: None,
+            batches: Default::default(),
+            exporter: crate::exporter::Exporter::default(),
             snapshot_requests: VecDeque::new(),
             too_large: BTreeMap::new(),
             snapshot_too_large: BTreeMap::new(),
@@ -505,6 +520,12 @@ impl SyncSession {
             link_docs: BTreeSet::new(),
             forgotten: BTreeSet::new(),
         }
+    }
+
+    /// Offload first and potentially expensive updates during regular pumps. Wake the stage after
+    /// preparing each frame. Direct sessions without a waker run inline.
+    pub fn export_in_background(&mut self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) {
+        self.exporter.enable(wake);
     }
 
     pub fn config(&self) -> &SessionConfig {
@@ -529,6 +550,12 @@ impl SyncSession {
     /// Protocol version the remote announced.
     pub fn remote_protocol(&self) -> Option<u32> {
         self.remote_protocol
+    }
+
+    /// The last Hello described a nonempty reader too old to replace
+    /// its own prefix. Empty legacy readers can still join by snapshot.
+    pub fn needs_history_upgrade(&self) -> bool {
+        self.legacy_gap
     }
 
     /// The documents of `docs` this remote is offered: branch documents only
@@ -642,9 +669,12 @@ impl SyncSession {
         self.imported_hello_seq = 0;
         self.remote_client = None;
         self.remote_protocol = None;
+        self.legacy_gap = false;
         self.last_hello = None;
         self.announced.clear();
         self.next_doc = None;
+        self.batches.clear();
+        self.exporter.clear();
         // The old link's requests: a new link asks for what it needs itself.
         self.snapshot_requests.clear();
         self.new_link = true;
@@ -664,6 +694,7 @@ impl SyncSession {
     pub fn forget_unconfirmed(&mut self) {
         self.remote = self.confirmed.clone();
         self.in_flight.clear();
+        self.exporter.clear();
     }
 
     /// What the remote showed it has, per document: its last `Hello`, plus what
@@ -753,6 +784,11 @@ impl SyncSession {
     /// is not zero.
     pub fn pending_snapshot_requests(&self) -> usize {
         self.snapshot_requests.len()
+    }
+
+    /// A deferred snapshot receives its own wake when the worker finishes.
+    pub(crate) fn snapshot_needs_pump(&self) -> bool {
+        !self.snapshot_requests.is_empty() && self.exporter.key().is_none()
     }
 
     /// Whether some of what was received is not imported yet
@@ -860,6 +896,13 @@ impl SyncSession {
         keys
     }
 
+    /// Layer and attribute of a single operation too large even on its own.
+    pub fn oversized_edit(&self) -> Option<&str> {
+        self.too_large
+            .values()
+            .find_map(|(memo, _)| memo.edit.as_deref())
+    }
+
     /// Whether `doc`'s snapshot is taken not to fit in one message on this
     /// link: it did not, and the document is still the one it was then (it
     /// seldom gets smaller, see `snapshot_too_large`).
@@ -879,6 +922,22 @@ impl SyncSession {
         let update = self.too_large.get(doc).map(|(memo, _)| memo);
         (update.into_iter().chain(self.update_unexportable.get(doc)))
             .any(|memo| !memo.may_fit(local, known))
+    }
+
+    /// An unsynced document skipped by `send_missing` before flow control
+    /// cannot benefit from another timer tick. Use the same retry conditions.
+    pub(crate) fn update_blocked(&self, docs: &dyn DocSet, key: &DocKey) -> bool {
+        if self.too_large.is_empty() && self.update_unexportable.is_empty() {
+            return false;
+        }
+        let empty = VersionVector::default();
+        let known = self
+            .remote
+            .as_ref()
+            .and_then(|r| r.get(key))
+            .unwrap_or(&empty);
+        docs.version(key)
+            .is_some_and(|local| self.may_not_fit(key, &local, known))
     }
 
     /// The first exchange on a link: what did not fit on the last one is tried again
@@ -955,7 +1014,7 @@ impl SyncSession {
         now: Instant,
         out: &mut PumpOutcome,
     ) -> Result<(), SyncError> {
-        self.forget_what_may_fit(transport.max_message_size());
+        self.forget_what_may_fit(transport.max_update_size());
         let hello = self.maybe_hello(docs, transport, now, out);
         let mut incoming = Incoming::default();
         let received = self.receive(docs, transport, &mut incoming, now, out);
@@ -969,6 +1028,18 @@ impl SyncSession {
             || (incoming.snapshot_requests.iter()).any(|doc| docs.version(doc).is_none());
         let budget = self.config.import_budget.filter(|_| !whole);
         self.import(docs, budget, out);
+        if docs.offline_fork(self.client()) {
+            out.errors
+                .push(bae_model::ModelError::OfflineHistory.into());
+            return hello.and(received);
+        }
+        if out
+            .errors
+            .iter()
+            .any(|e| matches!(e, SyncError::Model(bae_model::ModelError::OfflineHistory)))
+        {
+            return hello.and(received);
+        }
         self.forget_retired(docs, transport);
         // Keep every request taken off the transport that `send_snapshot`
         // answers (a request taken here is in no queue any more, and the
@@ -994,11 +1065,13 @@ impl SyncSession {
             true => self.config.max_snapshots_per_pump.max(1),
             false => 0,
         };
-        for _ in 0..answers {
+        // A request waiting for an export is requeued. Only consider
+        // requests present at the start of this pass, each at most once.
+        for _ in 0..answers.min(self.snapshot_requests.len()) {
             let Some(doc) = self.snapshot_requests.pop_front() else {
                 break;
             };
-            let r = self.send_snapshot(docs, transport, doc, out);
+            let r = self.send_snapshot(docs, transport, doc, true, out);
             answered = answered.and(r);
         }
         hello?;
@@ -1049,11 +1122,16 @@ impl SyncSession {
         now: Instant,
     ) -> Result<PumpOutcome, SyncError> {
         let mut out = PumpOutcome::default();
+        if docs.offline_fork(self.client()) {
+            out.errors
+                .push(bae_model::ModelError::OfflineHistory.into());
+            return Ok(out);
+        }
         let mut answered = Ok(());
         while self.arrived.is_empty()
             && let Some(doc) = self.snapshot_requests.pop_front()
         {
-            let r = self.send_snapshot(docs, transport, doc, &mut out);
+            let r = self.send_snapshot(docs, transport, doc, false, &mut out);
             answered = answered.and(r);
         }
         answered?;
@@ -1076,13 +1154,18 @@ impl SyncSession {
         now: Instant,
         out: &mut PumpOutcome,
     ) -> Result<(), SyncError> {
+        let start = self.stats.bytes_received;
         for _ in 0..self.config.max_messages_per_pump {
-            let Some(msg) = transport.recv()? else {
+            let mut work = None;
+            let Some(msg) = transport.recv_prepared(&mut work)? else {
                 break;
             };
             out.received += 1;
             self.stats.messages_received += 1;
-            self.handle(docs, msg, incoming, now, out);
+            self.handle(docs, msg, work, incoming, now, out);
+            if self.stats.bytes_received - start >= self.config.receive_bytes_per_pump {
+                break;
+            }
         }
         Ok(())
     }
@@ -1144,6 +1227,7 @@ impl SyncSession {
         &mut self,
         docs: &dyn DocSet,
         msg: Message,
+        work: Option<crate::SnapshotWork>,
         incoming: &mut Incoming,
         now: Instant,
         out: &mut PumpOutcome,
@@ -1156,6 +1240,14 @@ impl SyncSession {
                 seq,
                 ack,
             } => {
+                self.legacy_gap = protocol < 3
+                    && versions.iter().any(|(key, known)| {
+                        !known.is_empty()
+                            && docs.document(key).is_some_and(|doc| {
+                                doc.is_shallow()
+                                    && !known.includes_vv(&doc.shallow_since_vv().to_vv())
+                            })
+                    });
                 self.remote_protocol = Some(protocol);
                 self.remote_client = Some(client);
                 self.remote_hello_seq = self.remote_hello_seq.max(seq);
@@ -1202,6 +1294,7 @@ impl SyncSession {
                     doc,
                     version,
                     data: UpdateParts::new(data),
+                    work,
                 });
             }
             Message::Presence { ref client, .. } => {
@@ -1254,6 +1347,7 @@ impl SyncSession {
         docs: &dyn DocSet,
         transport: &mut dyn Transport,
         doc: DocKey,
+        flow: bool,
         out: &mut PumpOutcome,
     ) -> Result<(), SyncError> {
         if !self.config.send_data || self.snapshot_too_large(docs, &doc) {
@@ -1264,14 +1358,34 @@ impl SyncSession {
         };
         if let Some(mut remote) = self.remote.take() {
             let known = remote.entry(doc.clone()).or_default();
+            // Do not bypass a refused or oversized baseline with a second
+            // snapshot, even on an explicit request.
+            let needs_base = docs.document(&doc).is_some_and(|d| {
+                d.is_shallow() && !known.includes_vv(&d.shallow_since_vv().to_vv())
+            });
             let sent = if known.includes_vv(&version) || self.may_not_fit(&doc, &version, known) {
                 None
             } else {
-                self.send_updates(docs, transport, &doc, &version, known, out)
+                // As before, snapshot answers bypass the backlog limit.
+                // Keep the request queued while a large update encodes.
+                let budget = (flow && self.exporter.enabled()).then_some(usize::MAX);
+                self.send_updates(docs, transport, &doc, (known, &version), budget, out)
             };
+            let deferred = flow
+                && self.exporter.enabled()
+                && !known.includes_vv(&version)
+                && !self.may_not_fit(&doc, &version, known);
             self.remote = Some(remote);
             if let Some(Err(e)) = sent {
                 return Err(e);
+            }
+            if needs_base {
+                return Ok(());
+            }
+            if deferred {
+                // A folder must see its missing updates before the snapshot.
+                self.snapshot_requests.push_back(doc);
+                return Ok(());
             }
         }
         if let Some(source) = docs.document(&doc)
@@ -1404,15 +1518,46 @@ impl SyncSession {
             let mut taken = 0;
             let mut batch: Vec<(VersionVector, Vec<u8>)> = Vec::new();
             let mut whole = 0;
+            let mut bytes = 0;
+            let mut heavy = false;
+            let mut base = None;
             for a in self.arrived.iter_mut().filter(|a| a.doc == doc) {
                 if retired || have.includes_vv(&a.version) {
                     a.data = UpdateParts::new(Vec::new());
                     self.stats.redundant += 1;
                     continue;
                 }
+                if a.work.is_some() && !batch.is_empty() {
+                    break;
+                }
+                if let Some(work) = a.work.take() {
+                    match work.0 {
+                        crate::threaded::Prepared::Tail(since, delta) => {
+                            if have.includes_vv(&since) {
+                                a.data = UpdateParts::new(delta);
+                            }
+                        }
+                        crate::threaded::Prepared::Base(layer) => {
+                            base = Some(layer);
+                            batch.push((a.version.clone(), a.data.take_rest()));
+                            whole += 1;
+                            heavy = true;
+                            break;
+                        }
+                    }
+                }
                 let part = match step {
                     Some(step) => {
+                        // Never reassemble a large transfer on the UI thread.
+                        // A single value bigger than the budget goes alone.
+                        if bytes > 0 && a.data.left() > UpdateParts::MAX_BYTES.saturating_sub(bytes)
+                        {
+                            heavy = true;
+                            break;
+                        }
+                        heavy = a.data.left() > UpdateParts::MAX_BYTES;
                         let (part, ops) = a.data.take(step - taken);
+                        bytes += part.len();
                         taken = (taken + ops).min(step);
                         part
                     }
@@ -1423,7 +1568,7 @@ impl SyncSession {
                     break;
                 }
                 whole += 1;
-                if step == Some(taken) {
+                if heavy || step == Some(taken) {
                     break;
                 }
             }
@@ -1432,7 +1577,11 @@ impl SyncSession {
                 continue;
             }
             let began = Instant::now();
-            match docs.import_batch(&doc, &batch) {
+            let installed = base.map_or(Ok(None), |next| docs.import_baseline(&doc, *next));
+            match installed.and_then(|got| match got {
+                Some(done) => Ok(done),
+                None => docs.import_batch(&doc, &batch),
+            }) {
                 Ok(Imported::Done(event)) => {
                     self.stats.imports += whole;
                     if let Some(ev) = event.filter(|e| !e.is_empty()) {
@@ -1452,7 +1601,7 @@ impl SyncSession {
             if let (Some(budget), Some(aimed)) = (budget, aimed) {
                 let took = began.elapsed().as_secs_f64();
                 self.import_rate = next_rate(self.import_rate, aimed, taken, took);
-                if !self.arrived.is_empty() && started.elapsed() * 2 >= budget {
+                if !self.arrived.is_empty() && (heavy || started.elapsed() * 2 >= budget) {
                     return;
                 }
             }
@@ -1489,9 +1638,14 @@ impl SyncSession {
         let Some(mut remote) = self.remote.take() else {
             return Ok(false);
         };
-        let max_backlog = self.config.max_backlog.filter(|_| flow);
+        let max_backlog = self
+            .config
+            .max_backlog
+            .or_else(|| self.exporter.enabled().then_some(usize::MAX))
+            .filter(|_| flow);
         let mut keys = self.offered(docs);
-        if !self.too_large.is_empty()
+        if !self.batches.is_empty()
+            || !self.too_large.is_empty()
             || !self.snapshot_too_large.is_empty()
             || !self.update_unexportable.is_empty()
             || !self.snapshot_unexportable.is_empty()
@@ -1499,13 +1653,28 @@ impl SyncSession {
             // A set: searching `keys` for each memo would cost documents x
             // memos on every pump when many documents do not fit.
             let present: BTreeSet<&DocKey> = keys.iter().collect();
+            self.batches.retain(|k, _| present.contains(k));
             self.too_large.retain(|k, _| present.contains(k));
             self.snapshot_too_large.retain(|k, _| present.contains(k));
             self.update_unexportable.retain(|k, _| present.contains(k));
             self.snapshot_unexportable
                 .retain(|k, _| present.contains(k));
         }
-        if let Some(next) = self.next_doc.take()
+        // Drain the worker slot before scheduling another document. A
+        // final flush must drain inline.
+        if self
+            .exporter
+            .key()
+            .is_some_and(|k| !flow || !keys.contains(k))
+        {
+            self.exporter.clear();
+        }
+        let next = self
+            .exporter
+            .key()
+            .cloned()
+            .or_else(|| self.next_doc.take());
+        if let Some(next) = next
             && let Some(i) = keys.iter().position(|k| *k == next)
         {
             keys.rotate_left(i);
@@ -1530,12 +1699,19 @@ impl SyncSession {
             let known = remote.entry(key.clone()).or_default();
             if known.includes_vv(&local) {
                 self.too_large.remove(&key);
+                self.batches.remove(&key);
+                if self.exporter.key() == Some(&key) {
+                    self.exporter.clear();
+                }
                 continue;
             }
             // Did not fit, or could not be exported, and cannot have become
             // smaller since: skipped before flow control, so it never holds
             // up the others.
             if self.may_not_fit(&key, &local, known) {
+                if self.exporter.key() == Some(&key) {
+                    self.exporter.clear();
+                }
                 continue;
             }
             if let Some(max) = max_backlog
@@ -1545,7 +1721,7 @@ impl SyncSession {
                 self.stats.held_back += 1;
                 break;
             }
-            match self.send_updates(docs, transport, &key, &local, known, out) {
+            match self.send_updates(docs, transport, &key, (known, &local), max_backlog, out) {
                 Some(r) => {
                     sent = true;
                     if let Err(e) = r {
@@ -1563,59 +1739,191 @@ impl SyncSession {
         }
     }
 
-    /// Send `key`'s ops from `known` (what the remote is known to have) to
-    /// `local` as one `Updates`, and count them in `known` as sent, also
-    /// when the send failed otherwise (the transport may have taken it;
-    /// the error is returned). `None`: nothing was sent, because the export
-    /// failed or the message does not fit in one message on the link (only
-    /// this document is stuck, spec 2.4: remembered in `too_large`). Both
-    /// are in `out.errors`.
+    /// Only advance the peer and its in-flight checkpoints through messages
+    /// actually handed to the link. Only a final flush must drain all parts inline.
     fn send_updates(
         &mut self,
         docs: &dyn DocSet,
         transport: &mut dyn Transport,
         key: &DocKey,
-        local: &VersionVector,
-        known: &mut VersionVector,
+        (known, local): (&mut VersionVector, &VersionVector),
+        max_backlog: Option<usize>,
         out: &mut PumpOutcome,
     ) -> Option<Result<(), SyncError>> {
-        let data = match docs.export_updates(key, known) {
-            Ok(data) => {
-                self.update_unexportable.remove(key);
-                data
+        let source = docs.document(key);
+        if self.remote_protocol.is_some_and(|v| v < 3)
+            && !known.is_empty()
+            && source.as_ref().is_some_and(|d| {
+                d.is_shallow() && !known.includes_vv(&d.shallow_since_vv().to_vv())
+            })
+        {
+            // A nonempty legacy reader cannot replace its own baseline.
+            // Retain the gap instead of answering every Hello with the same file.
+            self.legacy_gap = true;
+            return None;
+        }
+        let mut plan = self
+            .batches
+            .remove(key)
+            .filter(|p| source.is_some() && p.resumes(known, local));
+        let limit = transport.max_update_size();
+        let mut sent = false;
+        while !known.includes_vv(local) {
+            if sent && max_backlog.is_some_and(|max| transport.backlog() > max) {
+                if let Some(p) = plan {
+                    self.batches.insert(key.clone(), p);
+                }
+                self.stats.held_back += 1;
+                break;
             }
-            Err(e) => {
-                self.update_unexportable
-                    .insert(key.clone(), TooLarge::new(local, known));
-                out.errors.push(e);
+            let mut baseline = None;
+            let prepared = if max_backlog.is_some()
+                && self.exporter.enabled()
+                && let Some(source) = &source
+                && (!source.is_shallow() || known.includes_vv(&source.shallow_since_vv().to_vv()))
+            {
+                match self.exporter.poll(
+                    source,
+                    key,
+                    (known, local),
+                    plan.as_ref(),
+                    limit.unwrap_or(usize::MAX),
+                ) {
+                    std::task::Poll::Ready(part) => part,
+                    std::task::Poll::Pending => {
+                        if let Some(p) = plan {
+                            self.batches.insert(key.clone(), p);
+                        }
+                        return sent.then_some(Ok(()));
+                    }
+                }
+            } else {
+                if self.exporter.key() == Some(key) {
+                    self.exporter.clear();
+                }
+                None
+            };
+            let next = (|| {
+                if let Some((batch, msg)) = prepared {
+                    plan = Some(batch);
+                    return msg;
+                }
+                if let Some(source) = &source
+                    && source.is_shallow()
+                    && !known.includes_vv(&source.shallow_since_vv().to_vv())
+                {
+                    // A delta from the empty vector on a shallow document
+                    // imports successfully but leaves its predecessors missing.
+                    // Give the receiver the state at the floor, then let normal
+                    // flow control and batching deliver the remaining edits.
+                    if !local.includes_vv(known) {
+                        return Err(SyncError::SnapshotRequired(key.clone()));
+                    }
+                    let f = source.shallow_since_frontiers();
+                    let root = source
+                        .try_frontiers_to_vv(&f)?
+                        .filter(|v| v.includes_vv(&source.shallow_since_vv().to_vv()))
+                        .ok_or_else(|| SyncError::SnapshotRequired(key.clone()))?;
+                    // A folder replaces its log with this record. Never
+                    // regress a writer that already has part of the tail.
+                    let (version, data) = if root.includes_vv(known) {
+                        (
+                            root,
+                            source.export(bae_model::loro::ExportMode::state_only(Some(&f)))?,
+                        )
+                    } else {
+                        (local.clone(), docs.export_snapshot(key)?)
+                    };
+                    plan = None;
+                    baseline = Some(version.clone());
+                    return Ok(Message::Snapshot {
+                        doc: key.clone(),
+                        version,
+                        data,
+                    });
+                }
+                let Some(source) = &source else {
+                    // External DocSets without a range handle can only
+                    // supply a whole update. All built-in sets have one.
+                    let msg = Message::Updates {
+                        doc: key.clone(),
+                        version: local.clone(),
+                        data: docs.export_updates(key, known)?,
+                    };
+                    crate::transport::check_size(&msg, limit)?;
+                    return Ok(msg);
+                };
+                plan.get_or_insert_with(|| Batches::new(known, local)).next(
+                    source,
+                    key,
+                    limit.unwrap_or(usize::MAX),
+                )
+            })();
+            let mut reported_by_folder = false;
+            let result = match next {
+                Ok(msg) => {
+                    // A blocked range did not advance. A folder still needs the
+                    // refused record for its link notes, including the Hub's store.
+                    if (plan.is_some() || baseline.is_some())
+                        && let Err(error) = crate::transport::check_size(&msg, limit)
+                    {
+                        if transport.max_message_size().is_none() {
+                            self.link_docs.insert(key.clone());
+                            if let Err(e) = transport.send(msg) {
+                                return Some(Err(e));
+                            }
+                            reported_by_folder = true;
+                        }
+                        Err(error)
+                    } else {
+                        self.send(transport, msg, out)
+                    }
+                }
+                Err(e @ SyncError::MessageTooLarge { .. }) => Err(e),
+                Err(e) => {
+                    self.update_unexportable
+                        .insert(key.clone(), TooLarge::new(local, known));
+                    out.errors.push(e);
+                    return None;
+                }
+            };
+            if let Err(e @ SyncError::MessageTooLarge { max, .. }) = result {
+                let mut memo = TooLarge::new(local, known);
+                if let (Some(p), Some(source)) = (&plan, &source) {
+                    memo.edit = p.edit(source);
+                }
+                self.too_large.insert(key.clone(), (memo, max));
+                if !reported_by_folder {
+                    out.errors.push(e);
+                }
                 return None;
             }
-        };
-        let msg = Message::Updates {
-            doc: key.clone(),
-            version: local.clone(),
-            data,
-        };
-        match self.send(transport, msg, out) {
-            Err(SyncError::MessageTooLarge { doc, size, max }) => {
-                self.too_large
-                    .insert(key.clone(), (TooLarge::new(local, known), max));
-                out.errors
-                    .push(SyncError::MessageTooLarge { doc, size, max });
-                None
+            // The link may already have taken this part even on I/O error.
+            // Never offer more until the transport failure is handled.
+            self.update_unexportable.remove(key);
+            self.too_large.remove(key);
+            if !self.link_docs.contains(key) {
+                self.link_docs.insert(key.clone());
             }
-            r => {
-                self.too_large.remove(key);
-                if !self.link_docs.contains(key) {
-                    self.link_docs.insert(key.clone());
-                }
-                known.merge(local);
-                if self.config.hello_interval.is_some() {
-                    self.in_flight.sent(key, self.hello_seq, local);
-                }
-                Some(r)
+            if baseline.is_some() && result.is_err() {
+                return Some(result);
+            }
+            let reached = baseline
+                .as_ref()
+                .unwrap_or_else(|| plan.as_ref().map_or(local, Batches::reached));
+            known.merge(reached);
+            if self.config.hello_interval.is_some() {
+                self.in_flight.sent(key, self.hello_seq, reached);
+            }
+            if result.is_err() {
+                return Some(result);
+            }
+            sent = true;
+            if plan.as_ref().is_some_and(|p| !p.pending()) {
+                plan = None;
             }
         }
+        Some(Ok(()))
     }
 
     /// Hand `msg` to the transport. Its data counts in
@@ -1852,6 +2160,38 @@ mod tests {
         assert!(!all_in(&docs, &s));
         s.finish_import(&mut docs);
         assert!(all_in(&docs, &s));
+    }
+
+    #[test]
+    fn a_budget_yields_between_large_values_even_with_few_operations() {
+        use bae_model::loro::{ExportMode, LoroDoc};
+        let source = LoroDoc::new();
+        let mut docs = MemDocs::new();
+        docs.load(key("a"), &source.export(ExportMode::Snapshot).unwrap())
+            .unwrap();
+        let mut link = Lagging::default();
+        for i in 0..3 {
+            let vv = source.oplog_vv();
+            source
+                .get_map("m")
+                .insert(&i.to_string(), text(i, 700_000))
+                .unwrap();
+            source.commit();
+            link.inbox.push_back(Message::Updates {
+                doc: key("a"),
+                version: source.oplog_vv(),
+                data: bae_model::small_blocks(source.export(ExportMode::updates(&vv)).unwrap()),
+            });
+        }
+        let mut settings = SessionConfig::new(ClientId::new("reader").unwrap());
+        settings.import_budget = Some(Duration::from_secs(60));
+        let mut session = SyncSession::new(settings);
+        for n in 1..=3 {
+            session.pump(&mut docs, &mut link).unwrap();
+            assert_eq!(docs.get(&key("a")).unwrap().get_map("m").len(), n);
+        }
+        assert!(!session.is_importing());
+        assert_eq!(docs.version(&key("a")).unwrap(), source.oplog_vv());
     }
 
     /// One import, one event for whoever listens to the document.

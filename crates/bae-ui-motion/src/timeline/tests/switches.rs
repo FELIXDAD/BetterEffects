@@ -3,6 +3,59 @@
 use super::*;
 
 #[test]
+fn skin_switch_wells_share_the_row_center_and_full_height_hit_slots() {
+    use crate::timeline::{Column, SW, switches};
+    use bae_ui::theme;
+    crate::timeline::register(&mut bae_app::AppBuilder::new());
+    let classic = Rect::from_min_size(pos2(5.25, 30.75), vec2(SW, 17.));
+    let original = Rect::from_min_size(pos2(5., 32.), vec2(13., 13.));
+    assert_eq!(switches::cell(classic), original);
+    let mut style = theme::skin_style();
+    style.custom = true;
+    for pitch in 17..=32 {
+        let height = pitch as f32;
+        style.timeline.row_height = height;
+        theme::with_skin_style(style, || {
+            let slot = Rect::from_min_size(classic.min, vec2(SW, height));
+            assert_eq!(switches::cell(slot).center().y, slot.center().y);
+            if !matches!(pitch, 17 | 25 | 32) {
+                return;
+            }
+            let mut h = H::new();
+            h.painted_text = Some(Vec::new());
+            let mut tl = h.bars();
+            let (cols, at) = tl.last_cols.as_ref().unwrap();
+            let av = at.x + cols.x(Column::Av);
+            let switches = at.x + cols.x(Column::Switches) + 2.;
+            let y = at.y + height * 0.5;
+            let wells = h.painted_fills.clone();
+            for (x, attr) in [
+                (av, "enabled"),
+                (av + SW * 2., "solo"),
+                (av + SW * 3., "locked"),
+                (switches, "shy"),
+                (switches + SW * 5., "motion_blur"),
+                (switches + SW * 7., "three_d"),
+            ] {
+                let center = pos2(x.round() + 6.5, y);
+                assert!(
+                    wells.iter().any(|(rect, color)| {
+                        *color == theme::color::SWITCH_BG && rect.center() == center
+                    }),
+                    "missing {attr} at {center:?} in a {pitch} pt row"
+                );
+                for dy in [0., height * 0.5 - 2.] {
+                    let request = h.click(&mut tl, center + vec2(0., dy), Modifiers::NONE);
+                    assert_eq!(request.invocations.len(), 1, "{attr} at {pitch} pt");
+                    assert_eq!(request.invocations[0].params["attr"], attr);
+                }
+            }
+        });
+        assert_eq!(switches::cell(classic), original);
+    }
+}
+
+#[test]
 fn f4_alternates_switches_and_modes() {
     let mut h = H::new();
     let mut tl = h.bars();
@@ -72,6 +125,46 @@ fn hide_shy_layers_switch_hides_shy_layers_from_the_timeline() {
     h.undo();
     h.frame(&mut tl, Vec::new(), Modifiers::NONE);
     assert_eq!(drawn(&tl), 2);
+}
+
+#[test]
+fn matte_cells_are_blank_until_a_source_is_assigned() {
+    let mut h = H::new();
+    h.painted_text = Some(Vec::new());
+    let fill = h.layer.clone();
+    let matte = path(&h.run("layer.create", json!({"comp": h.comp, "kind": "solid"}))["path"]);
+    let mut tl = h.bars();
+    show_modes(&mut h, &mut tl);
+    for mode in [
+        "none",
+        "alpha",
+        "luma",
+        "alpha_inverted",
+        "luma_inverted",
+        "none",
+    ] {
+        h.run(
+            "layer.set_track_matte",
+            json!({"layers": [fill], "matte": mode, "source": matte}),
+        );
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        let (.., left) = modes_cell(&tl, &fill);
+        assert!(
+            !h.painted_text
+                .as_ref()
+                .unwrap()
+                .iter()
+                .any(|(s, r)| { (s == "α" || s == "L") && r.contains(left) }),
+            "unexpected text at {mode}"
+        );
+        for at in [left, left + vec2(17., 0.)] {
+            let cell = h
+                .painted_fills
+                .iter()
+                .any(|(r, _)| r.contains(at) && r.width() <= 16.0 && r.height() <= 16.);
+            assert_eq!(cell, mode != "none", "{mode} at {at:?}");
+        }
+    }
 }
 
 #[test]
@@ -1003,4 +1096,454 @@ fn a_row_has_the_switches_of_its_kind() {
     h.run("layer.set_attr", on);
     around.update(&h.stage, &comp);
     assert!(around.has_switch(&h.stage, &rows[4].0, "audio_enabled"));
+}
+
+/// AE 26.2.1: an effect has its fx switch where a layer has its eye. The one clicked says
+/// what all selected effects get; one that is not selected is switched alone, and what is
+/// selected stays so.
+#[test]
+fn dragging_fx_changes_only_the_initial_effect_in_the_timeline() {
+    let mut h = H::new();
+    let mut app = bae_app::AppBuilder::new();
+    app.add_module(bae_effects::EffectsModule);
+    bae_motion::effect::register_effect_commands(
+        &mut h.reg,
+        app.build().get_registry::<bae_model::EffectDef>().unwrap(),
+    );
+    let layer = h.layer.clone();
+    for name in ["ADBE Tint", "ADBE Fill", "ADBE Invert"] {
+        h.run("effect.apply", json!({"layers":[layer], "match_name":name}));
+    }
+    let effects = bae_motion::effect::effects_of(&h.stage, &layer);
+    h.run(
+        "effect.set_enabled",
+        json!({"effects":[effects[1]],"enabled":false}),
+    );
+    let mut tl = TimelinePanel::default();
+    tl.expanded.insert(layer.to_string());
+    tl.expanded.insert(format!("{layer}#effects"));
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let point = |n: usize| {
+        let (cols, at) = tl.last_cols.as_ref().unwrap();
+        let name = format!("{layer}#{}", effects[n]);
+        let y = tl
+            .last_groups
+            .iter()
+            .find(|(id, ..)| id == &name)
+            .unwrap()
+            .1
+            .y;
+        pos2(
+            at.x + cols.x(crate::timeline::Column::Av) + crate::timeline::SW / 2.,
+            y,
+        )
+    };
+    let (a, b) = (point(2), point(0));
+    for key in [egui::PointerButton::Secondary, egui::PointerButton::Primary] {
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: key,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let mut count = 0;
+        for event in [
+            Event::PointerMoved(a),
+            button(a, true),
+            Event::PointerMoved(b),
+            button(b, false),
+        ] {
+            let frame = h.frame(&mut tl, vec![event], Modifiers::NONE);
+            count += frame.invocations.len();
+            h.apply(&frame);
+        }
+        assert_eq!(count, usize::from(key == egui::PointerButton::Primary));
+    }
+    let read = |h: &H| {
+        effects
+            .iter()
+            .map(|e| {
+                query::static_value(&h.stage.prim(e).unwrap(), "enabled")
+                    != Some(Value::Bool(false))
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(read(&h), [true, false, false]);
+    h.undo();
+    assert_eq!(read(&h), [true, false, true]);
+}
+
+#[test]
+fn the_fx_switch_of_an_effects_row_switches_all_selected_ones() {
+    let mut h = H::new();
+    let mut builder = bae_app::AppBuilder::new();
+    builder.add_module(bae_effects::EffectsModule);
+    let effects = builder.build().get_registry::<bae_model::EffectDef>();
+    bae_motion::effect::register_effect_commands(&mut h.reg, effects.unwrap());
+    let layer = h.layer.clone();
+    for name in [
+        "ADBE Tint",
+        "ADBE Fill",
+        "ADBE Gaussian Blur 2",
+        "ADBE Invert",
+    ] {
+        h.run(
+            "effect.apply",
+            json!({"layers": [layer], "match_name": name}),
+        );
+    }
+    let effects = bae_motion::effect::effects_of(&h.stage, &layer);
+    let mut tl = TimelinePanel::default();
+    tl.expanded.insert(layer.to_string());
+    tl.expanded.insert(format!("{layer}#effects"));
+    let off = json!({"effects": effects[1..3], "enabled": false});
+    h.run("effect.set_enabled", off);
+    let rows: Vec<String> = effects.iter().map(|e| format!("{layer}#{e}")).collect();
+    {
+        let session = h.session();
+        let mut s = session.lock();
+        s.reveal.clear();
+        s.selected_layers = vec![layer.clone()];
+        s.selected_groups = rows[..3].to_vec();
+        s.sync_effects_from_groups();
+    }
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let mut click = |h: &mut H, i: usize| {
+        let (cols, at) = tl.last_cols.clone().unwrap();
+        let row = tl.last_groups.iter().find(|(id, ..)| *id == rows[i]);
+        let y = row.expect("the effect's row").1.y;
+        let x = at.x + cols.x(crate::timeline::Column::Av) + crate::timeline::SW / 2.0;
+        let requests = h.click(&mut tl, pos2(x, y), Modifiers::NONE);
+        h.apply(&requests);
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        let on = |e: &PrimPath| {
+            let view = h.stage.prim(e).unwrap();
+            query::static_value(&view, "enabled").and_then(|v| v.as_bool()) != Some(false)
+        };
+        effects.iter().map(on).collect::<Vec<_>>()
+    };
+    // Three are selected, on, off and off. By one that is off, all go on …
+    assert_eq!(click(&mut h, 1), [true, true, true, true]);
+    // … and by one that is on, all go off, in one step.
+    assert_eq!(click(&mut h, 0), [false, false, false, true]);
+    assert_eq!(click(&mut h, 3), [false, false, false, false]);
+    let session = h.session();
+    assert_eq!(session.lock().selected_effects.len(), 3);
+}
+
+fn matte_rows() -> (H, TimelinePanel, Vec<PrimPath>) {
+    let mut h = H::new();
+    for _ in 0..4 {
+        h.run("layer.create", json!({"comp":h.comp, "kind":"solid"}));
+    }
+    let mut tl = h.bars();
+    let layers = query::comp_layers(&h.stage, &h.comp);
+    h.session().lock().selected_layers = layers.clone();
+    show_modes(&mut h, &mut tl);
+    (h, tl, layers)
+}
+
+fn row_value(h: &H, l: &PrimPath, attr: &str) -> Option<Value> {
+    query::static_value(&h.stage.prim(l).unwrap(), attr)
+}
+
+fn pick_top(h: &mut H, tl: &mut TimelinePanel, at: Pos2) -> PanelRequests {
+    h.painted_text = Some(Vec::new());
+    h.click(tl, at, Modifiers::NONE);
+    for _ in 0..3 {
+        h.frame(tl, Vec::new(), Modifiers::NONE);
+    }
+    let (_, rect) = h
+        .painted_text
+        .as_ref()
+        .unwrap()
+        .iter()
+        .find(|(t, _)| t.starts_with("1. "))
+        .expect("layer menu");
+    h.click(tl, rect.center(), Modifiers::NONE)
+}
+
+#[test]
+fn batch_matte_dropdown_preserves_each_type_and_skips_source_and_locked() {
+    let (mut h, mut tl, l) = matte_rows();
+    h.run(
+        "layer.set_track_matte",
+        json!({"layers":[l[2]],"source":l[3],"matte":"luma_inverted"}),
+    );
+    h.run(
+        "layer.set_attr",
+        json!({"layers":[l[4]],"attr":"locked","value":Value::Bool(true)}),
+    );
+    let (_, whip, _) = modes_cell(&tl, &l[1]);
+    let r = pick_top(&mut h, &mut tl, whip + vec2(23., 0.));
+    h.apply(&r);
+    for i in [1, 2, 3] {
+        assert_eq!(
+            row_value(&h, &l[i], "track_matte_layer"),
+            Some(Value::PrimRef(l[0].clone()))
+        );
+    }
+    for i in [0, 4] {
+        assert_eq!(
+            row_value(&h, &l[i], "track_matte"),
+            Some(Value::Enum("none".into()))
+        );
+    }
+    assert_eq!(
+        row_value(&h, &l[2], "track_matte"),
+        Some(Value::Enum("luma_inverted".into()))
+    );
+    h.undo();
+    assert_eq!(
+        row_value(&h, &l[2], "track_matte_layer"),
+        Some(Value::PrimRef(l[3].clone()))
+    );
+    assert_eq!(
+        row_value(&h, &l[1], "track_matte"),
+        Some(Value::Enum("none".into()))
+    );
+    assert_eq!(row_value(&h, &l[0], "enabled"), Some(Value::Bool(true)));
+}
+
+#[test]
+fn batch_matte_whip_uses_selection_only_on_a_selected_layer() {
+    let (mut h, mut tl, l) = matte_rows();
+    for selected in [true, false] {
+        h.session().lock().selected_layers = if selected {
+            l.clone()
+        } else {
+            vec![l[2].clone()]
+        };
+        let (_, whip, _) = modes_cell(&tl, &l[1]);
+        let target = modes_cell(&tl, &l[0]).0.center();
+        let r = h.drag(&mut tl, whip, target, Modifiers::NONE);
+        assert_eq!(r.invocations.len(), 1);
+        h.apply(&r);
+        for (i, p) in l.iter().enumerate() {
+            let on = i == 1 || (selected && i > 0);
+            let want = if on { "alpha" } else { "none" };
+            assert_eq!(
+                row_value(&h, p, "track_matte"),
+                Some(Value::Enum(want.into()))
+            );
+        }
+        h.undo();
+    }
+}
+
+#[test]
+fn batch_matte_toggles_only_the_chosen_bit_on_layers_with_a_source() {
+    let (mut h, mut tl, l) = matte_rows();
+    for (i, t) in [(1, "alpha"), (2, "luma_inverted"), (3, "luma")] {
+        h.run(
+            "layer.set_track_matte",
+            json!({"layers":[l[i]],"source":l[0],"matte":t}),
+        );
+    }
+    let toggle = modes_cell(&tl, &l[1]).2;
+    for (dx, want) in [
+        (17., ["alpha_inverted", "luma_inverted", "luma_inverted"]),
+        (0., ["luma", "luma_inverted", "luma"]),
+    ] {
+        let r = h.click(&mut tl, toggle + vec2(dx, 0.), Modifiers::NONE);
+        h.apply(&r);
+        for (p, t) in l[1..].iter().zip(want.into_iter().chain(["none"])) {
+            assert_eq!(row_value(&h, p, "track_matte"), Some(Value::Enum(t.into())));
+        }
+        h.undo();
+        assert_eq!(
+            row_value(&h, &l[1], "track_matte"),
+            Some(Value::Enum("alpha".into()))
+        );
+    }
+}
+
+#[test]
+fn batch_matte_menu_sets_the_whole_selection_in_one_request() {
+    let (mut h, mut tl, l) = matte_rows();
+    h.session().lock().selected_layers = l[1..].to_vec();
+    for params in [
+        json!({"matte":"luma"}),
+        json!({"matte":"luma","source":"above"}),
+    ] {
+        let r = h.action(
+            &mut tl,
+            Invocation::with_params(crate::actions::ids::TRACK_MATTE, params),
+        );
+        assert_eq!(r.invocations.len(), 1);
+        h.apply(&r);
+        for pair in l.windows(2) {
+            assert_eq!(
+                row_value(&h, &pair[1], "track_matte_layer"),
+                Some(Value::PrimRef(pair[0].clone()))
+            );
+        }
+        h.undo();
+        for p in &l {
+            assert_eq!(
+                row_value(&h, p, "track_matte"),
+                Some(Value::Enum("none".into()))
+            );
+        }
+    }
+}
+
+#[test]
+fn skin_parent_dropdown_fits_and_targets_its_own_layer() {
+    use crate::timeline::Column;
+    use bae_ui::theme;
+    crate::timeline::register(&mut bae_app::AppBuilder::new());
+    let mut style = theme::skin_style();
+    style.custom = true;
+    style.parts.control_height = Some(25.);
+    for pitch in [17., 25., 32.] {
+        style.timeline.row_height = pitch;
+        theme::with_skin_style(style, || {
+            let mut h = H::new();
+            h.run("layer.create", json!({"comp": h.comp, "kind": "solid"}));
+            let layers = query::comp_layers(&h.stage, &h.comp);
+            h.painted_text = Some(Vec::new());
+            let mut tl = h.bars();
+            let (cols, at) = tl.last_cols.as_ref().unwrap();
+            let parent = at.x + cols.x(Column::Parent);
+            let end = at.x + cols.right(Column::Parent);
+            let mut fields: Vec<_> = h
+                .painted_fills
+                .iter()
+                .filter_map(|(r, fill)| {
+                    (r.left() >= parent
+                        && r.right() <= end
+                        && r.width() > 30.
+                        && r.top() >= at.y
+                        && r.top() < at.y + 2. * pitch
+                        && *fill == theme::color::FIELD)
+                        .then_some(*r)
+                })
+                .collect();
+            fields.sort_by(|a, b| a.center().y.total_cmp(&b.center().y));
+            assert_eq!(fields.len(), 2, "{fields:?}");
+            for (layer, field) in layers.iter().zip(&fields) {
+                // The duration bar ends a point before the row's bottom rule.
+                let center = bar_rect(&tl, layer).center().y + 0.5;
+                assert!(
+                    (field.center().y - center).abs() <= 0.5,
+                    "{field:?} at {center}"
+                );
+                assert!(field.height() <= (pitch - 2.).min(25.));
+                assert!(h.painted_text.as_ref().unwrap().iter().any(|(s, r)| {
+                    s == bae_ui::tr("None")
+                        && field.contains(r.center())
+                        && (r.center().y - center).abs() <= 1.
+                }));
+            }
+            assert!(fields[0].bottom() < fields[1].top());
+            let lower = fields[1];
+            let point = pos2(lower.center().x, lower.top() + 2.);
+            let request = pick_top(&mut h, &mut tl, point);
+            h.apply(&request);
+            assert_eq!(
+                row_value(&h, &layers[1], "parent"),
+                Some(Value::PrimRef(layers[0].clone()))
+            );
+            assert!(row_value(&h, &layers[0], "parent").is_none());
+            h.undo();
+            assert!(row_value(&h, &layers[1], "parent").is_none());
+        });
+    }
+}
+
+#[test]
+fn batch_matte_parent_menu_uses_unlocked_selection() {
+    let (mut h, mut tl, l) = matte_rows();
+    show_modes(&mut h, &mut tl);
+    h.session().lock().selected_layers = l[1..].to_vec();
+    h.painted_text = Some(Vec::new());
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let at = h
+        .painted_text
+        .as_ref()
+        .unwrap()
+        .iter()
+        .filter(|(s, _)| s == bae_ui::tr("None"))
+        .map(|(_, r)| r.center())
+        .max_by(|a, b| a.y.total_cmp(&b.y))
+        .unwrap();
+    let r = pick_top(&mut h, &mut tl, at);
+    h.apply(&r);
+    for p in &l[1..] {
+        assert_eq!(
+            row_value(&h, p, "parent"),
+            Some(Value::PrimRef(l[0].clone()))
+        );
+    }
+    h.undo();
+    for p in &l[1..] {
+        assert!(row_value(&h, p, "parent").is_none());
+    }
+}
+
+#[test]
+fn batch_shape_whip_sends_ten_layers_to_one_selected_shape() {
+    let mut h = H::new();
+    for _ in 0..11 {
+        h.run("layer.create", json!({"comp":h.comp, "kind":"shape"}));
+    }
+    let mut tl = h.bars();
+    let shapes = &query::comp_layers(&h.stage, &h.comp)[..11];
+    h.session().lock().selected_layers = shapes.to_vec();
+    show_modes(&mut h, &mut tl);
+    let at = modes_cell(&tl, &shapes[1]).1;
+    let to = modes_cell(&tl, &shapes[0]).0.center();
+    let r = h.drag(&mut tl, at, to, Modifiers::NONE);
+    assert_eq!(r.invocations.len(), 1);
+    h.apply(&r);
+    assert_eq!(
+        row_value(&h, &shapes[0], "track_matte"),
+        Some(Value::Enum("none".into()))
+    );
+    for p in &shapes[1..] {
+        assert_eq!(
+            row_value(&h, p, "track_matte_layer"),
+            Some(Value::PrimRef(shapes[0].clone()))
+        );
+    }
+    h.undo();
+    for p in shapes {
+        assert_eq!(
+            row_value(&h, p, "track_matte"),
+            Some(Value::Enum("none".into()))
+        );
+    }
+}
+
+#[test]
+fn batch_parent_whip_skips_the_selected_target() {
+    let (mut h, mut tl, l) = matte_rows();
+    show_modes(&mut h, &mut tl);
+    h.painted_text = Some(Vec::new());
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let mut rows: Vec<_> = h
+        .painted_text
+        .as_ref()
+        .unwrap()
+        .iter()
+        .filter(|(s, _)| s == bae_ui::tr("None"))
+        .map(|(_, r)| *r)
+        .collect();
+    rows.sort_by(|a, b| a.center().y.total_cmp(&b.center().y));
+    let at = pos2(rows[1].left() - 18.0, rows[1].center().y);
+    let r = h.drag(&mut tl, at, rows[0].center(), Modifiers::NONE);
+    assert_eq!(r.invocations.len(), 1);
+    h.apply(&r);
+    assert!(row_value(&h, &l[0], "parent").is_none());
+    for p in &l[1..] {
+        assert_eq!(
+            row_value(&h, p, "parent"),
+            Some(Value::PrimRef(l[0].clone()))
+        );
+    }
+    h.undo();
+    for p in &l {
+        assert!(row_value(&h, p, "parent").is_none());
+    }
 }

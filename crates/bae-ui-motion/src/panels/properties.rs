@@ -92,7 +92,14 @@ impl PropertiesPanel {
         // As tall as its contents: the dock scrolls the panel when they do
         // not fit (a scroll view of its own would hide that from the dock).
         ui.spacing_mut().item_spacing.y = 0.0;
-        self.layer_transform(ui, cx, &session, &layers, now);
+        // Sound alone has no Transform.
+        let picture = |l: &PrimPath| query::layer_kind(cx.stage, l).as_deref() != Some("audio");
+        let placed: Vec<PrimPath> = layers.iter().filter(|l| picture(l)).cloned().collect();
+        if placed.is_empty() {
+            ui.add_space(19.0);
+            return;
+        }
+        self.layer_transform(ui, cx, &session, &placed, now);
         let kind = self
             .mixed
             .section(cx.stage, &layers, now)
@@ -211,7 +218,20 @@ impl PropertiesPanel {
         now: Time,
     ) {
         rule(ui);
+        let top = ui.cursor().top();
         prop_section(ui, tr("Layer Contents"), None);
+        let at = pos2(ui.max_rect().left() + PROP_VALUE, top);
+        let mut add = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(Rect::from_min_size(at, vec2(72., PROP_ROW_H)))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        let options = crate::tools::shared(cx.resources).lock().options.clone();
+        let enabled =
+            !bae_ui::read_only::locked(ui) && !layers.iter().any(|l| query::is_locked(cx.stage, l));
+        add.add_enabled_ui(enabled, |ui| {
+            crate::tools::toolbar::add_menu(ui, cx, &options, true)
+        });
         ui.add_space(5.0);
         contents_tree(ui, cx, session, layers);
         let stage = cx.stage;
@@ -245,13 +265,15 @@ impl PropertiesPanel {
             first.items.iter().map(|(k, _)| *k).collect()
         };
         if prop_section(ui, tr("Shape Properties"), Some(tr("Reset"))) {
-            for kind in &shared {
-                let targets: Vec<PrimPath> = groups
-                    .iter()
-                    .filter_map(|g| g.item(*kind).cloned())
-                    .collect();
-                reset(cx, &targets, kind.attrs(), now);
-            }
+            cx.one_step(|cx| {
+                for kind in &shared {
+                    let targets: Vec<PrimPath> = groups
+                        .iter()
+                        .filter_map(|g| g.item(*kind).cloned())
+                        .collect();
+                    reset(cx, &targets, kind.attrs(), now);
+                }
+            });
         }
         ui.add_space(6.0);
         if differ {
@@ -416,13 +438,8 @@ impl PropertiesPanel {
                 common::goto(ui, left + PROP_STOPWATCH);
                 let mut on = spec.is_animated();
                 if widgets::stopwatch_for(ui, &mut on, label).clicked() {
-                    for p in targets {
-                        cx.invoke_with(
-                            "attr.set_animated",
-                            json!({"path": p, "attr": attr, "animated": !spec.is_animated(),
-                                "time": query::to_key_time(stage, p, now)}),
-                        );
-                    }
+                    let props = targets.iter().map(|p| (p, attr));
+                    super::property_stopwatches(cx, props, !spec.is_animated(), now);
                 }
                 common::goto(ui, left + PROP_NAME);
                 name(ui, label, left + PROP_LINK - 4.0, cx, first, attr);
@@ -438,8 +455,8 @@ impl PropertiesPanel {
                     );
                 }
                 common::goto(ui, left + PROP_VALUE);
-                let current = common::current_value(self.eval.get(stage), stage, first, attr, now);
-                let same_value = targets.iter().all(|t| {
+                let current = common::shown_value(self.eval.get(stage), stage, session, first, attr, now);
+                let same_value = session.lock().preview_value(first, attr).is_some() || targets.iter().all(|t| {
                     query::sample_attr(stage, t, attr, query::to_key_time(stage, t, now))
                         == query::sample_attr(stage, first, attr, query::to_key_time(stage, first, now))
                 });
@@ -480,11 +497,11 @@ impl PropertiesPanel {
                             Some(Value::FloatList(s)) => s,
                             _ => Vec::new(),
                         };
-                        let g = GradientColors::parse(
+                        let g = crate::dialogs::gradient_editor::preview(cx, first).unwrap_or_else(|| GradientColors::parse(
                             &stops,
                             count(stage, first, "color_stops", 2),
                             count(stage, first, "opacity_stops", 0),
-                        );
+                        ));
                         paint_gradient(ui.painter(), r, &g);
                         common::Edit::None
                     }
@@ -824,7 +841,7 @@ fn count(stage: &Stage, item: &PrimPath, attr: &str, default: usize) -> usize {
 }
 
 /// A gradient's colors left to right, along its midpoints' curves.
-fn paint_gradient(p: &egui::Painter, r: Rect, g: &GradientColors) {
+pub(crate) fn paint_gradient(p: &egui::Painter, r: Rect, g: &GradientColors) {
     // The gradient's own colors, whatever the skin.
     let mut mesh = theme::true_color_mesh(p.ctx());
     let mut ts = g.ramp_positions(15);
@@ -871,13 +888,8 @@ fn path_row(ui: &mut Ui, cx: &mut PanelContext<'_>, targets: &[PrimPath], now: T
             common::goto(ui, left + PROP_STOPWATCH);
             let mut on = animated;
             if widgets::stopwatch_for(ui, &mut on, label).clicked() {
-                for p in targets {
-                    cx.invoke_with(
-                        "attr.set_animated",
-                        json!({"path": p, "attr": "path", "animated": !animated,
-                            "time": query::to_key_time(stage, p, now)}),
-                    );
-                }
+                let props = targets.iter().map(|p| (p, "path"));
+                super::property_stopwatches(cx, props, !animated, now);
             }
             common::goto(ui, left + PROP_NAME);
             name(ui, label, left + PROP_VALUE - 4.0, cx, &targets[0], "path");

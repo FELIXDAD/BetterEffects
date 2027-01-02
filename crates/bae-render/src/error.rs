@@ -9,6 +9,15 @@ use bae_model::PrimPath;
 /// ([`crate::FailedEffect`]).
 pub const TOO_MANY_SHAPES: &str = "too many shapes to be drawn at a time";
 
+/// What a frame says of a layer whose styles are not all in it, as `effect`
+/// ([`crate::FailedEffect`]): there is no graphics card, and Windows' software one is old.
+pub const STYLES_NEED_A_CARD: &str = "without a graphics card only some layer styles are drawn (drop shadow, colour overlay, stroke)";
+
+/// What a frame says of a layer that is visibly coarser than it would be, as `effect`
+/// ([`crate::FailedEffect`]): there is no room for a larger picture of it.
+pub const DRAWN_COARSER: &str =
+    "it needs a larger picture than the graphics card has room for, and is drawn coarser";
+
 /// Errors from evaluation, graph building, GPU execution and output.
 ///
 /// `Debug` prints the message (see the impl below), not a field dump.
@@ -67,6 +76,24 @@ pub enum RenderError {
         /// `max_texture_dimension_2d`.
         limit: u32,
     },
+    /// [`Self::TooLarge`] of a frame, however much coarser it was drawn.
+    #[error(
+        "{}layer {layer} needs an image of {}×{}, larger than this graphics card makes \
+         ({limit}): make the layer or its effects smaller, or render at a lower resolution",
+        .frame.map(|f| format!("frame {f}: ")).unwrap_or_default(),
+        size[0],
+        size[1]
+    )]
+    LayerTooLarge {
+        /// The layer of the comp it is for; the comp where it is no layer's.
+        layer: PrimPath,
+        /// The frame of an export, which stops there.
+        frame: Option<i64>,
+        /// Width and height.
+        size: [u32; 2],
+        /// `max_texture_dimension_2d`.
+        limit: u32,
+    },
     /// The texture would take more of the GPU's memory than one may.
     #[error("image of {width}×{height} would take {} MB of graphics memory", bytes >> 20)]
     TooMuch {
@@ -84,6 +111,18 @@ pub enum RenderError {
     /// at a time. Nothing of it was kept.
     #[error("the graphics card has too little free memory for this frame{0}")]
     NoMemory(String),
+    /// [`Self::NoMemory`] of a frame of an export, which stops there.
+    #[error(
+        "frame {frame}: the graphics card has too little free memory{who}. Close other programs \
+         that use it, lower the resolution, or turn off Multi-Frame Rendering \
+         (Preferences > Memory & CPU)"
+    )]
+    NoMemoryAt {
+        /// The frame.
+        frame: i64,
+        /// Who has it, or empty.
+        who: String,
+    },
     /// A GPU-layer error (device lost, readback …).
     #[error(transparent)]
     Gpu(#[from] bae_gpu::GpuError),
@@ -116,6 +155,17 @@ pub enum RenderError {
         /// The file, without its end.
         path: PathBuf,
     },
+    /// The header could not be verified. Keep the rendered file for recovery.
+    #[error("could not verify the movie header. The file was kept at {}", path.display())]
+    UnverifiedMovie {
+        /// Actual path, possibly next to the previous export.
+        path: PathBuf,
+    },
+    /// The system encoder closed the file but produced no playable video.
+    #[error(
+        "The encoder could not write a movie at this bit rate. Choose a lower bit rate or another codec."
+    )]
+    RejectedBitRate,
     /// The system's encoder failed on frames of a size it may not take.
     #[error(
         "{codec} could not be encoded at {}×{}; choose another codec or a smaller size",
@@ -128,6 +178,11 @@ pub enum RenderError {
         /// Frame width and height.
         size: [u32; 2],
     },
+    /// The movie cannot be written on this computer: why, and what to do about
+    /// it (English; the UI has it in the user's language).
+    #[cfg(target_os = "linux")]
+    #[error("{0}")]
+    NoEncoder(&'static str),
     /// The graphics driver made no pipeline of an effect's shader: the layer is
     /// drawn without the effect ([`crate::effect::effect_failed`]).
     #[error("{0}")]

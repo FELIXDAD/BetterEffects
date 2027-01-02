@@ -65,10 +65,18 @@ pub struct ReplaceSourceParams {
     pub layers: Vec<PrimPath>,
     /// The new source: a comp, footage or a solid.
     pub source: PrimPath,
+    /// Expressions that name a layer whose name changes get the new one.
+    #[serde(default = "yes")]
+    pub expressions: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Command for ReplaceSource {
     type Params = ReplaceSourceParams;
+    bae_model::read_command_params!(ReplaceSourceParams { layers, source, expressions = yes });
     type Output = LayersOutput;
     const ID: &'static str = "layer.replace_source";
     const TITLE: &'static str = "Replace Layer Source";
@@ -80,7 +88,7 @@ impl Command for ReplaceSource {
         }
         let kind = source_kind(tx.stage(), &p.source)?;
         ensure_unlocked(tx.stage(), p.layers.iter())?;
-        let paths = replace_sources(tx, &p.layers, &p.source, kind)?;
+        let paths = replace_sources(tx, &p.layers, &p.source, kind, p.expressions)?;
         Ok(LayersOutput { paths })
     }
 }
@@ -99,7 +107,7 @@ pub(crate) fn replace_usages(
 ) -> Result<Vec<PrimPath>, CommandError> {
     let users = usages(tx.stage(), item);
     let kind = source_kind(tx.stage(), source)?;
-    tx.allow_locked(|tx| replace_sources(tx, &users, source, kind))
+    tx.allow_locked(|tx| replace_sources(tx, &users, source, kind, true))
 }
 
 /// Each of `layers` shows `source` (of layer kind `kind`) instead, as
@@ -110,6 +118,7 @@ fn replace_sources(
     layers: &[PrimPath],
     source: &PrimPath,
     kind: LayerKind,
+    expressions: bool,
 ) -> Result<Vec<PrimPath>, CommandError> {
     let mut changed = Vec::new();
     for layer in layers {
@@ -134,8 +143,12 @@ fn replace_sources(
             set(tx, layer, "kind", Value::Enum(kind.as_str().to_owned()))?;
         }
         if named_after_source {
+            let old = query::display_name_of(tx.stage(), layer);
             let name = query::display_name_of(tx.stage(), source);
-            set(tx, layer, "name", Value::String(name))?;
+            set(tx, layer, "name", Value::String(name.clone()))?;
+            if expressions {
+                bae_anim::fix_expressions(tx, &old, &name);
+            }
         } else if query::display_name_of(tx.stage(), layer)
             == query::display_name_of(tx.stage(), source)
         {
@@ -149,18 +162,20 @@ fn replace_sources(
     Ok(changed)
 }
 
-/// Set on a layer that has a name of its own though it is its source's (AE's
-/// `isNameSet`, which an AE project keeps).
+/// Set on a layer that has a name of its own though it is its source's, or a text layer's its
+/// text (AE's `isNameSet`, which an AE project keeps).
 pub const NAMED: &str = "ae:isNameSet";
+
+/// Whether [`NAMED`] says that somebody gave the layer its name.
+pub(crate) fn has_own_name(stage: &Stage, layer: &PrimPath) -> bool {
+    let set = (stage.prim(layer)).and_then(|v| query::static_value(&v, NAMED));
+    set.and_then(|v| v.as_bool()) == Some(true)
+}
 
 /// Whether the layer goes by its source's name: it takes the next source's too.
 /// One that was given that very name keeps it (AE 26.2.1).
 pub fn is_named_after_source(stage: &Stage, layer: &PrimPath) -> bool {
-    let set = stage
-        .prim(layer)
-        .and_then(|v| query::static_value(&v, NAMED))
-        .and_then(|v| v.as_bool());
-    set != Some(true)
+    !has_own_name(stage, layer)
         && source_of(stage, layer).is_some_and(|source| {
             query::display_name_of(stage, layer) == query::display_name_of(stage, &source)
         })
@@ -174,10 +189,14 @@ pub struct SetLayerNameParams {
     pub layer: PrimPath,
     /// Empty: the source's name again.
     pub name: String,
+    /// Expressions that name the layer get its new name.
+    #[serde(default = "yes")]
+    pub expressions: bool,
 }
 
 impl Command for SetLayerName {
     type Params = SetLayerNameParams;
+    bae_model::read_command_params!(SetLayerNameParams { layer, name, expressions = yes });
     type Output = ();
     const ID: &'static str = "layer.set_name";
     const TITLE: &'static str = "Rename Layer";
@@ -189,18 +208,25 @@ impl Command for SetLayerName {
         let source = source.map(|s| query::display_name_of(tx.stage(), &s));
         let (name, own) = match source {
             Some(source) if p.name.is_empty() => (source, false),
-            source => {
-                let own = source.is_some_and(|s| s == p.name);
+            Some(source) => {
+                let own = source == p.name;
                 (p.name, own)
             }
+            // A text layer goes by its text, then.
+            None => crate::text::given_name(tx.stage(), &p.layer, p.name),
         };
+        let old = query::display_name_of(tx.stage(), &p.layer);
         // Said only where the name does not say it.
         let said =
             (tx.stage().prim(&p.layer)).is_some_and(|v| query::static_value(&v, NAMED).is_some());
         if own || said {
             set(tx, &p.layer, NAMED, Value::Bool(own))?;
         }
-        set(tx, &p.layer, "name", Value::String(name))
+        set(tx, &p.layer, "name", Value::String(name.clone()))?;
+        if p.expressions {
+            bae_anim::fix_expressions(tx, &old, &name);
+        }
+        Ok(())
     }
 }
 
@@ -218,7 +244,9 @@ fn usages(stage: &Stage, item: &PrimPath) -> Vec<PrimPath> {
 /// A layer that now shows a shorter source ends where the source ends, its
 /// start time kept: a pre-render of the work area only starts at the
 /// layer's start, not offset (AE 26.2.1). Time-remapped layers keep their
-/// out point.
+/// out point. One that shows a comp keeps its own beside that
+/// ([`query::stored_timing`]) and has it again with a longer source, as in
+/// AE. (Footage does too there, and loses it here.)
 fn end_at_source(tx: &mut Transaction<'_>, layer: &PrimPath) -> Result<(), CommandError> {
     let remapped = tx
         .stage()
@@ -234,6 +262,36 @@ fn end_at_source(tx: &mut Transaction<'_>, layer: &PrimPath) -> Result<(), Comma
         set(tx, layer, "out_point", Value::Time(end))?;
     }
     Ok(())
+}
+
+/// `item.replace_usage`: AE's Alt/Option-drag of a project item onto another one.
+pub struct ReplaceUsage;
+
+#[derive(Deserialize, JsonSchema)]
+pub struct ReplaceUsageParams {
+    /// The footage or solid whose usage is replaced; it stays in the project.
+    pub item: PrimPath,
+    /// What its layers show from now on: footage, a solid or a comp.
+    pub source: PrimPath,
+}
+
+impl Command for ReplaceUsage {
+    type Params = ReplaceUsageParams;
+    bae_model::read_command_params!(ReplaceUsageParams { item, source });
+    type Output = LayersOutput;
+    const ID: &'static str = "item.replace_usage";
+    const TITLE: &'static str = "Replace Footage Usage";
+    const DESCRIPTION: &'static str = "AE's Alt/Option-drag of a project item onto another one in the Project panel: every layer whose source is `item`, in any comp and locked ones too, shows `source` instead, as layer.replace_source does it; both items stay in the project. Returns the layers changed.";
+
+    fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<LayersOutput, CommandError> {
+        match kind_for_item(tx.stage(), &p.item) {
+            None => return Err(fail(format!("{} is not footage or a solid", p.item))),
+            Some(LayerKind::PreComp) => return Err(fail("a comp's usage is not replaced")),
+            Some(_) => {}
+        }
+        let paths = replace_usages(tx, &p.item, &p.source)?;
+        Ok(LayersOutput { paths })
+    }
 }
 
 /// `item.import_replace_usage`: the Render Queue's Post-Render Action ▸
@@ -265,6 +323,7 @@ pub struct ImportReplaceUsageOutput {
 
 impl Command for ImportReplaceUsage {
     type Params = ImportReplaceUsageParams;
+    bae_model::read_command_params!(ImportReplaceUsageParams { file, item, parent = default });
     type Output = ImportReplaceUsageOutput;
     const ID: &'static str = "item.import_replace_usage";
     const FILESYSTEM: bool = true;
@@ -286,6 +345,8 @@ impl Command for ImportReplaceUsage {
                 comp: None,
                 precompose: false,
                 create_comp: false,
+                comp_fps: None,
+                comp_duration: None,
                 footage_markers: None,
             },
         )?;

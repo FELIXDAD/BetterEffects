@@ -279,3 +279,294 @@ fn command_alt_makes_the_selection_tool_the_vertex_tools() {
     assert!(h.viewer.pen.drawing.is_none());
     assert_eq!(h.tools().lock().current(), Tool::Selection);
 }
+
+use bae_motion::tool_path::Pen;
+use std::sync::Arc;
+fn bspline(h: &mut H) -> (Arc<Pen>, bae_app::Registry<dyn bae_model::DynCommand>) {
+    use crate::tools::extensions::Replacement;
+    let tool = Arc::new(Pen::new("org.bae.bspline", "bspline", true));
+    let reg = bae_app::Registry::default();
+    let replacement = Replacement {
+        name: "B-Spline Pen".into(),
+        command: tool.clone(),
+        code: Arc::new(
+            bae_script::tool::prepare(include_str!(
+                "../../../../../plugins/examples/bspline/tool.js"
+            ))
+            .unwrap(),
+        ),
+    };
+    h.tools().lock().install_extensions(
+        "org.bae.bspline",
+        std::iter::once(replacement),
+        std::iter::empty(),
+        &reg,
+    );
+    h.reg.register_dyn(reg.get(tool.id()).unwrap()).unwrap();
+    h.tools().lock().choose_pen(Some(tool.id()));
+    h.tools().lock().set(Tool::Pen);
+
+    (tool, reg)
+}
+fn request_point(h: &mut H, x: f64) -> PanelRequests {
+    let mut r = h.click(x, 80., Modifiers::NONE);
+    for _ in 0..50 {
+        if !r.invocations.is_empty() {
+            break;
+        }
+        std::thread::yield_now();
+        r = h.frame(Vec::new(), Modifiers::NONE);
+    }
+    one(&r, h.tools().lock().selected_pen().unwrap());
+    r
+}
+
+fn place(h: &mut H, x: f64) {
+    let r = request_point(h, x);
+    h.apply(&r);
+}
+
+#[test]
+fn viewer_tool_adds_an_ordinary_path_and_one_undo_step_per_point() {
+    for mask in [true, false] {
+        let mut h = H::new();
+        if mask {
+            let layer = h.layer("solid");
+            h.select(&[&layer]);
+        }
+        let (tool, reg) = bspline(&mut h);
+        place(&mut h, 100.);
+        let layer = query::comp_layers(&h.stage, &h.comp)[0].clone();
+        let path = if mask {
+            h.stage.children(&layer.child("masks").unwrap())[0].clone()
+        } else {
+            h.contents(&h.contents(&layer)[0])[0].clone()
+        };
+        let read = |h: &H| {
+            tool.controls(&h.stage, &path, bae_model::Time::ZERO)
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len()
+        };
+        assert_eq!(read(&h), 1);
+        let point = h.bezier(&path);
+        place(&mut h, 320.);
+        assert_eq!(read(&h), 2);
+        h.stage.undo(&h.author).unwrap();
+        assert_eq!(read(&h), 1);
+        assert_eq!(h.bezier(&path), point);
+        h.tools().lock().install_extensions(
+            "org.bae.bspline",
+            std::iter::empty(),
+            std::iter::empty(),
+            &reg,
+        );
+        assert!(h.tools().lock().selected_pen().is_none());
+        assert!(reg.get(tool.id()).is_none());
+    }
+}
+
+#[test]
+fn viewer_tool_changing_time_cancels_the_drag_and_keeps_the_committed_vertex() {
+    let mut h = H::new();
+    bspline(&mut h);
+    place(&mut h, 110.);
+    let layer = query::comp_layers(&h.stage, &h.comp)[0].clone();
+    let path = h.contents(&h.contents(&layer)[0])[0].clone();
+    let before = h.bezier(&path);
+    let start = h.screen(300., 120.);
+    h.move_to(start, Modifiers::NONE, Vec::new());
+    h.pointer_button(start, true, Modifiers::NONE);
+    assert!(h.viewer.pen.busy());
+    let info = query::comp_info(&h.stage, &h.comp).unwrap();
+    h.session()
+        .lock()
+        .set_time(&info, bae_model::Time::from_seconds(1.));
+    let p = h.screen(350., 175.);
+    h.move_to(p, Modifiers::NONE, Vec::new());
+    assert!(!h.viewer.pen.busy());
+    assert!(
+        h.pointer_button(p, false, Modifiers::NONE)
+            .invocations
+            .is_empty()
+    );
+    assert!(h.frame(Vec::new(), Modifiers::NONE).invocations.is_empty());
+    assert_eq!(h.bezier(&path), before);
+    assert!(
+        h.session()
+            .lock()
+            .selected_groups
+            .iter()
+            .all(|id| crate::session::group_prim(id).as_ref() != Some(&path))
+    );
+}
+
+#[test]
+fn viewer_tool_queued_selection_never_steals_a_different_layer() {
+    let mut h = H::new();
+    let first = h.layer("solid");
+    let other = h.layer("solid");
+    h.select(&[&first]);
+    bspline(&mut h);
+    let request = request_point(&mut h, 100.);
+    let invocation = &request.invocations[0];
+    h.run(&invocation.id, invocation.params.clone());
+    // Resolve the command receipt after another panel has changed selection.
+    h.select(&[&other]);
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert_eq!(
+        h.session().lock().selected_layers.as_slice(),
+        std::slice::from_ref(&other)
+    );
+    assert_eq!(h.stage.children(&first.child("masks").unwrap()).len(), 1);
+    place(&mut h, 300.);
+    assert_eq!(h.stage.children(&other.child("masks").unwrap()).len(), 1);
+}
+
+#[test]
+fn viewer_tool_exit_discards_only_the_in_flight_gesture() {
+    for escape in [true, false] {
+        let mut h = H::new();
+        bspline(&mut h);
+        place(&mut h, 100.);
+        let layer = query::comp_layers(&h.stage, &h.comp)[0].clone();
+        let path = h.contents(&h.contents(&layer)[0])[0].clone();
+        let before = h.bezier(&path);
+        let at = h.screen(230., 100.);
+        h.move_to(at, Modifiers::NONE, Vec::new());
+        h.pointer_button(at, true, Modifiers::NONE);
+        assert!(h.viewer.pen.busy());
+        if escape {
+            h.key(Key::Escape);
+        } else {
+            h.tools().lock().set(Tool::Selection);
+            h.frame(Vec::new(), Modifiers::NONE);
+        }
+        assert!(!h.viewer.pen.busy());
+        assert!(
+            h.pointer_button(at, false, Modifiers::NONE)
+                .invocations
+                .is_empty()
+        );
+        assert_eq!(h.bezier(&path), before);
+        assert!(h.session().lock().selected_groups.is_empty());
+    }
+}
+
+#[test]
+fn viewer_tool_primary_release_returns_without_reentering_the_input_lock() {
+    let mut h = H::new();
+    bspline(&mut h);
+    let at = h.screen(180., 110.);
+    h.move_to(at, Modifiers::NONE, Vec::new());
+    h.pointer_button(at, true, Modifiers::NONE);
+    assert!(h.viewer.pen.busy());
+    // A real click sets Response::CLICKED on release. Checking its count
+    // inside Ui::input would take the same context lock a second time.
+    h.pointer_button(at, false, Modifiers::NONE);
+    assert!(!h.viewer.pen.busy());
+}
+
+// Move in screen points, independent of the test composition's zoom.
+fn jitter(h: &mut H, at: (f64, f64), far: bool, m: Modifiers) -> PanelRequests {
+    let a = h.screen(at.0, at.1);
+    let b = a + egui::vec2(0., 1.);
+    h.move_to(a, m, vec![]);
+    h.pointer_button(a, true, m);
+    if far {
+        h.move_to(a + egui::vec2(0., 27.), m, vec![]);
+    }
+    h.move_to(b, m, vec![]);
+    h.pointer_button(b, false, m)
+}
+
+#[test]
+fn light_press_keeps_a_shape_corner_even_after_excursion_or_snapping() {
+    let mut h = H::new();
+    h.tools().lock().set(Tool::Pen);
+    for (at, far, m) in [
+        ((100., 100.), false, Modifiers::NONE),
+        ((250., 100.), true, Modifiers::NONE),
+        ((350., 175.), false, Modifiers::SHIFT),
+    ] {
+        let r = jitter(&mut h, at, far, m);
+        h.apply(&r);
+    }
+    let layer = &query::comp_layers(&h.stage, &h.comp)[0];
+    let path = &h.contents(&h.contents(layer)[0])[0];
+    let shape = h.bezier(path);
+    assert_eq!(shape.vertices.len(), 3);
+    assert_eq!(shape.in_tangents, [[0.; 2]; 3]);
+    assert_eq!(shape.out_tangents, [[0.; 2]; 3]);
+    let r = h.click_drag((405., 250.), (32., 26.), Modifiers::SHIFT);
+    h.apply(&r);
+    let [x, y] = h.bezier(path).out_tangents[3];
+    assert!(x > 0. && (x - y).abs() < 0.001);
+}
+
+#[test]
+fn light_press_closing_a_mask_preserves_curves_and_converting_makes_a_corner() {
+    let mut h = H::new();
+    let solid = h.layer("solid");
+    h.select(&[&solid]);
+    h.tools().lock().set(Tool::Pen);
+    let r = h.click_drag((100., 100.), (20., 0.), Modifiers::NONE);
+    h.apply(&r);
+    let mask = h.children(&solid.child("masks").unwrap())[0].clone();
+    let first = h.bezier(&mask);
+    for at in [(300., 100.), (300., 250.), (101., 100.)] {
+        let r = jitter(&mut h, at, true, Modifiers::NONE);
+        h.apply(&r);
+    }
+    let p = h.bezier(&mask);
+    assert!(p.closed);
+    assert_eq!(p.in_tangents[0], first.in_tangents[0]);
+    assert_eq!(p.out_tangents[0], first.out_tangents[0]);
+    assert!(bae_motion::path::is_corner(&p, 1));
+    h.tools().lock().set(Tool::ConvertVertex);
+    let r = jitter(&mut h, (100., 100.), true, Modifiers::NONE);
+    h.apply(&r);
+    assert!(bae_motion::path::is_corner(&h.bezier(&mask), 0));
+}
+
+#[test]
+fn pen_handle_length_in_physical_pixels_at_full_and_half_zoom() {
+    // AE 26.2.1: at two physical pixels the whole displacement counts.
+    // The viewer already accounts for display scaling in its comp transform.
+    for (zoom, dpi) in [(1.0, 1.0), (0.5, 1.0), (1.0, 1.5), (0.5, 1.5)] {
+        let mut h = H::new();
+        h.ctx.set_pixels_per_point(dpi);
+        let solid = h.layer("solid");
+        h.select(&[&solid]);
+        h.tools().lock().set(Tool::Pen);
+        h.viewer.zoom = Some(zoom);
+        h.frame(vec![], Modifiers::NONE);
+        assert_eq!(h.ctx.pixels_per_point(), dpi);
+        for (i, (dx, dy)) in [(1., 0.), (2., 0.), (0., 1.), (0., 2.), (8., 0.), (0., 0.)]
+            .into_iter()
+            .enumerate()
+        {
+            let press = (h.screen(80. + 85. * i as f64, 175.) * dpi).round() / dpi;
+            let end = press + egui::vec2(dx, dy) / dpi;
+            h.move_to(press, Modifiers::NONE, vec![]);
+            h.pointer_button(press, true, Modifiers::NONE);
+            if dx == 0. && dy == 0. {
+                h.move_to(press + egui::vec2(8. / dpi, 0.), Modifiers::NONE, vec![]);
+            }
+            h.move_to(end, Modifiers::NONE, vec![]);
+            let r = h.pointer_button(end, false, Modifiers::NONE);
+            h.apply(&r);
+            let mask = h.children(&solid.child("masks").unwrap())[0].clone();
+            let path = h.bezier(&mask);
+            let length = |d: f32| if d >= 2. { f64::from(d / zoom) } else { 0. };
+            let (x, y) = (length(dx), length(dy));
+            assert!(
+                near(path.out_tangents[i], [x, y]),
+                "{zoom}x at {dpi} dpi, vertex {i}: {:?}",
+                path.out_tangents[i]
+            );
+            assert!(near(path.in_tangents[i], [-x, -y]));
+        }
+    }
+}

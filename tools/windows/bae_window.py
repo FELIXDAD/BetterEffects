@@ -127,13 +127,16 @@ def tap(at):
     U.mouse_event(4, 0, 0, 0, 0)
 
 
-def click(x, y, times=1):
+def click(x, y, times=1, right=False):
+    # From somewhere else, as a hand does: where the pointer is already nothing tells a window that it is there.
+    U.SetCursorPos(int(x) + 40, int(y) - 40)
+    time.sleep(0.05)
     U.SetCursorPos(int(x), int(y))
     time.sleep(0.15)
     for _ in range(times):
-        U.mouse_event(2, 0, 0, 0, 0)
+        U.mouse_event(8 if right else 2, 0, 0, 0, 0)
         time.sleep(0.04)
-        U.mouse_event(4, 0, 0, 0, 0)
+        U.mouse_event(16 if right else 4, 0, 0, 0, 0)
         time.sleep(0.04)
     time.sleep(0.3)
 
@@ -162,14 +165,42 @@ def use_chinese(window):
     return (U.GetKeyboardLayout(thread) or 0) & 0xFFFF == 0x0804
 
 
+def has_pinyin():
+    """Whether this account has Chinese among its languages, and with it the input method. (Without it
+    [`use_chinese`] gives the window a Chinese keyboard all the same, one that types plain letters.)"""
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Control Panel\International\User Profile") as profile:
+            languages, _ = winreg.QueryValueEx(profile, "Languages")
+    except FileNotFoundError:
+        return False
+    return any(one.lower().startswith("zh") for one in languages)
+
+
+def use_english(window):
+    U.LoadKeyboardLayoutW.restype = C.c_void_p
+    U.PostMessageW(window, 0x0050, 0, C.c_void_p(U.LoadKeyboardLayoutW("00000409", 1)))
+    time.sleep(1.5)
+
+
+def ime_state(window):
+    """Whether the input method of the window is open, and its mode (1: it makes Chinese of what is typed)."""
+    C.windll.imm32.ImmGetDefaultIMEWnd.restype = C.c_void_p
+    ime = C.c_void_p(C.windll.imm32.ImmGetDefaultIMEWnd(C.c_void_p(window)))
+    ask = lambda what: U.SendMessageW(ime, 0x0283, what, 0)  # WM_IME_CONTROL
+    return ask(0x0005), ask(0x0001) & 1  # IMC_GETOPENSTATUS, IMC_GETCONVERSIONMODE
+
+
 class Bae:
-    def __init__(self, exe, out, settings=None, log="info"):
-        """`settings`: preferences that are not as they come (bae-prefs' keys); `log`: what BAE_LOG takes."""
+    def __init__(self, exe, out, settings=None, log="info", home=None):
+        """`settings`: preferences that are not as they come (bae-prefs' keys); `log`: what BAE_LOG takes;
+        `home`: the settings and data of an earlier one (`Bae.home`), as if it was started again."""
         self.out, self.shots, self.session, self.n = out, 0, None, 0
         # Settings of its own: BAE is ended at once after a test, and would ask about the crash.
-        self.home = os.path.join(out, "home")
-        shutil.rmtree(self.home, ignore_errors=True)
-        os.makedirs(os.path.join(self.home, "config"))
+        self.home = home or os.path.join(out, "home")
+        if not home:
+            shutil.rmtree(self.home, ignore_errors=True)
+            os.makedirs(os.path.join(self.home, "config"))
         if settings:
             with open(os.path.join(self.home, "config", "preferences.json"), "w") as file:
                 json.dump({"kind": "bae-preferences", "version": 1, "data": settings}, file)
@@ -347,10 +378,10 @@ def write(text):
         time.sleep(0.01)
 
 
-def start(exe, out):
+def start(exe, out, settings=None):
     """A new BAE, in front, on its welcome page."""
     os.makedirs(out, exist_ok=True)
-    bae = Bae(os.path.abspath(exe), out)
+    bae = Bae(os.path.abspath(exe), out, settings)
     until(bae.endpoint, 60, "endpoint")
     time.sleep(6)
     bae.front()

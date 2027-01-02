@@ -29,9 +29,11 @@
 mod audio_input;
 mod direct;
 mod encode;
+pub(crate) mod sound;
 mod timecode;
 mod trim;
 
+pub(crate) use encode::AudioFile;
 pub use encode::{AvWriterEncoder, AvWriterFormat, EncoderWarmUp, default_movie_path};
 pub use objc2::rc::autoreleasepool;
 pub use trim::AvTrimmer;
@@ -163,10 +165,9 @@ pub(crate) fn use_gpu(ctx: &bae_gpu::GpuContext) {
     }
 }
 
-/// This process's GPU memory against the device's recommended working set
-/// (memory is shared with the CPU: the working set is also the total).
+/// This process's GPU memory against the device's recommended working set.
 ///
-/// Metal's own count (`currentAllocatedSize`) is no measure of it: a texture
+/// On shared memory Metal's count (`currentAllocatedSize`) can overstate it: a texture
 /// over a decoded frame counts as the whole frame, so a frame counts once for
 /// each of its planes, and again while a texture cache holds on to it. Playing
 /// 4K movies it said 12 GB with under 4 in use, and the caches shrank and
@@ -177,6 +178,10 @@ pub(crate) fn metal_memory() -> Option<crate::GpuMemory> {
     let device = &metal.as_ref()?.0;
     let budget = device.recommendedMaxWorkingSetSize();
     let counted = device.currentAllocatedSize() as u64;
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    if !device.hasUnifiedMemory() {
+        return discrete_memory(budget, counted);
+    }
     let process = process_memory();
     let used = process.map_or(counted, |p| {
         counted.min(p.graphics + FRAMES.load(Ordering::Relaxed))
@@ -186,6 +191,18 @@ pub(crate) fn metal_memory() -> Option<crate::GpuMemory> {
         budget,
         total: budget,
         beside: Some(process.map_or(0, |p| p.other)),
+    })
+}
+
+/// Neither the process footprint nor the decoder service's allocations
+/// describe how much of a discrete card's own memory it has in use.
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+fn discrete_memory(budget: u64, used: u64) -> Option<crate::GpuMemory> {
+    (budget > 0).then_some(crate::GpuMemory {
+        used,
+        budget,
+        total: budget,
+        beside: None,
     })
 }
 
@@ -504,6 +521,16 @@ fn describe(desc: &CMFormatDescription, video: &mut VideoInfo) {
     }
 }
 
+pub(crate) fn software_frame(path: &Path, request: &FrameRequest) -> Result<CpuFrame, MediaError> {
+    let mut source = AvSource::open(path)?;
+    // A regular AVAssetReader may pick hardware again. Only use the buffer
+    // retained by our software-only VideoToolbox session for this frame.
+    source
+        .direct_seek(request.index, true)?
+        .ok_or(MediaError::Canceled)?;
+    source.decode_cpu(request)
+}
+
 impl AvSource {
     fn open_checked(path: &Path) -> Result<Self, MediaError> {
         let mut source = AvSource::open(path)?;
@@ -587,16 +614,33 @@ impl AvSource {
             )
         };
 
-        let rate = rate_from(min_duration, nominal)
-            .ok_or_else(|| MediaError::decode(path, "video track without a frame rate"))?;
+        // SAFETY: AVURLAsset property.
+        let fragments = unsafe { asset.canContainFragments() }
+            .then(|| crate::mp4::fragments(path, &crate::mp4::read_moov(path)?))
+            .flatten();
+        let rate = match fragments {
+            Some(fragments) => frame_rate_from_f64(fragments.rate()),
+            None => rate_from(min_duration, nominal),
+        };
+        let rate =
+            rate.ok_or_else(|| MediaError::decode(path, "video track without a frame rate"))?;
         let start_flicks = cmtime_to_flicks(time_range.start).unwrap_or(0);
         let duration_flicks = cmtime_to_flicks(time_range.duration).unwrap_or(0);
+        // The movie begins with its first picture, not with the wait for it (an empty edit),
+        // as in After Effects.
+        let first = first_shown(&track).unwrap_or(start_flicks);
+        let duration_flicks = duration_flicks - (first - start_flicks).clamp(0, duration_flicks);
+        // In fragments the first picture waits for the sound's encoder: the others are
+        // counted from there.
+        let wait = fragments.map_or(0, |f| f.wait(Time::FLICKS_PER_SECOND));
+        let (start_flicks, duration_flicks) = (first + wait, duration_flicks - wait);
         // Round to whole frames: the last sample's duration may be a hair short.
         let frame_count = rate
             .time_to_frame(Time::from_flicks(
                 duration_flicks + rate.frame_duration().flicks() / 2,
             ))
             .max(0) as u64;
+        let frame_count = fragments.map_or(frame_count, |f| f.samples);
 
         let mut video = VideoInfo {
             width: dims.width.max(0) as u32,
@@ -639,6 +683,10 @@ impl AvSource {
             if video.bit_depth > 10 {
                 return Err(MediaError::DecoderComponentRequired);
             }
+        }
+        if !video.alpha.has_alpha() && moov.as_deref().and_then(crate::mp4::raw_alpha) == Some(true)
+        {
+            video.alpha = AlphaMode::Straight;
         }
         if video.alpha.has_alpha()
             && let Some((alpha, matte)) = moov.as_deref().and_then(crate::mp4::adobe_alpha)
@@ -939,7 +987,11 @@ impl AvSource {
     /// Frame `index` decoded without a reader, or `None` when this movie (or
     /// this frame) needs one. A running reader is cancelled: it sits
     /// elsewhere, and playing on from here starts an open-ended one.
-    fn direct_seek(&mut self, index: i64) -> Result<Option<CFRetained<CVPixelBuffer>>, MediaError> {
+    fn direct_seek(
+        &mut self,
+        index: i64,
+        software: bool,
+    ) -> Result<Option<CFRetained<CVPixelBuffer>>, MediaError> {
         if matches!(self.direct, Direct::Untried) {
             let video = self.info.video.as_ref().expect("movies have a picture");
             let settings = self.output_settings();
@@ -949,6 +1001,7 @@ impl AvSource {
                 &self.info.path,
                 video,
                 &settings,
+                software,
             ) {
                 Ok(decoder) => Direct::Ready(Box::new(decoder)),
                 Err(reason) => {
@@ -1079,7 +1132,7 @@ impl AvSource {
                         return Ok(buffer);
                     }
                     self.seek_to(index, false)?;
-                } else if let Some(buffer) = self.direct_seek(index)? {
+                } else if let Some(buffer) = self.direct_seek(index, false)? {
                     return Ok(buffer);
                 } else {
                     self.seek_to(index, true)?;
@@ -1151,7 +1204,7 @@ impl AvSource {
             "{}: the reader skipped frame {index}",
             self.info.path.display()
         );
-        if let Some(buffer) = self.direct_seek(index)? {
+        if let Some(buffer) = self.direct_seek(index, false)? {
             return Ok(buffer);
         }
         let second = (self.rate.as_f64().ceil() as i64).max(1);
@@ -1542,6 +1595,16 @@ fn rgb_color(file: &ColorInfo) -> ColorInfo {
     }
 }
 
+/// When a track begins in its movie, after the wait for it (an empty edit), in flicks.
+fn first_shown(track: &AVAssetTrack) -> Option<i64> {
+    // SAFETY: AVAssetTrack and segment properties.
+    unsafe {
+        let segments = track.segments();
+        let shown = segments.iter().find(|segment| !segment.isEmpty());
+        shown.and_then(|segment| cmtime_to_flicks(segment.timeMapping().target.start))
+    }
+}
+
 fn rate_from(min_duration: CMTime, nominal: f32) -> Option<FrameRate> {
     let nominal = frame_rate_from_f64(f64::from(nominal));
     if min_duration.flags.contains(CMTimeFlags::Valid)
@@ -1803,6 +1866,15 @@ pub(crate) mod tests {
         MediaSource as _, PixelAspect, PixelFormat, VideoCodec,
     };
 
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    #[test]
+    fn intel_mac_discrete_memory_keeps_allocations_over_budget_visible() {
+        let memory = super::discrete_memory(4 << 30, 5 << 30).unwrap();
+        assert_eq!((memory.used, memory.budget), (5 << 30, 4 << 30));
+        assert_eq!(memory.beside, None);
+        assert_eq!(super::discrete_memory(0, 0), None);
+    }
+
     /// Metal counts a frame once for each texture over it.
     #[test]
     fn decoded_frames_count_once_as_gpu_memory() {
@@ -1814,6 +1886,10 @@ pub(crate) mod tests {
         };
         let gpu = crate::MediaGpu::new(ctx.clone());
         super::use_gpu(&ctx);
+        #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+        if super::metal_memory().is_some_and(|memory| memory.beside.is_none()) {
+            return;
+        }
         let metal = || {
             // SAFETY: only a figure is read.
             unsafe {

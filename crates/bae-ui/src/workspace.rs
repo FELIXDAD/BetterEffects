@@ -45,6 +45,7 @@ impl WorkspacePreset {
             layout: Layout {
                 root,
                 floating: Vec::new(),
+                closed: Vec::new(),
             },
             order: 0,
             description: String::new(),

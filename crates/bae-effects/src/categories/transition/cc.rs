@@ -11,7 +11,7 @@ use crate::{
     params::Params,
 };
 use bae_gpu::wgpu;
-use bae_model::{EffectDef, ParamKind, Value};
+use bae_model::EffectDef;
 use bae_render::{
     Effect, EffectParams, EncodeContext, GpuImage, IRect, RenderError, effect::LayerDependency,
 };
@@ -65,44 +65,7 @@ fn prewarm(rt: &gpu::Runtime, format: wgpu::TextureFormat) -> Result<(), RenderE
 }
 
 fn cc_glass_wipe() -> Builtin {
-    let mut b = DefBuilder::new("CC Glass Wipe", "CC Glass Wipe", "Transition");
-    b = b.slider(
-        1,
-        "Completion",
-        "Completion",
-        0.0,
-        [0.0, 100.0],
-        [0.0, 100.0],
-        2,
-        "percent",
-    );
-    b = b
-        .layer(2, "Layer to Reveal", "Layer to Reveal")
-        .layer_stage(2);
-    b = b
-        .layer(3, "Gradient Layer", "Gradient Layer")
-        .layer_stage(3);
-    b = b.slider(
-        4,
-        "Softness",
-        "Softness",
-        10.0,
-        [5.0, 100.0],
-        [5.0, 100.0],
-        2,
-        "percent",
-    );
-    b = b.slider(
-        5,
-        "Displacement Amount",
-        "Displacement Amount",
-        25.0,
-        [0.0, 500.0],
-        [0.0, 500.0],
-        2,
-        "none",
-    );
-    let (def, labels) = b.reference_points().build();
+    let (def, labels) = DefBuilder::stored("CC Glass Wipe").build();
     rust_builtin(
         (
             Arc::new(Staged(
@@ -126,34 +89,7 @@ fn cc_glass_wipe() -> Builtin {
 }
 
 fn cc_twister() -> Builtin {
-    let mut b = DefBuilder::new("CC Twister", "CC Twister", "Transition");
-    b = b.slider(
-        2,
-        "Completion",
-        "Completion",
-        0.0,
-        [0.0, 1.0],
-        [0.0, 1.0],
-        2,
-        "percent",
-    );
-    b = b.layer(1, "Backside", "Backside").layer_stage(1);
-    b = b.checkbox(3, "Shading", "Shading", true);
-    b.push(
-        4,
-        "Center",
-        "Center",
-        ParamKind::Point,
-        Some(Value::Vec2([320.0, 180.0])),
-    );
-    b.push(
-        5,
-        "Axis",
-        "Axis",
-        ParamKind::Angle,
-        Some(Value::Float(-120.0)),
-    );
-    let (def, labels) = b.reference_points().build();
+    let (def, labels) = DefBuilder::stored("CC Twister").build();
     rust_builtin(
         (
             Arc::new(Sampled {
@@ -174,70 +110,7 @@ fn cc_twister() -> Builtin {
 }
 
 fn cc_warpomatic() -> Builtin {
-    let mut b = DefBuilder::new("CC WarpoMatic", "CC WarpoMatic", "Transition");
-    b = b.slider(
-        1,
-        "Completion",
-        "Completion",
-        0.0,
-        [0.0, 100.0],
-        [0.0, 100.0],
-        2,
-        "none",
-    );
-    b = b
-        .layer(2, "Layer to Reveal", "Layer to Reveal")
-        .layer_stage(2);
-    b = b.popup(
-        3,
-        "Reactor",
-        "Reactor",
-        1,
-        &[
-            "Brightness",
-            "Contrast Differences",
-            "Brightness Differences",
-            "Local Differences",
-        ],
-    );
-    b = b.slider(
-        4,
-        "Smoothness",
-        "Smoothness",
-        50.0,
-        [5.0, 250.0],
-        [5.0, 250.0],
-        2,
-        "percent",
-    );
-    b = b.slider(
-        5,
-        "Warp Amount",
-        "Warp Amount",
-        25.0,
-        [-1000.0, 1000.0],
-        [-1000.0, 1000.0],
-        2,
-        "none",
-    );
-    b = b.popup(
-        6,
-        "Warp Direction",
-        "Warp Direction",
-        1,
-        &["Joint", "Opposing", "Twisting"],
-    );
-    b = b.slider(
-        7,
-        "Blend Span",
-        "Blend Span",
-        75.0,
-        [1.0, 100.0],
-        [1.0, 100.0],
-        2,
-        "percent",
-    );
-    let (def, labels) = b.reference_points().build();
+    let (def, labels) = DefBuilder::stored("CC WarpoMatic").build();
     rust_builtin(
         (
             Arc::new(Staged(
@@ -272,6 +145,14 @@ type Draw = fn(
 struct Staged(Draw, Sampled);
 
 impl Effect for Staged {
+    fn straight_map(&self, instance: &bae_render::RenderEffect) -> Option<LayerDependency> {
+        // Only the gradient supplies heights. The revealed picture is color.
+        if self.1.def.match_name == "CC Glass Wipe" {
+            layer_input::dependency(&EffectParams::new(instance), 3, true)
+        } else {
+            None
+        }
+    }
     fn def(&self) -> &EffectDef {
         self.1.def()
     }

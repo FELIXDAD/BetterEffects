@@ -69,6 +69,10 @@ pub struct PageConstants {
     pub pid: u32,
     pub exec_path: String,
     pub cwd: String,
+    /// The system's curl, which the stand-ins of `http` and `https` fetch with, and the option with
+    /// which it goes on where nobody can say whether a certificate was taken back.
+    pub curl: String,
+    pub curl_without_answer: Option<&'static str>,
 }
 
 /// The script to run in the page before its own scripts.
@@ -95,6 +99,8 @@ pub fn bootstrap(page: &PageConstants) -> String {
         "pid": page.pid,
         "execPath": page.exec_path,
         "cwd": page.cwd,
+        "curl": page.curl,
+        "curlWithoutAnswer": page.curl_without_answer,
     })
     .to_string();
     let [bridge, cep, node] = scripts();
@@ -117,11 +123,17 @@ pub struct Event {
 /// The theme changed (`CSInterface.THEME_COLOR_CHANGED_EVENT`).
 pub const THEME_COLOR_CHANGED: &str = "com.adobe.csxs.events.ThemeColorChanged";
 
-/// The page of [`PageConstants::host_origin`] that posts [`Message::Stored`].
-pub const STORED_PAGE: &str = r#"<!doctype html><script>
+/// The page of [`PageConstants::host_origin`] that posts [`Message::Stored`] to `to`. (Not by wry's
+/// `window.ipc`: whoever asks for that has it in every page, where nothing else can be called so.
+/// A panel with an `ipc` of its own did not run.)
+pub fn stored_page(to: &str) -> String {
+    STORED_PAGE.replace("@TO@", to)
+}
+
+const STORED_PAGE: &str = r#"<!doctype html><script>
 var items = {};
 try { for (var i = 0; i < localStorage.length; i++) items[localStorage.key(i)] = localStorage.getItem(localStorage.key(i)); } catch (error) {}
-window.ipc.postMessage(JSON.stringify({op: "stored", items: items}));
+var post = new XMLHttpRequest(); post.open("POST", "@TO@"); post.send(JSON.stringify({op: "stored", items: items}));
 </script>"#;
 
 /// What a page asks BAE.
@@ -131,12 +143,14 @@ pub enum Message {
     /// `evalScript(script, callback)`: run `script` in ExtendScript, answer
     /// [`reply`] `id` (0: no callback).
     Eval { id: u64, script: String },
+    /// A diagnostic reply reached the page. No page text or script result.
+    Callback { id: u64, found: bool, threw: bool },
     /// `dispatchEvent(event)`: to every panel listening for its type.
     Event { event: Event },
     /// `requestOpenExtension(id, params)`.
     Open { extension: String, params: String },
     /// What pages kept in the storage of [`PageConstants::host_origin`], where they were up
-    /// to 0.2.4 ([`STORED_PAGE`]).
+    /// to 0.2.4 ([`stored_page`]).
     Stored { items: BTreeMap<String, String> },
     /// `closeExtension()`.
     Close,
@@ -218,6 +232,11 @@ pub fn reply(id: u64, result: &str) -> String {
     format!("window.__bae_cep.reply({id}, {});", json!(result))
 }
 
+/// As [`reply`], asking the bridge to report the callback outcome.
+pub fn traced_reply(id: u64, result: &str) -> String {
+    format!("window.__bae_cep.reply({id}, {}, true);", json!(result))
+}
+
 /// Script delivering `event` to the page's listeners.
 pub fn dispatch(event: &Event) -> String {
     format!("window.__bae_cep.dispatch({});", json!(event))
@@ -294,6 +313,14 @@ mod tests {
 
     #[test]
     fn messages_from_the_page() {
+        assert_eq!(
+            Message::parse(r#"{"op":"callback","id":13,"found":true,"threw":false}"#).unwrap(),
+            Message::Callback {
+                id: 13,
+                found: true,
+                threw: false
+            }
+        );
         assert_eq!(
             Message::parse(r#"{"op":"eval","id":3,"script":"1+1"}"#).unwrap(),
             Message::Eval {
@@ -378,6 +405,8 @@ mod tests {
             pid: 7,
             exec_path: "/Applications/BAE.app/Contents/MacOS/bae".into(),
             cwd: "/".into(),
+            curl: "/usr/bin/curl".into(),
+            curl_without_answer: None,
         };
         let script = bootstrap(&page);
         assert!(!script.contains("BAE_CONSTANTS"));
@@ -392,6 +421,10 @@ mod tests {
         assert_eq!(
             reply(7, "a\"b\n"),
             r#"window.__bae_cep.reply(7, "a\"b\n");"#
+        );
+        assert_eq!(
+            traced_reply(7, "a\"b\n"),
+            r#"window.__bae_cep.reply(7, "a\"b\n", true);"#
         );
         assert!(set_environment("{}", "com.a.panel").contains(THEME_COLOR_CHANGED));
         assert_eq!(

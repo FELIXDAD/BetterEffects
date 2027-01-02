@@ -48,7 +48,7 @@ use audio_blocks::ExportAudio;
 pub use replaced::existing_files;
 
 #[cfg(feature = "media")]
-fn export_wav(
+fn export_sound(
     evaluator: &dyn CompEvaluator,
     job: &ExportJob<'_>,
     cancel: Option<&AtomicBool>,
@@ -57,26 +57,27 @@ fn export_wav(
     let started = Instant::now();
     let mut report = ExportReport::default();
     let mut audio = ExportAudio::new(job, evaluator);
-    let io_error = |source: std::io::Error| RenderError::Write {
-        path: job.settings.path.clone(),
-        source,
-    };
     let format = job.settings.audio;
     let pcm = bae_media::pcm::Pcm::from_bits(format.bits).unwrap_or(bae_media::pcm::Pcm::Int16);
-    let mut wav = bae_media::wav::WavWriter::create_with(
+    let mut wav = bae_media::wav::SoundWriter::create(
         &job.settings.path,
+        job.settings.format.name(),
         format.rate,
         format.channels.clamp(1, 2),
         pcm,
+        job.settings
+            .compression
+            .as_deref()
+            .filter(|v| !matches!(*v, "none" | "default")),
     )
-    .map_err(io_error)?;
+    .map_err(media_error)?;
     for (index, &(frame, time)) in job.times.iter().enumerate() {
         if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
             report.stopped = true;
             return Ok(report);
         }
         audio.frame(index, |samples| {
-            wav.write_interleaved(samples).map_err(io_error)
+            wav.write_interleaved(samples).map_err(media_error)
         })?;
         let entry = ExportedFrame {
             index,
@@ -97,7 +98,7 @@ fn export_wav(
         report.stopped = true;
         return Ok(report);
     }
-    report.stats.bytes = wav.finish().map_err(io_error)?;
+    report.stats.bytes = wav.finish().map_err(media_error)?;
     report.stats.files = 1;
     report.stats.frames = report.frames.len();
     report.stats.wall = started.elapsed();
@@ -212,9 +213,12 @@ impl std::fmt::Debug for MappedFrame {
 
 impl MappedFrame {
     #[cfg(feature = "media")]
-    fn write_to(self, encoder: &mut dyn bae_media::Encoder) -> Result<Duration, RenderError> {
-        #[cfg(target_os = "macos")]
-        {
+    fn write_to(
+        self,
+        encoder: &mut dyn bae_media::Encoder,
+        borrow_rows: bool,
+    ) -> Result<Duration, RenderError> {
+        if borrow_rows {
             let staging = self.staging.as_ref().expect("present until consumed");
             let view = staging
                 .buffer
@@ -230,7 +234,7 @@ impl MappedFrame {
                 )
                 .map_err(media_error)?
             {
-                // The encoder consumed shared Metal storage directly.
+                // The encoder consumed the view before the buffer was unmapped.
                 return Ok(Duration::ZERO);
             }
         }
@@ -315,7 +319,24 @@ struct Target {
 /// (sRGB 0.5 is written as 0.2140; with no working space 0.5 to the working
 /// gamma, 0.1895). `None` when the buffers already hold the output's values.
 pub fn output_color(stage: &Stage, float: bool) -> Option<bae_color::ColorTransform> {
-    let context = bae_color::ColorContext::new(crate::input::project_working_space(stage));
+    output_color_in(stage, float, "")
+}
+
+/// [`output_color`] into the Output Color Space `chosen` of a project OCIO manages the colours
+/// of: a colour space of its configuration, or a display and view (`display/view`). Empty: the
+/// working space.
+pub fn output_color_in(
+    stage: &Stage,
+    float: bool,
+    chosen: &str,
+) -> Option<bae_color::ColorTransform> {
+    let working = crate::input::project_working_space(stage);
+    if let Some(config) = &working.ocio {
+        let config = bae_color::ocio::config(config).ok()?;
+        let to = config.into_output(&working.space.as_ref()?.name, chosen);
+        return to.filter(|t| !t.is_identity());
+    }
+    let context = bae_color::ColorContext::new(working);
     let transform = if float {
         context.linear_output_transform()
     } else {
@@ -337,6 +358,8 @@ pub struct ExportReadback {
     target: Option<Target>,
     uniform: wgpu::Buffer,
     params: Option<[u8; OUTPUT_PARAMS_SIZE as usize]>,
+    grid: Option<crate::DisplayGrid>,
+    sampled: Option<(GpuImage, wgpu::Buffer)>,
     /// Output Module Resize and Crop ([`Self::set_geometry`]).
     resize: Option<ExportResize>,
     crop: [i32; 4],
@@ -438,6 +461,8 @@ impl ExportReadback {
             target: None,
             uniform,
             params: None,
+            sampled: None,
+            grid: None,
             resize: None,
             crop: [0; 4],
             resampler: None,
@@ -483,6 +508,9 @@ impl ExportReadback {
     /// Converts `frame` to `format` with `alpha` on the GPU and starts copying
     /// it to the CPU. Returns without waiting; `frame` may be dropped (the GPU
     /// orders the copy before any later reuse of its texture).
+    ///
+    /// Where the graphics card has no memory for it, nothing is started: the buffer the
+    /// pixels go to may be that of an earlier frame, and would be written as this one.
     pub fn submit(
         &mut self,
         renderer: &mut Renderer,
@@ -490,9 +518,12 @@ impl ExportReadback {
         alpha: OutputAlpha,
         format: ReadbackFormat,
         tag: u64,
-    ) {
+    ) -> Result<(), RenderError> {
         let device = self.gpu.device();
-        let rendered = frame.image.texel_size();
+        let faults = bae_gpu::Faults::begin();
+        let rendered = self
+            .grid
+            .map_or_else(|| frame.image.texel_size(), |g| g.size());
         let resize = self
             .resize
             .filter(|r| r.size != rendered && r.size[0] > 0 && r.size[1] > 0);
@@ -560,16 +591,42 @@ impl ExportReadback {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("bae-render.export"),
         });
+        // Use the viewer's cell coverage, with no display transform, before
+        // Output Module Resize, Crop, colour conversion or quantization.
+        let source = if let Some(grid) = self.grid {
+            let format = frame.image.texture.format();
+            let (image, uniform) = self.sampled.get_or_insert_with(|| {
+                let target = crate::OutputTarget::with_format(device, rendered, format);
+                let image = GpuImage::from_texture(
+                    target.view().texture().clone(),
+                    crate::source::ImageAlpha::Premultiplied,
+                );
+                let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("bae-render.export.grid"),
+                    size: OUTPUT_PARAMS_SIZE,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                (image, uniform)
+            });
+            let mut params = crate::renderer::output_params(OutputAlpha::Premultiplied, true);
+            grid.apply(&frame.image, &mut params);
+            self.gpu.queue().write_buffer(uniform, 0, &params);
+            renderer.record_output(&mut encoder, &frame.image, &image.view, format, uniform);
+            &*image
+        } else {
+            &frame.image
+        };
         let image = match resize {
             Some(r) => {
-                let key = (frame.image.texture.format(), rendered, r);
+                let key = (source.texture.format(), rendered, r);
                 if self.resampler.as_ref().is_none_or(|s| s.key != key) {
                     self.resampler = Some(Resampler::new(&self.gpu, key));
                 }
                 let resampler = self.resampler.as_ref().expect("just made");
-                resampler.record(device, &mut encoder, &frame.image)
+                resampler.record(device, &mut encoder, source)
             }
-            None => frame.image.clone(),
+            None => source.clone(),
         };
         let image = match &mut self.color {
             Some(color) => color.convert(device, &mut encoder, &image, format.texture_format()),
@@ -605,6 +662,18 @@ impl ExportReadback {
             },
         );
         let submission = self.gpu.queue().submit([encoder.finish()]);
+        crate::testing::refuse_output_memory();
+        if faults.any() {
+            // None of what was made for it is kept.
+            self.target = None;
+            self.params = None;
+            self.resampler = None;
+            if let Some(color) = &mut self.color {
+                color.target = None;
+            }
+            self.free.clear();
+            return Err(crate::renderer::no_memory());
+        }
         let mapped: Arc<Mutex<Option<Result<(), String>>>> = Arc::default();
         let callback = mapped.clone();
         staging
@@ -623,6 +692,7 @@ impl ExportReadback {
             alpha,
             tag,
         });
+        Ok(())
     }
 
     /// The oldest frame if its copy has finished (polls the device without
@@ -786,6 +856,8 @@ impl EncoderThread {
             .spawn(move || {
                 let mut copy = Duration::ZERO;
                 let mut written: Option<bae_media::EncodeOutput> = None;
+                let borrow_rows = cfg!(any(target_os = "macos", target_os = "linux"))
+                    || encoder.settings().codec == bae_media::VideoCodec::Installed;
                 for (index, mapped) in receiver.iter().enumerate() {
                     // A full movie segment: the frame starts the next file.
                     if let Some(next) = segments.as_mut().and_then(|s| s.next_after(&*encoder)) {
@@ -798,7 +870,7 @@ impl EncoderThread {
                         Some(track) => track.push_ahead_of(index, &mut *encoder),
                         None => Ok(()),
                     }
-                    .and_then(|()| mapped.write_to(&mut *encoder))
+                    .and_then(|()| mapped.write_to(&mut *encoder, borrow_rows))
                     .map(|elapsed| copy += elapsed);
                     if let Err(error) = pushed {
                         // Wait for the frames before this one; keep them.
@@ -867,6 +939,20 @@ impl Drop for EncoderThread {
 
 // ---- output settings ----------------------------------------------------------
 
+/// Position in the immutable list published by the startup scan. Templates
+/// store the full module ID, never this process-local position.
+#[cfg(feature = "media")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct WriterKey(u32);
+
+#[cfg(feature = "media")]
+impl WriterKey {
+    /// The module selected in the output format menu.
+    pub fn writer(self) -> &'static dyn bae_media::export::MovieWriter {
+        &*bae_media::MediaEncoders::writers()[self.0 as usize]
+    }
+}
+
 /// Output format of an export.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ExportFormat {
@@ -877,10 +963,26 @@ pub enum ExportFormat {
     Tiff,
     /// JPEG sequence (8 bit, no alpha).
     Jpeg,
+    /// Targa sequence (8 bit; not compressed by default, as AE).
+    Targa,
+    /// 10-bit DPX sequence.
+    Dpx,
+    /// 10-bit Cineon sequence.
+    Cineon,
+    /// Single-layer Photoshop sequence.
+    Psd,
+    /// Uncompressed AVI.
+    Avi,
     /// OpenEXR sequence (half or float, premultiplied).
     Exr,
     /// Stereo 48 kHz PCM WAV.
     Wav,
+    /// Uncompressed big-endian audio.
+    Aiff,
+    /// AAC-LC audio in an MPEG-4 container.
+    M4a,
+    /// MPEG audio layer III.
+    Mp3,
     /// H.264 movie.
     H264,
     /// HEVC movie.
@@ -889,15 +991,26 @@ pub enum ExportFormat {
     QuickTimeH264,
     /// HEVC in a QuickTime container.
     QuickTimeHevc,
+    /// ProRes 422 Proxy movie.
+    ProResProxy,
+    /// ProRes 422 LT movie.
+    ProResLt,
     /// Standard ProRes 422 movie.
     ProRes422,
-    /// ProRes 422 HQ movie (macOS).
+    /// ProRes 422 HQ movie.
     ProRes,
-    /// ProRes 4444 movie with alpha (macOS).
+    /// ProRes 4444 movie, with alpha or without.
     ProRes4444,
+    /// ProRes 4444 XQ movie, with alpha or without.
+    ProRes4444Xq,
     /// Apple Animation in a QuickTime container (AE's "Lossless" output
     /// modules; every platform).
     QuickTimeAnimation,
+    /// A single, silent GIF89a animation.
+    Gif,
+    /// Explicitly selected movie module, independent of the file extension.
+    #[cfg(feature = "media")]
+    Installed(WriterKey),
 }
 
 /// The quality JPEG files are written with when none is given.
@@ -906,38 +1019,70 @@ const JPEG_QUALITY: u8 = 90;
 
 impl ExportFormat {
     /// Names accepted by [`Self::parse`] (`bae render --format`).
-    pub const NAMES: [&'static str; 13] = [
+    pub const NAMES: [&'static str; 25] = [
+        "dpx",
+        "cin",
+        "psd",
+        "avi",
         "png",
         "tiff",
         "jpeg",
+        "tga",
         "exr",
         "h264",
         "hevc",
         "mov-h264",
         "mov-hevc",
+        "prores-proxy",
+        "prores-lt",
         "prores422",
         "prores",
         "prores4444",
+        "prores4444-xq",
         "mov-animation",
+        "gif",
         "wav",
+        "aiff",
+        "m4a",
+        "mp3",
     ];
 
-    /// From a name in [`Self::NAMES`] or a file extension.
+    /// Installed movies in the output format menu.
+    #[cfg(feature = "media")]
+    pub fn writers() -> impl Iterator<Item = Self> {
+        (0..)
+            .zip(bae_media::MediaEncoders::writers())
+            .map(|(index, _)| Self::Installed(WriterKey(index)))
+    }
+
+    /// Only built-in names and extensions. An installed writer requires explicit selection.
     pub fn parse(name: &str) -> Option<Self> {
         Some(match name {
             "wav" => Self::Wav,
+            "aif" | "aiff" => Self::Aiff,
+            "m4a" => Self::M4a,
+            "mp3" => Self::Mp3,
             "png" => Self::Png,
             "tiff" | "tif" => Self::Tiff,
             "jpeg" | "jpg" => Self::Jpeg,
+            "tga" => Self::Targa,
+            "dpx" => Self::Dpx,
+            "cin" => Self::Cineon,
+            "psd" => Self::Psd,
+            "avi" => Self::Avi,
             "exr" => Self::Exr,
             "h264" | "mp4" => Self::H264,
             "hevc" => Self::Hevc,
             "mov-h264" => Self::QuickTimeH264,
             "mov-hevc" => Self::QuickTimeHevc,
+            "prores-proxy" => Self::ProResProxy,
+            "prores-lt" => Self::ProResLt,
             "prores422" => Self::ProRes422,
             "prores" | "mov" => Self::ProRes,
             "prores4444" => Self::ProRes4444,
+            "prores4444-xq" => Self::ProRes4444Xq,
             "mov-animation" => Self::QuickTimeAnimation,
+            "gif" => Self::Gif,
             _ => return None,
         })
     }
@@ -948,40 +1093,65 @@ impl ExportFormat {
         Self::parse(&ext)
     }
 
-    /// The name in [`Self::NAMES`].
+    /// The built-in name or persistent module ID.
     pub fn name(self) -> &'static str {
         match self {
             Self::Wav => "wav",
+            Self::Aiff => "aiff",
+            Self::M4a => "m4a",
+            Self::Mp3 => "mp3",
             Self::Png => "png",
             Self::Tiff => "tiff",
             Self::Jpeg => "jpeg",
+            Self::Targa => "tga",
+            Self::Dpx => "dpx",
+            Self::Cineon => "cin",
+            Self::Psd => "psd",
+            Self::Avi => "avi",
             Self::Exr => "exr",
             Self::H264 => "h264",
             Self::Hevc => "hevc",
             Self::QuickTimeH264 => "mov-h264",
             Self::QuickTimeHevc => "mov-hevc",
+            Self::ProResProxy => "prores-proxy",
+            Self::ProResLt => "prores-lt",
             Self::ProRes422 => "prores422",
             Self::ProRes => "prores",
             Self::ProRes4444 => "prores4444",
+            Self::ProRes4444Xq => "prores4444-xq",
             Self::QuickTimeAnimation => "mov-animation",
+            Self::Gif => "gif",
+            #[cfg(feature = "media")]
+            Self::Installed(key) => key.writer().id(),
         }
     }
 
     /// File extension.
     pub fn extension(self) -> &'static str {
         match self {
-            Self::Wav => "wav",
+            Self::Wav | Self::Aiff | Self::M4a | Self::Mp3 => self.name(),
             Self::Png => "png",
             Self::Tiff => "tif",
             Self::Jpeg => "jpg",
+            Self::Targa => "tga",
+            Self::Dpx => "dpx",
+            Self::Cineon => "cin",
+            Self::Psd => "psd",
+            Self::Avi => "avi",
             Self::Exr => "exr",
             Self::H264 | Self::Hevc => "mp4",
-            Self::ProRes
+            Self::ProResProxy
+            | Self::ProResLt
             | Self::ProRes422
+            | Self::ProRes
             | Self::ProRes4444
+            | Self::ProRes4444Xq
             | Self::QuickTimeH264
             | Self::QuickTimeHevc
             | Self::QuickTimeAnimation => "mov",
+            Self::Gif => "gif",
+            #[cfg(feature = "media")]
+            Self::Installed(key) => key.writer().extension(),
         }
     }
 
@@ -992,35 +1162,183 @@ impl ExportFormat {
         match self {
             #[cfg(feature = "media")]
             Self::QuickTimeHevc => bae_media::VideoCodec::Hevc.supports_alpha(),
+            #[cfg(feature = "media")]
+            Self::Installed(key) => key.writer().carries_alpha(),
             // Without the media feature nothing writes movies.
             #[cfg(not(feature = "media"))]
             Self::QuickTimeHevc => false,
             Self::Wav
+            | Self::Avi
+            | Self::Dpx
+            | Self::Cineon
+            | Self::Aiff
+            | Self::M4a
+            | Self::Mp3
             | Self::Jpeg
             | Self::H264
             | Self::Hevc
             | Self::QuickTimeH264
+            | Self::ProResProxy
+            | Self::ProResLt
             | Self::ProRes422
             | Self::ProRes => false,
             _ => true,
         }
     }
 
-    /// The output module writes a QuickTime container.
+    /// One of the ProRes profiles.
+    pub fn is_prores(self) -> bool {
+        matches!(
+            self,
+            Self::ProResProxy
+                | Self::ProResLt
+                | Self::ProRes422
+                | Self::ProRes
+                | Self::ProRes4444
+                | Self::ProRes4444Xq
+        )
+    }
+
+    /// BAE writes these movies itself, not the system: their sound is always PCM. (macOS has a
+    /// ProRes encoder.)
+    pub fn only_pcm(self) -> bool {
+        matches!(self, Self::QuickTimeAnimation | Self::Avi)
+            || self.is_prores() && !cfg!(target_os = "macos")
+    }
+
+    /// The built-in QuickTime options apply to this format.
     pub fn is_quicktime(self) -> bool {
+        #[cfg(feature = "media")]
+        if matches!(self, Self::Installed(_)) {
+            return false;
+        }
         self.extension() == "mov"
+    }
+
+    /// Whether a configured audio track can be sent to this output.
+    pub fn carries_audio(self) -> bool {
+        #[cfg(feature = "media")]
+        if matches!(self, Self::Installed(_)) {
+            return false;
+        }
+        !self.is_image() && self != Self::Gif
+    }
+
+    /// GIF palette dither and play count, shared by CLI, templates and the menu.
+    pub fn gif_options(level: Option<&str>) -> Option<(bool, u16)> {
+        let (mode, n) = level.unwrap_or("dither:0").split_once(':')?;
+        matches!(mode, "plain" | "dither").then_some((mode == "dither", n.parse().ok()?))
+    }
+
+    /// One sound file, no video frames.
+    pub fn is_audio(self) -> bool {
+        matches!(self, Self::Wav | Self::Aiff | Self::M4a | Self::Mp3)
     }
 
     /// One file per frame.
     pub fn is_image(self) -> bool {
-        matches!(self, Self::Png | Self::Tiff | Self::Jpeg | Self::Exr)
+        matches!(
+            self,
+            Self::Png
+                | Self::Tiff
+                | Self::Jpeg
+                | Self::Targa
+                | Self::Exr
+                | Self::Dpx
+                | Self::Cineon
+                | Self::Psd
+        )
+    }
+
+    /// H.273 primaries, transfer and matrix codes for the current encoder.
+    fn movie_codes(self, space: &bae_color::ColorSpace) -> Option<[u8; 3]> {
+        use bae_color::{Chromaticities as C, TransferFunction as Curve};
+        let system = matches!(
+            self,
+            Self::H264 | Self::Hevc | Self::QuickTimeH264 | Self::QuickTimeHevc
+        );
+        let rgb = self == Self::QuickTimeAnimation;
+        if !(rgb || self.is_prores() || system && cfg!(any(windows, target_vendor = "apple"))) {
+            return None;
+        }
+        let gamut = space.gamut()?;
+        let primaries = if gamut == C::REC709 {
+            1
+        } else if gamut == C::REC2020 {
+            9
+        } else if gamut == C::P3_D65 && !(cfg!(windows) && system) {
+            12
+        } else {
+            return None;
+        };
+        let transfer = match space.transfer()? {
+            Curve::Rec709 | Curve::Gamma(2.4) => 1,
+            Curve::Srgb => 13,
+            Curve::Linear => 8,
+            Curve::Pq => 16,
+            Curve::Hlg => 18,
+            _ => return None,
+        };
+        let matrix = if rgb {
+            0
+        } else if primaries == 9 {
+            9
+        } else {
+            1
+        };
+        Some([primaries, transfer, matrix])
+    }
+
+    /// The matrix RGB space describing the samples actually written.
+    pub fn embedded_space(
+        self,
+        working: &bae_color::WorkingSpace,
+        preserve: bool,
+        target: &str,
+        linear: Option<bool>,
+        bits: Option<u8>,
+    ) -> Option<bae_color::ColorSpace> {
+        use bae_color::TransferFunction as Curve;
+        if working.ocio.is_some() || !working.is_managed() {
+            return None;
+        }
+        let space = if preserve {
+            working.buffer_space()?
+        } else {
+            let space = if target.is_empty() {
+                working.space.clone()?
+            } else {
+                bae_color::ae_working_space(target)?
+            };
+            if self.float_output(bits) || linear == Some(true) {
+                space.linearized()?
+            } else {
+                space
+            }
+        };
+        if !matches!(self, Self::Png | Self::Jpeg | Self::Tiff | Self::Exr) {
+            self.movie_codes(&space)?;
+            return Some(space);
+        }
+        space.gamut()?;
+        match space.transfer()? {
+            Curve::Linear | Curve::Gamma(_) | Curve::Srgb | Curve::Rec709 | Curve::Romm => {
+                Some(space)
+            }
+            _ => None,
+        }
+    }
+
+    /// These formats lock Convert To Linear Light to On for 32 bpc.
+    pub fn float_output(self, bits: Option<u8>) -> bool {
+        self == Self::Exr || self == Self::Tiff && bits == Some(32)
     }
 
     /// The compression used when none is given.
     pub fn default_compression(self) -> &'static str {
         match self {
             Self::Png => "fast",
-            Self::Tiff => "none",
+            Self::Tiff | Self::Targa => "none",
             Self::Jpeg => "90",
             Self::Exr => "zip",
             _ => "default",
@@ -1291,8 +1609,12 @@ impl ExportAlpha {
 /// What an export writes and how (AE's output module).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExportSettings {
+    /// Render Settings' rectangular sampling cells, before output geometry.
+    pub grid: Option<crate::DisplayGrid>,
     /// Format.
     pub format: ExportFormat,
+    /// Private flattened data for the selected movie module.
+    pub writer_options: Vec<u8>,
     /// Output file; for sequences a pattern whose first run of `#` in the file
     /// name is the frame number (`out_####.png`, AE's `out_[####].png`), else
     /// `_####` is added.
@@ -1309,6 +1631,16 @@ pub struct ExportSettings {
     /// up from it; `None`: the comp frame number (AE's Use Comp Frame
     /// Number).
     pub start_number: Option<i64>,
+    /// Output Color Space ([`output_color_in`]); empty: the working space.
+    pub color_space: String,
+    /// Keep working buffer values in color-managed projects.
+    pub preserve_rgb: bool,
+    /// Embed the output RGB profile or the corresponding movie color tags.
+    pub embed_profile: bool,
+    /// RGB output profile outside OCIO. Empty means the working space.
+    pub output_profile: String,
+    /// Convert to linear light. None keeps the original floating-point output rule.
+    pub linear_light: Option<bool>,
     /// Encoder threads for image sequences; `None`: one per core.
     pub threads: Option<usize>,
     /// Maximum number of GPU frames awaiting readback.
@@ -1318,6 +1650,9 @@ pub struct ExportSettings {
     /// Movies: average bit rate in bits per second (AE's H.264 "target
     /// bitrate"); `None`: the encoder's default. Ignored for image sequences.
     pub bit_rate: Option<u64>,
+    /// H.264 / HEVC with a `bit_rate`: AE's Bitrate Encoding ▸ CBR, the
+    /// rate held all the time, instead of VBR, 1 pass (the average).
+    pub constant_bit_rate: bool,
     /// Write uncompressed audio to QuickTime instead of AAC.
     pub pcm_audio: bool,
     /// Sound: output, rate, bits and channels.
@@ -1344,28 +1679,179 @@ pub struct ExportSettings {
     pub stop_at_unreadable: bool,
 }
 
+#[cfg(feature = "media")]
+fn rgb_profile(space: &bae_color::ColorSpace) -> Option<Vec<u8>> {
+    use bae_color::{Adaptation, math, primaries::white};
+    let gamut = space.gamut()?;
+    let adapted = Adaptation::Bradford.matrix(gamut.white, white::D50);
+    let xyz = math::mul(&adapted, &gamut.rgb_to_xyz());
+    let colorants = [0, 1, 2].map(|c| xyz.map(|row| row[c]));
+    let curve = space.transfer()?;
+    let points: Vec<u16> = if curve.is_linear() {
+        Vec::new()
+    } else {
+        (0..1024)
+            .map(|i| (curve.decode(f64::from(i) / 1023.0).clamp(0.0, 1.0) * 65535.0).round() as u16)
+            .collect()
+    };
+    Some(bae_model::icc::rgb_profile(&space.name, colorants, &points))
+}
+
 impl ExportSettings {
+    /// Build once per sequence, outside the per-frame encoder.
+    #[cfg(feature = "media")]
+    fn image_color(&self, stage: &Stage) -> Option<bae_media::ColorInfo> {
+        use bae_color::TransferFunction as Curve;
+        use bae_media::{Chromaticities, ColorInfo, ColorPrimaries, TransferFunction as Tag};
+        if !self.embed_profile || self.preserve_rgb || self.alpha == ExportAlpha::AlphaOnly {
+            return None;
+        }
+        let working = crate::input::project_working_space(stage);
+        let space = self.format.embedded_space(
+            &working,
+            self.preserve_rgb,
+            &self.output_profile,
+            self.linear_light,
+            self.bits,
+        )?;
+        let g = space.gamut()?;
+        let xy = |v: [f64; 2]| v.map(|c| c as f32);
+        let primaries = ColorPrimaries::from_chromaticities(Chromaticities {
+            red: xy(g.red),
+            green: xy(g.green),
+            blue: xy(g.blue),
+            white: xy(g.white),
+        });
+        let transfer = match space.transfer()? {
+            Curve::Linear => Tag::Linear,
+            Curve::Srgb => Tag::Srgb,
+            Curve::Rec709 | Curve::Gamma(2.4) => Tag::Bt709,
+            Curve::Gamma(g) => Tag::Gamma(g as f32),
+            _ => Tag::Unspecified,
+        };
+        Some(ColorInfo {
+            primaries,
+            transfer,
+            icc_profile: Some(rgb_profile(&space)?.into()),
+            ..ColorInfo::srgb()
+        })
+    }
+
+    /// Keep the encoder's original HD/SD defaults unless the module requests
+    /// embedded color. Use the same matrix for encoding and for the tags.
+    #[cfg(feature = "media")]
+    fn tag_movie(&self, stage: &Stage, encode: &mut bae_media::EncodeSettings) {
+        if !self.embed_profile || self.preserve_rgb || self.alpha == ExportAlpha::AlphaOnly {
+            return;
+        }
+        let working = crate::input::project_working_space(stage);
+        if let Some(space) = self.format.embedded_space(
+            &working,
+            self.preserve_rgb,
+            &self.output_profile,
+            self.linear_light,
+            self.bits,
+        ) && let Some([p, t, m]) = self.format.movie_codes(&space)
+        {
+            encode.color = bae_media::ColorInfo::from_cicp(p, t, m, m == 0);
+        }
+    }
+
+    /// Preflight without building display LUTs on the UI thread.
+    pub fn validate_output_target(&self, stage: &Stage) -> Result<(), &str> {
+        if self.preserve_rgb || (self.color_space.is_empty() && self.output_profile.is_empty()) {
+            return Ok(());
+        }
+        let working = crate::input::project_working_space(stage);
+        if let Some(name) = &working.ocio {
+            let chosen = self.color_space.as_str();
+            if !chosen.is_empty() {
+                let config = bae_color::ocio::config(name).map_err(|_| chosen)?;
+                let source = working.space.as_ref().ok_or(chosen)?;
+                if !config.can_output(&source.name, chosen) {
+                    return Err(chosen);
+                }
+            }
+        } else if !self.output_profile.is_empty() {
+            self.output_transform(stage)?;
+        }
+        Ok(())
+    }
+
+    /// Resolve explicit output targets before writing any file. The two
+    /// engines have separate namespaces, even for apparently identical names.
+    pub fn output_transform(
+        &self,
+        stage: &Stage,
+    ) -> Result<Option<bae_color::ColorTransform>, &str> {
+        let working = crate::input::project_working_space(stage);
+        let float = self.format.float_output(self.bits);
+        if self.preserve_rgb && working.is_managed() {
+            return Ok(None);
+        }
+        if let Some(name) = &working.ocio {
+            let chosen = self.color_space.as_str();
+            if chosen.is_empty() {
+                return Ok(None);
+            }
+            let config = bae_color::ocio::config(name).map_err(|_| chosen)?;
+            let source = working.space.as_ref().ok_or(chosen)?;
+            let transform = config.into_output(&source.name, chosen).ok_or(chosen)?;
+            return Ok((!transform.is_identity()).then_some(transform));
+        }
+        if !working.is_managed() || self.output_profile.is_empty() {
+            let linear = if working.is_managed() {
+                float || self.linear_light == Some(true)
+            } else {
+                float
+            };
+            return Ok(output_color_in(stage, linear, ""));
+        }
+        let name = self.output_profile.as_str();
+        if name.starts_with("ocio:") {
+            return Err(name);
+        }
+        let mut target = bae_color::ae_working_space(name)
+            .filter(|space| space.gamut().is_some())
+            .ok_or(name)?;
+        if float || self.linear_light == Some(true) {
+            target = target.linearized().ok_or(name)?;
+        }
+        let transform = bae_color::ColorContext::new(working)
+            .output_transform(&target)
+            .map_err(|_| name)?;
+        Ok((!transform.is_identity()).then_some(transform))
+    }
+
     /// Settings with defaults for `format` writing to `path`.
     pub fn new(format: ExportFormat, path: impl Into<PathBuf>) -> Self {
         Self {
             format,
+            writer_options: Vec::new(),
             path: path.into(),
             compression: None,
             bits: None,
             start_number: None,
+            color_space: String::new(),
+            preserve_rgb: false,
+            embed_profile: false,
+            output_profile: String::new(),
+            linear_light: None,
             threads: None,
             frames_in_flight: READBACK_DEPTH,
             alpha: ExportAlpha::default(),
             bit_rate: None,
+            constant_bit_rate: false,
             pcm_audio: format.is_quicktime(),
             audio: ExportAudioFormat {
-                output: if format == ExportFormat::Wav {
+                output: if format.is_audio() {
                     AudioOutput::On
                 } else {
                     AudioOutput::Auto
                 },
                 ..ExportAudioFormat::default()
             },
+            grid: None,
             resize: None,
             crop: [0; 4],
             audio_block: Time::ONE_SECOND,
@@ -1375,11 +1861,16 @@ impl ExportSettings {
         }
     }
 
+    fn before_crop(&self, rendered: [u32; 2]) -> [u32; 2] {
+        let sampled = self.grid.map_or(rendered, crate::DisplayGrid::size);
+        self.resize.map_or(sampled, |r| r.size)
+    }
+
     /// The crop applied to frames rendered at `rendered` pixels: the output
     /// module's, and for H.264 and HEVC, which need even sizes, the last
     /// column or row of an odd one (AE writes 641 × 359 as 640 × 358).
     fn final_crop(&self, rendered: [u32; 2]) -> [i32; 4] {
-        let [w, h] = self.resize.map_or(rendered, |r| r.size);
+        let [w, h] = self.before_crop(rendered);
         let [top, left, mut bottom, mut right] = self.crop;
         if matches!(
             self.format,
@@ -1401,7 +1892,7 @@ impl ExportSettings {
     /// The size written for frames rendered at `rendered` pixels: resized,
     /// then cropped (AE's Final Size); `None` when the crop leaves nothing.
     pub fn final_size(&self, rendered: [u32; 2]) -> Option<[u32; 2]> {
-        let [w, h] = self.resize.map_or(rendered, |r| r.size);
+        let [w, h] = self.before_crop(rendered);
         let [top, left, bottom, right] = self.final_crop(rendered).map(i64::from);
         let w = i64::from(w) - left - right;
         let h = i64::from(h) - top - bottom;
@@ -1414,19 +1905,24 @@ impl ExportSettings {
         #[cfg(feature = "media")]
         {
             let pcm = |bits: u16| bae_media::pcm::Pcm::from_bits(bits).is_some();
-            if self.format == ExportFormat::Wav {
+            if self.format.is_audio() {
                 if self.bits.is_some_and(|b| !pcm(u16::from(b)))
                     || !pcm(self.audio.bits)
                     || !(1..=2).contains(&self.audio.channels)
                     || self.audio.rate == 0
-                    || self
-                        .compression
-                        .as_deref()
-                        .is_some_and(|c| !matches!(c, "none" | "default"))
+                    || self.format == ExportFormat::Aiff && self.audio.bits == 32
+                    || matches!(self.format, ExportFormat::M4a | ExportFormat::Mp3)
+                        && !matches!(self.audio.rate, 44100 | 48000)
+                    || self.compression.as_deref().is_some_and(|c| {
+                        !matches!(c, "none" | "default")
+                            && !bae_media::wav::bitrates(self.format.name(), self.audio.channels)
+                                .contains(&c)
+                    })
                 {
-                    return Err(RenderError::Other(
-                        "WAV is mono or stereo 8, 16, 24 or 32-bit uncompressed PCM".into(),
-                    ));
+                    return Err(RenderError::Other(format!(
+                        "invalid {} audio settings",
+                        self.format.name()
+                    )));
                 }
                 return Ok(());
             }
@@ -1533,6 +2029,8 @@ fn media_error(error: bae_media::MediaError) -> RenderError {
     match error {
         bae_media::MediaError::Write { path, source } => RenderError::Write { path, source },
         bae_media::MediaError::Unanswered { path } => RenderError::Unanswered { path },
+        bae_media::MediaError::UnverifiedMovie { path } => RenderError::UnverifiedMovie { path },
+        bae_media::MediaError::RejectedBitRate => RenderError::RejectedBitRate,
         bae_media::MediaError::EncodeSize {
             codec,
             width,
@@ -1541,6 +2039,8 @@ fn media_error(error: bae_media::MediaError) -> RenderError {
             codec,
             size: [width, height],
         },
+        #[cfg(target_os = "linux")]
+        bae_media::MediaError::NoEncoder(why) => RenderError::NoEncoder(why),
         error => RenderError::Other(error.to_string()),
     }
 }
@@ -1568,8 +2068,16 @@ fn encode_settings(
     };
     let format = settings.format;
     let codec = match format {
-        ExportFormat::Wav => return Err(RenderError::Other("WAV uses the audio encoder".into())),
+        ExportFormat::Installed(_) => VideoCodec::Installed,
+        ExportFormat::Wav | ExportFormat::Aiff | ExportFormat::Mp3 | ExportFormat::M4a => {
+            return Err(RenderError::Other("audio only".into()));
+        }
         ExportFormat::Png => VideoCodec::Png,
+        ExportFormat::Avi => VideoCodec::Avi,
+        ExportFormat::Psd => VideoCodec::Psd,
+        ExportFormat::Dpx | ExportFormat::Cineon => VideoCodec::Film {
+            cineon: format == ExportFormat::Cineon,
+        },
         ExportFormat::Tiff => VideoCodec::Tiff(match level {
             None | Some("none") => TiffCompression::None,
             Some("lzw") => TiffCompression::Lzw,
@@ -1583,6 +2091,13 @@ fn encode_settings(
                 })
                 .ok_or_else(|| bad("jpeg (quality 1-100)"))?,
         ),
+        ExportFormat::Targa => VideoCodec::Targa {
+            rle: match level {
+                None | Some("none") => false,
+                Some("rle") => true,
+                Some(_) => return Err(bad("tga (none | rle)")),
+            },
+        },
         ExportFormat::Exr => VideoCodec::Exr(match level {
             None => ExrCompression::default(),
             Some("none") => ExrCompression::None,
@@ -1603,12 +2118,26 @@ fn encode_settings(
         }),
         ExportFormat::H264 | ExportFormat::QuickTimeH264 => VideoCodec::H264,
         ExportFormat::Hevc | ExportFormat::QuickTimeHevc => VideoCodec::Hevc,
+        ExportFormat::ProResProxy => VideoCodec::ProRes(ProResProfile::Proxy),
+        ExportFormat::ProResLt => VideoCodec::ProRes(ProResProfile::Lt),
         ExportFormat::ProRes422 => VideoCodec::ProRes(ProResProfile::Standard),
         ExportFormat::ProRes => VideoCodec::ProRes(ProResProfile::Hq),
         ExportFormat::ProRes4444 => VideoCodec::ProRes(ProResProfile::P4444),
+        ExportFormat::ProRes4444Xq => VideoCodec::ProRes(ProResProfile::P4444Xq),
         ExportFormat::QuickTimeAnimation => VideoCodec::Animation,
+        ExportFormat::Gif => {
+            let (dither, plays) = ExportFormat::gif_options(level)
+                .ok_or_else(|| bad("gif (plain:plays | dither:plays)"))?;
+            VideoCodec::Gif { plays, dither }
+        }
     };
     let mut encode = EncodeSettings::new(path, codec, size[0], size[1], rate);
+    if let ExportFormat::Installed(key) = format {
+        encode.writer = Some(Box::new(bae_media::export::WriterSettings {
+            id: key.writer().id().into(),
+            options: settings.writer_options.clone(),
+        }));
+    }
     encode.hardware_prores = settings.hardware_prores;
     match (format, level) {
         (ExportFormat::Png, Some(level)) => {
@@ -1624,9 +2153,9 @@ fn encode_settings(
                     )?),
                 };
         }
-        (format, Some(_)) if !format.is_image() => {
+        (format, Some(_)) if !format.is_image() && format != ExportFormat::Gif => {
             return Err(RenderError::Other(
-                "compression applies to png, tiff, jpeg and exr".into(),
+                "compression applies to png, tiff, jpeg, tga and exr".into(),
             ));
         }
         _ => {}
@@ -1647,13 +2176,13 @@ fn encode_settings(
         // RGB output shows the comp background, like AE.
         encode.alpha = AlphaMode::Opaque;
     }
-    if format == ExportFormat::Exr && encode.alpha == AlphaMode::Straight {
-        // OpenEXR colour is premultiplied by definition (AE offers nothing else).
-        encode.alpha = AlphaMode::Premultiplied;
-    }
+    // Choose before readback: unmatting an 8-bit premultiplied pixel
+    // afterwards would already have lost the colour at soft edges.
+    encode.alpha = encode.file_alpha();
     encode.threads = settings.threads;
     if !format.is_image() {
         encode.bit_rate = settings.bit_rate;
+        encode.constant_bit_rate = settings.constant_bit_rate;
     }
     encode.start_number = start_number;
     encode.validate().map_err(media_error)?;
@@ -1673,6 +2202,8 @@ enum Sink {
         alpha: ExportAlpha,
         /// Image sequences: file naming.
         pattern: Option<bae_media::export::SequencePattern>,
+        /// A constant bit rate was asked for and the encoder has none.
+        no_constant_bit_rate: bool,
     },
     /// One image file, written on this thread.
     #[cfg(feature = "media")]
@@ -1699,6 +2230,8 @@ enum Sink {
 /// What a sink wrote.
 #[derive(Clone, Copy, Debug, Default)]
 struct SinkReport {
+    /// Target passed to the encoder, in bits per second.
+    bit_rate: Option<u64>,
     files: usize,
     encode: Duration,
     write: Duration,
@@ -1706,6 +2239,8 @@ struct SinkReport {
     threads: usize,
     /// Copying frames out of staging buffers on the encoder thread.
     copy: Duration,
+    /// A constant bit rate was asked for and the encoder has none.
+    no_constant_bit_rate: bool,
 }
 
 /// The timecode the composition shows at the first frame of `job`, which a
@@ -1764,7 +2299,7 @@ impl Sink {
                 },
             };
             if settings.format.is_image() && !sequence {
-                let encode = encode_settings(
+                let mut encode = encode_settings(
                     settings,
                     float_project,
                     &settings.path,
@@ -1772,6 +2307,9 @@ impl Sink {
                     job.rate,
                     first,
                 )?;
+                if let Some(color) = settings.image_color(job.stage) {
+                    encode.color = color;
+                }
                 return Ok(Sink::Image {
                     format: readback(bae_media::export::sequence_input_format(&encode).0),
                     alpha: alpha_for(&encode),
@@ -1787,12 +2325,25 @@ impl Sink {
             };
             let mut encode =
                 encode_settings(settings, float_project, &path, size, job.rate, first)?;
+            if matches!(
+                settings.format,
+                ExportFormat::Gif | ExportFormat::Installed(_)
+            ) {
+                encode.frames = Some(job.times.len() as u64);
+            }
+            if settings.format.is_image() {
+                if let Some(color) = settings.image_color(job.stage) {
+                    encode.color = color;
+                }
+            } else {
+                settings.tag_movie(job.stage, &mut encode);
+            }
             if settings.format.is_quicktime() {
                 encode.start_timecode = start_timecode(job);
                 encode.frames = Some(job.times.len() as u64);
             }
             let output = settings.audio.output;
-            let audio = if settings.format.is_image() || output == AudioOutput::Off {
+            let audio = if !settings.format.carries_audio() || output == AudioOutput::Off {
                 None
             } else {
                 // On: a silent track when the comp has no audio.
@@ -1801,11 +2352,11 @@ impl Sink {
             };
             if audio.is_some() {
                 let format = settings.audio;
-                // Animation movies are written without a platform encoder:
-                // their sound is always PCM.
                 let pcm = (settings.pcm_audio && settings.format.is_quicktime())
-                    || settings.format == ExportFormat::QuickTimeAnimation;
-                let codec = if pcm {
+                    || settings.format.only_pcm();
+                let codec = if settings.format == ExportFormat::Avi {
+                    bae_media::pcm::Pcm::Int16.codec()
+                } else if pcm {
                     bae_media::pcm::Pcm::from_bits(format.bits)
                         .unwrap_or(bae_media::pcm::Pcm::Int16)
                         .codec()
@@ -1827,6 +2378,9 @@ impl Sink {
                 }
             };
             let encoder = encoders.create(&encode).map_err(media_error)?;
+            encode.bit_rate = encoder.settings().bit_rate;
+            let no_constant_bit_rate =
+                encode.constant_bit_rate && !encoder.settings().constant_bit_rate;
             let format = encoder
                 .input_format()
                 .map_or(ReadbackFormat::Rgba8, |(format, _)| readback(format));
@@ -1848,6 +2402,7 @@ impl Sink {
                 alpha: alpha_for(&encode),
                 settings: encode,
                 format,
+                no_constant_bit_rate,
             })
         }
         #[cfg(not(feature = "media"))]
@@ -1974,7 +2529,12 @@ impl Sink {
         let _ = frames;
         match self {
             #[cfg(feature = "media")]
-            Sink::Encoder { thread, .. } => {
+            Sink::Encoder {
+                thread,
+                settings,
+                no_constant_bit_rate,
+                ..
+            } => {
                 let EncoderOutput { output, copy } = thread.finish()?;
                 // Movie encoders do not count bytes: take the file sizes.
                 let bytes = match output.stats.bytes {
@@ -1987,22 +2547,26 @@ impl Sink {
                     bytes => bytes,
                 };
                 Ok(SinkReport {
+                    bit_rate: settings.bit_rate,
                     files: output.files.len(),
                     encode: output.stats.encode,
                     write: output.stats.write,
                     bytes,
                     threads: output.stats.threads,
                     copy,
+                    no_constant_bit_rate,
                 })
             }
             #[cfg(feature = "media")]
             Sink::Image { stats, .. } => Ok(SinkReport {
+                bit_rate: None,
                 files: frames,
                 encode: stats.encode,
                 write: stats.write,
                 bytes: stats.bytes,
                 threads: 1,
                 copy: Duration::ZERO,
+                no_constant_bit_rate: false,
             }),
             #[cfg(not(feature = "media"))]
             Sink::Png {
@@ -2011,12 +2575,14 @@ impl Sink {
                 files,
                 ..
             } => Ok(SinkReport {
+                bit_rate: None,
                 files: files.len(),
                 encode,
                 write: Duration::ZERO,
                 bytes,
                 threads: 1,
                 copy: Duration::ZERO,
+                no_constant_bit_rate: false,
             }),
         }
     }
@@ -2184,16 +2750,62 @@ pub struct ExportReport {
     /// bars (a missing file, a codec the system lacks, a frame the decoder
     /// failed on). Each is also among the warnings.
     pub failed_footage: Vec<FailedFootage>,
+    /// Characters that are missing in the pictures of text layers. Each is also among the
+    /// warnings.
+    pub undrawn_text: Vec<crate::UndrawnText>,
     /// Stopped through the cancel flag: `frames` are the ones rendered before
     /// (all written), the rest of the range was not rendered.
     pub stopped: bool,
+    /// Bitrate Encoding ▸ CBR was asked for and this computer's encoder has
+    /// no constant bit rate: the movie is VBR. Also among the warnings
+    /// ([`NO_CONSTANT_BIT_RATE`]).
+    pub no_constant_bit_rate: bool,
+    /// The encoder needed a lower target than the one in the output module.
+    pub bit_rate_limit: Option<BitRateLimit>,
 }
+
+/// A movie exported at a reduced target bit rate.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BitRateLimit {
+    /// Output frame rate.
+    pub rate: FrameRate,
+    /// Target used, in bits per second.
+    pub target: u64,
+}
+
+impl BitRateLimit {
+    /// Shared by the command line and the queue's translation tables.
+    pub const WARNING: (&str, &str) = if cfg!(target_os = "macos") {
+        (
+            "This Mac's encoder was limited to {mbps} Mbps at {fps} fps",
+            "这台 Mac 的编码器在 {fps} 帧下最高按 {mbps} Mbps 导出",
+        )
+    } else {
+        (
+            "This computer's encoder was limited to {mbps} Mbps at {fps} fps",
+            "这台电脑的编码器在 {fps} 帧下最高按 {mbps} Mbps 导出",
+        )
+    };
+
+    /// Fill the translated warning with the output rate, not render speed.
+    pub fn message(self, translated: &str) -> String {
+        let fps = (self.rate.as_f64() * 1000.0).round() / 1000.0;
+        translated
+            .replace("{fps}", &fps.to_string())
+            .replace("{mbps}", &(self.target / 1_000_000).to_string())
+    }
+}
+
+/// The warning of an export whose encoder has no constant bit rate
+/// ([`ExportReport::no_constant_bit_rate`]).
+pub const NO_CONSTANT_BIT_RATE: &str =
+    "this computer's encoder has no constant bit rate: the movie was written as VBR";
 
 /// An effect left out of some frames of an export ([`ExportReport`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FailedEffect {
     /// The effect's name; the layer's path where the message is
-    /// [`crate::error::TOO_MANY_SHAPES`].
+    /// [`crate::error::TOO_MANY_SHAPES`] or [`crate::error::DRAWN_COARSER`].
     pub effect: String,
     /// What went wrong.
     pub message: String,
@@ -2213,6 +2825,17 @@ impl FailedEffect {
                 self.effect, self.message
             );
         }
+        if self.message == crate::error::DRAWN_COARSER {
+            let frames = frames_text(&self.frames);
+            return format!("layer {} in {frames}: {}", self.effect, self.message);
+        }
+        if self.message == crate::error::STYLES_NEED_A_CARD {
+            let frames = frames_text(&self.frames);
+            return format!(
+                "layer {} lacks styles in {frames}: {}",
+                self.effect, self.message
+            );
+        }
         format!(
             "effect “{}” could not render {} and was left out of them: {}",
             self.effect,
@@ -2223,7 +2846,7 @@ impl FailedEffect {
 }
 
 /// An effect that drew some frames of an export with fewer pictures than its
-/// settings ask for ([`ExportReport`]).
+/// settings ask for, or without its own motion blur ([`ExportReport`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShortEffect {
     /// The effect, the fewest pictures it had in a frame and the most it
@@ -2236,8 +2859,16 @@ pub struct ShortEffect {
 impl ShortEffect {
     /// The warning that says so: `effect “Echo” used 43 of the 60
     /// pictures its settings ask for on frames 0–2: GPU memory has no room
-    /// for more`.
+    /// for more`; or that its own motion blur is missing.
     pub fn warning(&self) -> String {
+        if self.shortage.own_blur {
+            return format!(
+                "effect “{}” was drawn without the motion blur it makes itself on {}: the \
+                 plug-in stopped when it drew it",
+                self.shortage.name,
+                frames_text(&self.frames)
+            );
+        }
         format!(
             "effect “{}” used {} of the {} pictures its settings ask for on {}: GPU memory has \
              no room for more",
@@ -2438,14 +3069,27 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// Starts reading `rendered` back, `pending`'s picture.
-    fn submit(&mut self, renderer: &mut Renderer, rendered: &RenderedFrame, pending: Pending) {
+    /// Starts reading `rendered` back, `pending`'s picture. Without memory for that all that
+    /// is only kept for later goes first; then the export stops.
+    fn submit(
+        &mut self,
+        renderer: &mut Renderer,
+        rendered: &RenderedFrame,
+        pending: Pending,
+    ) -> Result<(), RenderError> {
         let sink = self.sink.as_ref().expect("created with the first frame");
         let alpha = sink.alpha().output(pending.comp.background);
         let format = sink.readback_format();
-        self.readback
-            .submit(renderer, rendered, alpha, format, pending.index as u64);
+        let tag = pending.index as u64;
+        let first = (self.readback).submit(renderer, rendered, alpha, format, tag);
+        if let Err(RenderError::NoMemory(_)) = first {
+            renderer.make_room()?;
+            (self.readback).submit(renderer, rendered, alpha, format, tag)?;
+        } else {
+            first?;
+        }
         self.pending.push_back(pending);
+        Ok(())
     }
 }
 
@@ -2528,7 +3172,7 @@ fn redraw(
         let rendered = render_frame(renderer, evaluator, job, &pending.comp, pending.index, None)?;
         let number = pending.frame.unwrap_or(pending.index as i64);
         run.note_bars(&rendered, number, job.settings)?;
-        run.submit(renderer, &rendered, pending);
+        run.submit(renderer, &rendered, pending)?;
     }
     Ok(())
 }
@@ -2578,6 +3222,10 @@ struct Ahead<'a> {
 }
 
 impl crate::graph::CompFrames for Ahead<'_> {
+    fn fixed_layer(&self, layer: &PrimPath, solid: bool) -> bool {
+        self.inner.fixed_layer(layer, solid)
+    }
+
     fn parameter_keys(&self, effect: &PrimPath, ids: &[u32]) -> Vec<crate::effect::ParameterKeys> {
         self.inner.parameter_keys(effect, ids)
     }
@@ -2626,6 +3274,10 @@ impl crate::graph::CompFrames for Ahead<'_> {
         self.inner.animated_controls(effect, ids)
     }
 
+    fn moves(&self, mask: &PrimPath) -> bool {
+        self.inner.moves(mask)
+    }
+
     fn parameters_at(
         &mut self,
         effect: &crate::RenderEffect,
@@ -2669,15 +3321,24 @@ impl crate::graph::CompFrames for Ahead<'_> {
 
 /// Of `depth` frames under way, how many may be left when the next is drawn: while memory
 /// is tight and nothing else gives way (`bae_media::memory`), so many that there are two;
-/// none while Windows has some of it moved out of the graphics card.
-fn left_under_way(depth: usize) -> usize {
+/// none while Windows has some of it moved out of the graphics card, or BAE itself for want
+/// of room, and none where there is only room for one frame, with `now` under way and `drawn`
+/// done.
+fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
     #[cfg(feature = "media")]
-    if bae_media::memory::moved_away() {
+    if bae_media::memory::preview_limit() >= bae_media::memory::PreviewLimit::OneFrame
+        || bae_media::memory::moved_away()
+        || bae_media::memory::borrows_much()
+    {
         return 0;
     }
     #[cfg(feature = "media")]
     if bae_media::memory::still_tight() {
         return (depth - 1).min(1);
+    }
+    #[cfg(feature = "media")]
+    if bae_media::memory::frames_with_room(depth, now, drawn as u64) == 1 {
+        return 0;
     }
     depth - 1
 }
@@ -2701,6 +3362,9 @@ pub fn export_frames(
     on_frame: &mut dyn FnMut(&ExportedFrame),
 ) -> Result<ExportReport, RenderError> {
     renderer.set_continuous(true);
+    let _exporting = bae_gpu::level::exporting();
+    #[cfg(feature = "media")]
+    bae_media::memory::fit_rendered();
     let mut export = || export_continuous(renderer, evaluator, job, cancel, on_frame);
     // What macOS' decoders and encoders leave with this thread goes with the
     // export: a render queue makes all of its movies on one (#1787).
@@ -2722,9 +3386,9 @@ fn export_continuous(
     let started = Instant::now();
     replaced::check_sources(&*evaluator, job)?;
     #[cfg(feature = "media")]
-    if job.settings.format == ExportFormat::Wav {
+    if job.settings.format.is_audio() {
         job.settings.validate(job.rate, job.request)?;
-        return export_wav(&*evaluator, job, cancel.map(|c| &**c), on_frame);
+        return export_sound(&*evaluator, job, cancel.map(|c| &**c), on_frame);
     }
     // More than one frame, or one comp frame whose image file name has a `#`
     // run (AE numbers it too, #207); otherwise a single still image.
@@ -2733,11 +3397,15 @@ fn export_continuous(
             && has_frame_run(&job.settings.path)
             && job.times.first().is_some_and(|(frame, _)| frame.is_some()));
     let float_work = renderer.work_format(job.request) == wgpu::TextureFormat::Rgba32Float;
-    let depth = job.settings.frames_in_flight.clamp(1, READBACK_DEPTH);
+    let most = READBACK_DEPTH.min(bae_gpu::level::now().frames);
+    let depth = job.settings.frames_in_flight.clamp(1, most);
     let mut readback = ExportReadback::new(renderer.gpu().clone(), depth);
-    let float_output = job.settings.format == ExportFormat::Exr
-        || (job.settings.format == ExportFormat::Tiff && job.settings.bits == Some(32));
-    readback.set_output_color(output_color(job.stage, float_output).as_ref());
+    readback.grid = job.settings.grid;
+    let transform = job
+        .settings
+        .output_transform(job.stage)
+        .map_err(|name| RenderError::Other(format!("Unavailable output color space: {name}")))?;
+    readback.set_output_color(transform.as_ref());
     let mut run = Run {
         start_number: job.settings.start_number,
         readback,
@@ -2754,6 +3422,7 @@ fn export_continuous(
     let mut failures: std::collections::BTreeMap<crate::effect::EffectFailure, Vec<i64>> =
         std::collections::BTreeMap::new();
     let mut short_effects: Vec<ShortEffect> = Vec::new();
+    let mut undrawn_text: Vec<crate::UndrawnText> = Vec::new();
     let mut stopped = false;
     // sampleImage: export waits for the sampled pixels (the preview never does).
     let mut samples = Arc::new(bae_anim::ImageSamples::new());
@@ -2773,9 +3442,23 @@ fn export_continuous(
                 stopped = true;
                 break;
             }
-            let at = |error: RenderError| match frame {
-                Some(f) => RenderError::Other(format!("frame {f}: {error}")),
-                None => error,
+            let at = |error: RenderError| match (frame, error) {
+                (&Some(frame), RenderError::NoMemory(who)) => {
+                    RenderError::NoMemoryAt { frame, who }
+                }
+                (
+                    &frame,
+                    RenderError::LayerTooLarge {
+                        layer, size, limit, ..
+                    },
+                ) => RenderError::LayerTooLarge {
+                    layer,
+                    frame,
+                    size,
+                    limit,
+                },
+                (Some(f), error) => RenderError::Other(format!("frame {f}: {error}")),
+                (None, error) => error,
             };
             let t0 = Instant::now();
             let mut early_warnings = Vec::new();
@@ -2823,7 +3506,8 @@ fn export_continuous(
             let eval = t0.elapsed();
             // Back-pressure belongs before submitting the next frame. A full
             // staging ring already represents the requested in-flight limit.
-            collect(&mut run, renderer, evaluator, job, left_under_way(depth))?;
+            let left = left_under_way(depth, run.pending.len(), index);
+            collect(&mut run, renderer, evaluator, job, left)?;
             let t1 = Instant::now();
             let submissions = bae_gpu::stopped_submissions();
             let rendered = match render_frame(renderer, evaluator, job, &rc, index, cancel) {
@@ -2841,7 +3525,10 @@ fn export_continuous(
             }
             let number = frame.unwrap_or(index as i64);
             for s in &rendered.effect_shortages {
-                let known = short_effects.iter_mut().find(|e| e.shortage.path == s.path);
+                let same = |e: &&mut ShortEffect| {
+                    (&e.shortage.path, e.shortage.own_blur) == (&s.path, s.own_blur)
+                };
+                let known = short_effects.iter_mut().find(same);
                 match known {
                     Some(e) => {
                         e.shortage.used = e.shortage.used.min(s.used);
@@ -2855,6 +3542,9 @@ fn export_continuous(
                         frames: vec![number],
                     }),
                 }
+            }
+            for text in &rendered.undrawn_text {
+                crate::undrawn::add(&mut undrawn_text, text);
             }
             run.note_bars(&rendered, number, job.settings)?;
             let render = t1.elapsed();
@@ -2910,7 +3600,7 @@ fn export_continuous(
                 draws: rendered.stats.draws,
                 draw_calls: rendered.stats.draw_calls,
             };
-            run.submit(renderer, &rendered, pending);
+            run.submit(renderer, &rendered, pending).map_err(at)?;
             drop(rendered);
             let left = if depth == 1 { 0 } else { depth };
             collect(&mut run, renderer, evaluator, job, left)?;
@@ -2963,6 +3653,10 @@ fn export_continuous(
     // them.
     warnings.retain(|w| !w.contains("colour bars are drawn"));
     warnings.extend(failed_footage.iter().map(FailedFootage::warning));
+    warnings.extend(undrawn_text.iter().map(crate::UndrawnText::warning));
+    if written.no_constant_bit_rate {
+        warnings.push(NO_CONSTANT_BIT_RATE.to_owned());
+    }
     Ok(ExportReport {
         frames: run.frames,
         stats,
@@ -2970,13 +3664,440 @@ fn export_continuous(
         failed_effects,
         short_effects,
         failed_footage,
+        undrawn_text,
         stopped,
+        no_constant_bit_rate: written.no_constant_bit_rate,
+        bit_rate_limit: written
+            .bit_rate
+            .filter(|&b| job.settings.bit_rate.is_some_and(|asked| b < asked))
+            .map(|target| BitRateLimit {
+                rate: job.rate,
+                target,
+            }),
     })
+}
+
+#[cfg(all(test, feature = "media"))]
+mod writer_tests {
+    use super::*;
+    use bae_media::{
+        AlphaMode, CpuFrame, EncodeOutput, EncodeSettings, Encoder, MediaError, PixelFormat,
+        VideoCodec,
+    };
+
+    struct Borrowed(EncodeSettings, u64);
+
+    impl Encoder for Borrowed {
+        fn settings(&self) -> &EncodeSettings {
+            &self.0
+        }
+
+        fn push_mapped_rows(
+            &mut self,
+            format: PixelFormat,
+            alpha: AlphaMode,
+            size: [u32; 2],
+            stride: usize,
+            bytes: &[u8],
+        ) -> Result<bool, MediaError> {
+            assert_eq!(format, PixelFormat::Rgba8);
+            assert_eq!(alpha, AlphaMode::Straight);
+            assert_eq!((size, stride), ([3, 2], 256));
+            assert_eq!(bytes[11], 37);
+            assert_eq!(bytes[stride], 19);
+            self.1 += 1;
+            Ok(true)
+        }
+
+        fn push_frame(&mut self, _: &CpuFrame) -> Result<(), MediaError> {
+            panic!("a second, tightly packed frame was allocated")
+        }
+
+        fn frames_written(&self) -> u64 {
+            self.1
+        }
+
+        fn finish(self: Box<Self>) -> Result<EncodeOutput, MediaError> {
+            Ok(EncodeOutput {
+                frames: self.1,
+                ..Default::default()
+            })
+        }
+
+        fn abort(self: Box<Self>) {}
+    }
+
+    #[test]
+    fn installed_movie_writer_borrows_and_returns_padded_gpu_rows() {
+        let Some(gpu) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        let buffer = gpu.device().create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 512,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut rows = [0; 512];
+        rows[11] = 37;
+        rows[256] = 19;
+        gpu.queue().write_buffer(&buffer, 0, &rows);
+        gpu.queue().submit([]);
+        let (mapped, ready) = std::sync::mpsc::channel();
+        buffer.map_async(wgpu::MapMode::Read, .., move |result| {
+            mapped.send(result).unwrap()
+        });
+        gpu.device()
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        ready.try_recv().unwrap().unwrap();
+        let (recycle, returned) = std::sync::mpsc::channel();
+        let frame = MappedFrame {
+            staging: Some(Staging { buffer, size: 512 }),
+            recycle,
+            padded_bytes_per_row: 256,
+            width: 3,
+            height: 2,
+            format: ReadbackFormat::Rgba8,
+            alpha: OutputAlpha::Straight,
+            tag: 0,
+            wait: Duration::ZERO,
+        };
+        let settings = EncodeSettings::new(
+            "test.mov",
+            VideoCodec::Installed,
+            3,
+            2,
+            bae_model::FrameRate::FPS_24,
+        );
+        let mut thread = EncoderThread::spawn(Box::new(Borrowed(settings, 0)), None, None).unwrap();
+        thread.push(frame).unwrap();
+        let result = thread.finish().unwrap();
+        assert_eq!(result.output.frames, 1);
+        assert_eq!(result.copy, Duration::ZERO);
+        assert_eq!(returned.try_recv().unwrap().size, 512);
+    }
 }
 
 #[cfg(test)]
 mod ahead_tests {
     use super::*;
+
+    #[test]
+    fn unmanaged_half_gray_keeps_its_existing_float_output_gamma() {
+        let stage = Stage::new();
+        assert!(output_color(&stage, false).is_none());
+        let linear = output_color(&stage, true).unwrap().apply([0.5; 3]);
+        assert!((linear[0] - 0.18946457).abs() < 0.000001);
+    }
+
+    #[test]
+    fn output_module_preserves_managed_values_only_when_requested() {
+        use bae_model::{AuthorId, CommandRegistry, Value};
+        use serde_json::json;
+        let mut stage = Stage::new();
+        let mut settings = ExportSettings::new(ExportFormat::Tiff, "test.tif");
+        settings.bits = Some(32);
+        settings.preserve_rgb = true;
+        assert_eq!(
+            settings.output_transform(&stage).unwrap(),
+            output_color(&stage, true)
+        );
+        let reg = CommandRegistry::with_builtins();
+        let author = AuthorId::new("user:test").unwrap();
+        reg.execute(
+            &mut stage,
+            &author,
+            "prim.create",
+            json!({"path":"/project","prim_type":"Project"}),
+        )
+        .unwrap();
+        reg.execute(&mut stage,&author,"attr.set",json!({"path":"/project","attr":"working_space","value":Value::String("sRGB IEC61966-2.1".into())})).unwrap();
+        assert!(settings.output_transform(&stage).unwrap().is_none());
+        settings.preserve_rgb = false;
+        let default = settings.output_transform(&stage).unwrap();
+        assert_eq!(default, output_color(&stage, true));
+        let gray = default.unwrap().apply([0.5; 3]);
+        assert!((gray[0] - 0.21404114).abs() < 0.000001);
+    }
+
+    #[test]
+    fn linear_output_uses_the_file_depth_and_keeps_default_pixels() {
+        use bae_model::{AuthorId, CommandRegistry, Value};
+        use serde_json::json;
+        let mut stage = Stage::new();
+        let mut output = ExportSettings::new(ExportFormat::Tiff, "test.tif");
+        output.bits = Some(32);
+        output.linear_light = Some(false);
+        assert_eq!(
+            output.output_transform(&stage).unwrap(),
+            output_color(&stage, true)
+        );
+        let reg = CommandRegistry::with_builtins();
+        let author = AuthorId::new("user:test").unwrap();
+        reg.execute(
+            &mut stage,
+            &author,
+            "prim.create",
+            json!({"path":"/project","prim_type":"Project"}),
+        )
+        .unwrap();
+        reg.execute(&mut stage,&author,"attr.set",json!({"path":"/project","attr":"working_space","value":Value::String("sRGB IEC61966-2.1".into())})).unwrap();
+        for (format, bits, float) in [
+            (ExportFormat::Png, 8, false),
+            (ExportFormat::Tiff, 16, false),
+            (ExportFormat::Tiff, 32, true),
+            (ExportFormat::Exr, 16, true),
+        ] {
+            output.format = format;
+            output.bits = Some(bits);
+            output.linear_light = None;
+            assert_eq!(
+                output.output_transform(&stage).unwrap(),
+                output_color(&stage, float)
+            );
+            output.linear_light = Some(false);
+            assert_eq!(
+                output.output_transform(&stage).unwrap(),
+                output_color(&stage, float)
+            );
+            output.linear_light = Some(true);
+            assert_eq!(
+                output.output_transform(&stage).unwrap(),
+                output_color(&stage, true)
+            );
+            output.preserve_rgb = true;
+            assert!(output.output_transform(&stage).unwrap().is_none());
+            output.preserve_rgb = false;
+        }
+    }
+
+    /// Predicted file samples for a 0.5 gray patch in a linearized sRGB buffer.
+    #[test]
+    fn linearized_working_space_outputs_by_file_depth() {
+        use bae_model::{AuthorId, CommandRegistry, Value};
+        use serde_json::json;
+        let mut stage = Stage::new();
+        let reg = CommandRegistry::with_builtins();
+        let author = AuthorId::new("user:test").unwrap();
+        reg.execute(
+            &mut stage,
+            &author,
+            "prim.create",
+            json!({"path":"/project","prim_type":"Project"}),
+        )
+        .unwrap();
+        for (attr, value) in [
+            ("working_space", Value::String("sRGB IEC61966-2.1".into())),
+            ("linearize", Value::Bool(true)),
+        ] {
+            reg.execute(
+                &mut stage,
+                &author,
+                "attr.set",
+                json!({"path":"/project","attr":attr,"value":value}),
+            )
+            .unwrap();
+        }
+        for (mode, png, tiff) in [
+            (Some(false), 188, 0.5),
+            (Some(true), 128, 0.5),
+            (None, 188, 0.5),
+        ] {
+            let gray = |format, bits| {
+                let mut output = ExportSettings::new(format, "image");
+                output.bits = Some(bits);
+                output.linear_light = mode;
+                output
+                    .output_transform(&stage)
+                    .unwrap()
+                    .map_or(0.5, |t| t.apply([0.5; 3])[0])
+            };
+            assert_eq!((gray(ExportFormat::Png, 8) * 255.).round() as u8, png);
+            assert!((gray(ExportFormat::Tiff, 32) - tiff).abs() < 0.00001);
+        }
+    }
+
+    #[test]
+    fn output_profile_resolves_before_render_and_keeps_old_pixels() {
+        use bae_model::{AuthorId, CommandRegistry, Value};
+        use serde_json::json;
+        let mut stage = Stage::new();
+        let reg = CommandRegistry::with_builtins();
+        let author = AuthorId::new("user:test").unwrap();
+        reg.execute(
+            &mut stage,
+            &author,
+            "prim.create",
+            json!({"path":"/project","prim_type":"Project"}),
+        )
+        .unwrap();
+        reg.execute(&mut stage,&author,"attr.set",json!({"path":"/project","attr":"working_space","value":Value::String("sRGB IEC61966-2.1".into())})).unwrap();
+        let mut output = ExportSettings::new(ExportFormat::Png, "image.png");
+        output.color_space = "Unavailable OCIO view".into();
+        assert_eq!(
+            output.output_transform(&stage).unwrap(),
+            output_color(&stage, false)
+        );
+        output.output_profile = "image P3".into();
+        let transform = output.output_transform(&stage).unwrap().unwrap();
+        let red = transform.apply([1., 0., 0.]);
+        assert!((red[0] - 0.91749).abs() < 0.002 && red[1] > 0.19);
+        output.output_profile = "Removed".into();
+        assert_eq!(output.validate_output_target(&stage), Err("Removed"));
+        assert_eq!(output.output_transform(&stage), Err("Removed"));
+        output.preserve_rgb = true;
+        assert_eq!(output.output_transform(&stage), Ok(None));
+    }
+
+    #[cfg(feature = "media")]
+    #[test]
+    fn movie_tags_require_a_supported_space_and_output_format() {
+        let working = bae_color::WorkingSpace::managed(bae_color::builtin::SRGB);
+        let tags = |format: ExportFormat, name: &str| {
+            format.embedded_space(&working, false, name, None, None)
+        };
+        assert!(tags(ExportFormat::ProRes, "Rec.2100 PQ").is_some());
+        assert!(tags(ExportFormat::QuickTimeAnimation, "image P3").is_some());
+        assert!(tags(ExportFormat::ProRes, "Adobe RGB (1998)").is_none());
+        assert!(tags(ExportFormat::Wav, "Rec.709 Gamma 2.4").is_none());
+    }
+
+    #[cfg(feature = "media")]
+    #[test]
+    fn movie_embedding_keeps_legacy_sd_and_hd_pixels_and_tags_by_default() {
+        let mut scene = crate::fixture::SceneBuilder::new();
+        let project = scene.prim("/project", "Project").unwrap();
+        let space = bae_model::Value::String("Rec.2020 Gamma 2.4".into());
+        scene.set(&project, "working_space", space).unwrap();
+        let stage = scene.stage();
+        for height in [480, 1080] {
+            let mut output = ExportSettings::new(ExportFormat::ProRes, "file.mov");
+            let mut settings = encode_settings(
+                &output,
+                false,
+                &output.path,
+                [640, height],
+                FrameRate::FPS_24,
+                0,
+            )
+            .unwrap();
+            let legacy = settings.clone();
+            output.tag_movie(stage, &mut settings);
+            assert_eq!(settings, legacy);
+            assert_eq!(
+                output.output_transform(stage).unwrap(),
+                output_color(stage, false)
+            );
+            output.embed_profile = true;
+            output.tag_movie(stage, &mut settings);
+            assert_eq!(
+                settings.color,
+                bae_media::ColorInfo::from_cicp(9, 1, 9, false)
+            );
+            output.output_profile = "image P3".into();
+            output.tag_movie(stage, &mut settings);
+            assert_eq!(
+                settings.color,
+                bae_media::ColorInfo::from_cicp(12, 13, 1, false)
+            );
+            output.linear_light = Some(true);
+            output.tag_movie(stage, &mut settings);
+            assert_eq!(
+                settings.color,
+                bae_media::ColorInfo::from_cicp(12, 8, 1, false)
+            );
+            output.preserve_rgb = true;
+            settings = legacy.clone();
+            output.tag_movie(stage, &mut settings);
+            assert_eq!(settings, legacy);
+        }
+    }
+
+    #[cfg(feature = "media")]
+    #[test]
+    fn embedded_profile_follows_output_gamma_and_preserved_samples() {
+        let mut scene = crate::fixture::SceneBuilder::new();
+        let project = scene.prim("/project", "Project").unwrap();
+        let srgb = bae_model::Value::String("sRGB IEC61966-2.1".into());
+        scene.set(&project, "working_space", srgb).unwrap();
+        let stage = scene.stage();
+        let mut output = ExportSettings::new(ExportFormat::Png, "image.png");
+        let profile =
+            |output: &ExportSettings| output.image_color(stage).and_then(|c| c.icc_profile);
+        assert!(profile(&output).is_none());
+        let original = output.output_transform(stage).unwrap();
+        output.embed_profile = true;
+        let srgb = profile(&output).unwrap();
+        assert_eq!(output.output_transform(stage).unwrap(), original);
+        let curve = |bytes: &[u8]| {
+            let tag = bytes[132..]
+                .as_chunks::<12>()
+                .0
+                .iter()
+                .find(|entry| &entry[..4] == b"rTRC")
+                .unwrap();
+            u32::from_be_bytes(tag[4..8].try_into().unwrap()) as usize
+        };
+        let mid = curve(&srgb) + 12 + 2 * 512;
+        let light = u16::from_be_bytes(srgb[mid..mid + 2].try_into().unwrap());
+        assert!((14000..14100).contains(&light));
+        output.output_profile = "image P3".into();
+        assert_ne!(profile(&output).unwrap(), srgb);
+        output.format = ExportFormat::Tiff;
+        output.bits = Some(32);
+        let linear = profile(&output).unwrap();
+        assert_eq!(&linear[curve(&linear) + 8..curve(&linear) + 12], &[0; 4]);
+        output.preserve_rgb = true;
+        assert!(profile(&output).is_none());
+        output.format = ExportFormat::Exr;
+        output.preserve_rgb = false;
+        assert_eq!(profile(&output).unwrap(), linear);
+        output.format = ExportFormat::Png;
+        output.bits = Some(8);
+        output.output_profile = "Rec.709 Gamma 2.4".into();
+        let color = output.image_color(stage).unwrap();
+        assert_eq!(
+            [color.primaries.to_cicp(), color.transfer.to_cicp()],
+            [1, 1]
+        );
+    }
+
+    #[test]
+    fn aces_empty_output_keeps_the_legacy_transform() {
+        use bae_model::{AuthorId, CommandRegistry, Value};
+        use serde_json::json;
+        let mut stage = Stage::new();
+        let reg = CommandRegistry::with_builtins();
+        let author = AuthorId::new("user:test").unwrap();
+        reg.execute(
+            &mut stage,
+            &author,
+            "prim.create",
+            json!({"path":"/project","prim_type":"Project"}),
+        )
+        .unwrap();
+        for (attr, value) in [
+            ("working_space", "ACES/ACES - ACEScg"),
+            (
+                "ae:colorManagement",
+                r#"{"colorManagementSystem":1,"ocioConfigurationFile":"ACES 1.2"}"#,
+            ),
+        ] {
+            let params = json!({"path":"/project","attr":attr,"value":Value::String(value.into())});
+            reg.execute(&mut stage, &author, "attr.set", params)
+                .unwrap();
+        }
+        assert!(crate::input::project_working_space(&stage).ocio.is_some());
+        let mut output = ExportSettings::new(ExportFormat::Png, "image.png");
+        output.output_profile = "image P3".into();
+        assert_eq!(
+            output.output_transform(&stage).unwrap(),
+            output_color_in(&stage, false, "")
+        );
+        output.color_space = "Lost view".into();
+        assert_eq!(output.validate_output_target(&stage), Err("Lost view"));
+    }
 
     /// A frame that takes longer to draw than an export waits, and once lacks something, is
     /// drawn again and good; one that always lacks something fails.

@@ -18,14 +18,19 @@ egui 0.36.2 的 epaint 用 skrifa 0.44 + harfrust 0.12（+ read-fonts 0.41），
 
 ## 改了什么
 
+在 Windows 上，`FontData::baseline_shift_factor` 让界面补字字体在加载时平移上下边界，保持行高不变。字库自报的基线和字形中线相差较大时，用它吸收与主字体的差值，避免基线和绘制偏移分别取整。默认值为零。回归测试见 `bold_title_and_buttons_ignore_fallback_line_metrics`。
+
 和 crates.io 原版的差别只有：
 
 - `Cargo.toml`：harfrust `0.12.0` → `0.15.0`，skrifa `0.44.0` → `0.49.0`；去掉 bench 目标和 dev-dependencies（没拷 `benches/`），`publish = false`。
+- `Cargo.toml`：vello_cpu 去掉 `f32_pipeline`（2026-12-28）。它有两套画法，8 位的和浮点的，只有明说要 `RenderMode::OptimizeQuality` 才用浮点的那套；epaint 和 BAE 都用默认的 8 位那套，画出来的字一点不变。浮点那套按三种处理器各编一份，在 Windows 上占约 0.23 MiB，从来没跑过。升级 egui 时照样去掉。
 - `src/text/font.rs`、`src/text/fonts.rs`、`src/text/text_layout.rs`：harfrust 0.15 的 API（`ShaperData` → `harfrust::Font`，`UnicodeBuffer`/`GlyphBuffer` → `Buffer`，`harfrust::shape`），逐行对应上游 `1a591f8e` 里同名函数的改动。
 
 - `src/text/font.rs` 的 `invisible_char`（另一处 BAE 自己的改动，2026-11-21）：把 Unicode 其余的 Default_Ignorable_Code_Point 字符（变体选择符 U+FE00–FE0F、软连字符、组合字形连接符、韩文填充符、标签字符等）也当作不可见的零宽字符。界面改用系统字体后，系统字体大多没有这些字符，单独出现的 U+FE0F（比如名字开头）会画成缺字方块；原来 egui 的 Noto Emoji 字体映射了它，所以以前看不出来。同一处改动里，`src/text/text_layout.rs` 的 `layout_shaped_run` 也加了一个判断：如果一个字符簇里全是这些不可见字符，就只放一个零宽、不画的字形，不用字体给出的字形。原因是 Windows 上有字体把 U+FE0F 映射成可见字形，harfrust 排版时会保留它，只改 `invisible_char` 不够（Windows CI 上开头的 U+FE0F 仍然画了出来）。macOS 的 LastResort 字体能在本机复现这个情况。测试见 `apps/bae/src/ui_text.rs` 的 `invisible_characters_draw_nothing` 和 `invisible_characters_draw_nothing_when_a_font_maps_them`。升级 egui 时先看上游是否已经处理（egui#336），没有的话把这两处带过去。
 
 `git log -p -- vendor/epaint` 能看到：第一个提交是原样拷贝，第二个提交是回移的差异，之后是上面这处改动。
+
+- Windows 低于 200% 时，只有界面的中文常规和粗体补字启用 `FontData::snap_small_glyphs`。物理字号小于 20 时按整数像素量字、排版和栅格化，避免 11.5 像素的全角字落在相邻的 11、12 像素列里。`FontsView::glyph_width` 也传入当前缩放倍数，单字测量与整行一致。全角空格和标点与相邻汉字采用相同的像素起点，避免跟在英文后面时交替挤宽挤窄。Mac、英文和工程文字继续走原路径。
 
 ## 验证
 

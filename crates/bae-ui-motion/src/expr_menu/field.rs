@@ -1,5 +1,6 @@
 //! Shared presentation of the Timeline and Graph Editor expression fields.
 use bae_app::Resources;
+use bae_ui::theme::color;
 use egui::text::LayoutJob;
 use egui::text_edit::TextEditOutput;
 use egui::{Align2, Color32, FontId, Galley, Id, Rect, Stroke, TextBuffer, TextEdit, Ui, pos2};
@@ -29,7 +30,7 @@ fn layout(
     ui: &Ui,
     source: &str,
     font: &FontId,
-    text: Color32,
+    editor_ink: Option<Color32>,
     prefs: &bae_prefs::Preferences,
     width: f32,
     caret: Option<usize>,
@@ -38,14 +39,14 @@ fn layout(
     let mut job = LayoutJob::simple(
         source.to_owned(),
         font.clone(),
-        text,
+        editor_ink.unwrap_or(color::TEXT),
         if wrap == "none" {
             f32::INFINITY
         } else {
             width.max(1.0)
         },
     );
-    if prefs.bool("scripting_expressions.expr_syntax_highlighting") {
+    if editor_ink.is_some() && prefs.bool("scripting_expressions.expr_syntax_highlighting") {
         syntax::colorize(ui, &mut job, prefs, caret);
     }
     job.wrap.break_anywhere = wrap == "character";
@@ -57,7 +58,13 @@ fn layout(
     ui.fonts_mut(|f| f.layout_job(job))
 }
 
-pub(crate) fn height(ui: &Ui, resources: &Resources, source: &str, width: f32) -> f32 {
+pub(crate) fn height(
+    ui: &Ui,
+    resources: &Resources,
+    source: &str,
+    width: f32,
+    editing: bool,
+) -> f32 {
     let prefs = display_preferences(resources);
     let (font, text, _) = crate::common::expression_style(resources);
     let gutter = gutter_width(
@@ -65,11 +72,42 @@ pub(crate) fn height(ui: &Ui, resources: &Resources, source: &str, width: f32) -
         source,
         &font,
         width,
-        prefs.bool("scripting_expressions.expr_show_line_numbers"),
+        editing && prefs.bool("scripting_expressions.expr_show_line_numbers"),
     );
-    layout(ui, source, &font, text, &prefs, width - gutter - 8.0, None)
-        .size()
-        .y
+    layout(
+        ui,
+        source,
+        &font,
+        editing.then_some(text),
+        &prefs,
+        width - gutter - 8.0,
+        None,
+    )
+    .size()
+    .y
+}
+
+// Leave the text and all character indices intact. Both cursor hit testing
+// and painting use the placed rows, including wrapped continuations.
+const NOTE: f32 = 17.0;
+const RED: Color32 = Color32::from_rgb(245, 69, 69);
+
+fn make_room(mut galley: Arc<Galley>, line: Option<u32>) -> Arc<Galley> {
+    if let Some(line) = line {
+        let g = Arc::make_mut(&mut galley);
+        let mut number = 1;
+        for row in &mut g.rows {
+            if number > line {
+                row.pos.y += NOTE;
+            }
+            if row.ends_with_newline {
+                number += 1;
+            }
+        }
+        g.rect.max.y += NOTE;
+        g.mesh_bounds.max.y += NOTE;
+    }
+    galley
 }
 
 pub(super) fn show(
@@ -79,19 +117,35 @@ pub(super) fn show(
     id: Id,
     buffer: &mut String,
     rows: Option<usize>,
+    error: Option<&crate::viewer::errors::Diagnostic>,
 ) -> TextEditOutput {
+    let line = error.and_then(|e| e.line);
     let prefs = display_preferences(resources);
     let color = |key| {
         let [r, g, b] = prefs.color(key);
         Color32::from_rgb(r, g, b)
     };
     let (font, text, bg) = crate::common::expression_style(resources);
-    let numbers = rows.is_some() && prefs.bool("scripting_expressions.expr_show_line_numbers");
-    let guides = rows.is_some() && prefs.bool("scripting_expressions.expr_show_indent_guides");
+    // The single-line Graph Editor keeps its own presentation. A timeline
+    // expression stays a TextEdit, so a first click still places the caret.
+    let focused = ui.memory(|m| m.has_focus(id));
+    let editor_ink = (rows.is_none() || focused).then_some(text);
+    let bg = if editor_ink.is_some() {
+        bg
+    } else {
+        color::TIMELINE_BG
+    };
+    let numbers =
+        rows.is_some() && focused && prefs.bool("scripting_expressions.expr_show_line_numbers");
+    let guides =
+        rows.is_some() && focused && prefs.bool("scripting_expressions.expr_show_indent_guides");
     let wrap = prefs.str("scripting_expressions.expr_word_wrap");
     let mut field = rect;
-    if numbers {
+    if numbers || line.is_some() {
         field.min.x += gutter_width(ui, buffer, &font, rect.width(), numbers);
+        if line.is_some() {
+            field.min.x += 12.0;
+        }
         ui.painter().rect_filled(
             Rect::from_min_max(rect.min, pos2(field.left(), rect.bottom())),
             0.0,
@@ -106,14 +160,23 @@ pub(super) fn show(
                 (prefs.float("scripting_expressions.expr_selection_alpha") * 255.0).round() as u8;
             ui.visuals_mut().selection.bg_fill = Color32::from_rgba_unmultiplied(r, g, b, alpha);
             let vertical = rows.is_some()
-                && layout(ui, buffer, &font, text, &prefs, field.width() - 8.0, None)
-                    .size()
-                    .y
+                && layout(
+                    ui,
+                    buffer,
+                    &font,
+                    editor_ink,
+                    &prefs,
+                    field.width() - 8.0,
+                    None,
+                )
+                .size()
+                .y + if line.is_some() { NOTE } else { 0.0 }
                     > field.height() + 0.5;
             let mut edit = |ui: &mut Ui| {
                 let mut input = super::typing::ExpressionBuffer::new(ui, buffer, &prefs);
-                let indented = rows.is_some() && input.indent_selection(ui, id);
-                let caret = if ui.memory(|m| m.has_focus(id))
+                let edited =
+                    rows.is_some() && (input.indent_selection(ui, id) || input.repeat_line(ui, id));
+                let caret = if focused
                     && prefs.bool("scripting_expressions.expr_highlight_matching_braces")
                 {
                     TextEdit::load_state(ui.ctx(), id)
@@ -125,7 +188,10 @@ pub(super) fn show(
                 };
                 let mut layouter = |ui: &Ui, buffer: &dyn TextBuffer, width: f32| {
                     let width = if rows.is_some() { width } else { f32::INFINITY };
-                    layout(ui, buffer.as_str(), &font, text, &prefs, width, caret)
+                    make_room(
+                        layout(ui, buffer.as_str(), &font, editor_ink, &prefs, width, caret),
+                        line,
+                    )
                 };
                 let widget = match rows {
                     Some(_) => TextEdit::multiline(&mut input)
@@ -138,12 +204,12 @@ pub(super) fn show(
                     .layouter(&mut layouter)
                     .id(id)
                     .font(font.clone())
-                    .text_color(text)
+                    .text_color(editor_ink.unwrap_or(color::TEXT))
                     .background_color(bg)
                     .min_size(field.size())
                     .desired_width(field.width())
                     .show(ui);
-                if indented {
+                if edited {
                     shown.response.response.mark_changed();
                 }
                 shown
@@ -160,22 +226,60 @@ pub(super) fn show(
         })
         .inner;
 
-    if numbers || guides {
+    if rows.is_some() && focused != shown.response.response.has_focus() && ui.input(|i| i.focused) {
+        ui.ctx().request_repaint();
+    }
+    if numbers || guides || line.is_some() {
         let painter = ui.painter_at(rect);
         let line_color = color("scripting_expressions.expr_color_line_numbers");
         let guide = Stroke::new(1.0, color("scripting_expressions.expr_color_indent_guides"));
         let tab = prefs.int("scripting_expressions.expr_tab_width").max(1) as usize;
         let mut number = 1;
         let mut hard_start = true;
-        for row in &shown.galley.rows {
+        for (index, row) in shown.galley.rows.iter().enumerate() {
             let origin = shown.galley_pos + row.pos.to_vec2();
+            let bad = line == Some(number);
+            if bad && let Some(error) = error {
+                let x = field.left() - 6.0;
+                let y = origin.y + row.size.y * 0.5;
+                if hard_start {
+                    painter.line_segment([pos2(x - 5., y), pos2(x, y)], Stroke::new(3., RED));
+                    painter.add(egui::Shape::convex_polygon(
+                        vec![pos2(x - 1., y - 5.), pos2(x + 4., y), pos2(x - 1., y + 5.)],
+                        RED,
+                        Stroke::NONE,
+                    ));
+                }
+                let bottom = origin.y + row.size.y;
+                let start = origin.x.max(field.left());
+                let end = (origin.x + row.size.x.max(8.)).min(field.right());
+                let wave = (0..=((end - start) / 2.) as usize)
+                    .map(|i| {
+                        pos2(
+                            start + i as f32 * 2.,
+                            bottom - if i % 2 == 0 { 1.0 } else { 3.0 },
+                        )
+                    })
+                    .collect();
+                painter.add(egui::Shape::line(wave, Stroke::new(1., RED)));
+                if row.ends_with_newline || index + 1 == shown.galley.rows.len() {
+                    let note = Rect::from_min_max(
+                        pos2(field.left() + 4., bottom),
+                        pos2(field.right(), bottom + NOTE),
+                    );
+                    super::error_line(ui, note.intersect(field), &error.label());
+                }
+            }
             if numbers && hard_start {
                 painter.text(
-                    pos2(field.left() - 4.0, origin.y),
+                    pos2(
+                        field.left() - if line.is_some() { 16.0 } else { 4.0 },
+                        origin.y,
+                    ),
                     Align2::RIGHT_TOP,
                     number.to_string(),
                     font.clone(),
-                    line_color,
+                    if bad { RED } else { line_color },
                 );
             }
             if guides && hard_start {
@@ -208,6 +312,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn timeline_expression_loses_and_regains_its_gutter_and_syntax_with_focus() {
+        let ctx = bae_ui::testing::ctx_with_fonts();
+        let id = Id::new("expression");
+        let source = "// value\nx = time * 10;\n[x, 20]";
+        let mut buffer = source.to_owned();
+        let mut paint = |focus: bool, decorate: bool| {
+            let mut resources = Resources::new();
+            let mut prefs = bae_prefs::Preferences::default();
+            prefs.set("scripting_expressions.expr_show_line_numbers", decorate);
+            prefs.set("scripting_expressions.expr_syntax_highlighting", decorate);
+            resources.insert(Arc::new(bae_prefs::PrefsStore::new(prefs)));
+            let mut x = 0.;
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                ui.memory_mut(|m| {
+                    if focus {
+                        m.request_focus(id)
+                    } else {
+                        m.surrender_focus(id)
+                    }
+                });
+                let rect = Rect::from_min_size(pos2(20., 20.), egui::vec2(350., 90.));
+                let edit = show(ui, &resources, rect, id, &mut buffer, Some(3), None);
+                let spans = &edit.galley.job.sections;
+                assert_eq!(spans.len() > 1, focus && decorate);
+                if !focus {
+                    assert_eq!(spans[0].format.color, bae_ui::theme::color::TEXT);
+                }
+                x = edit.galley_pos.x;
+            });
+            out.textures_delta.clear();
+            assert_eq!(buffer, source);
+            x
+        };
+        let plain = paint(false, true);
+        let editing = paint(true, true);
+        assert!(editing > plain + 4.);
+        assert_eq!(paint(false, true), plain);
+        assert_eq!(paint(true, false), plain);
+        assert_eq!(paint(true, true), editing);
+    }
+
+    #[test]
     fn tab_stops_align_with_spaces_at_the_configured_width() {
         let ctx = bae_ui::testing::ctx_with_fonts();
         let mut output = ctx.run_ui(Default::default(), |ui| {
@@ -219,7 +365,7 @@ mod tests {
                     ui,
                     &source,
                     &FontId::monospace(12.0),
-                    Color32::WHITE,
+                    Some(Color32::WHITE),
                     &prefs,
                     400.0,
                     None,
@@ -255,6 +401,7 @@ mod tests {
                     Id::new("editor"),
                     &mut source,
                     Some(4),
+                    None,
                 );
                 assert_eq!(output.galley.rows.len() > 1, mode != "none", "{mode}");
                 assert_eq!(output.galley.job.wrap.break_anywhere, mode == "character");

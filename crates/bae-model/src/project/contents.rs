@@ -142,6 +142,8 @@ pub struct ProjectContents {
     pub(super) origin: Option<Origin>,
     /// The project (a single file or a folder) whose embedded files go along.
     pub(super) files_of: Option<PathBuf>,
+    /// A copy without embedded media can still depend on archived revisions.
+    pub(super) archive_of: Option<PathBuf>,
     /// There are some.
     pub(super) holds_files: bool,
     pub(super) side: Option<SideDocs>,
@@ -173,6 +175,7 @@ impl ProjectContents {
     #[must_use]
     pub fn in_memory(mut self) -> Self {
         self.origin = None;
+        self.archive_of = None;
         self.with_files_of(None)
     }
 
@@ -252,6 +255,9 @@ impl ProjectContents {
 
     fn moved_to(&mut self, path: &Path) {
         if let Some(origin) = &mut self.origin {
+            if self.archive_of.as_ref() == Some(&origin.path) {
+                self.archive_of = Some(path.to_owned());
+            }
             if self.files_of.as_ref() == Some(&origin.path) {
                 self.files_of = Some(path.to_owned());
             }
@@ -313,7 +319,11 @@ impl ProjectContents {
             }
             let seen = container::stamp(path);
             let theirs = match own {
-                Some(o) if seen.is_some() && seen != o.stamp => {
+                Some(o)
+                    if seen.is_some()
+                        && seen != o.stamp
+                        && !super::compact::same_save(path, o, seen) =>
+                {
                     crate::durable::read_again(|| Theirs::read(path, o, self), ProjectError::io)?
                 }
                 _ => Theirs::default(),
@@ -457,7 +467,20 @@ impl ProjectContents {
         let forgotten = |name: &[u8]| {
             theirs.docs.is_empty() && self.forget.iter().any(|f| f.as_bytes() == name)
         };
+        let archive_only = self.files_of.is_none() && self.archive_of.is_some();
         let drop = |name: &[u8]| {
+            // A new project gets its own safety copy on its first cut.
+            if name == b"checkpoints/original"
+                && self.origin.as_ref().and_then(|o| o.id.as_deref()) != Some(id)
+            {
+                return true;
+            }
+            if archive_only
+                && !name.starts_with(b"checkpoints/")
+                && !std::str::from_utf8(name).is_ok_and(is_side_doc)
+            {
+                return true;
+            }
             (is_project_data(name) && !kept_layer(name)) || side_goes(name) || forgotten(name)
         };
 
@@ -467,7 +490,7 @@ impl ProjectContents {
             _ => Vec::new(),
         };
         let assets: Vec<BaezAsset> = self.assets.iter().cloned().chain(from_folder).collect();
-        let source = match &self.files_of {
+        let source = match self.files_of.as_ref().or(self.archive_of.as_ref()) {
             Some(file) if !file.is_dir() => container::open_package(file)?.map(|p| (&**file, p)),
             _ => None,
         };
@@ -806,8 +829,15 @@ struct Theirs {
     holds_files: bool,
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static REREADS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 impl Theirs {
     fn read(path: &Path, own: &Origin, ours: &ProjectContents) -> Result<Self, ProjectError> {
+        #[cfg(test)]
+        REREADS.with(|n| n.set(n.get() + 1));
         let mut file = container::ProjectDocs::open(path)?;
         let other = || Err(ProjectError::OtherProject(path.to_owned()));
         let same_id = match (&own.id, file.id()) {
@@ -1029,8 +1059,8 @@ pub fn write_side_docs(location: &Path, side: &SideDocs) -> Result<(), ProjectEr
 /// The `project.json` of a file that gets side documents
 /// ([`super::PROJECT_VERSION_WITH_SIDE_DOCS`]), all else as it is.
 fn with_side_docs(manifest: Vec<u8>) -> Result<Vec<u8>, ProjectError> {
-    let mut json: serde_json::Value =
-        crate::read_json(&manifest).map_err(|e| ProjectError::Manifest(e.to_string()))?;
+    let mut json =
+        crate::read_json_value(&manifest).map_err(|e| ProjectError::Manifest(e.to_string()))?;
     json["version"] = super::PROJECT_VERSION_WITH_SIDE_DOCS.into();
     Ok(serde_json::to_vec_pretty(&json).expect("it was JSON"))
 }

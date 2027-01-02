@@ -37,6 +37,28 @@ class Rerun(unittest.TestCase):
         ):
             self.assertEqual(name(program), "bae-effects keying_matte")
 
+    @mock.patch.dict(os.environ, {}, clear=True)
+    def test_only_warm_up_and_picture_programs_take_turns_on_warp(self):
+        def called(args):
+            commands = []
+            self.assertEqual(run(args, lambda cmd: commands.append(cmd) or 0), 0)
+            return commands
+
+        exe = r"target\debug\build\bae-effects\95f1d12c9e58f1bc\out\bae_effects-95f1d12c9e58f1bc.exe"
+        unit = [exe, "--skip", "acceptance::"]
+        self.assertEqual(called(unit), [[*unit, "--test-threads=1"]])
+        pictures = [exe.replace("bae_effects-", "kept_pictures-")]
+        self.assertEqual(called(pictures), [[*pictures, "--test-threads=1"]])
+        for args in (
+            [exe.replace("bae_effects-", "ink-")],
+            [exe.replace("bae_effects-", "bae_aex-")],
+            [exe, "--test-threads=3"],
+            [exe, "--test-threads", "4"],
+        ):
+            self.assertEqual(called(args), [args])
+        os.environ["RUST_TEST_THREADS"] = "2"
+        self.assertEqual(called(unit), [unit])
+
     def test_exit_codes_stay_what_they_were(self):
         self.assertEqual(signed(0xC0000005), -1073741819)
         self.assertEqual(signed(-1073741819), -1073741819)

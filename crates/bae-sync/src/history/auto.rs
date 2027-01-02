@@ -46,7 +46,7 @@ pub struct RetentionTier {
 /// How long automatic snapshots are kept. Named versions are never pruned.
 ///
 /// Default: every snapshot of the last hour, then the newest of each hour for
-/// a day, then the newest of each day (UTC) for 30 days.
+/// a day, daily for 30 days and weekly for 180 days (UTC).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Retention {
     /// Youngest first, `until` increasing. Snapshots older than the last tier's
@@ -70,6 +70,10 @@ impl Default for Retention {
                 RetentionTier {
                     until: 30 * DAY,
                     every: Some(DAY),
+                },
+                RetentionTier {
+                    until: 180 * DAY,
+                    every: Some(7 * DAY),
                 },
             ],
         }
@@ -854,23 +858,24 @@ mod tests {
         let other = AuthorId::new("user:other").unwrap();
         s[0].author = other.clone();
         s[1].author = other.clone();
-        // Expired for one clock, an hour old for the other.
+        // Expired for one clock, less than an hour old for the other.
+        let expired = T0 + 181 * D;
         let clock = |x: &Snap| {
             if x.author == other {
                 T0 + 30 * M
             } else {
-                T0 + 40 * D
+                expired
             }
         };
-        assert!(prune_plan(&s, &r, w, T0 + 40 * D, clock).is_empty());
+        assert!(prune_plan(&s, &r, w, expired, clock).is_empty());
         assert_eq!(
-            prune_plan(&s, &r, w, T0 + 40 * D, |_| T0 + 40 * D),
+            prune_plan(&s, &r, w, expired, |_| expired),
             ids(&["a", "b"])
         );
         // Written by someone who had them, `c` is younger than they are: they
         // are at least as old as `c` by its author's clock...
         wrote(&mut s, |_, _| true);
-        assert_eq!(prune_plan(&s, &r, w, T0 + 40 * D, clock), ids(&["a", "b"]));
+        assert_eq!(prune_plan(&s, &r, w, expired, clock), ids(&["a", "b"]));
         // ...unless this client's own clock says they are younger.
         assert!(prune_plan(&s, &r, w, T0 + 30 * M, clock).is_empty());
     }

@@ -13,6 +13,11 @@ pub struct RecordParams {
 pub struct RecordStabilization;
 impl Command for RecordStabilization {
     type Params = RecordParams;
+    bae_model::read_command_params!(RecordParams {
+        effect,
+        quality,
+        frames
+    });
     type Output = ();
     const ID: &'static str = "tracker.record_stabilization";
     const TITLE: &'static str = "Analyze Stabilization";

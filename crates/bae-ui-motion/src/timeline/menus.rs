@@ -5,14 +5,72 @@ use bae_model::ColdSort as _;
 
 use super::*;
 
+/// Project items and timeline layers use the same Edit > Label menu.
+/// Leave dragging to the row underneath the swatch.
+pub(crate) fn label_popup(
+    mut swatch: egui::Response,
+    current: usize,
+    cx: &mut PanelContext<'_>,
+    select: impl FnOnce(),
+) {
+    if swatch.secondary_clicked() {
+        swatch.flags |= egui::response::Flags::FAKE_PRIMARY_CLICKED;
+    }
+    if swatch.clicked() {
+        select();
+    }
+    // A drag on this swatch reorders the row underneath.
+    bae_ui::native_menu::show_popup(egui::Popup::menu(&swatch), &mut |ui| {
+        if let Some(Node::Submenu(sub)) = catalog_entry("Edit", "Label") {
+            for node in sub.children {
+                match node {
+                    Node::Item(it) => catalog_item(ui, cx, it, Some(current)),
+                    _ => catalog_node(ui, cx, node),
+                }
+            }
+        }
+    });
+}
+
 /// Keyframe Assistant ▸, as in Animation ▸ Keyframe Assistant (the command catalog).
 pub(crate) fn keyframe_assistant_menu(
     ui: &mut Ui,
     cx: &mut PanelContext<'_>,
-    _session: &SharedSession,
+    session: &SharedSession,
 ) {
     if let Some(n) = catalog_entry("Animation", "Keyframe Assistant") {
         catalog_node(ui, cx, n);
+    }
+    let entries = bae_ui::data::installed();
+    if entries.iter().any(|e| e.kind == "easing") {
+        common::submenu(ui, tr("Easing Presets"), &mut |ui| {
+            let keys = session.lock().selected_keys.clone();
+            easing_menu(ui, cx, &keys, &entries);
+        });
+    }
+}
+
+pub(crate) fn easing_menu(
+    ui: &mut Ui,
+    cx: &mut PanelContext<'_>,
+    keys: &[bae_motion::KeyRef],
+    entries: &[bae_ui::data::Entry],
+) {
+    let chosen = ui
+        .add_enabled_ui(!keys.is_empty(), |ui| {
+            bae_ui::data::pick(ui, entries, "easing")
+        })
+        .inner;
+    if let Some(pair) = chosen.and_then(|e| e.payload.downcast_ref::<[bae_model::Ease; 2]>())
+        && let Some(mut d) = super::dialogs::VelocityDialog::new(cx.stage, keys.to_vec())
+    {
+        d.ease_in.fill(pair[0]);
+        d.ease_out.fill(pair[1]);
+        d.continuous = pair[0].speed == pair[1].speed;
+        let edits = super::dialogs::velocity_edits(cx.stage, &d);
+        if !edits.is_empty() {
+            cx.invoke_with("key.edit", serde_json::json!({"edits":edits}));
+        }
     }
 }
 
@@ -47,7 +105,10 @@ pub(crate) fn property_menu_entries(
             .is_some_and(|v| bae_model::schema::is_animatable(v.prim_type(), attr));
     let slider = crate::effects::param_of(stage, path, attr)
         .is_some_and(|(_, p)| matches!(p.kind, bae_model::effect::ParamKind::Slider { .. }));
-    let edit_value = on_layer && crate::dialogs::TransformKind::of_attr(attr).is_some() || slider;
+    let edit_value = on_layer
+        && (matches!(attr, common::LEVELS | "time_remap")
+            || crate::dialogs::TransformKind::of_attr(attr).is_some())
+        || slider;
     let separable = on_layer
         && matches!(
             attr,
@@ -168,7 +229,13 @@ pub(crate) fn property_menu(
     use bae_ui::native_menu::{Item, Outcome, instead_of_popup};
     let stage = cx.stage;
     let key_now = query::to_key_time(stage, path, now);
-    let entries = property_menu_entries(stage, path, attr, key_now, place);
+    use crate::effects::dictionary::editor;
+    let mut entries = property_menu_entries(stage, path, attr, key_now, place);
+    if let Some((name, param)) = crate::effects::param_of(stage, path, attr)
+        && editor::available(&name, param.id)
+    {
+        entries.insert(1, (Some(editor::EDIT_ACTION), true));
+    }
     // A small floating panel window it does not fit in: a system menu.
     let at = ui
         .ctx()
@@ -236,7 +303,7 @@ pub(crate) fn property_menu(
 }
 
 /// Runs the entry `title` of a property's right-click menu.
-fn run_property_entry(
+pub(super) fn run_property_entry(
     cx: &mut PanelContext<'_>,
     session: &SharedSession,
     path: &PrimPath,
@@ -250,11 +317,22 @@ fn run_property_entry(
         .cloned()
         .unwrap_or_default();
     match title {
+        crate::effects::dictionary::editor::EDIT_ACTION => {
+            if let Some((name, param)) = crate::effects::param_of(stage, path, attr) {
+                crate::effects::dictionary::editor::open(cx, &name, param.id);
+            }
+        }
         "Edit Value..." if crate::effects::param_of(stage, path, attr).is_some() => {
             if let Some((match_name, param)) = crate::effects::param_of(stage, path, attr) {
                 let title = crate::effects::param_label(&match_name, &param);
                 crate::dialogs::slider_value(cx, path, &param, title, now);
             }
+        }
+        // (AE 26.2.1; as a double click on one of its keyframes.)
+        "Edit Value..." if attr == common::LEVELS => cx.open_panel("audio"),
+        "Edit Value..." if attr == "time_remap" => {
+            session.lock().key_dialog =
+                KeyDialog::remap(stage, &KeyRef::new(path.clone(), attr, key_now));
         }
         "Edit Value..." => {
             if let (Some(kind), Some(info)) = (
@@ -275,7 +353,7 @@ fn run_property_entry(
         "Add Keyframe" => {
             if spec.is_animated() {
                 let value =
-                    common::current_value(&mut bae_anim::Evaluator::new(), stage, path, attr, now);
+                    common::value_to_key(&mut bae_anim::Evaluator::new(), stage, path, attr, now);
                 if let Some(value) = value {
                     cx.invoke_with(
                         "attr.set_at",
@@ -321,21 +399,25 @@ fn run_property_entry(
             crate::essential_graphics::add_from_timeline(cx, session, path, attr, &label);
         }
         "Reset" => {
-            let default = stage
-                .prim(path)
-                .and_then(|v| v.prim_type().cloned())
-                .and_then(|t| bae_model::schema::attr_def(&t, attr))
-                .and_then(|d| d.default.to_value());
-            if let Some(value) = default {
-                cx.invoke_with(
-                    "attr.set_at",
-                    json!({"path": path, "attr": attr, "time": key_now, "value": value}),
-                );
+            if let Some((value, reset_layer_stage)) = reset_default(cx, path, attr, now) {
+                if let Some(stage_attr) = reset_layer_stage {
+                    cx.invoke_with(
+                        "attr.set_many",
+                        json!({"edits": [
+                            {"path": path, "attr": attr, "time": key_now, "value": value},
+                            {"path": path, "attr": stage_attr, "time": key_now, "value": bae_model::Value::Int(1)},
+                        ]}),
+                    );
+                } else {
+                    cx.invoke_with(
+                        "attr.set_at",
+                        json!({"path": path, "attr": attr, "time": key_now, "value": value}),
+                    );
+                }
             }
         }
         "Edit Expression" => {
-            session.lock().focus_expression =
-                Some((path.clone(), attr.to_owned(), std::time::Instant::now()));
+            crate::reveal::edit_expression(stage, &mut session.lock(), path, attr);
             if spec.expression.is_none() {
                 cx.invoke_with(
                     "attr.set_expression",
@@ -373,6 +455,105 @@ fn run_property_entry(
     }
 }
 
+/// Layer-dependent transform defaults, then built-in schema attributes
+/// and effect parameters (including third-party `.aex` plug-ins) via
+/// `bae_motion::effect::instance_default`. For a layer parameter that also has
+/// a companion stage attribute (`Source / Masks / Effects & Masks`), returns
+/// that attribute name so both reset together.
+fn reset_default(
+    cx: &PanelContext<'_>,
+    path: &PrimPath,
+    attr: &str,
+    now: Time,
+) -> Option<(bae_model::Value, Option<String>)> {
+    use bae_model::Value;
+    let stage = cx.stage;
+    // Shape groups also have transform attributes, in their own local space.
+    if attr.starts_with("transform:") && query::is_layer(stage, path) {
+        let comp = query::owning_comp(stage, path)?;
+        let position = || {
+            let info = query::comp_info(stage, &comp)?;
+            let mut p = actions::reset_position(&info);
+            match query::layer_kind(stage, path)?.as_str() {
+                "camera" => {
+                    p.z = -common::action_eval(cx.resources)
+                        .value(stage, path, "camera:zoom", now)?
+                        .as_f64()?;
+                }
+                "light" => p = bae_motion::layer::default_light_position(&info),
+                _ => {}
+            }
+            Some(p)
+        };
+        let value = match attr {
+            "transform:point_of_interest" => {
+                let info = query::comp_info(stage, &comp)?;
+                Some(Value::Vec3(actions::reset_position(&info).to_array()))
+            }
+            "transform:position" => Some(Value::Vec3(position()?.to_array())),
+            "transform:position_x" => Some(Value::Float(position()?.x)),
+            "transform:position_y" => Some(Value::Float(position()?.y)),
+            "transform:position_z" => Some(Value::Float(position()?.z)),
+            "transform:opacity" => {
+                let kind = query::layer_kind(stage, path)?;
+                Some(Value::Float(actions::reset_opacity(&kind)))
+            }
+            "transform:anchor_point" => {
+                let evaluated = common::action_eval(cx.resources)
+                    .evaluate_comp(stage, &comp, now)
+                    .ok()?;
+                let a = actions::reset_anchor(evaluated.layer(path)?);
+                let time = query::to_key_time(stage, path, now);
+                Some(match query::sample_attr(stage, path, attr, time) {
+                    Some(Value::Vec2(_)) => Value::Vec2([a.x, a.y]),
+                    _ => Value::Vec3(a.to_array()),
+                })
+            }
+            _ => None,
+        };
+        if let Some(value) = value {
+            return Some((value, None));
+        }
+    }
+    if let Some(value) = stage
+        .prim(path)
+        .and_then(|v| v.prim_type().cloned())
+        .and_then(|t| bae_model::schema::attr_def(&t, attr))
+        .and_then(|d| d.default.to_value())
+    {
+        return Some((value, None));
+    }
+    let layer = crate::effects::layer_of(path)?;
+    let id = bae_model::effect::param_id(attr)?;
+    let match_name = query::static_value(&stage.prim(path)?, "match_name")?
+        .as_str()?
+        .to_owned();
+    let def = crate::effects::registries(cx.resources)
+        .and_then(|r| r.def(&match_name))
+        .or_else(|| crate::effects::definition(&match_name))?;
+    let param = def.param(id)?;
+    let value = match bae_motion::effect::instance_default(stage, &layer, param) {
+        Some(v) => v,
+        None if matches!(
+            param.kind,
+            bae_model::effect::ParamKind::Layer | bae_model::effect::ParamKind::Path
+        ) =>
+        {
+            bae_model::Value::String(String::new())
+        }
+        None => return None,
+    };
+    let stage_attr = matches!(param.kind, bae_model::effect::ParamKind::Layer)
+        .then(|| {
+            let sid = bae_model::effect::layer_stage_id(param.id);
+            let sattr = bae_model::effect::param_attr(sid);
+            (def.param(sid).is_none() && stage.prim(path).is_some_and(|p| p.attr(&sattr).is_some()))
+                .then_some(sattr)
+        })
+        .flatten();
+    Some((value, stage_attr))
+}
+
 // ---------------------------------------------------------------------------
 // Menus from the command catalog (`crate::catalog`): the same entries, action ids
 // and greying as the menu bar.
@@ -387,9 +568,12 @@ pub(crate) fn catalog_entry(top: &str, title: &str) -> Option<&'static Node> {
     })
 }
 
-/// The entries of a menu of modes: title and token.
+/// The entries of a menu of modes: title and token. Dividers have no token.
 pub(super) fn modes_in(nodes: &[Node]) -> Vec<(&'static str, String)> {
     let mode = |n: &Node| {
+        if matches!(n, Node::Separator) {
+            return Some(("(-", String::new()));
+        }
         let Node::Item(it) = n else { return None };
         let params: serde_json::Value = serde_json::from_str(it.params).ok()?;
         Some((it.title, params["mode"].as_str()?.to_owned()))
@@ -400,14 +584,35 @@ pub(super) fn modes_in(nodes: &[Node]) -> Vec<(&'static str, String)> {
 /// AE's title of a catalog item on this platform.
 pub(crate) fn menu_title(title: &'static str) -> &'static str {
     match title {
-        "Reveal in Explorer" if cfg!(target_os = "macos") => "Reveal in Finder",
+        "Reveal in Explorer" => catalog::shown_title(title),
         t => t,
+    }
+}
+
+/// Points before the text of a line, in a menu that has switches: those that are on have a mark
+/// there.
+const MARK_ROOM: f32 = 17.0;
+
+/// The lines of the menu `ui` have room for a mark if one of `nodes` is a switch (as in the menu
+/// bar, and in AE).
+pub(crate) fn room_for_marks(
+    ui: &mut Ui,
+    cx: &PanelContext<'_>,
+    nodes: impl IntoIterator<Item = &'static Node>,
+) {
+    let switch = |node: &'static Node| match node {
+        Node::Item(it) => crate::menus::is_checked(cx.stage, cx.resources, it).is_some(),
+        _ => false,
+    };
+    if nodes.into_iter().any(switch) {
+        ui.spacing_mut().button_padding.x = MARK_ROOM;
     }
 }
 
 /// Catalog entries as menu entries. AE sorts the marked items of a group by their
 /// localized title.
 pub(crate) fn catalog_nodes(ui: &mut Ui, cx: &mut PanelContext<'_>, nodes: &'static [Node]) {
+    room_for_marks(ui, cx, nodes);
     let mut i = 0;
     while i < nodes.len() {
         if matches!(&nodes[i], Node::Item(it) if it.sorted) {
@@ -421,7 +626,7 @@ pub(crate) fn catalog_nodes(ui: &mut Ui, cx: &mut PanelContext<'_>, nodes: &'sta
             }
             run.cold_sort_by(|a, b| tr(a.title).cmp(tr(b.title)));
             for it in run {
-                catalog_item(ui, cx, it);
+                catalog_item(ui, cx, it, None);
             }
             continue;
         }
@@ -434,7 +639,7 @@ pub(crate) fn catalog_nodes(ui: &mut Ui, cx: &mut PanelContext<'_>, nodes: &'sta
 /// submenu opens.
 pub(crate) fn catalog_node(ui: &mut Ui, cx: &mut PanelContext<'_>, node: &'static Node) {
     match node {
-        Node::Item(it) => catalog_item(ui, cx, it),
+        Node::Item(it) => catalog_item(ui, cx, it, None),
         Node::Separator => {
             ui.separator();
         }
@@ -450,25 +655,43 @@ pub(crate) fn catalog_node(ui: &mut Ui, cx: &mut PanelContext<'_>, node: &'stati
             }
         }
         Node::Submenu(_) => {}
-        // The effect list comes from the effect registry (not wired to menus yet).
-        Node::Effects => {
-            for c in catalog::effect_categories() {
-                ui.add_enabled(false, egui::Button::new(tr(c)));
-            }
-        }
+        Node::Effects => crate::effects::layer_menu(ui, cx),
     }
 }
 
-fn catalog_item(ui: &mut Ui, cx: &mut PanelContext<'_>, it: &'static catalog::Item) {
+fn catalog_item(
+    ui: &mut Ui,
+    cx: &mut PanelContext<'_>,
+    it: &'static catalog::Item,
+    current: Option<usize>,
+) {
     // Run-time lists (recent files …) are filled elsewhere.
     if !it.platform.current() || it.status == catalog::Status::Dynamic {
         return;
     }
     let enabled = crate::context_menu::runs(cx, it);
-    if ui
-        .add_enabled(enabled, egui::Button::new(tr(menu_title(it.title))))
-        .clicked()
+    let title = tr(menu_title(it.title));
+    let mut line = if it.action == ids::LABEL
+        && let Some(index) = theme::LABELS.iter().position(|(name, _)| *name == it.title)
     {
+        ui.add_enabled_ui(enabled, |ui| {
+            widgets::label_choice(ui, index, current, &theme::label_name(index))
+        })
+        .inner
+    } else {
+        ui.add_enabled(enabled, egui::Button::new(title))
+    };
+    // A switch that is on has a mark, as in the menu bar (AE), in [`MARK_ROOM`].
+    if let Some(on) = crate::menus::is_checked(cx.stage, cx.resources, it) {
+        line = line.labeled_toggle(egui::WidgetType::Button, title, on);
+        if on {
+            let center = line.rect.left_center() + egui::vec2(MARK_ROOM / 2.0, 0.0);
+            let mark = egui::Rect::from_center_size(center, egui::vec2(12.0, 12.0));
+            let color = ui.visuals().text_color();
+            bae_ui::widgets::paint_check(ui.painter(), mark, color);
+        }
+    }
+    if bae_ui::native_menu::picked(&line) {
         let params = if it.params.is_empty() {
             json!({})
         } else {
@@ -730,7 +953,7 @@ pub(crate) struct KeyMenu {
     /// The keyframe's value (greyed, as in AE).
     value: String,
     /// Edit Value… (AE-ANI-073): the property's value dialog, for this
-    /// keyframe (transform properties; the others' dialog is not built yet).
+    /// keyframe (Time Remap and transform properties).
     editable: bool,
     /// The keyframe's label.
     current: usize,
@@ -759,7 +982,8 @@ impl KeyMenu {
         let (can_rove, roving) = rove_state(stage, &keys);
         KeyMenu {
             value,
-            editable: edit_value_kind(stage, clicked).is_some(),
+            editable: edit_value_kind(stage, clicked).is_some()
+                || KeyDialog::remap(stage, clicked).is_some(),
             current: kf.map_or(0, |k| usize::from(k.label)),
             related: [
                 ("Select Equal Keyframes", "equal", true),
@@ -817,8 +1041,10 @@ pub(crate) fn label_lines(current: usize) -> Vec<bae_ui::native_menu::Item> {
         Item::tagged(tr("Select Label Group"), true, "label_group"),
         Item::Separator,
     ];
-    for (i, (name, _)) in theme::LABELS.iter().enumerate() {
-        label.push(Item::tagged(tr(name), true, format!("label:{i}")).checked(i == current));
+    for i in 0..theme::LABELS.len() {
+        label.push(
+            Item::tagged(theme::label_name(i), true, format!("label:{i}")).checked(i == current),
+        );
     }
     label.push(Item::Separator);
     label.push(Item::tagged(
@@ -836,9 +1062,8 @@ pub(crate) fn label_menu(ui: &mut Ui, current: usize, chosen: &mut Option<String
         *chosen = Some("label_group".into());
     }
     ui.separator();
-    for (i, (name, _)) in theme::LABELS.iter().enumerate() {
-        let mut on = i == current;
-        if widgets::checkbox(ui, &mut on, tr(name)).clicked() {
+    for i in 0..theme::LABELS.len() {
+        if widgets::label_choice(ui, i, Some(current), &theme::label_name(i)).clicked() {
             *chosen = Some(format!("label:{i}"));
         }
     }
@@ -874,6 +1099,9 @@ fn run_key_entry(cx: &mut PanelContext<'_>, session: &SharedSession, clicked: &K
         json!({ "edits": edits })
     };
     match tag {
+        "edit_value" if clicked.attr == "time_remap" => {
+            session.lock().key_dialog = KeyDialog::remap(stage, clicked);
+        }
         "edit_value" => {
             if let (Some(kind), Some(info)) = (
                 edit_value_kind(stage, clicked),
@@ -967,11 +1195,10 @@ pub(crate) fn keys_with_labels(stage: &Stage, layers: &[PrimPath], labels: &[u8]
     out
 }
 
-/// An animator's Add menu (AE): Property ▸ (the Animate Text properties; those
-/// not rendered yet are greyed), Selector ▸ Range, Wiggly, Expression.
+/// An animator's Add menu (AE): Property and Selector.
 pub(crate) fn animator_add_menu(ui: &mut Ui, cx: &mut PanelContext<'_>, animator: &PrimPath) {
-    let add = |ui: &mut Ui, cx: &mut PanelContext<'_>, title: &str, property: &str, on: bool| {
-        if ui.add_enabled(on, egui::Button::new(tr(title))).clicked() {
+    let add = |ui: &mut Ui, cx: &mut PanelContext<'_>, title: &str, property: &str| {
+        if ui.button(tr(title)).clicked() {
             cx.invoke_with(
                 "text.animate",
                 json!({"animator": animator, "property": property}),
@@ -979,18 +1206,17 @@ pub(crate) fn animator_add_menu(ui: &mut Ui, cx: &mut PanelContext<'_>, animator
             ui.close();
         }
     };
-    // AE's Animate Text list; what does not render yet is greyed.
     common::submenu(ui, tr("Property"), &mut |ui| {
-        for (title, property, on) in [
-            ("Anchor Point", "anchor_point", true),
-            ("Position", "position", true),
-            ("Scale", "scale", true),
-            ("Skew", "skew", true),
-            ("Rotation", "rotation", true),
-            ("Opacity", "opacity", true),
-            ("All Transform Properties", "all_transform", true),
+        for (title, property) in [
+            ("Anchor Point", "anchor_point"),
+            ("Position", "position"),
+            ("Scale", "scale"),
+            ("Skew", "skew"),
+            ("Rotation", "rotation"),
+            ("Opacity", "opacity"),
+            ("All Transform Properties", "all_transform"),
         ] {
-            add(ui, cx, title, property, on);
+            add(ui, cx, title, property);
         }
         ui.separator();
         for (title, prefix) in [("Fill Color", "fill"), ("Stroke Color", "stroke")] {
@@ -1002,20 +1228,52 @@ pub(crate) fn animator_add_menu(ui: &mut Ui, cx: &mut PanelContext<'_>, animator
                     ("Brightness", "brightness"),
                     ("Opacity", "opacity"),
                 ] {
-                    add(ui, cx, item, &format!("{prefix}_{part}"), true);
+                    add(ui, cx, item, &format!("{prefix}_{part}"));
                 }
             });
         }
-        add(ui, cx, "Stroke Width", "stroke_width", true);
+        add(ui, cx, "Stroke Width", "stroke_width");
         ui.separator();
-        add(ui, cx, "Tracking", "tracking", true);
-        add(ui, cx, "Line Anchor", "line_anchor", true);
-        add(ui, cx, "Line Spacing", "line_spacing", true);
+        add(ui, cx, "Tracking", "tracking");
+        add(ui, cx, "Line Anchor", "line_anchor");
+        add(ui, cx, "Line Spacing", "line_spacing");
         ui.separator();
-        add(ui, cx, "Character Offset", "character_offset", true);
-        add(ui, cx, "Character Value", "character_value", true);
+        add(ui, cx, "Character Offset", "character_offset");
+        add(ui, cx, "Character Value", "character_value");
         ui.separator();
-        add(ui, cx, "Blur", "blur", false);
+        add(ui, cx, "Blur", "blur");
+        let axes = query::owning_layer(cx.stage, animator)
+            .map(|layer| actions::text_font_axes(cx.stage, &layer))
+            .unwrap_or_default();
+        ui.add_enabled_ui(!axes.is_empty(), |ui| {
+            common::submenu(ui, tr("Variable Font Axes"), &mut |ui| {
+                let mut animate = |ui: &mut Ui, tags: &[&str]| {
+                    cx.invoke_with(
+                        "text.animate",
+                        json!({
+                            "animator": animator, "property": "font_axes", "axes": tags
+                        }),
+                    );
+                    ui.close();
+                };
+                if ui
+                    .add_enabled(
+                        axes.len() <= bae_model::font_axis::MOST,
+                        egui::Button::new(tr("All Font Axes")),
+                    )
+                    .clicked()
+                {
+                    let tags: Vec<_> = axes.iter().map(|a| a.tag.as_str()).collect();
+                    animate(ui, &tags);
+                }
+                ui.separator();
+                for axis in &axes {
+                    if ui.button(&axis.name).clicked() {
+                        animate(ui, &[&axis.tag]);
+                    }
+                }
+            });
+        });
     });
     common::submenu(ui, tr("Selector"), &mut |ui| {
         for (title, kind) in [

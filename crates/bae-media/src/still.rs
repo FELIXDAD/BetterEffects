@@ -1,7 +1,7 @@
 //! Still-image formats: PNG (`png`), JPEG (`zune-jpeg`), WebP (`image`'s
-//! `image-webp`), TIFF (`tiff`), Radiance HDR, DPX and OpenEXR (`exr`), all pure Rust.
+//! `image-webp`), TIFF (`tiff`), Radiance HDR, DPX, BMP, Targa and OpenEXR (`exr`), all pure Rust.
 //!
-//! Opening reads only the header (size, bit depth, color tags, alpha,
+//! System photos probe one pixel. Other readers open only the header (size, bit depth, color tags, alpha,
 //! timecode); pixels are decoded on each [`MediaSource::decode_cpu`] call into
 //! RGBA ([`PixelFormat::Rgba8`] / [`PixelFormat::Rgba16`] for integer samples;
 //! [`PixelFormat::Rgba16Float`] for EXR). Callers cache decoded frames with
@@ -17,13 +17,20 @@ use std::time::{Duration, Instant};
 use half::f16;
 use parking_lot::Mutex;
 
-mod dpx;
+mod bmp;
+pub(crate) mod dpx;
 pub(crate) mod finite;
 mod hdr;
 mod openexr;
+mod photo;
+pub(crate) use photo::is_photo;
+pub mod tga;
+mod webp;
 
+pub use bmp::BmpFormat;
 pub use dpx::DpxFormat;
 pub use hdr::HdrFormat;
+pub use tga::TgaFormat;
 
 use crate::compact::Compact;
 use crate::frame::{CpuFrame, FrameRequest, PixelFormat};
@@ -37,6 +44,8 @@ use crate::time::Timecode;
 /// Which decoder a [`StillSource`] uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StillCodec {
+    Photo(photo::Photo),
+    AvifComponent,
     Png,
     Jpeg,
     WebP,
@@ -44,6 +53,8 @@ enum StillCodec {
     Dpx(dpx::Image),
     Exr,
     Hdr,
+    Tga(tga::Image),
+    Bmp,
 }
 
 /// A single image file.
@@ -87,12 +98,24 @@ impl MediaSource for StillSource {
         let path = &self.info.path;
         let video = self.video();
         let (width, height, format, data) = match self.codec {
+            StillCodec::Photo(photo) => {
+                let (picture, _) = crate::small::photo(path, false).ok_or_else(|| photo.error())?;
+                let [w, h] = picture.size;
+                (w, h, PixelFormat::Rgba8, picture.rgba)
+            }
+            StillCodec::AvifComponent => {
+                return crate::component::Movies
+                    .open(path)?
+                    .decode_cpu(&FrameRequest::new(0));
+            }
             StillCodec::Png => decode_png(path)?,
             StillCodec::Jpeg => return decode_jpeg(path),
             StillCodec::WebP => decode_webp(path, Input::open(path)?)?,
             StillCodec::Tiff => decode_tiff(path, || Input::open(path), full)?,
             StillCodec::Dpx(image) => image.decode(path, video)?,
             StillCodec::Hdr => hdr::decode(path, full)?,
+            StillCodec::Tga(image) => image.decode(path)?,
+            StillCodec::Bmp => bmp::decode(path, Input::open(path)?)?,
             StillCodec::Exr => {
                 return decode_exr(path, full);
             }
@@ -191,7 +214,7 @@ impl Seek for Input {
 /// Width, height and pixels, 8 bits a channel.
 pub type Rgba8 = (u32, u32, Vec<u8>);
 
-/// A JPEG, WebP or TIFF in memory. `None`: it is none of them.
+/// A JPEG, WebP, TIFF or BMP in memory. `None`: it is none of them.
 pub fn rgba8(bytes: &[u8]) -> Option<Result<Rgba8, MediaError>> {
     let path = Path::new("");
     let input = || Ok(Input::Memory(Cursor::new(bytes.to_vec())));
@@ -205,6 +228,8 @@ pub fn rgba8(bytes: &[u8]) -> Option<Result<Rgba8, MediaError>> {
         input().and_then(|input| decode_webp(path, input))
     } else if TiffFormat.sniff(bytes) {
         decode_tiff(path, input, false)
+    } else if BmpFormat.sniff(bytes) {
+        input().and_then(|input| bmp::decode(path, input))
     } else {
         return None;
     };
@@ -338,6 +363,7 @@ fn png_color(info: &png::Info<'_>) -> ColorInfo {
             cicp.is_video_full_range_image,
         );
         color.matrix = MatrixCoefficients::Identity;
+        color.icc_profile = info.icc_profile.as_deref().map(Arc::from);
         return color;
     }
     let mut color = ColorInfo {
@@ -673,6 +699,14 @@ pub(crate) fn decode_jpeg(path: &Path) -> Result<CpuFrame, MediaError> {
 }
 
 pub(crate) fn decode_jpeg_from(path: &Path, bytes: Vec<u8>) -> Result<CpuFrame, MediaError> {
+    decode_jpeg_bounded(path, bytes, usize::MAX)
+}
+
+pub(crate) fn decode_jpeg_bounded(
+    path: &Path,
+    bytes: Vec<u8>,
+    limit: usize,
+) -> Result<CpuFrame, MediaError> {
     // zune can synthesize pixels from an empty scan even in strict mode.
     // Within the entropy stream a literal FF must be stuffed as FF 00.
     let scan = jpeg_scan(&bytes).and_then(|at| bytes.get(at..at + 2));
@@ -686,6 +720,12 @@ pub(crate) fn decode_jpeg_from(path: &Path, bytes: Vec<u8>) -> Result<CpuFrame, 
         .ok_or_else(|| MediaError::decode(path, "no JPEG header"))?;
     let (width, height) = (u32::from(info.width), u32::from(info.height));
     check_dimensions(path, width.into(), height.into())?;
+    if width as usize * height as usize > limit {
+        return Err(MediaError::decode(
+            path,
+            "thumbnail exceeds its pixel budget",
+        ));
+    }
     let video = jpeg_video(info, decoder.icc_profile());
     if empty {
         return Err(MediaError::decode(path, "missing JPEG scan data"));
@@ -709,7 +749,7 @@ pub(crate) fn decode_jpeg_from(path: &Path, bytes: Vec<u8>) -> Result<CpuFrame, 
 
 // ---- WebP ------------------------------------------------------------------
 
-/// Lossy and lossless WebP with alpha (animated files show their first frame).
+/// Lossy and lossless WebP with alpha and animation.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct WebpFormat;
 
@@ -731,20 +771,21 @@ impl MediaFormat for WebpFormat {
     }
 
     fn open(&self, path: &Path) -> Result<Box<dyn MediaSource>, MediaError> {
-        use image::ImageDecoder as _;
-
-        let mut decoder = image::codecs::webp::WebPDecoder::new(Input::open(path)?)
+        let mut decoder = image_webp::WebPDecoder::new(Input::open(path)?)
             .map_err(|e| MediaError::decode(path, e))?;
         let (width, height) = decoder.dimensions();
         check_dimensions(path, width.into(), height.into())?;
         let mut video = still_video(width, height, 8, SampleType::UInt, "webp");
-        video.alpha = if decoder.color_type().has_alpha() {
+        video.alpha = if decoder.has_alpha() {
             AlphaMode::Straight
         } else {
             AlphaMode::Opaque
         };
         video.color.matrix = MatrixCoefficients::Identity;
         video.color.icc_profile = decoder.icc_profile().ok().flatten().map(Arc::from);
+        if decoder.is_animated() && decoder.num_frames() > 1 {
+            return webp::open(path, decoder, video);
+        }
         Ok(Box::new(StillSource::new(
             path,
             "webp",
@@ -1073,7 +1114,7 @@ impl MediaFormat for ExrFormat {
     }
 
     fn extensions(&self) -> &[&str] {
-        &["exr"]
+        &["exr", "mxr", "sxr"]
     }
 
     fn sniff(&self, header: &[u8]) -> bool {
@@ -1136,6 +1177,16 @@ fn exr_video<'a>(
         AlphaMode::Opaque
     };
     video.color = ColorInfo::linear_bt709();
+    let name = exr::meta::attribute::Text::from("iccProfile");
+    if let Some(exr::meta::attribute::AttributeValue::Custom { kind, bytes }) = header
+        .own_attributes
+        .other
+        .get(&name)
+        .or_else(|| attrs.other.get(&name))
+        && *kind == name
+    {
+        video.color.icc_profile = Some(Arc::from(bytes.as_slice()));
+    }
     if let Some(c) = attrs.chromaticities {
         let xy = |v: exr::math::Vec2<f32>| [v.0, v.1];
         video.color.primaries = ColorPrimaries::from_chromaticities(Chromaticities {
@@ -1189,10 +1240,15 @@ pub(crate) fn formats() -> Vec<Arc<dyn MediaFormat>> {
         Arc::new(PngFormat),
         Arc::new(JpegFormat),
         Arc::new(WebpFormat),
+        Arc::new(photo::Photo::Avif),
+        Arc::new(photo::Photo::Heif),
         Arc::new(TiffFormat),
         Arc::new(DpxFormat),
+        Arc::new(dpx::Cineon),
         Arc::new(ExrFormat),
         Arc::new(HdrFormat),
+        Arc::new(TgaFormat),
+        Arc::new(BmpFormat),
     ]
 }
 

@@ -83,6 +83,46 @@ fn beam_is_after_effects_capsule() {
     }
 }
 
+/// AE 26.2.1 in 32 bits, on a gradient of one gray: evenly from -n to n levels of 255 for a
+/// Jitter of 100 n, each channel by itself; 500 (its control says 100 %) is 5 levels.
+#[test]
+fn four_color_gradient_jitters_each_channel_by_itself() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(160, 90);
+    let input = Pixels::new(rect, |_, _| [0., 0., 0., 1.]);
+    let gray = Value::Color([0.5, 0.5, 0.5, 1.]);
+    let points = [2, 4, 6, 8].map(|id| (id, gray.clone()));
+    for (jitter, most) in [(0., 0.), (100., 1.), (500., 5.)] {
+        let mut params = points.to_vec();
+        params.push((10, Value::Float(jitter)));
+        let effect = builtin("ADBE 4ColorGradient");
+        let out = run_depth(&gpu, F32, effect, params, &input, rect, 1., true);
+        let pixels = (0..rect.height()).flat_map(|y| (0..rect.width()).map(move |x| (x, y)));
+        let levels: Vec<[f32; 3]> = pixels
+            .map(|(x, y)| {
+                let c = out.get(x as i32, y as i32);
+                [0, 1, 2].map(|i| (c[i] - 0.5) * 255.)
+            })
+            .collect();
+        let n = levels.len() as f32;
+        let together = |a: usize, b: usize| levels.iter().map(|l| l[a] * l[b]).sum::<f32>() / n;
+        for a in 0..3 {
+            let far = levels.iter().fold(0f32, |m, l| m.max(l[a].abs()));
+            assert!(far <= most + 0.01 && far >= most * 0.99, "{jitter}: {far}");
+            if most == 0. {
+                continue;
+            }
+            let mean = levels.iter().map(|l| l[a]).sum::<f32>() / n;
+            assert!(mean.abs() <= most * 0.03, "{jitter}: {mean}");
+            // (Of an even spread, a third of the square.)
+            let square = most * most / 3.;
+            assert!((together(a, a) - square).abs() <= square * 0.05, "{jitter}");
+            let other = together(a, (a + 1) % 3);
+            assert!(other.abs() <= square * 0.05, "{jitter}: {other}");
+        }
+    }
+}
+
 #[test]
 fn gradient_points_stay_with_layer_across_tiles() {
     use bae_effects::Standalone;
@@ -889,4 +929,53 @@ fn a_circle_without_a_hole_is_still_feathered_inside() {
             );
         }
     }
+}
+
+#[test]
+fn ae_generator_spectrum_uses_white_for_neutral_colors() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(80, 20);
+    let src = Pixels::new(rect, |_, _| [0.; 4]);
+    let params = vec![
+        (2, Value::Vec2([20., 10.])),
+        (3, Value::Vec2([60., 10.])),
+        (8, Value::Int(5)),
+        (14, Value::Color([0.25, 0.25, 0.25, 1.])),
+        (15, Value::Color([0.75, 0.75, 0.75, 1.])),
+    ];
+    let out = run(&gpu, F32, builtin("ADBE AudSpect"), params, &src, rect, 1.);
+    assert_eq!(out.get(20, 10), [1.; 4]);
+}
+
+#[test]
+fn ae_generator_bucket_previews_disconnected_matches() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(16, 8);
+    let src = Pixels::new(rect, |x, _| match x {
+        0..=2 => [0.; 4],
+        8 => [1.; 4],
+        _ => [0., 0., 0., 1.],
+    });
+    let render = |preview| {
+        run(
+            &gpu,
+            F32,
+            builtin("ADBE Paint Bucket"),
+            vec![
+                (2, Value::Vec2([4., 4.])),
+                (3, Value::Float(1.)),
+                (4, Value::Int(1)),
+                (7, Value::Bool(preview)),
+            ],
+            &src,
+            rect,
+            1.,
+        )
+    };
+    let mask = render(true);
+    assert_eq!(mask.get(12, 4), [1.; 4]);
+    assert_eq!(mask.get(8, 4), [0., 0., 0., 1.]);
+    let fill = render(false);
+    assert_eq!(fill.get(1, 4), [1., 0., 0., 1.]);
+    assert_eq!(fill.get(12, 4), [0., 0., 0., 1.]);
 }

@@ -32,15 +32,31 @@ pub struct StatusInfo {
     /// When the notice was set: AE has no status bar, so it shows for a few
     /// seconds at the window's lower left.
     pub notice_at: Option<std::time::Instant>,
+    /// Progress of a save while the notice is visible, in [0, 1].
+    pub save_progress: Option<f32>,
+    pub saved: bool,
     /// The notice's action, a link after its text ([`edit_notice_action`]).
     pub notice_action: Option<NoticeAction>,
+    /// Optional secondary dismiss action (for example, closing a persistent
+    /// waiting plug-in notice in the lower-left corner).
+    pub notice_dismiss: Option<NoticeAction>,
+    /// The notice stays until another comes: it is true for as long as it is there.
+    pub notice_stays: bool,
+    /// The notice waits for whoever it is for, who may be away (a render that ends): its few
+    /// seconds begin when the user is back ([`Self::user_is_there`]).
+    pub notice_kept: bool,
 }
 
 impl StatusInfo {
     /// Whether no notice shows, or only one that is about to go.
     pub fn is_free(&self) -> bool {
-        let read = |at: std::time::Instant| at.elapsed().as_secs_f32() > NOTICE_WITH_ACTION_SECONDS;
-        self.notice.is_empty() || self.notice_at.is_none_or(read)
+        let limit = match self.notice_action {
+            Some(_) => NOTICE_WITH_ACTION_SECONDS,
+            None if self.saved => SAVED_SECONDS,
+            None => NOTICE_SECONDS,
+        };
+        let read = |at: std::time::Instant| at.elapsed().as_secs_f32() > limit;
+        self.notice.is_empty() || self.notice_stays || self.notice_at.is_none_or(read)
     }
 
     /// Shows `notice` for its few seconds. False: it is what shows already (a key that
@@ -49,14 +65,74 @@ impl StatusInfo {
         let shows = |at: std::time::Instant| at.elapsed().as_secs_f32() <= NOTICE_SECONDS;
         let new = self.notice != notice || !self.notice_at.is_some_and(shows);
         self.notice_at = (!notice.is_empty()).then(std::time::Instant::now);
+        self.saved = false;
+        self.save_progress = None;
         self.notice = notice;
         self.notice_action = None;
+        self.notice_dismiss = None;
+        self.notice_stays = false;
+        self.notice_kept = false;
         new
+    }
+
+    /// What the user does in the window: a notice that waited for it is read now, and goes as
+    /// others do, not to lie over the panels.
+    pub fn user_is_there(&mut self, events: &[egui::Event]) {
+        use egui::Event::{Key, MouseWheel, PointerButton, PointerMoved, Text, Touch};
+        let does = |e: &egui::Event| {
+            matches!(
+                e,
+                PointerMoved(_)
+                    | PointerButton { .. }
+                    | Key { .. }
+                    | MouseWheel { .. }
+                    | Text(_)
+                    | Touch { .. }
+            )
+        };
+        if self.notice_kept && events.iter().any(does) {
+            self.notice_kept = false;
+            self.notice_at = Some(std::time::Instant::now());
+        }
+    }
+
+    /// Says what a plug-in waits for, when nothing else is said; `None`: nothing, any more.
+    /// True: something else is, ask again soon.
+    pub fn say_waiting(&mut self, waits: Option<(String, NoticeAction, NoticeAction)>) -> bool {
+        match waits {
+            Some((text, action, dismiss)) if self.is_free() => {
+                if !self.notice_stays || self.notice != text {
+                    self.say(text);
+                    self.notice_action = Some(action);
+                    self.notice_dismiss = Some(dismiss);
+                    self.notice_stays = true;
+                }
+                false
+            }
+            Some(_) => true,
+            None => {
+                if self.notice_stays {
+                    self.say(String::new());
+                }
+                false
+            }
+        }
     }
 }
 
 /// What a notice offers to do about it: a link after its text.
 pub use bae_ui::work::Link as NoticeAction;
+
+impl NoticeAction {
+    /// The action in the parameters of a notice (`ids::NOTICE`).
+    pub fn of(params: &serde_json::Value) -> Option<Self> {
+        let action = params.get("action")?;
+        Some(Self {
+            label: action["label"].as_str()?.to_owned(),
+            invocation: Invocation::with_params(action["id"].as_str()?, action["params"].clone()),
+        })
+    }
+}
 
 /// Nothing took a command that something in BAE takes.
 const NOTHING_TO_DO: &str = "There is nothing here for “{name}” to do.";
@@ -65,6 +141,7 @@ const NOT_POSSIBLE: &str = "BAE cannot do “{name}” yet.";
 
 /// How long a notice stays up.
 const NOTICE_SECONDS: f32 = 6.0;
+const SAVED_SECONDS: f32 = 2.0;
 /// How long a notice with a link stays up, after it was set or the pointer
 /// last left it: time to read it, then reach for the link.
 const NOTICE_WITH_ACTION_SECONDS: f32 = 12.0;
@@ -104,7 +181,7 @@ pub fn about() -> &'static str {
     tr(text.map_or("GPU-first motion graphics and compositing.", |(_, t)| t))
 }
 
-fn about_version() -> String {
+pub(super) fn about_version() -> String {
     if bae_platform::is_suite() {
         return tr("Preview 2027-01-03").into();
     }
@@ -165,7 +242,7 @@ pub fn edit_notice(
     stage: &bae_model::Stage,
     notes: &[bae_model::EditNote],
 ) -> String {
-    use bae_model::EditNote;
+    use bae_model::{EditNote, PrimPath, PrimType};
     let name = |path, attr| bae_ui::craft::name_of(crafts, stage, path, attr).1;
     // Notes of one kind about proposals: the first one named, the rest counted.
     let about_proposal = |pick: fn(&EditNote) -> bool, one: &str, more: &str| {
@@ -183,7 +260,7 @@ pub fn edit_notice(
                     attr,
                     proposal,
                 } => Some((path, attr, proposal)),
-                EditNote::Hidden { .. } => None,
+                _ => None,
             })
             .collect();
         let (path, attr, proposal) = picked.first()?;
@@ -228,8 +305,39 @@ pub fn edit_notice(
                 .replace("{count}", &(hidden.len() - 1).to_string()),
         )
     };
-    taken.or_else(kept).or_else(hidden).unwrap_or_default()
+    let stayed = || {
+        let (holds, used) = notes.iter().find_map(|n| match n {
+            EditNote::Stayed { holds, used, .. } => Some((holds, used)),
+            _ => None,
+        })?;
+        let are = |paths: &[PrimPath], t: &PrimType| {
+            let prims = paths.iter().filter_map(|p| stage.prim(p));
+            prims.filter(|v| v.is_a(t)).count()
+        };
+        let in_comps = are(holds, &PrimType::COMP);
+        let (text, count) = if in_comps > 0 {
+            (STAYED[0], in_comps)
+        } else if !holds.is_empty() {
+            (STAYED[1], holds.len())
+        } else {
+            (STAYED[2], used.len())
+        };
+        Some(tr(text).replace("{count}", &count.to_string()))
+    };
+    taken
+        .or_else(kept)
+        .or_else(stayed)
+        .or_else(hidden)
+        .unwrap_or_default()
 }
+
+/// What stays of a rejected proposal: comps with something of the user's in them,
+/// layers they changed, what they use.
+pub(crate) const STAYED: [&str; 3] = [
+    "Comps kept, since something of yours is in them: {count}",
+    "Layers kept, since you changed them: {count}",
+    "Items kept, since you use them: {count}",
+];
 
 /// The action of [`edit_notice`]'s text when it says edits are hidden under
 /// other sublayers and the user may write them: “Edit in That Layer” moves
@@ -243,7 +351,11 @@ pub fn edit_notice_action(
 ) -> Option<NoticeAction> {
     use bae_model::EditNote;
     // The notice names a take-over or a kept value first; then this is not it.
-    if !writable || notes.iter().any(|n| !matches!(n, EditNote::Hidden { .. })) {
+    let other = |n: &EditNote| {
+        use EditNote::{Adjusted, Animated, Hidden};
+        !matches!(n, Hidden { .. } | Adjusted { .. } | Animated { .. })
+    };
+    if !writable || notes.iter().any(other) {
         return None;
     }
     let moves: Vec<serde_json::Value> = notes
@@ -280,6 +392,15 @@ pub fn plugin_notice_template(kind: bae_plugin::NoticeKind) -> &'static str {
         K::TooMuchMemory => {
             "{plugin} took {detail} of memory and was stopped before the computer ran out: try \
              smaller settings."
+        }
+        K::TooSlow => {
+            "“{detail}” takes too long on this graphics card and could hang the computer. Its \
+             plug-in was switched off: Window > Plug-in Market > Installed."
+        }
+        K::Says => "{plugin} says: {detail}",
+        K::NoOwnBlur => {
+            "{plugin} stopped while it drew the motion blur it makes itself. It is drawn without \
+             that blur until BAE is started again; how the layer moves is blurred as before."
         }
     }
 }
@@ -325,6 +446,8 @@ pub struct ShortcutRow {
 
 /// Preferences > Startup & Repair > Reveal Preferences in Explorer / Finder.
 pub const REVEAL_PREFERENCES: &str = "startup_repair.reveal_preferences_in_explorer";
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) const AUDIO_HARDWARE: &str = "audio.audio_hardware_settings";
 pub const MEMORY_DETAILS: &str = "memory_cpu.show_memory_usage_details";
 pub const GPU_INFORMATION: &str = "memory_cpu.gpu_information";
 
@@ -374,6 +497,11 @@ pub(crate) fn hardware_information(
     }
 }
 
+/// Preferences ▸ Startup & Repair ▸ Import from After Effects....
+const IMPORT_FROM_AE: &str = "startup_repair.import_from_ae";
+/// Parameter of `app.import_from_ae`: the last import is put back, once that was asked.
+const PUT_BACK: &str = "put_back";
+
 /// The workbench plus shell-owned windows.
 pub struct Workspace {
     workbench: Workbench,
@@ -381,11 +509,14 @@ pub struct Workspace {
     parts: Vec<Arc<dyn ShellPart>>,
     fullscreen_before_preview: Option<bool>,
     following: super::follow::Following,
-    show_about: bool,
     home: bool,
     /// Preferences (app resource `Arc<PrefsStore>`; in memory when absent).
     prefs: Arc<bae_prefs::PrefsStore>,
     settings: bae_ui::settings::SettingsDialog,
+    settings_in_market: bool,
+    tools: bae_ui_motion::tools::SharedTools,
+    /// The names of the graphics cards, and that of the one in use.
+    graphics_cards: (Vec<String>, String),
     audio_page_visible: bool,
     /// AE's Crash Repair Options at the launch after a crash.
     crash_repair: Option<super::crash_repair::CrashRepair>,
@@ -393,20 +524,39 @@ pub struct Workspace {
     /// Home waits for Crash Repair Options.
     start_after_crash_repair: bool,
     /// Home's Recent list, read when Home opens.
-    home_rows: Option<Vec<super::home::Row>>,
+    home_rows: Option<Arc<std::sync::OnceLock<Vec<super::home::Row>>>>,
+    /// The After Effects whose settings Home offers to import, once looked for.
+    ae_to_offer: Option<Option<super::home::Offer>>,
     /// A project is open or being opened / imported: Home no longer shows.
     project_requested: bool,
     /// AE's Clear Disk Cache / Clear 3D Cache question before a purge.
     clear_cache: Option<super::clear_cache::ClearCache>,
+    /// Import from After Effects.
+    ae_import: Option<crate::ae_import::Window>,
+    /// It is to be opened in the next frame.
+    ae_import_asked: bool,
+    /// The last import is to be put back whatever goes with it: the user was asked.
+    ae_put_back_asked: bool,
     /// Requests for the shell from the workspace's own dialogs (answered with
     /// the Preferences buttons' requests).
     host_requests: Vec<String>,
     /// Preferences opened: the default app for `.aep` files is read again.
     aep_query: bool,
+    /// Retire the local source with its discarded draft, even if the
+    /// imported file is never edited again.
+    pub(crate) skin_watch: Option<crate::shell::skin_files::Watch>,
     /// The page Preferences showed last.
     settings_page: Option<&'static str>,
+    /// The first start with performance levels asks for one.
+    first_level: Option<super::performance::FirstLevel>,
+    /// Who has the graphics card's memory, on Preferences' page of it.
+    card_memory: super::card_memory::CardMemory,
     /// AE-style alerts in turn (the first shows), over everything else.
-    alerts: std::collections::VecDeque<PendingAlert>,
+    alerts: std::collections::VecDeque<(PendingAlert, Option<bae_ui::PanelId>)>,
+    /// New versions of BAE; none in tests and where nobody looks.
+    pub updates: Option<crate::updates::Updates>,
+    /// Why BAE cannot be restarted for one now ([`Self::updates`]), as the shell knows.
+    pub busy: Option<&'static str>,
 }
 
 /// An AE-style alert ([`bae_ui::dialog::alert`]) waiting for its answer:
@@ -426,7 +576,27 @@ impl PendingAlert {
 }
 
 impl Workspace {
+    fn import_error(path: &std::path::Path, reason: &str) -> String {
+        if crate::files::is_ae_project(path) {
+            crate::files::open_error(path, &anyhow::anyhow!("{reason}"))
+        } else {
+            reason.to_owned()
+        }
+    }
+
+    /// Applying a prepared import can still fail after the file was read.
+    pub fn import_failed(&mut self, inv: &Invocation, error: &dyn std::fmt::Display) {
+        use bae_ui::dialog::{Alert, AlertKind};
+        if inv.id == "ae.import"
+            && let Some(file) = inv.params["file"].as_str()
+        {
+            let message = Self::import_error(std::path::Path::new(file), &error.to_string());
+            self.alert(PendingAlert::new(Alert::ok(AlertKind::Error, message)));
+        }
+    }
+
     pub fn new(app: &mut App, state: WorkbenchState) -> Self {
+        app.insert_resource(bae_ui_motion::dialogs::AeImportError(Self::import_error));
         let prefs = app
             .resource::<Arc<bae_prefs::PrefsStore>>()
             .cloned()
@@ -446,19 +616,33 @@ impl Workspace {
             parts,
             fullscreen_before_preview: None,
             following: super::follow::Following::default(),
-            show_about: false,
             home: false,
             audio_page_visible: false,
             crash_repair: None,
+            graphics_cards: Default::default(),
             start_after_crash_repair: false,
             home_rows: None,
+            ae_to_offer: None,
             project_requested: false,
             clear_cache: None,
+            ae_import: None,
+            ae_import_asked: false,
+            ae_put_back_asked: false,
             host_requests: Vec::new(),
             aep_query: false,
+            skin_watch: None,
             settings_page: None,
+            first_level: None,
+            card_memory: Default::default(),
             alerts: std::collections::VecDeque::new(),
+            updates: None,
+            busy: None,
             prefs,
+            settings_in_market: false,
+            tools: app
+                .resource::<bae_ui_motion::tools::SharedTools>()
+                .cloned()
+                .unwrap_or_default(),
             settings: bae_ui::settings::SettingsDialog::default()
                 .with_cache_root(
                     app.resource::<bae_platform::AppDirs>()
@@ -469,6 +653,8 @@ impl Workspace {
                     "appearance.reset_coachmarks",
                     REVEAL_PREFERENCES,
                     "startup_repair.start_in_safe_mode",
+                    #[cfg(any(windows, target_os = "macos"))]
+                    AUDIO_HARDWARE,
                     MEMORY_DETAILS,
                     GPU_INFORMATION,
                     "disk.empty_disk_cache",
@@ -479,11 +665,18 @@ impl Workspace {
                     crate::file_association::SET_BAE,
                     crate::file_association::RESTORE_AE,
                     bae_ui::settings::IMPORT_SKIN,
+                    IMPORT_FROM_AE,
                     bae_ui::settings::EXPORT_SKIN,
+                    crate::updates::CHECK_NOW,
+                    super::downloads::BUTTONS[0],
+                    super::downloads::BUTTONS[1],
                     crate::folders::ADD,
                     crate::folders::AGAIN,
+                    crate::plugin_failures::MANAGE,
                 ])
-                .with_row_buttons(crate::folders::ROW_BUTTONS),
+                .with_row_buttons(crate::folders::ROW_BUTTONS)
+                .without_buttons(&super::downloads::unused_buttons())
+                .with_about(super::about::page()),
         }
         .with_file_association_unknown()
     }
@@ -503,11 +696,31 @@ impl Workspace {
         state.show(&mut self.settings);
     }
 
+    /// The graphics cards Preferences offer.
+    pub fn set_graphics_cards(&mut self, gpu: &bae_gpu::GpuContext) {
+        let mut names: Vec<String> = Vec::new();
+        for card in gpu.available_adapters() {
+            let software = card.device_type == bae_gpu::wgpu::DeviceType::Cpu;
+            if !software && !names.contains(&card.name) {
+                names.push(card.name.clone());
+            }
+        }
+        self.graphics_cards = (names, gpu.adapter_info().name.clone());
+    }
+
     /// Opens Preferences (macOS: Settings) on `page` (`general`, …).
     pub fn show_settings(&mut self, page: Option<&str>) {
         let current = self.prefs.current();
+        self.settings.set_levels(bae_ui::settings::Levels {
+            automatic: bae_gpu::level::automatic().key(),
+            details: bae_host::prefs::level_details,
+        });
+        let (cards, used) = &self.graphics_cards;
+        self.settings.set_graphics_cards(cards.clone(), used);
+        self.settings_in_market = false;
+        let tools = self.tools.lock();
         self.settings
-            .set_gpu_memory(bae_media::gpu_memory().map(|m| (m.budget, m.total)));
+            .set_pens(tools.pen_choices(), tools.selected_pen());
         self.settings.open(page, &current);
         // The default app for .aep files may have changed meanwhile.
         self.aep_query = true;
@@ -548,8 +761,7 @@ impl Workspace {
         self.settings.draft()
     }
 
-    /// The Preferences window for application acceptance tests.
-    #[cfg(test)]
+    /// Session display settings and the open Preferences window.
     pub fn settings_dialog(&mut self) -> &mut bae_ui::settings::SettingsDialog {
         &mut self.settings
     }
@@ -559,9 +771,28 @@ impl Workspace {
     pub fn take_settings_requests(&mut self) -> Vec<String> {
         let mut requests = std::mem::take(&mut self.host_requests);
         requests.extend(self.settings.take_requests());
+        if requests
+            .iter()
+            .any(|id| id == crate::plugin_failures::MANAGE)
+        {
+            // Keep the draft and resume the dialog after closing the market.
+            self.settings_in_market = true;
+        }
         requests.retain(|id| {
             if id == "appearance.reset_coachmarks" {
                 self.workbench.reset_coachmarks();
+                return false;
+            }
+            if id == IMPORT_FROM_AE {
+                self.ae_import_asked = true;
+                return false;
+            }
+            if id == crate::updates::CHECK_NOW {
+                self.check_for_updates();
+                return false;
+            }
+            if let Some(page) = super::downloads::page_of(id) {
+                bae_platform::open(std::path::Path::new(&page));
                 return false;
             }
             if super::clear_cache::SETTINGS_BUTTONS.contains(&id.as_str())
@@ -575,24 +806,58 @@ impl Workspace {
         requests
     }
 
+    /// Whether the window has anything about a new version in it, or will: only then it is
+    /// drawn again for one (looking for one and finding none draws nothing).
+    pub fn shows_updates(&self) -> bool {
+        let updates = self.updates.as_ref();
+        updates.is_some_and(|u| u.shows() || self.settings.is_open())
+    }
+
+    /// Help ▸ Check for Updates…, and the button in Preferences.
+    pub fn check_for_updates(&mut self) {
+        if let Some(updates) = &mut self.updates {
+            updates.check();
+        }
+    }
+
+    pub(crate) fn team_release(&mut self, requested: &str) {
+        let Some(version) = bae_update::Version::parse(requested) else {
+            return;
+        };
+        if version.to_string() == requested
+            && !self
+                .updates
+                .as_mut()
+                .is_some_and(|u| u.offer_team_release(requested))
+        {
+            // An older version is never installed over this one automatically.
+            let page = crate::this_product().page_of(Some(version));
+            bae_platform::open(std::path::Path::new(&page));
+        }
+    }
+
     pub fn cache_free_space(&mut self, dir: &std::path::Path, free: u64) {
         self.settings.set_cache_free_space(dir, free);
     }
 
-    /// Preferences ▸ Appearance ▸ Skin ▸ Import…: adds the skin in `text`
-    /// (the chosen file) and selects it; returns its name.
-    pub fn import_skin(&mut self, text: &str) -> Result<String, bae_ui::skin::SkinError> {
-        self.settings.import_skin(text)
+    /// A file the host has checked, with its decoded resources.
+    pub fn import_skin(&mut self, skin: bae_ui::skin::Skin) {
+        self.settings.import_resolved(skin);
     }
 
     /// Preferences ▸ Appearance ▸ Skin ▸ Export…: a file name and the file.
-    pub fn skin_to_export(&self) -> Option<(String, String)> {
-        self.settings.skin_to_export()
+    pub fn skin_to_export(&self) -> Option<(String, bae_ui::skin::Skin)> {
+        self.settings.skin_and_stem()
     }
 
     /// Answers a Choose Folder… button.
     pub fn set_setting(&mut self, key: &str, value: String) {
         self.settings.set(key, value);
+    }
+
+    #[cfg(any(test, windows, target_os = "macos"))]
+    pub fn dock_mut(&mut self) -> &mut bae_ui::dock::Dock {
+        self.workbench.dock_mut()
     }
 
     /// Whether Home or another dialog currently owns keyboard input.
@@ -601,6 +866,7 @@ impl Workspace {
             || !self.alerts.is_empty()
             || self.crash_repair.is_some()
             || self.clear_cache.is_some()
+            || self.ae_import.is_some()
             || self.workbench.modal_open(resources)
             || self.settings.is_open()
     }
@@ -619,25 +885,192 @@ impl Workspace {
 
     /// Shows `pending` after the alerts before it (the same alert once).
     pub fn alert(&mut self, pending: PendingAlert) {
-        if !self.alerts.iter().any(|a| a.alert == pending.alert) {
-            self.alerts.push_back(pending);
+        self.alert_from(pending, None);
+    }
+
+    pub(crate) fn alert_from(&mut self, pending: PendingAlert, owner: Option<bae_ui::PanelId>) {
+        if !self
+            .alerts
+            .iter()
+            .any(|(a, p)| a.alert == pending.alert && *p == owner)
+        {
+            self.alerts.push_back((pending, owner));
         }
     }
 
     /// The alert showing, if any (the acceptance tests).
     #[cfg(test)]
     pub fn current_alert(&self) -> Option<&bae_ui::dialog::Alert> {
-        self.alerts.front().map(|a| &a.alert)
+        self.alerts.front().map(|(a, _)| &a.alert)
     }
 
     /// The first alert, drawn before everything else so it takes Enter, Esc
     /// and the mnemonics first; what its chosen button runs.
-    fn show_alert(&mut self, ctx: &egui::Context) -> Option<Invocation> {
-        let pending = self.alerts.front()?;
-        let chosen = bae_ui::dialog::alert(ctx, egui::Id::new("bae.alert"), &pending.alert)?;
-        let mut pending = self.alerts.pop_front()?;
+    fn show_alert(&mut self, ctx: &egui::Context, resources: &Resources) -> Option<Invocation> {
+        let (pending, _) = self.alerts.front()?;
+        let alert = &pending.alert;
+        let chosen =
+            bae_ui::dialog::alert_with_details(ctx, egui::Id::new("bae.alert"), alert, |ui| {
+                if alert.kind == bae_ui::dialog::AlertKind::Error
+                    && let Some(request) =
+                        bae_ui_motion::dialogs::logs::buttons(ui, &alert.message, None)
+                {
+                    request.run(ctx, resources);
+                }
+            })?;
+        self.answer_alert(ctx, chosen)
+    }
+
+    fn answer_alert(&mut self, ctx: &egui::Context, chosen: usize) -> Option<Invocation> {
+        let (mut pending, _) = self.alerts.pop_front()?;
         ctx.request_repaint();
         pending.then.get_mut(chosen).and_then(Option::take)
+    }
+
+    /// Asks whether the last import is to be put back though that takes `lost` away.
+    fn ask_before_put_back(&mut self, lost: String) {
+        use bae_ui::dialog::{Alert, AlertButton, AlertKind};
+        let buttons = vec![
+            AlertButton::new(tr("Put Back")).default(),
+            AlertButton::new(tr("Cancel")).cancel(),
+        ];
+        let id = bae_ui::action::ids::IMPORT_FROM_AE;
+        let sure = Invocation::with_params(id, serde_json::json!({ PUT_BACK: true }));
+        self.alert(PendingAlert {
+            alert: Alert::new(AlertKind::Warning, lost, buttons),
+            then: vec![Some(sure), None],
+        });
+    }
+
+    /// Opens "Import from After Effects".
+    fn open_ae_import(&mut self, ctx: &egui::Context, resources: &Resources) {
+        if self.ae_import.is_some() {
+            return;
+        }
+        // (A test does not depend on the AE of the computer it runs on.)
+        let all = match cfg!(test) {
+            true => Vec::new(),
+            false => bae_host::ae_prefs::on_this_computer(),
+        };
+        let last = Self::ae_imports(resources).and_then(|r| r.last());
+        let kind = crate::ae_import::Kind::Workspaces;
+        let window = crate::ae_import::Window::new(all, kind, last.map(|i| i.from), ctx);
+        self.ae_import = Some(window);
+        self.dismiss_home();
+    }
+
+    fn ae_imports(resources: &Resources) -> Option<crate::ae_import::Records> {
+        let dirs = resources.get::<bae_platform::AppDirs>()?;
+        Some(crate::ae_import::Records::new(dirs))
+    }
+
+    /// "Import from After Effects", while it is open.
+    fn show_ae_import(&mut self, ctx: &egui::Context, resources: &Resources) {
+        use crate::ae_import::{self, Answer};
+        if std::mem::take(&mut self.ae_import_asked) {
+            self.open_ae_import(ctx, resources);
+        }
+        let sure = std::mem::take(&mut self.ae_put_back_asked);
+        let Some(window) = &mut self.ae_import else {
+            return;
+        };
+        let shown = window.show(ctx, &self.workbench, &self.prefs);
+        let Some(answer) = sure.then_some(Answer::PutBack).or(shown) else {
+            return;
+        };
+        let before = self.prefs.current();
+        let records = Self::ae_imports(resources);
+        let last = || Some(records.as_ref()?.last()?.from);
+        match answer {
+            Answer::Close => self.ae_import = None,
+            Answer::ChooseFolder => self.host_requests.push(ae_import::CHOOSE_FOLDER.to_owned()),
+            Answer::Import => {
+                let (workbench, prefs) = (&mut self.workbench, &self.prefs);
+                let done = ae_import::run(window, workbench, prefs, resources, records.as_ref());
+                window.finish(done, last());
+                self.no_ae_offer();
+            }
+            Answer::PutBack => {
+                let Some(records) = &records else {
+                    return;
+                };
+                let lost = ae_import::lost_by_put_back(&self.workbench, records);
+                if let Some(lost) = lost.filter(|_| !sure) {
+                    self.ask_before_put_back(lost);
+                    ctx.request_repaint();
+                    return;
+                }
+                let put_back =
+                    ae_import::put_back(&mut self.workbench, &self.prefs, resources, records);
+                window.was_put_back(last());
+                use bae_ui::dialog::{Alert, AlertKind};
+                self.alert(PendingAlert::new(match put_back {
+                    Ok(stays) if stays.is_empty() => {
+                        Alert::ok(AlertKind::Info, tr("BAE is as it was before the import."))
+                    }
+                    Ok(stays) => {
+                        let text =
+                            tr("Put back, except what was changed again since the import: {what}.");
+                        let text = text.replace("{what}", &stays.join(", "));
+                        Alert::ok(AlertKind::Info, text)
+                    }
+                    Err(error) => {
+                        let text = tr("Not everything could be put back: {why}");
+                        let text = text.replace("{why}", &error.to_string());
+                        Alert::ok(AlertKind::Error, text)
+                    }
+                }));
+            }
+        }
+        if matches!(answer, Answer::Import | Answer::PutBack) {
+            self.settings.apply_saved(&self.prefs.current());
+            // Open behind it, Preferences shows what changed: OK there keeps it.
+            if self.settings.is_open() {
+                let before = before.to_json();
+                for (key, value) in self.prefs.current().to_json() {
+                    if before.get(&key) != Some(&value) {
+                        self.settings.set(&key, value);
+                    }
+                }
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    /// The folder the user chose in "Import from After Effects".
+    pub fn add_ae_folder(&mut self, folder: &std::path::Path) {
+        let Some(window) = &mut self.ae_import else {
+            return;
+        };
+        if !window.add_folder(folder) {
+            let text = tr(
+                "There are no settings of After Effects in this folder. The right one has files like “Adobe After Effects 26.2 Prefs.txt” in it, or folders named for versions.",
+            );
+            let alert = bae_ui::dialog::Alert::ok(bae_ui::dialog::AlertKind::Warning, text);
+            self.alert(PendingAlert::new(alert));
+        }
+    }
+
+    /// The window "Import from After Effects" (tests).
+    #[cfg(test)]
+    pub fn ae_import(&mut self) -> Option<&mut crate::ae_import::Window> {
+        self.ae_import.as_mut()
+    }
+
+    /// Home offers to import from `ae` (tests: as if it were on this computer).
+    #[cfg(test)]
+    pub fn offer_ae(&mut self, ae: &str) {
+        self.ae_to_offer = Some(Some(super::home::Offer::One(ae.to_owned())));
+    }
+
+    /// Home does not offer the import from After Effects again.
+    fn no_ae_offer(&self) {
+        let mut prefs = (*self.prefs.current()).clone();
+        if prefs.set(bae_prefs::keys::OFFER_AE_IMPORT, false)
+            && let Err(error) = self.prefs.set(prefs)
+        {
+            tracing::warn!("cannot save preferences: {error}");
+        }
     }
 
     /// Edit ▸ Purge's cache items: AE's Clear Disk Cache / Clear 3D Cache
@@ -646,10 +1079,63 @@ impl Workspace {
         self.clear_cache = Some(super::clear_cache::ClearCache::new(purge, false));
     }
 
+    /// BAE starts for its user, with a window: the performance level is asked for if it never
+    /// was.
+    pub fn offer_performance_level(&mut self, fresh: bool) {
+        self.first_level = super::performance::FirstLevel::new(&self.prefs.current());
+        if fresh && let Some(window) = &mut self.first_level {
+            window.offer_appearance();
+        }
+    }
+
+    /// Whether that window is there: it waits for whatever else asks something.
+    fn asks_for_level(&self) -> bool {
+        self.first_level.is_some()
+            && bae_gpu::level::machine().is_some()
+            && self.crash_repair.is_none()
+            && self.alerts.is_empty()
+            && self.clear_cache.is_none()
+            && self.ae_import.is_none()
+            && !self.settings.is_open()
+    }
+
+    fn show_first_level(&mut self, ctx: &egui::Context) -> Option<Invocation> {
+        if !self.asks_for_level() {
+            return None;
+        }
+        let machine = bae_gpu::level::machine()?;
+        let window = self.first_level.as_mut()?;
+        let before = window.appearance;
+        let done = window.show(ctx, &self.graphics_cards.1, machine);
+        if window.appearance != before {
+            let mut display = (*self.prefs.current()).clone();
+            window.apply_appearance(&mut display);
+            bae_ui::settings::apply(&display);
+            self.workbench.end_skin_layout();
+            if let Some(skin) = bae_ui::skin::selected(&display)
+                && let Some(extra) = &skin.extension
+            {
+                self.workbench.apply_skin_layout(&extra.layout);
+            }
+            ctx.request_repaint();
+        }
+        if !done {
+            return None;
+        }
+        let window = self.first_level.take()?;
+        let mut prefs = (*self.prefs.current()).clone();
+        window.answer(&mut prefs);
+        if window.appearance == Some(true) {
+            self.workbench.keep_starting_layout();
+        }
+        let error = self.prefs.set(prefs).err()?;
+        Some(bae_ui::panel::settings_not_saved(&error))
+    }
+
     /// The last session crashed: show Crash Repair Options (`copy`: the
-    /// recovery copy it wrote, when still on disk).
-    pub fn offer_crash_repair(&mut self, copy: Option<std::path::PathBuf>) {
-        self.crash_repair = Some(super::crash_repair::CrashRepair::new(copy));
+    /// recovery copy it wrote, when still on disk; `card`: it had no graphics card any more).
+    pub fn offer_crash_repair(&mut self, copy: Option<std::path::PathBuf>, card: bool) {
+        self.crash_repair = Some(super::crash_repair::CrashRepair::new(copy, card));
     }
 
     /// A project starts opening or importing (File > Open / New / Import, a
@@ -667,13 +1153,24 @@ impl Workspace {
     /// imports a project ([`Self::project_opening`]).
     fn over_home(parts: &[Arc<dyn ShellPart>], id: &str) -> OverHome {
         use bae_ui::action::ids;
+        use bae_ui_motion::actions::ids as motion;
         match id {
             ids::OPEN_PROJECT
             | ids::NEW_PROJECT
+            | motion::IMPORT_FILE
+            | motion::IMPORT_MULTIPLE
+            | motion::IMPORT_AE_PROJECT
             | "ae.import"
             | "timeline.import"
             | "item.import" => OverHome::OpensProject,
-            ids::OPEN_RECENT | ids::KEYBOARD_SHORTCUTS | ids::QUIT => OverHome::Works,
+            ids::OPEN_RECENT
+            | ids::KEYBOARD_SHORTCUTS
+            | ids::INTERFACE_LARGER
+            | ids::INTERFACE_SMALLER
+            | ids::INTERFACE_AUTO
+            | motion::NEW_COMP
+            | motion::PROJECT_SETTINGS
+            | ids::QUIT => OverHome::Works,
             _ => parts
                 .iter()
                 .map(|part| part.over_home(id))
@@ -687,11 +1184,14 @@ impl Workspace {
         if self.home {
             self.home = false;
             // Native events can arrive before another frame refreshes the workbench.
+            let asks_for_level = self.asks_for_level();
             self.workbench.set_external_modal(
-                self.settings.is_open()
+                asks_for_level
+                    || self.settings.is_open()
                     || !self.alerts.is_empty()
                     || self.crash_repair.is_some()
-                    || self.clear_cache.is_some(),
+                    || self.clear_cache.is_some()
+                    || self.ae_import.is_some(),
             );
         }
     }
@@ -766,7 +1266,7 @@ impl Workspace {
 
     /// Opens the About window.
     pub fn show_about(&mut self) {
-        self.show_about = true;
+        self.show_settings(Some(super::about::PAGE));
     }
 
     /// Builds the UI for one frame; returns the invocations it produced.
@@ -777,10 +1277,91 @@ impl Workspace {
         doc: &Document,
         resources: &Resources,
     ) -> Vec<Invocation> {
-        let answered = self.show_alert(ui.ctx());
+        let page = self.alerts.front().and_then(|(pending, owner)| {
+            let frame = resources.get::<Arc<crate::cep::Frame>>()?;
+            frame.begin_warning(owner.as_ref(), &pending.alert);
+            Some((frame, owner.is_some()))
+        });
+        let answered = if matches!(page, Some((_, true))) {
+            None
+        } else {
+            self.show_alert(ui.ctx(), resources)
+        };
+        if self.settings.is_open()
+            && let Some(updates) = &self.updates
+        {
+            for (placeholder, value) in updates.infos() {
+                self.settings.set_info(placeholder, value);
+            }
+        }
+        if self.settings.is_open() && self.settings.page() == super::card_memory::PAGE {
+            let media = resources.get::<Arc<bae_media::MediaLibrary>>();
+            let bar = self.card_memory.bar(ui.ctx(), media.map(|m| &**m));
+            self.settings.set_memory_bar(bar);
+        } else {
+            self.card_memory.closed();
+        }
         let mut out = self.frame_ui(ui, status, doc, resources);
         out.extend(answered);
+        if let Some((frame, owned)) = page
+            && let Some((shown, answer)) = frame.end_warning()
+        {
+            if let Some(chosen) = answer {
+                out.extend(self.answer_alert(ui.ctx(), chosen));
+            } else if owned
+                && !shown
+                && let Some((_, owner)) = self.alerts.front_mut()
+            {
+                *owner = None;
+                ui.ctx().request_repaint();
+            }
+        }
+        out.extend(self.show_updates(ui.ctx(), resources));
+        // Replace egui's four end-of-pass shortcut scans with one. Native floats
+        // forward their keys to this pass. A bound key has gone by now.
+        ui.input_mut(|input| {
+            input.events.retain(|event| {
+                use bae_ui::action::ids;
+                use egui::{Event, Key, Modifiers};
+                let Event::Key {
+                    key,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                    ..
+                } = event
+                else {
+                    return true;
+                };
+                if !modifiers.matches_logically(Modifiers::COMMAND) {
+                    return true;
+                }
+                let id = match key {
+                    Key::Plus | Key::Equals => ids::INTERFACE_LARGER,
+                    Key::Minus => ids::INTERFACE_SMALLER,
+                    Key::Num0 => ids::INTERFACE_AUTO,
+                    _ => return true,
+                };
+                out.push(Invocation::new(id));
+                false
+            })
+        });
         out
+    }
+
+    /// The box about a new version, over everything but a playback on the whole screen.
+    fn show_updates(&mut self, ctx: &egui::Context, resources: &Resources) -> Option<Invocation> {
+        let updates = self.updates.as_mut()?;
+        let session = resources.get::<bae_ui_motion::SharedSession>();
+        let (playing, whole_screen) = session.map_or((false, false), |s| {
+            let s = s.lock();
+            (s.is_playing(), s.fullscreen_preview())
+        });
+        if whole_screen {
+            return None;
+        }
+        let calm = !playing && !ctx.input(|i| i.pointer.any_down());
+        updates.show(ctx, self.busy, calm)
     }
 
     /// `panels` side by side on black, each `size` large, wrapped at the
@@ -830,6 +1411,13 @@ impl Workspace {
         doc: &Document,
         resources: &Resources,
     ) -> Vec<Invocation> {
+        // Preferences ▸ Previews ▸ Built-in Replacements.
+        let searches = self
+            .prefs
+            .current()
+            .bool(bae_prefs::keys::QUICK_SEARCH_BY_BAE);
+        let off = (!searches).then(bae_ui_motion::quick_apply_console);
+        self.workbench.without_keys(off.into_iter().collect());
         // Preferences ▸ Appearance ▸ Use System Color Picker.
         bae_ui::color_picker::set_system_picker(
             ui.ctx(),
@@ -922,33 +1510,48 @@ impl Workspace {
                 bae_ui::PanelId::new("composition"),
             );
         }
+        let asks_for_level = self.asks_for_level();
         self.workbench.set_external_modal(
-            self.settings.is_open()
+            asks_for_level
+                || self.settings.is_open()
                 || !self.alerts.is_empty()
                 || self.crash_repair.is_some()
-                || self.clear_cache.is_some(),
+                || self.clear_cache.is_some()
+                || self.ae_import.is_some(),
         );
         // AE 26.2.1: Home covers the panels, and the keys that open, start or
         // import something still work; it goes.
         let mut over_home = Vec::new();
-        if self.home {
+        if self.home && !asks_for_level {
             if !self.workbench.modal_open(resources) {
                 let parts = &self.parts;
                 let takes = &|id: &str| Self::over_home(parts, id) != OverHome::No;
                 over_home = (self.workbench).shortcuts_over_a_page(ui.ctx(), resources, takes);
             }
-            if over_home.is_empty() {
+            if over_home.iter().all(|inv| {
+                matches!(
+                    inv.id.as_str(),
+                    bae_ui::action::ids::INTERFACE_LARGER
+                        | bae_ui::action::ids::INTERFACE_SMALLER
+                        | bae_ui::action::ids::INTERFACE_AUTO
+                )
+            }) {
                 self.workbench.set_external_modal(true);
             } else {
                 self.dismiss_home();
             }
         }
-        self.workbench
-            .set_notice_clickable(status.notice_action.is_some());
+        self.workbench.set_notice_clickable(
+            status.notice_action.is_some() || status.notice_dismiss.is_some(),
+        );
         let mut clicked = None;
-        let mut out = self
-            .workbench
-            .ui(ui, &cx, |ui| clicked = status_bar(ui, status));
+        // Home covers the panels and what floats over them, not what somebody waits for.
+        let over_page = self.home && status.notice_stays;
+        let mut out = self.workbench.ui(ui, &cx, |ui| {
+            if !over_page {
+                clicked = status_bar(ui, status);
+            }
+        });
         out.extend(over_home);
         out.extend(clicked);
         if let Some(dialog) = &self.crash_repair {
@@ -976,45 +1579,83 @@ impl Workspace {
                         .push(super::crash_repair::START_IN_SAFE_MODE.to_owned());
                 }
             }
-        } else if self.home {
+        } else if self.home
+            && self
+                .first_level
+                .as_ref()
+                .is_none_or(|w| w.appearance.is_none())
+        {
             use super::home::{self, Choice};
+            // Existence checks, upgrade recovery and file sizes can each
+            // block on a disconnected drive. Use the recent-project worker.
             let rows = self.home_rows.get_or_insert_with(|| {
-                home::rows(
-                    resources
-                        .get::<bae_platform::AppDirs>()
-                        .map(crate::recent::load)
-                        .unwrap_or_default(),
-                )
+                let found = Arc::new(std::sync::OnceLock::new());
+                if let Some(dirs) = resources.get::<bae_platform::AppDirs>().cloned() {
+                    let result = found.clone();
+                    let ctx = ui.ctx().clone();
+                    crate::recent::aside(move || {
+                        let _ = result.set(home::rows(crate::recent::load(&dirs)));
+                        ctx.request_repaint();
+                    });
+                }
+                found
             });
-            let screen = ui.ctx().content_rect();
-            let area = egui::Rect::from_min_max(
-                egui::pos2(screen.left(), screen.top() + bae_ui::titlebar::height()),
-                screen.max,
-            );
+            let rows = rows.get().map_or(&[][..], Vec::as_slice);
+            let area = home_area(ui);
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs());
             let craft = self.workbench.craft_id();
             let own = self.parts.iter().find_map(|part| part.home(craft));
-            if let Some(choice) = home::show(ui.ctx(), area, rows, now, own.is_some()) {
+            let offer = self.prefs.current().bool(bae_prefs::keys::OFFER_AE_IMPORT);
+            if offer && self.ae_to_offer.is_none() {
+                // (A test does not depend on the AE of the computer it runs on.)
+                let all = match cfg!(test) {
+                    true => Vec::new(),
+                    false => bae_host::ae_prefs::on_this_computer(),
+                };
+                self.ae_to_offer =
+                    Some(home::versions(all.into_iter().map(|ae| ae.name).collect()));
+            }
+            let ae = self.ae_to_offer.iter().flatten().next().filter(|_| offer);
+            if let Some(choice) = home::show(ui.ctx(), area, rows, now, own.is_some(), ae) {
+                let mut stays = false;
                 let [new, open] = own.unwrap_or_else(|| {
                     use bae_ui::action::ids::{NEW_PROJECT, OPEN_PROJECT};
                     [NEW_PROJECT, OPEN_PROJECT].map(Invocation::new)
                 });
                 match choice {
+                    Choice::ImportFromAe => self.ae_import_asked = true,
+                    Choice::NoAeOffer => {
+                        self.no_ae_offer();
+                        stays = true;
+                    }
                     Choice::NewProject => out.push(new),
                     Choice::OpenProject => out.push(open),
                     Choice::Open(path) => out.push(Invocation::with_params(
                         bae_ui::action::ids::OPEN_PROJECT,
                         serde_json::json!({ "path": path }),
                     )),
+                    Choice::PluginMarket => out.push(Invocation::plugin_market()),
+                    Choice::Teams => out.push(Invocation::new(bae_ui_collab::ids::TEAMS)),
                     Choice::Close => {}
                 }
-                self.dismiss_home();
+                if !stays {
+                    self.dismiss_home();
+                }
+            }
+            if over_page {
+                let corner = area.left_bottom() + egui::vec2(8.0, -28.0);
+                let notice = egui::Area::new(egui::Id::new("bae-notice-over-home"))
+                    .order(egui::Order::Tooltip)
+                    .pivot(egui::Align2::LEFT_BOTTOM)
+                    .fixed_pos(corner)
+                    .show(ui.ctx(), |ui| status_bar(ui, status));
+                out.extend(notice.inner);
             }
         }
-        // Over Preferences when a button there opened it: drawn first, it
-        // takes Enter and Esc before the Preferences window sees them.
+        out.extend(self.show_first_level(ui.ctx()));
+        self.show_ae_import(ui.ctx(), resources);
         if let Some(dialog) = &mut self.clear_cache
             && let Some(ok) = dialog.show(ui.ctx(), resources)
         {
@@ -1039,49 +1680,113 @@ impl Workspace {
                 }
             }
         }
-        if self.settings.is_open() {
+        if self.settings.is_open()
+            && !(self.settings.page() == crate::folders::PAGE
+                && self
+                    .workbench
+                    .dock()
+                    .contains(&bae_ui::PanelId::new(bae_ui::PLUGIN_MARKET))
+                && self.settings_in_market)
+        {
+            self.settings_in_market = false;
             let outcome = self.settings.show(ui.ctx());
+            let apply_size = |prefs: &bae_prefs::Preferences| {
+                let ctx = ui.ctx();
+                let size = ctx.content_rect().size() * ctx.zoom_factor();
+                bae_ui::settings::apply_interface_size(ctx, prefs, size).map(|text| {
+                    Invocation::with_params(
+                        bae_ui::action::ids::NOTICE,
+                        serde_json::json!({"text": text}),
+                    )
+                })
+            };
             if outcome == bae_ui::settings::Outcome::None {
                 if let Some(draft) = self.settings.take_display_preview() {
                     self.prefs.preview_display(Some(draft));
                     bae_ui::settings::apply(draft);
+                    out.extend(apply_size(draft));
                     ui.ctx().request_repaint();
                 }
             } else {
                 self.prefs.preview_display(None);
-                if let bae_ui::settings::Outcome::Ok(prefs) = outcome
-                    && let Err(error) = self.prefs.set(prefs)
-                {
-                    out.push(bae_ui::panel::settings_not_saved(&error));
+                let before = self.prefs.current();
+                let confirmed = matches!(&outcome, bae_ui::settings::Outcome::Ok(_))
+                    && self.settings.use_skin_layout();
+                if let bae_ui::settings::Outcome::Ok(prefs) = outcome {
+                    let dirs = resources.get::<bae_platform::AppDirs>();
+                    match crate::shell::skin_files::save(dirs, &prefs)
+                        .and_then(|()| self.prefs.set(prefs))
+                    {
+                        Ok(()) => {
+                            self.tools.lock().choose_pen(self.settings.chosen_pen());
+                            crate::shell::skin_files::cleanup(
+                                dirs,
+                                &before,
+                                &self.prefs.current(),
+                                self.settings.draft(),
+                            );
+                        }
+                        Err(error) => out.push(bae_ui::panel::settings_not_saved(&error)),
+                    }
                 }
-                bae_ui::settings::apply(&self.prefs.current());
+                let current = self.prefs.current();
+                bae_ui::skin::Skin::retain_resources(&current);
+                self.settings.apply_saved(&current);
+                if before.str(bae_prefs::keys::SKIN) != current.str(bae_prefs::keys::SKIN) {
+                    self.workbench.end_skin_layout();
+                    if current.str(bae_prefs::keys::SKIN) == bae_ui::skin::ADOBE {
+                        self.workbench.restore_classic_layout();
+                    }
+                }
+                if confirmed
+                    && current.str(bae_prefs::keys::SKIN)
+                        == self.settings.draft().str(bae_prefs::keys::SKIN)
+                    && let Some(skin) = bae_ui::skin::selected(&current)
+                    && let Some(extra) = &skin.extension
+                {
+                    self.workbench.apply_skin_layout(&extra.layout);
+                }
+                out.extend(apply_size(&current));
                 ui.ctx().request_repaint();
             }
         }
         let page = self.settings.is_open().then(|| self.settings.page());
         if page != self.settings_page {
+            if page.is_none() {
+                crate::shell::skin_files::Watch::retain_selected(
+                    &mut self.skin_watch,
+                    &self.prefs.current(),
+                );
+            }
+            if let Some(watch) = &self.skin_watch {
+                watch.set_open(page.is_some());
+            }
+            if page == Some("appearance") {
+                self.host_requests
+                    .push(crate::shell::skin_files::LOAD_CARDS.to_owned());
+            }
             self.settings_page = page;
             if page == Some(crate::folders::PAGE) {
                 self.host_requests.push(crate::folders::LIST.to_owned());
             }
         }
-        if self.show_about {
-            let mut open = true;
-            egui::Window::new(tr("About BAE").replace("BAE", &program_name()))
-                .open(&mut open)
-                .collapsible(false)
-                .resizable(false)
-                .show(ui.ctx(), |ui| {
-                    ui.heading(program_name());
-                    ui.label(about_version());
-                    if !bae_platform::is_suite() {
-                        ui.label(about());
-                    }
-                    ui.label(tr("License: {license}").replace("{license}", "Apache-2.0"));
-                });
-            self.show_about = open;
-        }
+        bae_ui::theme::finish_skin(ui.ctx());
         out
+    }
+
+    /// What actions asked for since the last frame ([`bae_ui::Workbench::take_invocations`]).
+    pub fn take_invocations(&mut self) -> Vec<Invocation> {
+        self.workbench.take_invocations()
+    }
+
+    /// [`bae_ui::Workbench::step_back`].
+    pub fn step_back(&mut self, id: &str) -> Option<bae_ui::dock::FrameId> {
+        self.workbench.step_back(id)
+    }
+
+    /// [`bae_ui::Workbench::step_forward`].
+    pub fn step_forward(&mut self, frame: bae_ui::dock::FrameId) {
+        self.workbench.step_forward(frame);
     }
 
     /// Lets the focused panel and the workbench handle `inv`; returns it back if the
@@ -1105,6 +1810,20 @@ impl Workspace {
         doc: &Document,
         resources: &Resources,
     ) -> Option<Invocation> {
+        let history = inv.id == bae_ui_motion::dialogs::retention::OPEN;
+        if history || inv.id == bae_ui_motion::actions::ids::PROJECT_SETTINGS {
+            crate::collab::publish_retention(doc, resources, history);
+            if history {
+                return None;
+            }
+        }
+        if inv.id == "app.home" {
+            // An explicit visit does not depend on the startup preference.
+            self.home_rows = None;
+            self.home = true;
+            self.workbench.set_external_modal(true);
+            return None;
+        }
         if Self::over_home(&self.parts, &inv.id) == OverHome::OpensProject {
             self.project_opening();
         }
@@ -1116,7 +1835,24 @@ impl Workspace {
             title: &title,
             dirty: false,
         };
+        if inv.id == bae_ui::action::ids::IMPORT_FROM_AE {
+            match inv.params[PUT_BACK] == true {
+                true => self.ae_put_back_asked = true,
+                false => self.ae_import_asked = true,
+            }
+            return None;
+        }
+        if inv.id == super::performance::LOWER {
+            let mut prefs = (*self.prefs.current()).clone();
+            super::performance::lower(&mut prefs);
+            let error = self.prefs.set(prefs).err()?;
+            return Some(bae_ui::panel::settings_not_saved(&error));
+        }
         if self.workbench.handle(&inv, &cx) {
+            // A Delete in this same input batch must see the newly split half.
+            if inv.id == bae_ui_motion::actions::ids::SPLIT {
+                return self.workbench.take_only_invocation("layer.split");
+            }
             return None;
         }
         let mut inv = inv;
@@ -1182,6 +1918,64 @@ impl Workspace {
         }
     }
 
+    /// Discovery runs off the UI thread. Only an actual withdrawal needs a
+    /// window event, including for a tab hidden behind another one.
+    pub fn watch_ae_panels(&mut self, app: &App, close: impl Fn(Arc<str>) + Send + Sync + 'static) {
+        use bae_platform::discovered::{CEP, Discoveries, PANEL};
+
+        let Some(kinds) = app.get_registry::<PanelKind>() else {
+            return;
+        };
+        kinds.subscribe(move |event| {
+            for change in &event.changes {
+                if let bae_app::RegistryChange::Unregistered { id, .. } = change
+                    && (id.starts_with("cep.")
+                        || (id.starts_with("scriptui.") && !id.starts_with("scriptui.market.")))
+                {
+                    close(id.clone());
+                }
+            }
+        });
+
+        // A saved layout might predate the removal. Added script folders
+        // arrive asynchronously, so never discard a merely late script.
+        let Some(list) = app.resource::<Discoveries>() else {
+            return;
+        };
+        let products = list.get();
+        if !products.removed.is_empty() {
+            for panel in self.open_panels() {
+                let key = panel.kind();
+                if (key.starts_with("cep.") || key.starts_with("scriptui."))
+                    && !kinds.contains(key)
+                    && products.removed.iter().any(|p| match p.kind {
+                        CEP => key.starts_with("cep."),
+                        PANEL => p
+                            .files
+                            .iter()
+                            .any(|f| bae_ui_motion::script_panel_id(f) == key),
+                        _ => false,
+                    })
+                {
+                    self.workbench.take_out_panel(&panel);
+                }
+            }
+        }
+    }
+
+    /// The scanner has already stopped the script or revoked its page.
+    /// Drop the cached instance as well so Restore starts a new one.
+    pub fn retire_ae_panel(&mut self, key: &str) {
+        for id in self.open_panels().into_iter().filter(|id| id.kind() == key) {
+            self.workbench.retire_panel(&id);
+        }
+    }
+
+    /// Brings a panel to the front, open or not.
+    pub fn show_panel(&mut self, id: &str) {
+        self.workbench.open_panel(bae_ui::PanelId::new(id));
+    }
+
     /// The panel kind that has the keyboard focus.
     pub fn focused_kind(&self) -> Option<String> {
         self.workbench.focused_panel().map(|p| p.kind().to_owned())
@@ -1196,6 +1990,11 @@ impl Workspace {
     #[cfg(target_os = "macos")]
     pub fn set_standard_system_shortcuts(&mut self, standard: bool) {
         self.workbench.set_standard_system_shortcuts(standard);
+    }
+
+    #[cfg(test)]
+    pub fn workbench(&mut self) -> &mut Workbench {
+        &mut self.workbench
     }
 
     pub fn keymap(&self) -> &bae_ui::Keymap {
@@ -1243,7 +2042,14 @@ impl Workspace {
         self.craft().map(|c| c.playback()).unwrap_or_default()
     }
 
-    /// English title of the active workspace.
+    /// The titles of all workspaces.
+    #[cfg(test)]
+    pub fn workspace_titles(&self) -> Vec<String> {
+        let all = self.workbench.workspaces();
+        all.map(|(_, w)| w.title.clone()).collect()
+    }
+
+    /// Display title of the active workspace.
     pub fn active_workspace_title(&self) -> &str {
         self.workspace_title(self.workbench.active_workspace())
             .unwrap_or("")
@@ -1253,7 +2059,7 @@ impl Workspace {
         self.workbench
             .workspaces()
             .find(|(id, _)| *id == workspace)
-            .map(|(_, p)| p.title.as_str())
+            .map(|(id, p)| p.display_title(id))
     }
 
     /// Workspace ids and English titles in bar order (Window menu).
@@ -1272,13 +2078,20 @@ fn status_bar(ui: &mut egui::Ui, status: &StatusInfo) -> Option<Invocation> {
     if status.notice.is_empty() {
         return None;
     }
-    let linked = status.notice_action.is_some();
+    let linked = status.notice_action.is_some() || status.notice_dismiss.is_some();
     let (limit, hovered_at) = if linked {
         let hovered_at: Option<std::time::Instant> =
             ui.ctx().data(|d| d.get_temp(notice_hover_id()));
         (NOTICE_WITH_ACTION_SECONDS, hovered_at)
     } else {
-        (NOTICE_SECONDS, None)
+        (
+            if status.saved {
+                SAVED_SECONDS
+            } else {
+                NOTICE_SECONDS
+            },
+            None,
+        )
     };
     // The later of when it was set and when the pointer last left it.
     let since = match (status.notice_at, hovered_at) {
@@ -1286,11 +2099,23 @@ fn status_bar(ui: &mut egui::Ui, status: &StatusInfo) -> Option<Invocation> {
         (at, _) => at,
     };
     let age = since.map_or(0.0, |at| at.elapsed().as_secs_f32());
-    if age > limit {
-        return None;
+    if !status.notice_stays && !status.notice_kept {
+        if age > limit {
+            return None;
+        }
+        if status.saved {
+            let left = limit - age;
+            if left < 0.25 {
+                ui.multiply_opacity(left / 0.25);
+                ui.ctx().request_repaint();
+            } else {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs_f32(left - 0.25));
+            }
+        }
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f32((limit - age).max(0.05)));
     }
-    ui.ctx()
-        .request_repaint_after(std::time::Duration::from_secs_f32((limit - age).max(0.05)));
     let shown = egui::Frame::new()
         .fill(bae_ui::theme::color::FIELD)
         .stroke(egui::Stroke::new(1.0, bae_ui::theme::color::FIELD_BORDER))
@@ -1308,16 +2133,41 @@ fn status_bar(ui: &mut egui::Ui, status: &StatusInfo) -> Option<Invocation> {
                     )
                     .wrap_mode(egui::TextWrapMode::Extend),
                 );
-                let action = status.notice_action.as_ref()?;
-                let link = egui::Link::new(
-                    egui::RichText::new(&action.label)
-                        .size(11.5)
-                        .color(bae_ui::theme::color::ACCENT),
-                );
-                ui.add(link).clicked().then(|| action.invocation.clone())
+                let mut clicked = None;
+                if let Some(action) = status.notice_action.as_ref() {
+                    let link = egui::Link::new(
+                        egui::RichText::new(&action.label)
+                            .size(11.5)
+                            .color(bae_ui::theme::color::ACCENT),
+                    );
+                    if ui.add(link).clicked() {
+                        clicked = Some(action.invocation.clone());
+                    }
+                }
+                if let Some(dismiss) = status.notice_dismiss.as_ref() {
+                    ui.add_space(4.0);
+                    let link = egui::Link::new(
+                        egui::RichText::new(&dismiss.label)
+                            .size(11.5)
+                            .color(bae_ui::theme::color::TEXT_DIM),
+                    );
+                    if ui.add(link).clicked() {
+                        clicked = Some(dismiss.invocation.clone());
+                    }
+                }
+                clicked
             })
             .inner
         });
+    if let Some(fraction) = status.save_progress {
+        let r = shown.response.rect.shrink(1.0);
+        let line = egui::Rect::from_min_size(
+            r.left_bottom() - egui::vec2(0.0, 2.0),
+            egui::vec2(r.width() * fraction.clamp(0.0, 1.0), 2.0),
+        );
+        ui.painter()
+            .rect_filled(line, 1.0, bae_ui::theme::color::ACCENT);
+    }
     if linked && ui.rect_contains_pointer(shown.response.rect) {
         ui.ctx()
             .data_mut(|d| d.insert_temp(notice_hover_id(), std::time::Instant::now()));
@@ -1366,6 +2216,49 @@ impl Panel for CompositionViewer {
     }
 }
 
+/// Home covers the workbench, leaving the title bar and any in-window menu visible.
+fn home_area(ui: &egui::Ui) -> egui::Rect {
+    let mut screen = ui.ctx().content_rect();
+    #[cfg(not(any(windows, target_os = "macos")))]
+    screen.set_top(ui.max_rect().top());
+    screen.set_top(screen.top() + bae_ui::titlebar::height());
+    screen
+}
+
+#[test]
+fn home_keeps_the_native_window_rect_and_clears_the_linux_menu() {
+    let ctx = egui::Context::default();
+    for scale in [1.0, 1.5] {
+        ctx.set_pixels_per_point(scale);
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(12.0, 4.0),
+                egui::vec2(1280.0, 800.0) / scale,
+            )),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| {
+            let screen = ui.ctx().content_rect();
+            assert_eq!(screen.top(), ui.max_rect().top());
+            let height = bae_ui::titlebar::height();
+            let old = egui::Rect::from_min_max(
+                egui::pos2(screen.left(), screen.top() + height),
+                screen.max,
+            );
+            assert_eq!(home_area(ui), old);
+            #[cfg(target_os = "linux")]
+            {
+                let (bar, below) = bae_ui::menu_bar::row(ui);
+                let mut expected = old;
+                expected.set_top(bar.bottom() + height);
+                assert!(expected.top() > old.top());
+                assert_eq!(home_area(&below), expected);
+            }
+        });
+        out.textures_delta.clear();
+    }
+}
+
 #[cfg(test)]
 mod notice_tests {
     use super::*;
@@ -1406,6 +2299,33 @@ mod notice_tests {
             }),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_save_confirmation_fades_in_two_seconds() {
+        let ctx = bae_ui::testing::ctx_with_fonts();
+        let mut status = StatusInfo::default();
+        status.say("Saved 22:21".to_owned());
+        status.saved = true;
+        assert_eq!(draw(&ctx, &status, egui::Pos2::ZERO), ["Saved 22:21"]);
+        status.notice_at = Some(Instant::now() - Duration::from_millis(2100));
+        assert!(status.is_free());
+        assert!(draw(&ctx, &status, egui::Pos2::ZERO).is_empty());
+    }
+
+    /// Something else can be said once a notice is gone.
+    #[test]
+    fn the_corner_is_free_once_the_notice_is_gone() {
+        for (age, linked, free) in [
+            (5, false, false),
+            (7, false, true),
+            (7, true, false),
+            (13, true, true),
+        ] {
+            let status = status(Duration::from_secs(age), linked);
+            assert_eq!(status.is_free(), free, "{age} s, link {linked}");
+        }
+        assert!(StatusInfo::default().is_free());
     }
 
     /// A notice with a link stays 12 s (others 6 s), and while the pointer

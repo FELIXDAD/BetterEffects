@@ -18,7 +18,11 @@ fn bending(p:vec2f)->vec4f {
     if v(4)==4. {along=abs(along);}
     var cover=saturate(1.-0.70710678*past);
     // Legal stops at the end; Extended goes on.
-    if v(5)==1. {cover*=saturate(0.70710678*(extent-along));}
+    if v(5)==1. {
+        // The bent prestart has the same length and falloff as the forward strip.
+        let distance=select(along,abs(along),v(4)==3.);
+        cover*=saturate(0.70710678*(extent-distance));
+    }
     return cover*sample_at(a+forward*along+side*across+0.5);
 }
 // As AE's plug-in: Tile Size is of half the layer's diagonal. The tiles stand in

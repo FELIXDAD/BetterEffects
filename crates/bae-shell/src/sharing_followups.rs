@@ -46,12 +46,12 @@ fn stop(doc: &mut Document) {
     doc.wait_other_links(deadline);
 }
 
-/// A hub that takes and sends at most 256 KiB in one message.
-fn small_hub(data: &std::path::Path) -> bae_hub::RunningHub {
+/// A hub that takes up to 256 KiB and can have a smaller outgoing limit.
+fn small_hub(data: &std::path::Path, outgoing: usize) -> bae_hub::RunningHub {
     let mut config = bae_hub::HubConfig::new(data);
     config.listen = std::net::SocketAddr::from(([127, 0, 0, 1], 0));
     config.anonymous = bae_hub::Anonymous::Write;
-    config.limits.max_message = 256 << 10;
+    config.limits.max_message = outgoing;
     config.limits.max_incoming = 256 << 10;
     bae_hub::start(config).unwrap()
 }
@@ -66,8 +66,8 @@ fn join(doc: &mut Document, hub: &bae_hub::RunningHub, client: &str) {
     );
 }
 
-/// Alice's `root` grew past the hub's message limit in smaller edits, which
-/// the hub has: a newcomer never gets it in one message (the hub skips it).
+/// One indivisible value fits on the way in but not on the way out.
+/// Separate smaller edits would now reach the newcomer in multiple frames.
 fn alice_with_a_large_root(hub: &bae_hub::RunningHub) -> Document {
     let mut alice = Document::new(None);
     run(
@@ -77,18 +77,23 @@ fn alice_with_a_large_root(hub: &bae_hub::RunningHub) -> Document {
     );
     join(&mut alice, hub, "alice");
     pump_until(&mut [&mut alice], |d| online(d[0]) && !d[0].is_dirty());
-    for i in 0..4 {
-        let text: String = (0..100 << 10)
-            .map(|n| char::from(b'a' + ((n * 7 + i) % 26) as u8))
-            .collect();
-        run(
-            &mut alice,
-            "attr.set",
-            serde_json::json!({ "path": "/Notes", "attr": format!("note{i}"),
-                "value": { "type": "string", "value": text } }),
-        );
-        pump_until(&mut [&mut alice], |d| !d[0].is_dirty());
-    }
+    // Keep the value large even when compressed.
+    let mut x = 1_u64;
+    let text: String = (0..100 << 10)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            char::from(b'a' + (x % 26) as u8)
+        })
+        .collect();
+    run(
+        &mut alice,
+        "attr.set",
+        serde_json::json!({ "path": "/Notes", "attr": "note0",
+            "value": { "type": "string", "value": text } }),
+    );
+    pump_until(&mut [&mut alice], |d| !d[0].is_dirty());
     alice
 }
 
@@ -100,7 +105,7 @@ fn alice_with_a_large_root(hub: &bae_hub::RunningHub) -> Document {
 #[test]
 fn a_reconnect_that_never_catches_up_does_not_keep_the_notices_off() {
     let data = tempfile::tempdir().unwrap();
-    let hub = small_hub(data.path());
+    let hub = small_hub(data.path(), 32 << 10);
     let mut alice = alice_with_a_large_root(&hub);
     let mut bob = Document::new(None);
     bob.set_catch_up_timeout(Duration::from_millis(500));
@@ -135,7 +140,7 @@ fn a_reconnect_that_never_catches_up_does_not_keep_the_notices_off() {
 #[test]
 fn a_selection_too_large_to_send_is_told() {
     let data = tempfile::tempdir().unwrap();
-    let hub = small_hub(data.path());
+    let hub = small_hub(data.path(), 256 << 10);
     let mut bob = Document::new(None);
     join(&mut bob, &hub, "bob");
     pump_until(&mut [&mut bob], |d| online(d[0]));
@@ -168,13 +173,27 @@ fn the_toolbar_notes_follow_the_state() {
         read_only: false,
         status,
         last_error: None,
+        oversized_edit: None,
+        upgrade_history: None,
         not_written: 0,
+        folder_write_failed: false,
         pending_download: pending,
         too_large,
         history_too_large: history,
         presence_too_large: presence,
     };
     use crate::collab::{HISTORY_TOO_LARGE, TOO_LARGE};
+    let mut denied = view(false, false, false, false, None);
+    denied.read_only = true;
+    assert_eq!(
+        sync_notes(&denied),
+        ["You can only read this shared folder. Others can't see your edits."]
+    );
+    denied.place = crate::document::SharedPlace::Hub {
+        address: "localhost".into(),
+        project: "film".into(),
+    };
+    assert!(sync_notes(&denied).is_empty());
     assert!(sync_notes(&view(false, false, false, false, None)).is_empty());
     assert_eq!(
         sync_notes(&view(true, true, true, true, None)),
@@ -185,6 +204,52 @@ fn the_toolbar_notes_follow_the_state() {
         sync_notes(&view(false, true, false, false, None)),
         [HISTORY_TOO_LARGE]
     );
+}
+
+const WRITE_WARNING: &str =
+    "Your edits weren't written to the shared folder. Others can't see them.";
+
+#[test]
+fn the_folder_write_warning_lasts_until_the_edit_arrives() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Film.bae");
+    let log = path.join("updates/root/author.log");
+    let mut doc = Document::new(None);
+    doc.save_as_folder(&path).unwrap();
+    doc.share(ClientId::new("author").unwrap(), Arc::new(|| {}))
+        .unwrap();
+    let comp = |name| serde_json::json!({"path": name, "prim_type": "Comp"});
+    run(&mut doc, "prim.create", comp("/First"));
+    let on_disk = |name: &str| {
+        Document::load_with_logs(&path)
+            .is_ok_and(|opened| opened.project.stage.has_prim(&name.parse().unwrap()))
+    };
+    pump_until(&mut [&mut doc], |d| {
+        online(d[0]) && log.is_file() && on_disk("/First")
+    });
+    let original = log.metadata().unwrap().permissions();
+    let mut denied = original.clone();
+    denied.set_readonly(true);
+    std::fs::set_permissions(&log, denied).unwrap();
+    if std::fs::OpenOptions::new().append(true).open(&log).is_ok() {
+        // A privileged account can still write this log.
+        std::fs::set_permissions(&log, original).unwrap();
+        stop(&mut doc);
+        return;
+    }
+    run(&mut doc, "prim.create", comp("/Next"));
+    pump_until(&mut [&mut doc], |d| !online(d[0]));
+    let notes = sync_notes(&sync_view(&doc).unwrap());
+    std::fs::set_permissions(&log, original).unwrap();
+    assert_eq!(notes, [WRITE_WARNING]);
+    pump_until(&mut [&mut doc], |d| {
+        online(d[0]) && sync_notes(&sync_view(d[0]).unwrap()).is_empty()
+    });
+    assert!(
+        on_disk("/Next"),
+        "the warning cleared before the edit was written"
+    );
+    stop(&mut doc);
 }
 
 /// #1056 (folder P2-2): sharing a folder that is no project folder any more
@@ -219,6 +284,7 @@ fn sharing_an_empty_mount_point_makes_nothing_there() {
     pump_until(&mut [&mut doc], refused);
     assert!(empty());
     assert!(doc.is_dirty(), "the edit is in no file");
+    assert!(sync_notes(&sync_view(&doc).unwrap()).is_empty());
 
     std::fs::remove_dir(&path).unwrap();
     std::fs::rename(&away, &path).unwrap();

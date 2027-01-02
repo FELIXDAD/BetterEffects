@@ -89,6 +89,46 @@ fn eval(s: &Stage, t: f64) -> bae_anim::EvaluatedComp {
 }
 
 #[test]
+fn graph_samples_match_separate_comp_times_and_preview_overrides() {
+    const ATTR: &str = "transform:rotation";
+    let s = stage(|b| {
+        let target = b.layer(MAIN, "target", "null");
+        b.expr(&target, ATTR, 1., "value + time * 10");
+        let layer = b.layer(MAIN, "source", "null");
+        let mut spec = AttrSpec {
+            expression: Some(Expression::new(
+                r#"value + thisComp.layer("target").rotation"#,
+            )),
+            ..Default::default()
+        };
+        for (t, angle) in [(0., 0.), (2., 80.)] {
+            spec.keyframes
+                .insert(secs(t), Keyframe::linear(Value::Float(angle)));
+        }
+        b.set(&layer, "stretch", 200.).spec(&layer, ATTR, spec);
+    });
+    let mut evaluator = Evaluator::new();
+    let layer = p("/comps/main/layers/source");
+    let times = [secs(0.), secs(2.), secs(1.), secs(2.)];
+    for overrides in [
+        Vec::new(),
+        vec![bae_anim::AttrOverride {
+            prim: p("/comps/main/layers/target"),
+            attr: ATTR.into(),
+            spec: AttrSpec::with_value(Value::Float(42.)),
+        }],
+    ] {
+        evaluator.set_overrides(overrides);
+        let samples = evaluator
+            .evaluate_attribute_samples(&s, &layer, ATTR, &times)
+            .unwrap();
+        assert_ne!(samples[0], samples[1]);
+        let single = times.map(|t| evaluator.evaluate_attribute(&s, &layer, ATTR, t).unwrap());
+        assert_eq!(samples, single);
+    }
+}
+
+#[test]
 fn localized_pick_whip_lookups_read_the_same_property() {
     let s = stage(|b| {
         let target = b.layer(MAIN, "target", "null");
@@ -274,6 +314,42 @@ fn engine_expression(engine: &str, source: &str) -> (f64, Option<(String, Option
     (comp.layers[0].transform.rotation.z, error)
 }
 
+/// Projects from before AE's JavaScript engine (16.0) stay on the ExtendScript one, which goes
+/// through conditions and `&&` with `||` from left to right and does without some semicolons. What
+/// AE 26.2.1 says to each; the second number is its JavaScript engine's.
+#[test]
+fn older_projects_read_expressions_as_their_engine_did() {
+    for (source, older, newer) in [
+        ("1 ? 10 : 1 ? 20 : 30", 20.0, Some(10.0)),
+        ("1 ? 10 : 0 ? 20 : 30", 20.0, Some(10.0)),
+        ("0 ? 10 : 1 ? 20 : 0 ? 30 : 40", 30.0, Some(20.0)),
+        ("(1 ? 10 : 0) ? 20 : 30", 20.0, Some(20.0)),
+        ("1 ? 10 : (1 ? 20 : 30)", 10.0, Some(10.0)),
+        ("1 || 0 && 0 ? 5 : 6", 6.0, Some(5.0)),
+        ("1 | 2 & 0", 0.0, Some(1.0)),
+        ("value + 1 || 0 && 0", 0.0, Some(1.0)),
+        ("if (1 || 0 && 0) 5 else 6", 6.0, None),
+        ("if (0) { 5 }; else { 6 }", 6.0, None),
+        ("var r = 1; 1 && r = 5; r", 5.0, None),
+        ("var f = function(){return 4} f()", 4.0, None),
+        ("\"\"\"ab\"\"\".length", 2.0, None),
+        ("var a = 2;\na == 1 ? 3 : a == 2 ? 4 : 5", 4.0, Some(4.0)),
+    ] {
+        assert_eq!(
+            engine_expression("extendscript", source),
+            (older, None),
+            "{source}"
+        );
+        if let Some(newer) = newer {
+            assert_eq!(
+                engine_expression("javascript", source),
+                (newer, None),
+                "{source}"
+            );
+        }
+    }
+}
+
 #[test]
 fn extendscript_projects_reject_later_syntax_as_ae_does() {
     // AE 26.2.1's ExtendScript engine (the JavaScript engine runs them all).
@@ -437,6 +513,20 @@ fn loops_cover_each_mode_in_both_directions() {
         ("offset", -25.0, 125.0),
         ("continue", -25.0, 125.0),
     ];
+    let evaluated = |call: String, time: f64| {
+        let s = stage(|b| {
+            let l = b.layer(MAIN, "Animated", "null");
+            let mut rotation = AttrSpec::default();
+            let mut key = |t: f64, v: f64| {
+                rotation.keyframes.insert(secs(t), Keyframe::linear(v));
+            };
+            key(1.0, 0.0);
+            key(3.0, 100.0);
+            rotation.expression = Some(Expression::new(call));
+            b.spec(&l, "transform:rotation", rotation);
+        });
+        eval(&s, time)
+    };
     for (mode, before, after) in modes {
         for (method, arg, time, expected) in [
             ("loopIn", 1, 0.5, before),
@@ -444,22 +534,52 @@ fn loops_cover_each_mode_in_both_directions() {
             ("loopOut", 1, 3.5, after),
             ("loopOutDuration", 2, 3.5, after),
         ] {
-            let s = stage(|b| {
-                let l = b.layer(MAIN, "Animated", "null");
-                let mut rotation = AttrSpec::default();
-                rotation.keyframes.insert(secs(1.0), Keyframe::linear(0.0));
-                rotation
-                    .keyframes
-                    .insert(secs(3.0), Keyframe::linear(100.0));
-                rotation.expression = Some(Expression::new(format!("{method}('{mode}',{arg})")));
-                b.spec(&l, "transform:rotation", rotation);
-            });
-            let comp = eval(&s, time);
+            // AE 26.2.1: "continue" takes no second argument, and the expression is off with one.
+            let two = format!("{method}('{mode}',{arg})");
+            let comp = match mode {
+                "continue" => {
+                    let errors = evaluated(two, time).errors;
+                    assert!(errors[0].message.contains("second argument"), "{errors:?}");
+                    evaluated(format!("{method}('{mode}')"), time)
+                }
+                _ => evaluated(two, time),
+            };
             assert!(comp.errors.is_empty(), "{:?}", comp.errors);
             assert!(
                 (comp.layers[0].transform.rotation.z - expected).abs() < 0.01,
                 "{method} {mode}"
             );
+        }
+    }
+}
+
+/// A loop of what has no keyframes is an error, with one keyframe it is not (AE 26.2.1).
+#[test]
+fn a_loop_without_keyframes_is_an_error() {
+    let evaluated = |call: String, keys: &[f64]| {
+        let s = stage(|b| {
+            let l = b.layer(MAIN, "Still", "null");
+            let mut rotation = AttrSpec::default();
+            for t in keys {
+                rotation.keyframes.insert(secs(*t), Keyframe::linear(30.0));
+            }
+            rotation.expression = Some(Expression::new(call));
+            b.spec(&l, "transform:rotation", rotation);
+        });
+        eval(&s, 1.0)
+    };
+    for method in ["loopIn", "loopOut", "loopInDuration", "loopOutDuration"] {
+        for args in ["", "'cycle'", "'pingpong'", "'offset'", "'continue'"] {
+            let call = format!("{method}({args})");
+            let errors = evaluated(call.clone(), &[]).errors;
+            let said = errors.first().map(|e| e.message.as_str());
+            assert!(
+                said.is_some_and(|m| m.contains("no keyframes")),
+                "{call}: {errors:?}"
+            );
+            let comp = evaluated(call.clone(), &[0.5]);
+            assert!(comp.errors.is_empty(), "{call}: {:?}", comp.errors);
+            assert_eq!(comp.layers[0].transform.rotation.z, 30.0, "{call}");
         }
     }
 }
@@ -953,6 +1073,78 @@ fn long_dependency_chains_fit_a_small_stack() {
     on_small_stack(long_dependency_chains_in_both_directions);
 }
 
+/// The same value when a property is asked for by itself (a panel's number, a script's
+/// `value`) as in the frame, and through links that read other times (a rig's follow-through).
+#[test]
+fn long_dependency_chains_are_followed_by_one_property_too() {
+    on_small_stack(|| {
+        let n = 23;
+        let s = stage(|b| {
+            for i in 0..n {
+                let l = b.layer(MAIN, &format!("l{i}"), "null");
+                let (above, earlier) = match i {
+                    0 => ("1".to_owned(), "time * 100".to_owned()),
+                    _ => (
+                        "thisComp.layer(index - 1).rotation + 1".to_owned(),
+                        "thisComp.layer(index - 1).opacity.valueAtTime(time - 0.01)".to_owned(),
+                    ),
+                };
+                b.expr(&l, "transform:rotation", 0.0, &above).expr(
+                    &l,
+                    "transform:opacity",
+                    0.0,
+                    &earlier,
+                );
+            }
+            // A circle longer than the stack: the one that is being worked out is read without
+            // its expression (AE 26.2.1 has 7, 6, 5, 4, 3, 2, 1).
+            for i in 0..7 {
+                let l = b.layer(MAIN, &format!("c{i}"), "null");
+                let next = format!("thisComp.layer('c{}').rotation + 1", (i + 1) % 7);
+                b.expr(&l, "transform:rotation", 0.0, &next);
+            }
+        });
+        let ec = eval(&s, 0.5);
+        assert!(ec.errors.is_empty(), "{:?}", ec.errors);
+        let mut e = Evaluator::new();
+        for i in [0, 3, 4, 5, 11, n - 1] {
+            let l = p(&format!("{MAIN}/layers/l{i}"));
+            // (Each link reads its time to a few hundred thousandths of a second.)
+            for (attr, want, frame) in [
+                (
+                    "transform:rotation",
+                    i as f64 + 1.0,
+                    ec.layers[i].transform.rotation.z,
+                ),
+                (
+                    "transform:opacity",
+                    50.0 - i as f64,
+                    ec.layers[i].transform.opacity,
+                ),
+            ] {
+                assert!(
+                    (frame - want).abs() < 0.05,
+                    "{attr} of {i} in the frame: {frame}"
+                );
+                let alone = e.evaluate_attribute(&s, &l, attr, Time::from_seconds(0.5));
+                let Ok(Value::Float(alone)) = alone else {
+                    panic!("{alone:?}");
+                };
+                assert!(
+                    (alone - want).abs() < 0.05,
+                    "{attr} of {i} by itself: {alone}"
+                );
+            }
+        }
+        for i in 0..7 {
+            assert_eq!(ec.layers[n + i].transform.rotation.z, 7.0 - i as f64);
+        }
+        let in_the_circle = p(&format!("{MAIN}/layers/c3"));
+        let alone = e.evaluate_attribute(&s, &in_the_circle, "transform:rotation", Time::ZERO);
+        assert_eq!(alone, Ok(Value::Float(7.0)));
+    });
+}
+
 #[test]
 fn runaway_recursion_is_an_error_not_a_crash() {
     on_small_stack(|| {
@@ -1066,6 +1258,55 @@ fn to_comp_projects_3d_layers_through_the_default_camera() {
     let want = 960.0 + (800.0 - 960.0) * zoom / (300.0 + zoom);
     assert!((ec.layers[0].transform.rotation.z - want).abs() < 1e-9);
     assert_eq!(ec.layers[0].transform.opacity, 30.0);
+}
+
+/// The default camera a comp keeps is a camera like a layer's: AE 26.2.1's `toComp` of a 3D
+/// solid through one that is turned, with a point of interest and without, and through one that
+/// only has the zoom of another size, which is its distance as well.
+#[test]
+fn to_comp_looks_through_the_default_camera_the_comp_keeps() {
+    let shown = |camera: &[(&str, bae_model::Value)]| {
+        let s = stage(|b| {
+            b.set(MAIN, "width", 1000_i64).set(MAIN, "height", 800_i64);
+            for (attr, v) in camera {
+                b.set(MAIN, &format!("default_camera:{attr}"), v.clone());
+            }
+            let l = b.layer(MAIN, "far", "null");
+            b.set(&l, "three_d", true)
+                .set(&l, "transform:position", [300.0, 300.0, 400.0])
+                .set(&l, "transform:anchor_point", [100.0, 100.0, 0.0]);
+            let probe = b.layer(MAIN, "probe", "null");
+            let to_comp = "thisComp.layer('far').toComp([0, 0, 0])";
+            b.set(&probe, "three_d", true)
+                .expr(&probe, "transform:position", [0.0; 3], to_comp);
+        });
+        let ec = eval(&s, 0.0);
+        assert!(ec.errors.is_empty(), "{:?}", ec.errors);
+        let probe = ec.layers.iter().find(|l| &*l.name == "probe").unwrap();
+        probe.transform.position.truncate().to_array()
+    };
+    use bae_model::Value::{Enum, Float, Vec3};
+    let mut turned = vec![
+        ("position", Vec3([700.0, 200.0, -1100.0])),
+        ("point_of_interest", Vec3([450.0, 420.0, 50.0])),
+        ("orientation", Vec3([5.0, 10.0, 15.0])),
+        ("rotation_x", Float(3.0)),
+        ("rotation_y", Float(-7.0)),
+        ("rotation", Float(11.0)),
+        ("zoom", Float(900.0)),
+    ];
+    let near = |got: [f64; 2], want: [f64; 2]| {
+        let off = (got[0] - want[0]).abs().max((got[1] - want[1]).abs());
+        assert!(off < 1e-6, "{got:?}, AE {want:?}");
+    };
+    near(shown(&turned), [348.20928903832714, 455.95825147803265]);
+    turned.push(("type", Enum("one_node".into())));
+    near(shown(&turned), [227.39957443066737, 703.1076372401347]);
+    let k = 500.0 / (500.0 + 400.0);
+    near(
+        shown(&[("zoom", Float(500.0))]),
+        [500.0 - 300.0 * k, 400.0 - 200.0 * k],
+    );
 }
 
 /// fromComp on a 3D layer: a point given at depth 0 (or behind the camera)
@@ -1204,6 +1445,47 @@ fn property_index_and_length_read_its_value() {
     let ec = eval(&s, 0.0);
     assert!(ec.errors.is_empty(), "{:?}", ec.errors);
     assert_eq!(ec.layers[0].transform.rotation.z, 122.0);
+}
+
+/// A property of one number has one component (AE 26.2.1): `transform.rotation[0]`, a slider's, a
+/// key's. Its value is a plain number, which has none.
+#[test]
+fn a_number_property_has_one_component() {
+    let s = stage(|b| {
+        let l = b.layer(MAIN, "A", "solid");
+        b.set(&l, "transform:opacity", 80.0);
+        let mut keyed = AttrSpec::default();
+        for (t, x) in [(0.0, 3.0), (2.0, 7.0)] {
+            let at = Keyframe::linear(Value::Vec3([x, 9.0, 0.0]));
+            keyed.keyframes.insert(secs(t), at);
+        }
+        b.spec(&l, "transform:position", keyed);
+        for (name, source) in [
+            ("one", "thisComp.layer('A').transform.opacity[0] + 1"),
+            (
+                "keys",
+                "thisComp.layer('A').transform.position.key(2)[0] * 10 + thisComp.layer('A').transform.position.key(1)[1]",
+            ),
+            ("own", "[transform.rotation[0] + thisProperty[0]]"),
+            (
+                "value",
+                "thisComp.layer('A').transform.opacity.value[0] === undefined ? 1 : 2",
+            ),
+        ] {
+            let reader = b.layer(MAIN, name, "null");
+            b.expr(&reader, "transform:rotation", 5.0, source);
+        }
+    });
+    let ec = eval(&s, 1.0);
+    assert!(ec.errors.is_empty(), "{:?}", ec.errors);
+    let z = |name: &str| {
+        let layer = ec.layers.iter().find(|l| &*l.name == name).unwrap();
+        layer.transform.rotation.z
+    };
+    assert_eq!(
+        [z("one"), z("keys"), z("own"), z("value")],
+        [81.0, 79.0, 10.0, 1.0]
+    );
 }
 
 fn doc(text: &str) -> Value {
@@ -1538,6 +1820,51 @@ fn path_property_methods_and_create_path() {
     assert!(!shifted.closed);
 }
 
+/// Another layer's mask path in an expression: it is as far from the middle of a solid, or
+/// the origin of a text, as it is there; what `points()` gives is put where it says
+/// (AE 26.2.1, a solid as large as the comp and one of 200 by 100).
+#[test]
+fn a_path_from_another_layer_goes_by_the_middle() {
+    let s = stage(|b| {
+        let path = |b: &mut B<'_, '_>, layer: &str, source: Option<&str>| {
+            let mask = format!("{layer}/masks/m1");
+            b.prim(&format!("{layer}/masks"), PrimType::FOLDER)
+                .prim(&mask, PrimType::MASK)
+                .set(&mask, "name", "Mask 1");
+            match source {
+                Some(source) => b.expr(&mask, "path", rect_path(), source),
+                None => b.set(&mask, "path", rect_path()),
+            };
+        };
+        let solid = b.layer(MAIN, "Solid", "solid");
+        path(b, &solid, None);
+        let text = b.layer(MAIN, "Text", "text");
+        path(b, &text, None);
+        let of = |from: &str| format!(r#"thisComp.layer("{from}").mask(1).maskPath"#);
+        for (to, kind) in [("T", "text"), ("S", "solid")] {
+            for from in ["Solid", "Text"] {
+                let layer = b.layer(MAIN, &format!("{to}_of_{from}"), kind);
+                path(b, &layer, Some(&of(from)));
+            }
+        }
+        let layer = b.layer(MAIN, "points", "text");
+        let points = format!("createPath({}.points(), [], [], true)", of("Solid"));
+        path(b, &layer, Some(&points));
+    });
+    let ec = eval(&s, 0.0);
+    assert!(ec.errors.is_empty(), "{:?}", ec.errors);
+    let first = |name: &str| {
+        let layer = ec.layers.iter().find(|l| &*l.name == name).unwrap();
+        layer.masks[0].shape.vertices[0]
+    };
+    let (w, h) = (f64::from(ec.width) / 2.0, f64::from(ec.height) / 2.0);
+    assert_eq!(first("T_of_Solid"), [100.0 - w, 100.0 - h]);
+    assert_eq!(first("T_of_Text"), [100.0, 100.0]);
+    assert_eq!(first("S_of_Solid"), [100.0, 100.0]);
+    assert_eq!(first("S_of_Text"), [100.0 + w, 100.0 + h]);
+    assert_eq!(first("points"), [100.0, 100.0]);
+}
+
 /// Shape layer contents: content(name / index) down to a path, a fill and the
 /// group's transform, with AE's property names.
 #[test]
@@ -1568,6 +1895,73 @@ fn shape_contents_in_expressions() {
     let ec = eval(&s, 0.0);
     assert!(ec.errors.is_empty(), "{:?}", ec.errors);
     assert_eq!(ec.layers[0].transform.rotation.z, 300.0 + 500.0 + 1.0 + 1.0);
+}
+
+/// What is painted does not see the fourth number an expression gives a color, which other
+/// expressions read: a color made half as bright is not half as opaque (AE 26.2.1).
+#[test]
+fn a_color_is_drawn_with_the_fourth_number_the_property_has() {
+    let s = stage(|b| {
+        let l = b.layer(MAIN, "S", "shape");
+        let (g, fx) = (format!("{l}/contents/g"), format!("{l}/effects/bucket"));
+        b.prim(&format!("{l}/contents"), PrimType::FOLDER)
+            .prim(&g, PrimType::SHAPE_GROUP)
+            .prim(&format!("{g}/contents"), PrimType::FOLDER)
+            .prim(&format!("{l}/effects"), PrimType::FOLDER)
+            .prim(&fx, PrimType::EFFECT)
+            .set(&fx, "match_name", "ADBE Paint Bucket")
+            .set(&fx, "name", "Bucket");
+        let main = Value::Color([0.9, 0.35, 0.18, 1.0]);
+        // (A file may keep an opacity there: it stays.)
+        let clear = Value::Color([0.9, 0.35, 0.18, 0.4]);
+        for (name, ty, color, source) in [
+            ("a", PrimType::FILL, &main, "value * 0.5"),
+            ("b", PrimType::STROKE, &main, "[0.8, 0.4, 0.2, 0.3]"),
+            ("c", PrimType::FILL, &clear, "value * 0.5"),
+            (
+                "d",
+                PrimType::FILL,
+                &main,
+                "linear(0.5, 0, 1, [1, 0, 0, 1], [0, 0, 1, 0])",
+            ),
+        ] {
+            let path = format!("{g}/contents/{name}");
+            b.prim(&path, ty)
+                .expr(&path, "color", color.clone(), source);
+        }
+        b.expr(&fx, "param:0008", main, "value * 0.5").expr(
+            &l,
+            "transform:position",
+            Value::Vec3([0.0; 3]),
+            "[content(1).content(1).color[3] * 100, content(1).content(2).color[3] * 100]",
+        );
+    });
+    let ec = eval(&s, 0.0);
+    assert!(ec.errors.is_empty(), "{:?}", ec.errors);
+    let l = &ec.layers[0];
+    // (The group's own contents are in a folder.)
+    let inside = &l.contents[0].children[0].children;
+    let drawn: Vec<[f64; 4]> = (inside.iter())
+        .map(|p| match p.get("color") {
+            Some(Value::Color(c)) => c.map(|v| (v * 1e6).round() / 1e6),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    let wanted = [
+        [0.45, 0.175, 0.09, 1.0],
+        [0.8, 0.4, 0.2, 1.0],
+        [0.45, 0.175, 0.09, 0.4],
+        [0.5, 0.0, 0.5, 1.0],
+    ];
+    assert_eq!(drawn, wanted);
+    let bucket = &l.effects[0].params["0008"];
+    assert_eq!(*bucket, Value::Color([0.45, 0.175, 0.09, 1.0]));
+    // Half, and 0.3.
+    let read = l.transform.position;
+    assert!(
+        (read.x - 50.0).abs() < 1e-9 && (read.y - 30.0).abs() < 1e-9,
+        "{read:?}"
+    );
 }
 
 /// A stroke's dashes by AE's names (26.2.1): `dash.offset`, the Dashes group
@@ -2776,6 +3170,7 @@ fn loops_markers_and_time_functions_match_javascript() {
         "thisComp.marker.nearestKey(time).time + (marker.key(2).protectedRegion ? 1 : 0) + (marker.key(1).eventCuePoint ? 10 : 0)",
         "nearestKey(time).time * 10 + nearestKey(time).index + thisProperty.nearestKey(2).value",
         "var n = 0; for (var i = 1; i <= marker.numKeys; i++) n += marker.key(i).time; n",
+        "var s = 0; for (var i = 0; i < 4; i++, i++) s += i; s",
     ];
     let texts: &[&str] = &[
         "var s = ''; for (var i = 0; i < 3; i++) s += i; s",
@@ -2790,7 +3185,6 @@ fn loops_markers_and_time_functions_match_javascript() {
         "outer: for (;;) break outer;",
         "undeclared++",
         "const c = 1; c++",
-        "for (var i = 0; i < 2; i++, i++) {}",
     ] {
         assert!(
             !bae_anim::expression_compiles(src),
@@ -4444,4 +4838,702 @@ fn layers_tell_whether_they_are_still() {
     );
     assert_eq!(paces(&s, within)["shows"], Pace::Unknown);
     assert_eq!(paces(&s, Vec::new())["shows"], Pace::Still);
+}
+
+/// One keyframe of another layer's property is found without going through all of them
+/// (#2542: sound turned into keyframes has one for every frame), and it is the one that
+/// counting through them finds. They count in the layer's order, which is the comp's from its
+/// end where the layer runs backwards (AE 26.2.1).
+#[test]
+fn a_keyframe_is_found_as_counting_finds_it() {
+    let times = [0.5, 1.0, 1.25, 2.0, 3.5, 3.75];
+    for stretch in [100.0, 50.0, -100.0] {
+        let s = stage(|b| {
+            let a = b.layer(MAIN, "Amplitude", "null");
+            b.set(&a, "stretch", stretch);
+            if stretch < 0.0 {
+                b.set(&a, "start_time", Value::Time(secs(4.0)));
+            }
+            let mut keyed = AttrSpec::default();
+            for (i, t) in times.iter().enumerate() {
+                let value = Value::Float(10.0 + i as f64);
+                keyed.keyframes.insert(secs(*t), Keyframe::linear(value));
+            }
+            b.spec(&a, "transform:opacity", keyed.clone());
+            let found = "[p.numKeys, near(time), near(time + 0.125), near(-9), near(99),
+                p.key(1).time, p.key(1).value, p.key(p.numKeys).value,
+                p.key(near(time)).time, p.nearestKey(time).value].join('|')";
+            for (name, near) in [
+                ("Found", "p.nearestKey(t).index"),
+                (
+                    "Counted",
+                    "(function () { var best = 0, d = 1e9;
+                    for (var i = 1; i <= p.numKeys; i++) {
+                        var e = Math.abs(p.key(i).time - t); if (e < d) { d = e; best = i; }
+                    } return best; })()",
+                ),
+            ] {
+                let text = b.layer(MAIN, name, "text");
+                let source = format!(
+                    "var p = thisComp.layer('Amplitude').transform.opacity;
+                    function near(t) {{ return {near}; }} {found}"
+                );
+                b.expr(&text, "text:source", doc(""), &source);
+            }
+            // The property's own keyframes, which BAE's own evaluator reads.
+            keyed.expression = Some(Expression::new(
+                "nearestKey(time).index + key(2).value * 10 + numKeys * 1000",
+            ));
+            let own = b.layer(MAIN, "Own", "null");
+            b.set(&own, "stretch", stretch);
+            b.spec(&own, "transform:rotation", keyed);
+        });
+        for i in 0..40 {
+            let comp = eval(&s, f64::from(i) * 0.125);
+            assert!(comp.errors.is_empty(), "{:?}", comp.errors);
+            let text = |i: usize| comp.layers[i].text.as_ref().unwrap().text.clone();
+            assert_eq!(text(1), text(2), "stretch {stretch}, {i}");
+            assert!(text(1).starts_with("6|"), "{}", text(1));
+            let first = if stretch < 0.0 {
+                "|3.5|10|15|"
+            } else {
+                "|10|15|"
+            };
+            assert!(text(1).contains(first), "{}", text(1));
+            let own = comp.layers[3].transform.rotation.z;
+            assert!((6111.0..6147.0).contains(&own), "{own}");
+        }
+    }
+}
+
+/// Without any, `numKeys` is 0 and there is none to find.
+#[test]
+fn a_property_without_keyframes_has_none_to_find() {
+    let s = stage(|b| {
+        b.layer(MAIN, "Still", "null");
+        let text = b.layer(MAIN, "Info", "text");
+        b.expr(
+            &text,
+            "text:source",
+            doc(""),
+            "var p = thisComp.layer('Still').transform.opacity, s = p.numKeys;
+            try { p.nearestKey(1); s += ' found'; } catch (e) { s += ' none'; }
+            try { p.key(1); s += ' found'; } catch (e) { s += ' none'; } s",
+        );
+    });
+    let comp = eval(&s, 1.0);
+    assert!(comp.errors.is_empty(), "{:?}", comp.errors);
+    assert_eq!(comp.layers[1].text.as_ref().unwrap().text, "0 none none");
+}
+
+/// Three minutes at 60 fps, ten properties asking for the nearest one: 16 ms a frame when
+/// each made objects of them all.
+#[test]
+fn one_of_ten_thousand_keyframes_takes_no_longer() {
+    let scene = |keys: i64| {
+        stage(|b| {
+            let a = b.layer(MAIN, "Amplitude", "null");
+            let mut keyed = AttrSpec::default();
+            for i in 0..keys {
+                let at = Time(secs(1.0).0 / 60 * i);
+                let value = Value::Float((i % 100) as f64);
+                keyed.keyframes.insert(at, Keyframe::linear(value));
+            }
+            b.spec(&a, "transform:opacity", keyed);
+            for i in 0..10 {
+                let layer = b.layer(MAIN, &format!("L{i}"), "null");
+                b.expr(
+                    &layer,
+                    "transform:rotation",
+                    0.0,
+                    "var p = thisComp.layer('Amplitude').transform.opacity;
+                    var k = p.nearestKey(time); p.key(k.index).value + p.numKeys * 0",
+                );
+            }
+        })
+    };
+    let took = |s: &Stage| {
+        let mut evaluator = Evaluator::new();
+        let mut at = |t: f64| evaluator.evaluate_comp(s, &p(MAIN), secs(t)).unwrap();
+        at(1.0);
+        let start = std::time::Instant::now();
+        for i in 0..60 {
+            at(1.0 + f64::from(i) / 60.0);
+        }
+        start.elapsed()
+    };
+    let (few, many) = (took(&scene(100)), took(&scene(10_800)));
+    // (A thousand times as long before; the machine may be busy.)
+    assert!(
+        many < few * 20 + std::time::Duration::from_millis(50),
+        "{few:?}, {many:?}"
+    );
+}
+
+#[test]
+fn flat_scale_and_anchor_velocity_match_javascript_bit_for_bit() {
+    for source in ["velocity", "thisProperty.velocityAtTime(time - 0.1)"] {
+        assert!(bae_anim::expression_compiles(source));
+        let s = stage(|b| {
+            let layer = b.layer(MAIN, "Flat", "solid");
+            for attr in ["transform:scale", "transform:anchor_point"] {
+                let mut spec = AttrSpec::default();
+                // An animated third component must not enter the 2D velocity or speed.
+                spec.keyframes
+                    .insert(secs(0.0), Keyframe::linear([60., 55., 100.]));
+                spec.keyframes
+                    .insert(secs(1.0), Keyframe::linear([80., 25., 900.]));
+                spec.expression = Some(Expression::new(source));
+                b.spec(&layer, attr, spec);
+            }
+            let other = b.layer(MAIN, "Target", "solid");
+            b.expr(&other, "transform:position", [0., 0., 0.],
+                "var tr = thisComp.layer('Flat').transform; [tr.scale.velocity.length, tr.anchorPoint.velocity.length]");
+        });
+        for t in [0.0, 0.25, 0.75, 1.0, 1.125] {
+            let run = |fast| {
+                bae_anim::set_compiled_expressions(fast);
+                let ec = eval(&s, t);
+                bae_anim::set_compiled_expressions(true);
+                assert!(ec.errors.is_empty(), "{:?}", ec.errors);
+                let own = &ec.layers[0].transform;
+                let other = &ec.layers[1].transform;
+                assert_eq!(other.position.to_array(), [2., 2., 0.]);
+                [own.scale, own.anchor_point].map(|v| v.to_array().map(f64::to_bits))
+            };
+            assert_eq!(run(false), run(true), "{source} at {t}");
+        }
+    }
+}
+
+/// Expression text only, from existing AE projects. Compare every component
+/// with QuickJS, including frames after the final key and random samples.
+#[test]
+fn project_formulas_match_javascript_bit_for_bit() {
+    let formulas = [
+        ("wiggle(2, 50)", "[100, 100 + time * 50]"),
+        ("loopOut(\"cycle\")", "[value[0], time * 50]"),
+        (
+            "loopOut(\"pingpong\")",
+            "f=0.5;a=ease(time,inPoint,inPoint+f,-48,0)+ease(time,outPoint-f,outPoint,0,-48);[a,a]",
+        ),
+        (
+            "time*300+index*20",
+            "l=linear(time,inPoint,inPoint+1,-48,0);[l,l]",
+        ),
+        (
+            "14+10*Math.sin(time*2.4+index*0.7)",
+            "v=Math.floor(time*10)%2?-60:0;[v,v]",
+        ),
+        (
+            "time*(40+index%60)*(index%2?1:-1)+index*11",
+            "[value[0]-6,value[1]-24]",
+        ),
+        ("index*29+25*Math.sin(time*1.3+index)", "v=-48*time/2;[v,v]"),
+        (
+            "Math.abs(Math.sin(time * 2)) * 100",
+            "[-Math.abs(Math.sin(time*6))*20,0]",
+        ),
+        (
+            "posterizeTime(2);\r\nrandom(0,500)",
+            "[400 + 200 * Math.cos(time * 2), 300 + 100 * Math.sin(time * 2)]",
+        ),
+        (
+            "value / 4 + time * 100",
+            "s = linear(time, 1.6, 1.9, 0, 100) * (1 + 0.16 * Math.sin((time - 1.9) * 5)); [s, s]",
+        ),
+    ];
+    let s = stage(|b| {
+        for (i, (rotation, position)) in formulas.iter().enumerate() {
+            let l = b.layer(MAIN, &format!("Layer{i}"), "solid");
+            let mut r = AttrSpec::default();
+            r.keyframes.insert(secs(0.), Keyframe::linear(12.));
+            r.keyframes.insert(secs(1.), Keyframe::linear(42.));
+            r.expression = Some(Expression::new(*rotation));
+            b.spec(&l, "transform:rotation", r);
+            b.expr(&l, "transform:position", [24., 36., 0.], position);
+        }
+    });
+    let run = |fast| {
+        bae_anim::set_compiled_expressions(fast);
+        let mut ev = Evaluator::new();
+        let mut samples = Vec::new();
+        for t in [0.0, 0.45, 0.75, 1.2, 1.73, 2.5] {
+            let ec = ev.evaluate_comp(&s, &p(MAIN), secs(t)).unwrap();
+            assert!(ec.errors.is_empty(), "{:?}", ec.errors);
+            for l in &ec.layers {
+                let tr = &l.transform;
+                samples.push((
+                    tr.rotation.z.to_bits(),
+                    tr.position.to_array().map(f64::to_bits),
+                ));
+            }
+        }
+        bae_anim::set_compiled_expressions(true);
+        samples
+    };
+    assert_eq!(run(false), run(true));
+}
+
+#[test]
+fn fast_velocity_speed_matches_javascript() {
+    let bounce = "n = 0;\nif (numKeys > 0){\nn = nearestKey(time).index;\nif (key(n).time > time){\nn--;\n}\n}\nif (n == 0){\nt = 0;\n}else{\nt = time - key(n).time;\n}\nif (n > 0){\nv = velocityAtTime(key(n).time - thisComp.frameDuration/10);\namp = .08;\nfreq = 2;\ndecay = 9;\nvalue + v*amp*Math.sin(freq*t*2*Math.PI)/Math.exp(decay*t);\n}else{\nvalue;\n}";
+    let bounce_comma = "n = 0;\nif (numKeys > 0){\nn = nearestKey(time).index;\nif (key(n).time > time){\nn--;\n}\n}\nif (n == 0){\nt = 0;\n}else{\nt = time - key(n).time;\n}\nif (n > 0){\nv = velocityAtTime(key(n).time - thisComp.frameDuration/10);\namp = .17;\nfreq =1,7;\ndecay = 8;\nvalue + v*amp*Math.sin(freq*t*2*Math.PI)/Math.exp(decay*t);\n}else{\nvalue;\n}";
+
+    let compiled_1d: &[&str] = &[
+        bounce,
+        bounce_comma,
+        "velocity",
+        "speed",
+        "thisProperty.velocity",
+        "thisProperty.speed",
+        "velocityAtTime(time - 0.1)",
+        "speedAtTime(time - 0.1)",
+        "thisProperty.velocityAtTime(0.5)",
+        "thisProperty.speedAtTime(0.5)",
+        "thisComp.layer('Down').transform.rotation.velocity",
+        "thisComp.layer('Down').transform.rotation.speed",
+        "thisComp.layer('Down').transform.rotation.velocityAtTime(0.4)",
+        "thisComp.layer('Down').transform.rotation.speedAtTime(0.4)",
+        "thisComp.layer('Move2D').transform.position.speed",
+        "thisComp.layer('Move2D').transform.position.speedAtTime(0.5)",
+        "thisComp.layer('Move2D').transform.position.velocity[0] + thisComp.layer('Move2D').transform.position.velocity[1]",
+        "thisComp.layer('Move3D').transform.position.speed",
+        "thisComp.layer('Move3D').transform.position.velocityAtTime(0.5)[2]",
+        "thisComp.layer('Still').transform.rotation.velocity + thisComp.layer('Still').transform.rotation.speed",
+        "thisComp.layer('Rev').transform.rotation.velocity + thisComp.layer('Rev').transform.rotation.speedAtTime(0.5)",
+        "thisComp.layer('Driven').transform.rotation.velocity + thisComp.layer('Driven').transform.rotation.speed",
+        "posterizeTime(6); velocity + speed",
+        "posterizeTime(6); thisProperty.velocity + thisProperty.speed",
+        // Error / edge cases that compile to Fast and fall back to JS with identical messages.
+        "velocityAtTime()",
+        "velocityAtTime(NaN)",
+        "velocityAtTime(Infinity)",
+        "speedAtTime()",
+        "speedAtTime(NaN)",
+        "thisComp.layer('Missing').position.velocity",
+        "thisLayer.effect('Missing')('Slider').speed",
+    ];
+    for src in compiled_1d {
+        assert!(bae_anim::expression_compiles(src), "should compile: {src}");
+    }
+
+    let make_scene = |expr_1d: &str, expr_2d: &str, expr_3d: &str| {
+        stage(|b| {
+            let down = b.layer(MAIN, "Down", "null");
+            let mut down_rot = AttrSpec::default();
+            down_rot
+                .keyframes
+                .insert(secs(0.0), Keyframe::linear(100.0));
+            down_rot.keyframes.insert(secs(1.0), Keyframe::linear(20.0));
+            b.spec(&down, "transform:rotation", down_rot);
+
+            let m2 = b.layer(MAIN, "Move2D", "solid");
+            let mut p2 = AttrSpec::default();
+            p2.keyframes
+                .insert(secs(0.0), Keyframe::linear([0.0, 0.0, 0.0]));
+            p2.keyframes
+                .insert(secs(1.0), Keyframe::linear([300.0, 400.0, 0.0]));
+            p2.expression = Some(Expression::new(expr_2d));
+            b.spec(&m2, "transform:position", p2);
+
+            let m3 = b.layer(MAIN, "Move3D", "solid");
+            b.set(&m3, "three_d", true);
+            let mut p3 = AttrSpec::default();
+            p3.keyframes
+                .insert(secs(0.0), Keyframe::linear([0.0, 0.0, 0.0]));
+            p3.keyframes
+                .insert(secs(1.0), Keyframe::linear([100.0, 200.0, 300.0]));
+            p3.expression = Some(Expression::new(expr_3d));
+            b.spec(&m3, "transform:position", p3);
+
+            b.layer(MAIN, "Still", "null");
+
+            let rev = b.layer(MAIN, "Rev", "null");
+            b.set(&rev, "start_time", Value::Time(secs(2.0)));
+            b.set(&rev, "stretch", -100.0);
+            let mut rev_rot = AttrSpec::default();
+            rev_rot.keyframes.insert(secs(0.0), Keyframe::linear(10.0));
+            rev_rot.keyframes.insert(secs(2.0), Keyframe::linear(90.0));
+            b.spec(&rev, "transform:rotation", rev_rot);
+
+            let driven = b.layer(MAIN, "Driven", "null");
+            b.expr(&driven, "transform:rotation", 0.0, "time * time * 15");
+
+            let target = b.layer(MAIN, "Target", "null");
+            let mut rot = AttrSpec::default();
+            rot.keyframes.insert(secs(0.2), Keyframe::linear(10.0));
+            rot.keyframes.insert(secs(0.8), Keyframe::linear(90.0));
+            rot.expression = Some(Expression::new(expr_1d));
+            b.spec(&target, "transform:rotation", rot);
+        })
+    };
+
+    for src in compiled_1d {
+        let s = make_scene(src, bounce, bounce);
+        for t in [0.0, 0.2, 0.5, 0.8, 1.1] {
+            let run = |on: bool| {
+                bae_anim::set_compiled_expressions(on);
+                let ec = eval(&s, t);
+                bae_anim::set_compiled_expressions(true);
+                let errors: Vec<_> = ec
+                    .errors
+                    .iter()
+                    .map(|e| (e.prim.clone(), e.attr.clone(), e.message.clone(), e.line))
+                    .collect();
+                (
+                    ec.layers[1].transform.position.to_array().map(f64::to_bits),
+                    ec.layers[2].transform.position.to_array().map(f64::to_bits),
+                    ec.layers[6].transform.rotation.z.to_bits(),
+                    errors,
+                )
+            };
+            assert_eq!(run(false), run(true), "mismatch for {src:?} at t={t}");
+        }
+    }
+}
+
+#[test]
+fn fast_comma_hex_bitwise_matches_javascript() {
+    let compiled: &[&str] = &[
+        // Comma operator (TextEvo / loops / statements / indexing / grouping)
+        "x = 3, y = 4; x * 10 + y",
+        "a = 1, b = a + 2, b * 3",
+        "var s = 0; for (i = 1, j = 10; i <= 4; i++, j -= 2) s += i * j; s",
+        "for (var i = 0; i < 2; i++, i++) {}",
+        "var k = 0; if (k = 2, k > 1) { k = (k + 3, k * 5); } k",
+        "var arr = [10, 20, 30]; arr[(idx = 1, idx + 1)]",
+        "var fx = effect('S1'); x = fx('Slider'), y = fx('Slider') * 2; x + y",
+        "((1, 2), (3, 4)) + Math.max((1, 5), (9, 2))",
+        "var o = { a: (1, 2), b: 3 }; o.a + o.b",
+        // Hex literals
+        "0x0 + 0X0 + 0x0000 + 0x10 + 0Xff",
+        "0x3fffffff - 0x7fff",
+        "0xffffffff / 255",
+        "0x20000000000000 - 1",
+        "var o = { 0x10: 42 }; o[16]",
+        "(0x10).toString() === '16' ? 0x10 : 0",
+        // Bitwise operators, precedence, compound assignments, and 32-bit edge cases
+        "1 | 2 & 0",
+        "1 | 2 ^ 3 & 1",
+        "(1 | 2) & 0",
+        "1 + 2 << 1",
+        "(4 << 1 < 9) ? 1 : 0",
+        "1 << 3 + 1",
+        "~0 + ~(-1) + ~0x7fffffff + ~0xffffffff",
+        "~1.9 + ~(-1.9) + ~true + ~false",
+        "(-1 >>> 0) + (-1 >> 1)",
+        "(1 << 31) + (1 << 32) + (1 << -1)",
+        "(0x80000000 | 0) + (4294967297 & 3) + (-4294967297 | 0)",
+        "(NaN | 0) + (Infinity | 0) + (-Infinity | 0) + ((1 / (-0.0 | 0)) === Infinity ? 1 : 0)",
+        "var x = 0xff; x &= 0x0f; x |= 0x30; x ^= 0x15; x <<= 2; x >>= 1; x >>>= 1; x",
+        "var o = { m: 0x3f }; o.m &= 0x0f; o.m |= 0x40; o.m ^= 0x05; o.m",
+        "var a = [0x1f]; a[0] &= 0x07; a[0] <<= 3; a[0] >>>= 1; a[0]",
+        // Animation Composer PRNG core loop
+        "var s = (Math.floor(time * 1103515245) % 0x3fffffff) & 0x3fffffff; for (var i = 0; i < 5; ++i) s = (1103515245 * s + 12345) % 0x3fffffff; s / 0x3fffffff",
+        // Runtime fallback cases (non-number bitwise operands) must still match JS bit-for-bit
+        "(undefined | 0) + (null ^ 3) + (~undefined)",
+        "(position | 0) + ('15' & 7) + (true & 1) + (false | 2)",
+        // Runtime error message & line parity on compiled expressions
+        "x = 0x10,\nthisComp.layer('NoSuch').transform.rotation.velocityAtTime(0)",
+        "var a = 1; a &= 0xff;\nvelocityAtTime()",
+    ];
+    for src in compiled {
+        assert!(bae_anim::expression_compiles(src), "should compile: {src}");
+    }
+
+    // Syntax / precision cases left to JavaScript (must match value or error verbatim)
+    let left_to_js: &[&str] = &[
+        "0x20000000000001",
+        "0x",
+        "0x1g",
+        "0x1_0",
+        "(a, b) = 1",
+        "++(a, b)",
+        "[a &= 1] = [2]",
+        "time > 0 ? 1, 2 : 3",
+        "1 &",
+        "~",
+        "1, unknownIdent",
+    ];
+    for src in left_to_js {
+        assert!(
+            !bae_anim::expression_compiles(src) || *src == "1, unknownIdent",
+            "expected JS fallback: {src}"
+        );
+    }
+
+    for extendscript in [false, true] {
+        for src in compiled.iter().chain(left_to_js) {
+            let s = stage(|b| {
+                if extendscript {
+                    b.prim("/project", PrimType::PROJECT);
+                    b.set(
+                        "/project",
+                        "expression_engine",
+                        Value::Enum("extendscript".into()),
+                    );
+                }
+                let l = b.layer(MAIN, "L", "solid");
+                let fxs = format!("{l}/effects");
+                b.prim(&fxs, PrimType::FOLDER);
+                let fx = format!("{fxs}/S1");
+                b.prim(&fx, PrimType::EFFECT)
+                    .set(&fx, "name", "S1")
+                    .set(&fx, "match_name", "ADBE Slider Control")
+                    .set(&fx, "enabled", true)
+                    .set(&fx, "param:0001", 12.5);
+                b.expr(&l, "transform:rotation", 5.0, src);
+            });
+            for t in [0.0, 0.75] {
+                let run = |on: bool| {
+                    bae_anim::set_compiled_expressions(on);
+                    let ec = eval(&s, t);
+                    bae_anim::set_compiled_expressions(true);
+                    let errors: Vec<_> = ec
+                        .errors
+                        .iter()
+                        .map(|e| (e.message.clone(), e.line))
+                        .collect();
+                    (ec.layers[0].transform.rotation.z.to_bits(), errors)
+                };
+                assert_eq!(
+                    run(false),
+                    run(true),
+                    "mismatch (extendscript={extendscript}) for {src:?} at t={t}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn fast_selector_hex_bitwise_comma_matches_javascript() {
+    let sel_src = "var s = (textIndex * 0x101 + Math.floor(time * 30)) & 0x3fffffff;\n\
+                   s &= 0x3fffffff;\n\
+                   x = ((s ^ (s >>> 7)) & 0xff) / 2.55, y = selectorValue[0] * 0.5;\n\
+                   [x, y, (~textIndex & 0xf) * 6]";
+    assert!(bae_anim::expression_compiles(sel_src));
+    let s = stage(|b| {
+        let l = b.layer(MAIN, "Title", "text");
+        b.set(&l, "text:source", doc("BetterEffects 2027"));
+        let anims = format!("{l}/animators");
+        b.prim(&anims, PrimType::FOLDER);
+        let a1 = format!("{anims}/Animator_1");
+        b.prim(&a1, PrimType::TEXT_ANIMATOR);
+        b.set(&a1, "animator:position", [0.0, 50.0, 0.0]);
+        let s1 = format!("{a1}/Expression_Selector_1");
+        b.prim(&s1, PrimType::TEXT_SELECTOR);
+        b.set(&s1, "selector_type", Value::Enum("expression".into()));
+        b.expr(&s1, "expression_amount", [100.0, 100.0, 100.0], sel_src);
+    });
+    for t in [0.0, 0.5, 1.25] {
+        let run = |on: bool| {
+            bae_anim::set_compiled_expressions(on);
+            let ec = eval(&s, t);
+            bae_anim::set_compiled_expressions(true);
+            let vals = ec.layers[0].text_animators[0].children[0]
+                .get("values")
+                .cloned();
+            let errors: Vec<_> = ec
+                .errors
+                .iter()
+                .map(|e| (e.message.clone(), e.line))
+                .collect();
+            (vals, errors)
+        };
+        assert_eq!(run(false), run(true), "selector mismatch at t={t}");
+    }
+}
+
+#[test]
+fn selector_batch_matches_fast_and_handles_edge_cases() {
+    let text_100 = "BetterEffects2027_ExpressionSelectorBatchingParityTest_100Chars_ABCDEFGHIJKLMNOPQRSTUVWXYZ_012345678";
+    assert_eq!(text_100.len(), 100);
+
+    // 1. 100-char Expression Selector with Range Selector above + random() + value reads:
+    //    Fast vs QuickJS bit-for-bit parity and traced FrameReads parity.
+    let s = stage(|b| {
+        let l = b.layer(MAIN, "Title", "text");
+        b.set(&l, "text:source", doc(text_100));
+        let fxs = format!("{l}/effects");
+        b.prim(&fxs, PrimType::FOLDER);
+        let fx = format!("{fxs}/ctrl");
+        b.prim(&fx, PrimType::EFFECT)
+            .set(&fx, "name", "Ctrl")
+            .set(&fx, "match_name", "ADBE Slider Control")
+            .set(&fx, "enabled", true)
+            .set(&fx, "param:0001", 60.0);
+        let anims = format!("{l}/animators");
+        b.prim(&anims, PrimType::FOLDER);
+        let a1 = format!("{anims}/Animator_1");
+        b.prim(&a1, PrimType::TEXT_ANIMATOR);
+        b.set(&a1, "animator:position", [0.0, 50.0, 0.0]);
+        let r1 = format!("{a1}/Range_Selector_1");
+        b.prim(&r1, PrimType::TEXT_SELECTOR);
+        b.set(&r1, "selector_type", Value::Enum("range".into()));
+        b.set(&r1, "start", 15.0);
+        b.set(&r1, "end", 85.0);
+        let s1 = format!("{a1}/Expression_Selector_1");
+        b.prim(&s1, PrimType::TEXT_SELECTOR);
+        b.set(&s1, "selector_type", Value::Enum("expression".into()));
+        b.expr(
+            &s1,
+            "expression_amount",
+            [80.0, 40.0, 20.0],
+            "var g = thisLayer.effect('Ctrl')('Slider');\n\
+             [selectorValue[0] * (g / 100), value[1] + random(0, 20), (textIndex / textTotal) * 100]",
+        );
+    });
+    for t in [0.0, 0.75] {
+        let run = |on: bool| {
+            bae_anim::set_compiled_expressions(on);
+            let mut ev = Evaluator::new();
+            let (ec, reads) = ev.evaluate_comp_traced(&s, &p(MAIN), secs(t)).unwrap();
+            bae_anim::set_compiled_expressions(true);
+            let vals = match ec.layers[0].text_animators[0].children[1].get("values") {
+                Some(Value::FloatList(v)) => v.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+                other => panic!("unexpected values: {other:?}"),
+            };
+            let errs: Vec<_> = ec
+                .errors
+                .iter()
+                .map(|e| (e.message.clone(), e.line))
+                .collect();
+            let ctrl_touch = reads.touched_by(&bae_model::Change::AttrChanged {
+                path: p(&format!("{MAIN}/layers/Title/effects/ctrl")),
+                attr: "param:0001".into(),
+                range: bae_model::TimeRange::ALL,
+            });
+            (vals, errs, ctrl_touch)
+        };
+        let (js, fast) = (run(false), run(true));
+        assert_eq!(js, fast, "100-char selector mismatch at t={t}");
+        assert!(fast.1.is_empty());
+        assert_eq!(fast.0.len(), 300);
+    }
+
+    // 2. Mutation isolation, mid-batch fallback (mixed string-number array, runtime error,
+    //    NaN, empty array), and no leaked selector globals to subsequent expressions.
+    let s2 = stage(|b| {
+        let l = b.layer(MAIN, "Edge", "text");
+        b.set(&l, "text:source", doc("ABCDEFGH"));
+        let anims = format!("{l}/animators");
+        b.prim(&anims, PrimType::FOLDER);
+        let a1 = format!("{anims}/Animator_1");
+        b.prim(&a1, PrimType::TEXT_ANIMATOR);
+        b.set(&a1, "animator:position", [0.0, 10.0, 0.0]);
+        let s1 = format!("{a1}/Expression_Selector_1");
+        b.prim(&s1, PrimType::TEXT_SELECTOR);
+        b.set(&s1, "selector_type", Value::Enum("expression".into()));
+        b.expr(
+            &s1,
+            "expression_amount",
+            [50.0, 60.0, 70.0],
+            "var base = value[0];\n\
+             value[0] = -999; selectorValue[0] = -999;\n\
+             var res = [base, textIndex * 10, selectorValue[1]];\n\
+             if (textIndex == 5) { res = unknownVar; }\n\
+             if (textIndex == 3) { res = [10, '20', 30]; }\n\
+             if (textIndex == 6) { res = [NaN, 0, 0]; }\n\
+             res",
+        );
+        // Runs after the text layer: selector globals must not leak outside selectors.
+        let probe = b.layer(MAIN, "Probe", "null");
+        b.expr(
+            &probe,
+            "transform:rotation",
+            -1.0,
+            "(typeof textIndex === 'undefined' && typeof textTotal === 'undefined' && typeof selectorValue === 'undefined') ? 42 : 0",
+        );
+    });
+    let run_s2 = |on: bool| {
+        bae_anim::set_compiled_expressions(on);
+        let ec = eval(&s2, 0.5);
+        bae_anim::set_compiled_expressions(true);
+        let vals = match ec.layers[0].text_animators[0].children[0].get("values") {
+            Some(Value::FloatList(v)) => v.clone(),
+            other => panic!("unexpected values: {other:?}"),
+        };
+        let errs: Vec<_> = ec
+            .errors
+            .iter()
+            .map(|e| (e.message.clone(), e.line))
+            .collect();
+        (vals, ec.layers[1].transform.rotation.z, errs)
+    };
+    let (js_s2, fast_s2) = (run_s2(false), run_s2(true));
+    assert_eq!(js_s2, fast_s2);
+    let (vals, probe_val, errs) = fast_s2;
+    assert_eq!(probe_val, 42.0);
+    assert_eq!(errs.len(), 1);
+    assert!(
+        errs[0].0.contains("unknownVar"),
+        "unexpected error: {:?}",
+        errs[0]
+    );
+    assert_eq!(errs[0].1, Some(4));
+    assert_eq!(vals.len(), 24);
+    // Unit 1 (idx 0): [50, 10, 100] / 100
+    assert_eq!(&vals[0..3], &[0.5, 0.1, 1.0]);
+    // Unit 2 (idx 1): value[0] must still be 50 (not -999) and selectorValue[1] still 100
+    assert_eq!(&vals[3..6], &[0.5, 0.2, 1.0]);
+    // Unit 3 (idx 2): [10, '20', 30] parsed via fallback
+    assert_eq!(&vals[6..9], &[0.1, 0.2, 0.3]);
+    // Unit 4 (idx 3): batch resumed cleanly after fallback
+    assert_eq!(&vals[9..12], &[0.5, 0.4, 1.0]);
+    // Unit 5 (idx 4): runtime error -> fallback [100, 100, 100] / 100
+    assert_eq!(&vals[12..15], &[1.0, 1.0, 1.0]);
+    // Unit 6 (idx 5): NaN -> fallback [100, 100, 100] / 100
+    assert_eq!(&vals[15..18], &[1.0, 1.0, 1.0]);
+    // Unit 7 (idx 6): batch resumed cleanly after errors
+    assert_eq!(&vals[18..21], &[0.5, 0.7, 1.0]);
+    // Unit 8 (idx 7)
+    assert_eq!(&vals[21..24], &[0.5, 0.8, 1.0]);
+}
+
+/// A new execution budget must not restart textIndex or the random sequence.
+#[test]
+fn selector_two_thousand_units_keep_absolute_indices_and_random_order() {
+    let source = "[textIndex / 32, textTotal / 32, random(100)]";
+    assert!(bae_anim::expression_compiles(source));
+    let run = |n: usize, fast| {
+        let s = stage(|b| {
+            let layer = b.layer(MAIN, "Title", "text");
+            b.set(&layer, "text:source", doc(&"x".repeat(n)));
+            let anims = format!("{layer}/animators");
+            let animator = format!("{anims}/A");
+            let selector = format!("{animator}/Selector");
+            b.prim(&anims, PrimType::FOLDER)
+                .prim(&animator, PrimType::TEXT_ANIMATOR)
+                .set(&animator, "animator:position", [0.0, 50.0, 0.0])
+                .prim(&selector, PrimType::TEXT_SELECTOR)
+                .set(&selector, "selector_type", Value::Enum("expression".into()))
+                .expr(&selector, "expression_amount", [100.0; 3], source);
+        });
+        bae_anim::set_compiled_expressions(fast);
+        let ec = eval(&s, 0.375);
+        bae_anim::set_compiled_expressions(true);
+        assert!(ec.errors.is_empty(), "{:?}", ec.errors);
+        let Some(Value::FloatList(values)) =
+            ec.layers[0].text_animators[0].children[0].get("values")
+        else {
+            panic!("missing selector output");
+        };
+        assert_eq!(values.len(), 3 * n);
+        values
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .enumerate()
+            .map(|(i, v)| {
+                assert_eq!(v[..2], [(i + 1) as f64 / 3200.0, n as f64 / 3200.0]);
+                v[2].to_bits()
+            })
+            .collect::<Vec<_>>()
+    };
+    let expected = run(2000, false);
+    assert_eq!(run(2000, true), expected);
+    assert_eq!(run(64, false), expected[..64]);
+    assert_ne!(expected[..64], expected[64..128]);
 }

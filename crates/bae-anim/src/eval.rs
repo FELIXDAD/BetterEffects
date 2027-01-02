@@ -59,6 +59,9 @@ pub(crate) struct ExprProp {
     pub share: Option<Share>,
     /// The source compiled for the Rust fast path, when it is one of its shapes.
     pub fast: Option<crate::expr::fast::Fast>,
+    /// What runs instead in a project on AE's legacy engine, where that reads the source otherwise
+    /// ([`ExprProp::read_by`]).
+    pub older: std::sync::OnceLock<Option<Arc<Older>>>,
     /// Random seed state after `prim` and `attr` (see `expr::seed_prefix`).
     pub seed: u32,
     /// Its value at every time, once an evaluation found it reads nothing
@@ -161,7 +164,31 @@ impl Steady {
     }
 }
 
+/// An expression as the JavaScript engine has to have it to be what AE's legacy engine reads.
+#[derive(Debug)]
+pub(crate) struct Older {
+    source: Arc<str>,
+    fast: Option<crate::expr::fast::Fast>,
+}
+
 impl ExprProp {
+    /// The source to run, and that compiled, in a project on AE's legacy engine (`older`) or not.
+    pub(crate) fn read_by(&self, older: bool) -> (&Arc<str>, Option<&crate::expr::fast::Fast>) {
+        if !older {
+            return (&self.source, self.fast.as_ref());
+        }
+        let read = || {
+            let source = crate::expr::rewrite::from_extendscript(&self.source)?;
+            let fast = crate::expr::fast::Fast::compile(&source);
+            let source = source.into();
+            Some(Arc::new(Older { source, fast }))
+        };
+        match self.older.get_or_init(read) {
+            Some(o) => (&o.source, o.fast.as_ref()),
+            None => (&self.source, self.fast.as_ref()),
+        }
+    }
+
     /// What the property's value is for what the expression sees or gives.
     fn value(&self, shown: Value) -> Value {
         match self.share {
@@ -239,23 +266,24 @@ impl Prop {
                 range: None,
                 share: None,
                 fast: crate::expr::fast::Fast::compile(&e.source),
+                older: Default::default(),
                 seed: crate::expr::seed_prefix(view.path().as_str(), attr),
                 settled: Settled::default(),
             })),
             _ => base?,
         };
-        Some(prop.counting(view, attr).within(view, attr))
+        Some(prop.going(view, attr).within(view, attr))
     }
 
-    /// With the keyframes of an effect's whole-number slider passing through the
-    /// numbers ([`Curve::counting`]).
-    fn counting(self, view: &PrimView<'_>, attr: &str) -> Prop {
+    /// With keyframes going from one to the next as the effect has it
+    /// ([`crate::effect_params::going`]).
+    fn going(self, view: &PrimView<'_>, attr: &str) -> Prop {
         match self {
-            Prop::Curve(curve) if crate::effect_params::counts(view, attr) => {
-                Prop::Curve(Box::new(curve.counting()))
+            Prop::Curve(curve) => {
+                Prop::Curve(Box::new(crate::effect_params::going(view, attr, *curve)))
             }
             Prop::Expr(mut e) => {
-                e.base = e.base.counting(view, attr);
+                e.base = e.base.going(view, attr);
                 Prop::Expr(e)
             }
             other => other,
@@ -395,45 +423,87 @@ pub struct AttrOverride {
     pub spec: AttrSpec,
 }
 
+#[derive(Debug, Default)]
+struct OverrideGroup {
+    indices: Vec<usize>,
+    draws: bool,
+    lies: bool,
+}
+
+#[derive(Debug, Default)]
+struct Overrides {
+    values: Vec<AttrOverride>,
+    by_prim: FxHashMap<PrimPath, OverrideGroup>,
+}
+
+impl Overrides {
+    fn new(values: Vec<AttrOverride>) -> Arc<Self> {
+        let mut by_prim = FxHashMap::<PrimPath, OverrideGroup>::default();
+        for (i, value) in values.iter().enumerate() {
+            let group = by_prim.entry(value.prim.clone()).or_default();
+            let first = group.indices.is_empty();
+            group.indices.push(i);
+            if value.attr.starts_with("transform:") {
+                group.lies = true;
+            } else {
+                group.draws = true;
+            }
+            // A change below the layer affects what the layer draws,
+            // even if it is the transform of a nested shape.
+            if first {
+                for parent in value.prim.ancestors() {
+                    let group = by_prim.entry(parent).or_default();
+                    if group.draws {
+                        break;
+                    }
+                    group.draws = true;
+                }
+            }
+        }
+        Arc::new(Self { values, by_prim })
+    }
+
+    fn at(&self, path: &PrimPath) -> impl Iterator<Item = &AttrOverride> {
+        self.by_prim
+            .get(path)
+            .into_iter()
+            .flat_map(|group| group.indices.iter().map(|&i| &self.values[i]))
+    }
+
+    fn spec(&self, path: &PrimPath, attr: &str) -> Option<AttrSpec> {
+        self.at(path)
+            .find(|o| o.attr == attr)
+            .map(|o| o.spec.clone())
+    }
+}
+
 thread_local! {
-    /// The overrides of the evaluator compiling on this thread.
-    static OVERRIDES: RefCell<Arc<[AttrOverride]>> = RefCell::new(Arc::from([]));
+    static OVERRIDES: RefCell<Option<Arc<Overrides>>> = const { RefCell::new(None) };
 }
 
 /// Runs `f` with `overrides` in effect for [`spec_of`].
-fn with_overrides<R>(overrides: &Arc<[AttrOverride]>, f: impl FnOnce() -> R) -> R {
-    if overrides.is_empty() {
+fn with_overrides<R>(overrides: &Arc<Overrides>, f: impl FnOnce() -> R) -> R {
+    if overrides.values.is_empty() {
         return f();
     }
-    let previous = OVERRIDES.with(|o| std::mem::replace(&mut *o.borrow_mut(), overrides.clone()));
+    let previous = OVERRIDES.replace(Some(overrides.clone()));
     let r = f();
-    OVERRIDES.with(|o| *o.borrow_mut() = previous);
+    OVERRIDES.set(previous);
     r
 }
 
-/// Whether something is dragged in what `layer` draws, and in where it is and how strongly
-/// it shows: that is another with every step.
+/// Whether a drag affects what the layer draws or where it is placed.
 fn dragged(layer: &PrimPath) -> (bool, bool) {
-    OVERRIDES.with(|o| {
-        let o = o.borrow();
-        let of = o.iter().filter(|o| layer.is_prefix_of(&o.prim));
-        of.fold((false, false), |(draws, lies), o| {
-            match o.prim == *layer && o.attr.starts_with("transform:") {
-                true => (draws, true),
-                false => (true, lies),
-            }
-        })
+    OVERRIDES.with_borrow(|o| {
+        o.as_ref()
+            .and_then(|o| o.by_prim.get(layer))
+            .map_or((false, false), |group| (group.draws, group.lies))
     })
 }
 
 /// `view`'s spec of `attr`, or the override in effect for it.
 fn spec_of<'a>(view: &PrimView<'a>, attr: &str) -> Option<Cow<'a, AttrSpec>> {
-    let found = OVERRIDES.with(|o| {
-        o.borrow()
-            .iter()
-            .find(|x| x.attr == attr && x.prim == *view.path())
-            .map(|x| x.spec.clone())
-    });
+    let found = OVERRIDES.with_borrow(|o| o.as_ref()?.spec(view.path(), attr));
     match found {
         Some(spec) => Some(Cow::Owned(spec)),
         None => view.attr(attr).map(Cow::Borrowed),
@@ -442,12 +512,9 @@ fn spec_of<'a>(view: &PrimView<'a>, attr: &str) -> Option<Cow<'a, AttrSpec>> {
 
 /// Attributes of `path` overridden although they may have no opinion yet.
 fn override_names(path: &PrimPath) -> Vec<String> {
-    OVERRIDES.with(|o| {
-        o.borrow()
-            .iter()
-            .filter(|x| x.prim == *path)
-            .map(|x| x.attr.clone())
-            .collect()
+    OVERRIDES.with_borrow(|o| {
+        o.as_ref()
+            .map_or_else(Vec::new, |o| o.at(path).map(|x| x.attr.clone()).collect())
     })
 }
 
@@ -468,7 +535,11 @@ fn setting_str(view: &PrimView<'_>, prim_type: &PrimType, attr: &str) -> Option<
 }
 
 fn setting_time(view: &PrimView<'_>, prim_type: &PrimType, attr: &str) -> Option<Time> {
-    match setting(view, prim_type, attr)? {
+    // Timeline drags override layer start, in and out before the edit lands.
+    match spec_of(view, attr)
+        .and_then(|s| s.value.clone())
+        .or_else(|| schema::default_value(prim_type, attr))?
+    {
         Value::Time(t) => Some(t),
         Value::Int(f) => Some(Time(f)),
         Value::Float(s) => Some(Time::from_seconds(s)),
@@ -477,7 +548,7 @@ fn setting_time(view: &PrimView<'_>, prim_type: &PrimType, attr: &str) -> Option
 }
 
 /// A comp's width and height.
-fn comp_size(comp: &PrimView<'_>) -> (u32, u32) {
+pub(crate) fn comp_size(comp: &PrimView<'_>) -> (u32, u32) {
     let int = |attr, default| {
         setting_f64(comp, &PrimType::COMP, attr)
             .unwrap_or(default)
@@ -527,6 +598,8 @@ pub(crate) struct CompiledComp {
     pub(crate) motion_blur: MotionBlur,
     pub(crate) frame_blending: bool,
     pub(crate) advanced_3d: bool,
+    /// The default camera it keeps ([`crate::kept_camera()`]).
+    pub(crate) default_camera: Option<CameraState>,
     /// Those that did not change are the next compilation's, too.
     pub(crate) layers: Vec<Arc<CompiledLayer>>,
     /// When they are there and what their time is then, where the layers do not
@@ -544,6 +617,13 @@ type Places = FxHashMap<PrimPath, usize>;
 
 fn places(paths: &[PrimPath]) -> Places {
     paths.iter().cloned().zip(0..).collect()
+}
+
+/// Whether `prop`, of an effect in a comp whose layers are at `places` in `folder`, is a
+/// layer of it that is gone.
+fn names_gone(prop: &Prop, folder: Option<&PrimPath>, places: &Places) -> bool {
+    matches!(prop, Prop::Static(Value::PrimRef(layer))
+        if !places.contains_key(layer) && layer.parent().as_ref() == folder)
 }
 
 /// The prims something is compiled from.
@@ -628,15 +708,23 @@ pub(crate) enum CompiledSource {
 /// pixels are wider than the comp's is squeezed about its anchor point, and
 /// one turned out of the comp's plane turns as it looks.
 #[derive(Clone, Copy)]
-struct SquarePixels {
+pub(crate) struct SquarePixels {
     parent: f64,
     own: f64,
 }
 
 impl SquarePixels {
+    /// Of what a comp of `pixel_aspect` has itself.
+    pub(crate) fn of_comp(pixel_aspect: f64) -> Self {
+        SquarePixels {
+            parent: pixel_aspect,
+            own: pixel_aspect,
+        }
+    }
+
     /// `local`, built from `tf` as if every pixel were square, in pixels
     /// (cameras and lights have no anchor point: `camera`).
-    fn matrix(self, tf: &Transform, local: DMat4, camera: bool) -> DMat4 {
+    pub(crate) fn matrix(self, tf: &Transform, local: DMat4, camera: bool) -> DMat4 {
         if self.parent == 1.0 && self.own == 1.0 {
             return local;
         }
@@ -653,7 +741,7 @@ impl SquarePixels {
     }
 
     /// A direction in the parent's pixels, in square pixels.
-    fn dir(self, d: DVec3) -> DVec3 {
+    pub(crate) fn dir(self, d: DVec3) -> DVec3 {
         DVec3::new(d.x * self.parent, d.y, d.z)
     }
 }
@@ -685,6 +773,10 @@ pub(crate) struct CompiledMask {
 pub(crate) struct CompiledEffect {
     pub(crate) path: PrimPath,
     pub(crate) name: String,
+    /// What else it is called while nobody renamed it ([`names_elsewhere`]).
+    ///
+    /// [`names_elsewhere`]: bae_model::effect::names_elsewhere
+    pub(crate) elsewhere: Vec<String>,
     pub(crate) match_name: String,
     pub(crate) enabled: bool,
     pub(crate) params: Vec<(String, Prop)>,
@@ -692,6 +784,10 @@ pub(crate) struct CompiledEffect {
     pub(crate) names: crate::expr::ParamNames,
     /// Its sliders of percentages, by `param:<id>`.
     pub(crate) shares: Vec<(String, Share)>,
+    /// A plug-in renders it ([`crate::EffectParams::is_plugin`]).
+    pub(crate) plugin: bool,
+    /// Its parameters that are a layer, by id ([`crate::EffectParams::layers`]).
+    pub(crate) layers: Vec<(String, bool)>,
     /// The evaluated parameters when none animates: every frame shares them
     /// (1000 layers' effects used to rebuild every parameter map each frame).
     pub(crate) fixed_params: Option<Arc<BTreeMap<String, Value>>>,
@@ -699,6 +795,9 @@ pub(crate) struct CompiledEffect {
     pub(crate) children: Vec<Arc<CompiledPrim>>,
     /// [`bae_model::effect::MASK_ATTR`].
     pub(crate) mask: Option<PrimPath>,
+    pub(crate) additional_masks: Option<Arc<[PrimPath]>>,
+    /// [`bae_model::effect::OPACITY_ATTR`].
+    pub(crate) opacity: Prop,
     /// What the tokens among `params` stand for stays in memory with them.
     pub(crate) _recorded: Option<Arc<crate::camera_points::Recorded>>,
 }
@@ -717,8 +816,8 @@ pub(crate) struct CompiledPrim {
     pub(crate) selector_expr: Option<Box<ExprProp>>,
 }
 
-/// A comp or layer marker as expressions read it (AE's MarkerKey). Times are
-/// in the owner's time base (comp time / layer time).
+/// A comp or layer marker as expressions read it (AE's MarkerKey). Its time is
+/// in the owner's time base (comp time / layer time), its duration in comp time.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CompiledMarker {
     pub(crate) time: Time,
@@ -731,8 +830,9 @@ pub(crate) struct CompiledMarker {
     pub(crate) protected_region: bool,
 }
 
-/// The markers of a comp or layer (`<owner>/markers/*`), by time.
-fn compile_markers(stage: &Stage, owner: &PrimPath) -> Arc<[CompiledMarker]> {
+/// The markers of a comp or layer (`<owner>/markers/*`), by time. `stretch`: the layer's,
+/// in percent.
+fn compile_markers(stage: &Stage, owner: &PrimPath, stretch: f64) -> Arc<[CompiledMarker]> {
     let Ok(folder) = owner.child("markers") else {
         return Arc::new([]);
     };
@@ -748,7 +848,7 @@ fn compile_markers(stage: &Stage, owner: &PrimPath) -> Arc<[CompiledMarker]> {
             let time = |a: &str| v.value(a).and_then(|t| t.as_time()).unwrap_or(Time::ZERO);
             Some(CompiledMarker {
                 time: time("time"),
-                duration: time("duration"),
+                duration: Time((time("duration").0 as f64 * stretch.abs() / 100.0).round() as i64),
                 comment: text("comment"),
                 chapter: text("chapter"),
                 url: text("url"),
@@ -986,9 +1086,22 @@ pub fn layer_timing(view: &PrimView<'_>, comp_duration: Time) -> LayerTiming {
         in_point: setting_time(view, t, l::IN_POINT).unwrap_or(Time::ZERO),
         out_point: setting_time(view, t, l::OUT_POINT).unwrap_or(comp_duration),
     };
-    match assumed_end(view) {
+    match shown_end(view) {
         Some(end) if !setting_bool(view, t, l::TIME_REMAP_ENABLED) => timing.ending_at(end),
         _ => timing,
+    }
+}
+
+/// Where layer `layer` ends at the latest without Time Remap: with the comp it
+/// shows, or where [`assumed_end`] says. One of a comp that was made shorter
+/// keeps its in and out points and has them again when the comp is as long
+/// as that (AE 26.2.1).
+pub fn shown_end(layer: &PrimView<'_>) -> Option<Time> {
+    let source = layer.value(l::SOURCE)?.as_prim_ref()?;
+    let item = layer.stage().prim(source)?;
+    match item.is_a(&PrimType::COMP) {
+        true => Some(comp_duration(&item)).filter(|end| *end > Time::ZERO),
+        false => bae_model::asset::interpreted_end(&item),
     }
 }
 
@@ -1019,6 +1132,56 @@ fn comp_duration(view: &PrimView<'_>) -> Time {
 }
 
 fn compile_comp(stage: &Stage, path: &PrimPath) -> Result<CompiledComp, EvalError> {
+    let mut comp = compile_settings(stage, path)?;
+    let paths = comp_layers(stage, path);
+    comp.places = Arc::new(places(&paths));
+    comp.layers.reserve(paths.len());
+    for path in &paths {
+        let layer = compile_layer_at(stage, path, &comp.places, comp.duration, None)?;
+        comp.layers.push(layer);
+    }
+    comp.deps = comp_deps(path, &comp.layers);
+    (comp.has_expressions, comp.has_js_expressions) = expression_flags(&comp.layers);
+    comp.markers = compile_markers(stage, path, 100.0);
+    Ok(comp)
+}
+
+/// `layers` of `comp` with those they hang on, at comp time `time`, without the rest of the comp:
+/// where a layer is costs no more in a large comp than in a small one. `None` when something else
+/// has a say in it: an expression, or the camera a layer turns to. (What the layers show is left out.)
+pub fn evaluate_layers_alone(
+    stage: &Stage,
+    comp: &PrimPath,
+    layers: &[PrimPath],
+    time: Time,
+) -> Option<EvaluatedComp> {
+    let mut out = compile_settings(stage, comp).ok()?;
+    let mut paths = layers.to_vec();
+    let mut next = 0;
+    while let Some(layer) = paths.get(next) {
+        let parent = setting_ref(&stage.prim(layer)?, l::PARENT);
+        // (One that is gone, or in another comp, is none.)
+        let parent = parent.filter(|p| {
+            let there = || stage.prim(p).is_some_and(|v| v.is_a(&PrimType::LAYER));
+            !paths.contains(p) && p.parent() == layer.parent() && there()
+        });
+        paths.extend(parent);
+        next += 1;
+    }
+    let places = places(&paths);
+    for path in &paths {
+        let layer = compile_layer_at(stage, path, &places, out.duration, None).ok()?;
+        let camera = matches!(layer.kind, LayerKind::Camera | LayerKind::Light);
+        if layer.expressions.0 || (layer.auto_orient == AutoOrient::Towards && !camera) {
+            return None;
+        }
+        out.layers.push(layer);
+    }
+    Some(out.evaluate(time, time, 0, None, None, None))
+}
+
+/// The comp at `path` without its layers and markers.
+fn compile_settings(stage: &Stage, path: &PrimPath) -> Result<CompiledComp, EvalError> {
     let view = stage
         .prim(path)
         .ok_or_else(|| EvalError::NoSuchPrim(path.clone()))?;
@@ -1047,28 +1210,20 @@ fn compile_comp(stage: &Stage, path: &PrimPath) -> Result<CompiledComp, EvalErro
     };
 
     let (width, height) = comp_size(&view);
-    let paths = comp_layers(stage, path);
-    let places = Arc::new(places(&paths));
-    let mut layers = Vec::with_capacity(paths.len());
-    for path in &paths {
-        layers.push(compile_layer_at(stage, path, &places, duration, None)?);
-    }
-    let deps = comp_deps(path, &layers);
-    let (has_expressions, has_js_expressions) = expression_flags(&layers);
     Ok(CompiledComp {
         name: view
             .value(schema::layer::NAME)
             .and_then(Value::as_str)
             .unwrap_or(view.name())
             .to_owned(),
-        has_expressions,
-        has_js_expressions,
+        has_expressions: false,
+        has_js_expressions: false,
         layer_names: Default::default(),
         epoch: next_epoch(),
         compiled_at: stage.revision(),
         right_at: stage.revision().into(),
         path: path.clone(),
-        places,
+        places: Default::default(),
         width,
         height,
         pixel_aspect: int(c::PIXEL_ASPECT, 1.0),
@@ -1086,10 +1241,11 @@ fn compile_comp(stage: &Stage, path: &PrimPath) -> Result<CompiledComp, EvalErro
         motion_blur,
         frame_blending: setting_bool(&view, ct, c::FRAME_BLENDING),
         advanced_3d: setting_str(&view, ct, "renderer").as_deref() == Some("advanced_3d"),
-        markers: compile_markers(stage, path),
-        layers,
+        default_camera: crate::kept_camera(&view),
+        markers: Arc::new([]),
+        layers: Vec::new(),
+        deps: Deps::default(),
         timings: Vec::new(),
-        deps,
     })
 }
 
@@ -1135,6 +1291,17 @@ fn compile_layer_at(
         layer.track_matte_layer = setting_ref(&lv, l::TRACK_MATTE_LAYER).and_then(|p| index_of(&p));
         if layer.track_matte_layer.is_none() {
             layer.track_matte = TrackMatte::None;
+        }
+    }
+    // A layer that is gone is not an effect's choice any more, which is at its default then,
+    // the effect's own layer or none (AE 26.2.1), and is again once the layer is back.
+    let folder = path.parent();
+    for effect in &mut layer.effects {
+        let gone = |p: &Prop| names_gone(p, folder.as_ref(), places);
+        if effect.params.iter().any(|(_, p)| gone(p)) {
+            effect.params.retain(|(_, p)| !gone(p));
+            effect.fixed_params = fixed_params(&effect.params);
+            unresolved = true;
         }
     }
     layer.unresolved = unresolved;
@@ -1261,12 +1428,18 @@ fn recompile_layers(stage: &Stage, comp: &CompiledComp, dirty: &[Dirty]) -> Opti
         let moves = comp.layers.iter().map(|l| now.get(&l.path).copied());
         let moves: Vec<Option<usize>> = moves.collect();
         let grown = paths.iter().any(|p| !was.contains_key(p));
+        let shrunk = moves.contains(&None);
+        // (Its effects read one that went.)
+        let reads_gone = |l: &CompiledLayer| {
+            let mut params = l.effects.iter().flat_map(|e| &e.params);
+            shrunk && params.any(|(_, p)| names_gone(p, Some(&folder), &now))
+        };
         layers = Vec::with_capacity(paths.len());
         for path in &paths {
             let known = was.get(path).map(|&from| &comp.layers[from]);
             let changed = dirty.get(path);
             let kept = known
-                .filter(|l| changed.is_none() && !(grown && l.unresolved))
+                .filter(|l| changed.is_none() && !(grown && l.unresolved) && !reads_gone(l))
                 .and_then(|l| moved(l.clone(), &moves));
             layers.push(match kept {
                 Some(layer) => layer,
@@ -1643,6 +1816,10 @@ fn compile_layer(
             .map(|f| stage.children(&f))
             .unwrap_or_default()
     };
+    // The mask a text goes along, in a project from before its own mode counted: None.
+    let along = (kind == LayerKind::Text && !setting_bool(v, lt, l::TEXT_PATH_MASK_MODE))
+        .then(|| setting_ref(v, l::TEXT_PATH))
+        .flatten();
     let masks = child_prims(l::MASKS)
         .into_iter()
         .filter_map(|mp| {
@@ -1658,7 +1835,10 @@ fn compile_layer(
                     .and_then(Value::as_str)
                     .unwrap_or(mv.name())
                     .to_owned(),
-                mode: setting_str(&mv, mt, mk::MODE).unwrap_or_else(|| "add".into()),
+                mode: match along.as_ref() == Some(&mp) {
+                    true => "none".into(),
+                    false => setting_str(&mv, mt, mk::MODE).unwrap_or_else(|| "add".into()),
+                },
                 inverted: setting_bool(&mv, mt, mk::INVERTED),
                 shape: Prop::read(
                     &mv,
@@ -1685,6 +1865,7 @@ fn compile_layer(
         if !ev.is_a(&PrimType::EFFECT) {
             return None;
         }
+        crate::effect_params::meet_effect(&ev);
         let et = &PrimType::EFFECT;
         let mut names: Vec<String> = ev.attr_names().into_iter().map(str::to_owned).collect();
         for n in override_names(&ep) {
@@ -1698,6 +1879,16 @@ fn compile_layer(
             .into_iter()
             .map(|(id, range)| (bae_model::effect::param_attr(id), Share::new(range)))
             .collect();
+        let plugin =
+            crate::effect_params::effect_params().is_some_and(|defs| defs.is_plugin(&match_name));
+        let mut layers: Vec<(String, bool)> = crate::effect_params::effect_params()
+            .map_or_else(Vec::new, |defs| defs.layers(&match_name))
+            .into_iter()
+            .map(|(id, own)| (format!("{id:04}"), own))
+            .collect();
+        if layers.is_empty() && match_name == "ADBE Layer Control" {
+            layers.push(("0001".to_owned(), true));
+        }
         let share = |name: &str| Some(shares.iter().find(|(attr, _)| attr == name)?.1);
         let mut params: Vec<(String, Prop)> = names
             .iter()
@@ -1727,7 +1918,7 @@ fn compile_layer(
                 }
             }
             if let Some(state) = ev.value(bae_model::effect::STATE_ATTR)
-                && defs.is_plugin(&match_name)
+                && plugin
             {
                 params.push((
                     bae_model::effect::STATE_PARAM.to_string(),
@@ -1735,28 +1926,36 @@ fn compile_layer(
                 ));
             }
         }
-        let fixed_params = params
-            .iter()
-            .map(|(id, p)| match p {
-                Prop::Static(v) => Some((id.clone(), v.clone())),
-                _ => None,
-            })
-            .collect::<Option<BTreeMap<_, _>>>()
-            .map(Arc::new);
+        let name = ev.value(fx::NAME).and_then(Value::as_str);
+        let name = name.unwrap_or(ev.name()).to_owned();
+        let defaults = crate::effect_params::default_effect_names(&match_name);
+        let mask = setting_ref(&ev, bae_model::effect::MASK_ATTR);
+        let additional_masks = mask.as_ref().and_then(|_| {
+            let more: Vec<_> = (1..)
+                .map_while(|slot| setting_ref(&ev, &bae_model::effect::mask_attr(slot)))
+                .collect();
+            (!more.is_empty()).then(|| Arc::from(more))
+        });
         Some(CompiledEffect {
-            fixed_params,
+            elsewhere: bae_model::effect::names_elsewhere(&defaults, &name),
+            fixed_params: fixed_params(&params),
             names: Default::default(),
             shares,
-            name: ev
-                .value(fx::NAME)
-                .and_then(Value::as_str)
-                .unwrap_or(ev.name())
-                .to_owned(),
+            plugin,
+            layers,
+            name,
             match_name,
             enabled: setting(&ev, et, fx::ENABLED)
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true),
-            mask: setting_ref(&ev, bae_model::effect::MASK_ATTR),
+            mask,
+            additional_masks,
+            opacity: Prop::read(
+                &ev,
+                Some(et),
+                bae_model::effect::OPACITY_ATTR,
+                Value::Float(100.0),
+            ),
             params,
             children: stage
                 .children(&ep)
@@ -1792,6 +1991,12 @@ fn compile_layer(
     let text = (kind == LayerKind::Text)
         .then(|| spec_of(v, l::TEXT_SOURCE).and_then(|s| Prop::from_spec(&s, v, l::TEXT_SOURCE)))
         .flatten();
+    if kind == LayerKind::Text
+        && let Some(said) = v.value(bae_model::FONT_KINDS)
+        && let (Some(said), Some(bounds)) = (said.as_str(), crate::bounds::source_bounds())
+    {
+        bounds.fonts(said);
+    }
     let mut text_animators: Vec<Arc<CompiledPrim>> = child_prims(l::ANIMATORS)
         .into_iter()
         .filter_map(|cp| compile_generic(stage, &cp, 0, None))
@@ -1853,7 +2058,11 @@ fn compile_layer(
         fit: 1.0,
         effects,
         layer_styles,
-        markers: compile_markers(stage, v.path()),
+        markers: compile_markers(
+            stage,
+            v.path(),
+            layer_timing(v, comp_duration).stretch_percent(),
+        ),
         trackers,
         fixed_contents: fixed_list(&contents),
         contents,
@@ -2210,28 +2419,41 @@ fn finish_selectors(
                                 Some((ts::mode(a), ts::unit_values(a, place, count)?))
                             })
                             .collect();
-                        for i in 0..count {
-                            let v = above
-                                .iter()
-                                .fold(None, |v, (mode, sv)| Some(ts::combine(mode, v, sv[i])))
-                                .unwrap_or([1.0; 3]);
-                            let value = match (&c.selector_expr, cx.js) {
-                                (Some(e), Some(ctx)) => crate::expr::evaluate_selector(
-                                    ctx,
-                                    cx,
-                                    e,
-                                    i,
-                                    count,
-                                    v.map(|x| x * 100.0),
-                                ),
-                                (Some(e), None) => amount3(&e.base.sample(cx)),
-                                (None, _) => s
+                        if let (Some(e), Some(ctx)) = (&c.selector_expr, cx.js) {
+                            let inputs = (!above.is_empty()).then(|| {
+                                (0..count)
+                                    .map(|i| {
+                                        above
+                                            .iter()
+                                            .fold(None, |v, (mode, sv)| {
+                                                Some(ts::combine(mode, v, sv[i]))
+                                            })
+                                            .unwrap_or([1.0; 3])
+                                            .map(|x| x * 100.0)
+                                    })
+                                    .collect::<Vec<_>>()
+                            });
+                            crate::expr::evaluate_selector_units(
+                                ctx,
+                                cx,
+                                e,
+                                count,
+                                inputs.as_deref(),
+                                &mut values,
+                            );
+                        } else {
+                            let value = match &c.selector_expr {
+                                Some(e) => amount3(&e.base.sample(cx)),
+                                None => s
                                     .get("expression_amount")
                                     .and_then(amount3)
                                     .or_else(|| s.f64("amount").map(|a| [a; 3])),
                             }
-                            .unwrap_or([100.0; 3]);
-                            values.extend(value.map(|x| (x / 100.0).clamp(-1.0, 1.0)));
+                            .unwrap_or([100.0; 3])
+                            .map(|x| (x / 100.0).clamp(-1.0, 1.0));
+                            for _ in 0..count {
+                                values.extend_from_slice(&value);
+                            }
                         }
                         s.attrs.insert("values", Value::FloatList(values));
                     }
@@ -2297,6 +2519,23 @@ impl CompiledComp {
 /// ([`Evaluator::evaluate_comp_shared`]).
 pub(crate) type Reuse = Vec<Option<EvaluatedLayer>>;
 
+/// What of a layer a shutter sample is for ([`Evaluator::evaluate_shutter`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sampled {
+    /// Where it is, and which time of its source it shows.
+    pub place: bool,
+    /// Its contents or its text, and its masks.
+    pub drawing: bool,
+}
+
+impl Sampled {
+    /// All a sample can tell.
+    pub const ALL: Self = Self {
+        place: true,
+        drawing: true,
+    };
+}
+
 impl CompiledComp {
     /// When layer `i` is there.
     fn timing(&self, i: usize) -> &LayerTiming {
@@ -2307,7 +2546,9 @@ impl CompiledComp {
     /// are on, another one for a shutter sample. With `reuse`, the layers it does not
     /// sample again are taken as they are, except what depends on other
     /// layers (visibility under solo, matrices, camera and light state),
-    /// which is worked out for every layer as without it.
+    /// which is worked out for every layer as without it. With `only`, no more
+    /// than that of each layer is worked out (and never its effects); an
+    /// expression that reads another layer still gets what that has.
     pub(crate) fn evaluate(
         &self,
         time: Time,
@@ -2315,8 +2556,13 @@ impl CompiledComp {
         comp_id: usize,
         js: Option<&Ctx<'_>>,
         reuse: Option<Reuse>,
+        only: Option<&[Sampled]>,
     ) -> EvaluatedComp {
         let n = self.layers.len();
+        // A shutter sample: of most layers nothing, or no more than where they are.
+        let place = |i: usize| only.is_none_or(|only| only[i].place);
+        let drawing = |i: usize| only.is_none_or(|only| only[i].drawing);
+        let whole = only.is_none();
         let mut kept = reuse.unwrap_or_default();
         kept.resize_with(n, || None);
         let sampled: Vec<bool> = kept.iter().map(Option::is_none).collect();
@@ -2333,16 +2579,23 @@ impl CompiledComp {
             l.switches.enabled && active && solo
         };
 
+        let mut circular = false;
         // Expressions: memoise them first so long chains stay shallow (see
         // warm_up). Fast-path ones read only their own property: no chains.
-        if js.is_some() && self.has_js_expressions {
+        if let Some(ctx) = js
+            && self.has_js_expressions
+        {
             let mut props: Vec<(usize, &ExprProp)> = Vec::new();
             for (i, l) in self.layers.iter().enumerate() {
-                l.for_each_expr(|e| {
-                    if e.chains() {
+                let mut note = |e| {
+                    if ExprProp::chains(e) {
                         props.push((i, e));
                     }
-                });
+                };
+                match whole {
+                    true => l.for_each_expr(note),
+                    false => l.for_each_sampled_expr(place(i), drawing(i), &mut note),
+                }
             }
             let cx_of = |i: usize| Cx {
                 comp: comp_id,
@@ -2352,13 +2605,15 @@ impl CompiledComp {
                 js,
             };
             expr::warm_up(
+                ctx,
                 props.len(),
                 |k| {
                     let (i, e) = props[k];
-                    expr::evaluate(js.expect("js"), &cx_of(i), e);
+                    expr::evaluate(ctx, &cx_of(i), e);
                 },
                 |k| {
                     let (i, e) = props[k];
+                    circular = true;
                     expr::memoize_pre(&cx_of(i), e);
                 },
             );
@@ -2400,7 +2655,11 @@ impl CompiledComp {
                 };
                 let active = timing.is_active(frame);
                 let visible = shown(layer, active);
-                let tf = sample_transform(layer, &cx);
+                let tf = match place(i) {
+                    true => sample_transform(layer, &cx),
+                    false => Transform::default(),
+                };
+                let drawing = drawing(i);
                 EvaluatedLayer {
                     pace: Pace::Unknown,
                     stays: None,
@@ -2413,7 +2672,10 @@ impl CompiledComp {
                     active,
                     visible,
                     switches: layer.switches,
-                    source: sample_source(layer, &cx),
+                    source: match place(i) {
+                        true => sample_source(layer, &cx),
+                        false => LayerSource::None,
+                    },
                     motion_blur_times: if self.motion_blur.enabled && layer.switches.motion_blur {
                         self.motion_blur.sample_times(
                             time,
@@ -2425,7 +2687,8 @@ impl CompiledComp {
                     },
                     // The comp switches decide in the renderer: nested, the
                     // comps and pre-comp layers above count (AE).
-                    frame_blend_span: (layer.switches.frame_blending != FrameBlending::Off
+                    frame_blend_span: (whole
+                        && layer.switches.frame_blending != FrameBlending::Off
                         && matches!(layer.source, CompiledSource::Asset(..)))
                     .then(|| source_span(layer, &cx, self.frame_rate.frame_duration())),
                     parent: layer.parent,
@@ -2437,29 +2700,41 @@ impl CompiledComp {
                     blend_mode: layer.blend_mode.clone(),
                     track_matte: layer.track_matte,
                     track_matte_layer: layer.track_matte_layer,
-                    masks: layer.masks_at(&cx),
+                    masks: if drawing {
+                        layer.masks_at(&cx)
+                    } else {
+                        Vec::new()
+                    },
                     masks_last: layer.masks_last,
                     transition: None,
-                    effects: layer
-                        .effects
-                        .iter()
+                    effects: (layer.effects.iter().filter(|_| whole))
                         .map(|e| sample_effect(e, &cx))
                         .collect(),
-                    layer_styles: layer.layer_styles.as_ref().map(|e| sample_effect(e, &cx)),
-                    contents: sample_prims(&layer.contents, layer.fixed_contents.as_ref(), &cx),
-                    text: layer.text.as_ref().and_then(|p| match p.sample(&cx) {
-                        Value::TextDocument(doc) => Some(doc),
-                        _ => None,
+                    layer_styles: (layer.layer_styles.as_ref().filter(|_| whole))
+                        .map(|e| sample_effect(e, &cx)),
+                    contents: match drawing {
+                        true => sample_prims(&layer.contents, layer.fixed_contents.as_ref(), &cx),
+                        false => Default::default(),
+                    },
+                    text: (layer.text.as_ref().filter(|_| drawing)).and_then(|p| {
+                        match p.sample(&cx) {
+                            Value::TextDocument(doc) => Some(doc),
+                            _ => None,
+                        }
                     }),
-                    text_animators: sample_prims(
-                        &layer.text_animators,
-                        layer.fixed_animators.as_ref(),
-                        &cx,
-                    ),
-                    text_path: layer.text_path_at(&cx),
+                    text_animators: match drawing {
+                        true => {
+                            sample_prims(&layer.text_animators, layer.fixed_animators.as_ref(), &cx)
+                        }
+                        false => Default::default(),
+                    },
+                    text_path: drawing.then(|| layer.text_path_at(&cx)).flatten(),
                     text_fill_and_stroke: layer.text_fill_and_stroke,
                     text_character_blend: layer.text_character_blend.clone(),
-                    text_anchor: layer.text_anchor_at(&cx),
+                    text_anchor: match drawing {
+                        true => layer.text_anchor_at(&cx),
+                        false => Default::default(),
+                    },
                     camera: None,
                     light: None,
                     material: None,
@@ -2474,7 +2749,7 @@ impl CompiledComp {
         // Wiggly and Expression Selectors: the time, and the expression's
         // value for every text unit.
         for (i, layer) in self.layers.iter().enumerate() {
-            if layer.live_selectors && sampled[i] {
+            if layer.live_selectors && sampled[i] && drawing(i) {
                 let cx = Cx {
                     comp: comp_id,
                     layer: i,
@@ -2503,6 +2778,7 @@ impl CompiledComp {
         let order: Vec<usize> = (0..n)
             .filter(is_cam_or_light)
             .chain((0..n).filter(|i| !is_cam_or_light(i)))
+            .filter(|i| place(*i))
             .collect();
         let mut visiting = Vec::new();
         for i in order {
@@ -2510,6 +2786,9 @@ impl CompiledComp {
         }
         // Camera / light state needs the final world matrices.
         for (i, layer) in self.layers.iter().enumerate() {
+            if !whole && !is_cam_or_light(&i) {
+                continue;
+            }
             let cx = Cx {
                 comp: comp_id,
                 layer: i,
@@ -2715,8 +2994,11 @@ impl CompiledComp {
             advanced_3d: self.advanced_3d,
             layers: out,
             camera,
+            default_camera: self.default_camera,
             errors: Vec::new(),
             outer: Vec::new(),
+            unseen: false,
+            circular,
         }
     }
 
@@ -2812,8 +3094,7 @@ impl CompiledComp {
                 look_along(square.dir(layer.transform.point_of_interest.vec3(&cx) - tf.position))
             }
             (AutoOrient::Towards, _) if three_d => {
-                let default =
-                    || crate::default_camera(self.width, self.height, self.pixel_aspect).0;
+                let default = || self.default_camera().0;
                 let eye = camera.and_then(|c| world[c]).unwrap_or_else(default);
                 self.towards_camera(i, tf.position, parent_world, eye.w_axis.truncate())
             }
@@ -3099,13 +3380,30 @@ impl CompiledLayer {
     }
 }
 
+/// What the parameters are at any time, if none of them changes.
+fn fixed_params(params: &[(String, Prop)]) -> Option<Arc<BTreeMap<String, Value>>> {
+    let fixed = params.iter().map(|(id, p)| match p {
+        Prop::Static(v) => Some((id.clone(), v.clone())),
+        _ => None,
+    });
+    fixed.collect::<Option<_>>().map(Arc::new)
+}
+
 fn sample_effect(e: &CompiledEffect, cx: &Cx<'_, '_>) -> EvaluatedEffect {
     let params = match &e.fixed_params {
         Some(fixed) => fixed.clone(),
         None => Arc::new(
             e.params
                 .iter()
-                .map(|(id, p)| (id.clone(), p.sample(cx)))
+                .map(|(id, p)| {
+                    // (A plug-in gets what the expression gives, and does with it what it does.)
+                    let value = if e.plugin {
+                        p.sample(cx)
+                    } else {
+                        sample_drawn(p, cx)
+                    };
+                    (id.clone(), value)
+                })
                 .collect(),
         ),
     };
@@ -3116,6 +3414,25 @@ fn sample_effect(e: &CompiledEffect, cx: &Cx<'_, '_>) -> EvaluatedEffect {
         params,
         children: e.children.iter().map(|c| sample_generic(c, cx)).collect(),
         mask: e.mask.clone(),
+        additional_masks: e.additional_masks.clone(),
+        opacity: (e.opacity.f64(cx) / 100.0).clamp(0.0, 1.0),
+    }
+}
+
+/// `prop` as it is drawn. AE paints with a color as if it had no fourth number (AE 26.2.1: the
+/// fill and stroke of a shape, layer styles, its own effects), and an expression that makes a
+/// color darker makes that one less as well: it stays what the property has without the
+/// expression. Other expressions read all four the expression gives, as in AE.
+fn sample_drawn(prop: &Prop, cx: &Cx<'_, '_>) -> Value {
+    match (prop.sample(cx), prop) {
+        (Value::Color([r, g, b, _]), Prop::Expr(e)) => {
+            let own = match e.base.sample(cx) {
+                Value::Color(own) => own[3],
+                _ => 1.0,
+            };
+            Value::Color([r, g, b, own])
+        }
+        (value, _) => value,
     }
 }
 
@@ -3129,7 +3446,7 @@ fn sample_generic(p: &CompiledPrim, cx: &Cx<'_, '_>) -> EvaluatedPrim {
         attrs: Attrs::new(
             p.attrs
                 .iter()
-                .map(|(n, v)| (n.clone(), v.sample(cx)))
+                .map(|(n, v)| (n.clone(), sample_drawn(v, cx)))
                 .collect(),
         ),
         children: p.children.iter().map(|c| sample_generic(c, cx)).collect(),
@@ -3215,7 +3532,7 @@ pub struct Evaluator {
     /// Layer pixels for `sampleImage`, filled by the renderer that shares it.
     samples: Option<Arc<crate::ImageSamples>>,
     /// Values shown before they are committed ([`Evaluator::set_overrides`]).
-    overrides: Arc<[AttrOverride]>,
+    overrides: Arc<Overrides>,
     /// Pre-comps compiled for pre-comp layers that give some of their
     /// essential properties other values (keyed by comp and layers), with
     /// what they depend on (the comp's dependencies and the layers) and,
@@ -3227,6 +3544,24 @@ pub struct Evaluator {
     last: Vec<Last>,
     /// Sequences laid out.
     sequences: HashMap<PrimPath, sequence::Laid>,
+    /// [`Evaluator::set_only_seen`].
+    only_seen: Option<OnlySeen>,
+    /// [`Evaluator::set_seen_too`].
+    seen_too: Vec<PrimPath>,
+}
+
+/// What a frame leaves out ([`Evaluator::set_only_seen`]): the pre-comps nobody sees in it, and
+/// that nothing in it uses. Their layers, however many, cost as little as if they were deleted.
+#[derive(Clone, Copy, Debug)]
+pub struct OnlySeen {
+    /// What only another layer's solo hides counts as hidden.
+    pub solo: bool,
+    /// Whether an effect of this match name may look at layers that none of its parameters
+    /// names: then nothing of its comp is left out.
+    pub looks_around: fn(&str) -> bool,
+    /// How many effects that is said of. It is found out while they are used: a frame kept from
+    /// when there were fewer is not used again.
+    pub known: fn() -> usize,
 }
 
 /// Evaluations [`Evaluator::evaluate_comp_shared`] keeps, one per comp.
@@ -3248,6 +3583,8 @@ struct Last {
     edited: bool,
     /// `sampleImage` was still waiting for pixels after it.
     waiting: bool,
+    /// [`OnlySeen::known`] before it.
+    known: Option<usize>,
 }
 
 impl Evaluator {
@@ -3262,6 +3599,84 @@ impl Evaluator {
         self.last.clear();
     }
 
+    /// From now on pre-comps nobody sees are not evaluated: [`EvaluatedComp::unseen`]. For
+    /// whoever draws the frame, or shows what is in it; `None` (as it is without a word)
+    /// evaluates everything, for whoever wants to know of hidden layers, too.
+    pub fn set_only_seen(&mut self, only: Option<OnlySeen>) {
+        let solo = |only: &Option<OnlySeen>| only.map(|o| o.solo);
+        if solo(&self.only_seen) != solo(&only) {
+            self.last.clear();
+        }
+        self.only_seen = only;
+    }
+
+    /// `layers` count as seen, hidden or not: somebody asks for what is in them.
+    pub fn set_seen_too(&mut self, layers: Vec<PrimPath>) {
+        if self.seen_too != layers {
+            self.seen_too = layers;
+            self.last.clear();
+        }
+    }
+
+    /// Which layers of `out`, whose pre-comps are not evaluated yet, are pre-comps to leave
+    /// out; empty: none.
+    fn unseen(&self, out: &EvaluatedComp) -> Vec<bool> {
+        let is_comp = |l: &EvaluatedLayer| matches!(l.source, LayerSource::Comp { .. });
+        if self.only_seen.is_none() || out.layers.iter().all(|l| !is_comp(l) || self.shows(l)) {
+            return Vec::new();
+        }
+        let Some(used) = self.used(out) else {
+            return Vec::new();
+        };
+        let layers = out.layers.iter().zip(used);
+        layers.map(|(l, used)| is_comp(l) && !used).collect()
+    }
+
+    /// Whether `l` shows by its own switches and solo.
+    fn shows(&self, l: &EvaluatedLayer) -> bool {
+        let solo = self.only_seen.is_none_or(|only| only.solo);
+        l.visible || !solo && l.active && l.switches.enabled || self.seen_too.contains(&l.path)
+    }
+
+    /// The layers of `out` whose pictures are in the frame or are read for it; `None`: any of
+    /// them may be ([`Self::set_only_seen`]). Everything the layers that show use is followed:
+    /// mattes, what effects name, the pictures of lights, what `sampleImage` reads. (Parents
+    /// give their place and expressions read values: neither needs the picture.)
+    pub fn used(&self, out: &EvaluatedComp) -> Option<Vec<bool>> {
+        let only = self.only_seen?;
+        let shows = |l: &EvaluatedLayer| self.shows(l);
+        let sampled = |l: &EvaluatedLayer| self.samples.as_ref().is_some_and(|s| s.reads(&l.path));
+        let mut used: Vec<bool> = (out.layers.iter())
+            .map(|l| shows(l) || sampled(l))
+            .collect();
+        let mut next: Vec<usize> = (0..used.len()).filter(|i| used[*i]).collect();
+        let mut places = None;
+        while let Some(i) = next.pop() {
+            let layer = &out.layers[i];
+            let light = layer.light.as_ref().and_then(|l| l.source);
+            let mut uses: Vec<usize> = layer.track_matte_layer.into_iter().chain(light).collect();
+            // (One that is off, too: a render may switch them all on.)
+            for effect in layer.effects.iter().chain(&layer.layer_styles) {
+                if (only.looks_around)(&effect.match_name) {
+                    return None;
+                }
+                for named in effect.params.values().filter_map(Value::as_prim_ref) {
+                    let places = places.get_or_insert_with(|| {
+                        let at = out.layers.iter().enumerate();
+                        at.map(|(i, l)| (&l.path, i)).collect::<FxHashMap<_, _>>()
+                    });
+                    uses.extend(places.get(named));
+                }
+            }
+            for j in uses {
+                if !std::mem::replace(&mut used[j], true) {
+                    next.push(j);
+                }
+            }
+        }
+        Some(used)
+    }
+
     /// The cache set by [`Evaluator::set_image_samples`].
     pub fn image_samples(&self) -> Option<&Arc<crate::ImageSamples>> {
         self.samples.as_ref()
@@ -3272,11 +3687,12 @@ impl Evaluator {
     /// drag passes the values it has reached; an empty list ends it). Only the
     /// compiled comps holding the overridden prims are rebuilt.
     pub fn set_overrides(&mut self, overrides: Vec<AttrOverride>) {
-        if *self.overrides == overrides[..] {
+        if self.overrides.values == overrides {
             return;
         }
         let changes: Vec<bae_model::Change> = self
             .overrides
+            .values
             .iter()
             .chain(&overrides)
             .map(|o| bae_model::Change::AttrChanged {
@@ -3286,7 +3702,7 @@ impl Evaluator {
             })
             .collect();
         self.mark_stale(&changes);
-        self.overrides = overrides.into();
+        self.overrides = Overrides::new(overrides);
     }
 
     /// Moves the compiled comps `changes` touch to [`Self::stale`] (when they
@@ -3364,6 +3780,21 @@ impl Evaluator {
         self.evaluate_nested(stage, comp, time, &mut Vec::new(), &[], &[])
     }
 
+    /// Like [`Self::evaluate_comp`], with `layer` as if it were seen: somebody asks for what is
+    /// in it, once ([`Self::set_only_seen`]).
+    pub fn evaluate_comp_seeing(
+        &mut self,
+        stage: &Stage,
+        comp: &PrimPath,
+        time: Time,
+        layer: &PrimPath,
+    ) -> Result<EvaluatedComp, EvalError> {
+        self.seen_too.push(layer.clone());
+        let out = self.evaluate_comp(stage, comp, time);
+        self.seen_too.pop();
+        out
+    }
+
     /// Like [Self::evaluate_comp], with the inputs actually read this frame.
     /// A conditional can take a different branch at the very next time.
     pub fn evaluate_comp_traced(
@@ -3384,7 +3815,11 @@ impl Evaluator {
     /// within the shutter (AE 26.2.1). Appended to the frame's expression trace
     /// `reads`; its time and overrides belong to this instance of the nested
     /// composition (`instance`, as [`Self::evaluate_local`] has it, and the
-    /// frame's [`EvaluatedComp::outer`]).
+    /// frame's [`EvaluatedComp::outer`]). `only`: what the sample is for, by layer; nothing
+    /// else of them is in the result (their parents' places are, and cameras and lights have
+    /// to be asked for). A comp has sixteen samples a frame and more: without it each of them
+    /// costs what the frame does.
+    #[allow(clippy::too_many_arguments)]
     pub fn evaluate_shutter(
         &mut self,
         stage: &Stage,
@@ -3392,14 +3827,15 @@ impl Evaluator {
         (time, frame): (Time, Time),
         instance: &[(&PrimPath, Time)],
         outer: &[OuterLayer],
+        only: Option<&[Sampled]>,
         reads: Option<&mut crate::FrameReads>,
     ) -> Result<EvaluatedComp, EvalError> {
         let instance = around(comp, instance, outer);
         let Some(reads) = reads else {
-            return self.evaluate_layers(stage, comp, (time, frame), &instance);
+            return self.evaluate_layers(stage, comp, (time, frame), &instance, only);
         };
         self.frame_reads = Some(std::mem::take(reads));
-        let result = self.evaluate_layers(stage, comp, (time, frame), &instance);
+        let result = self.evaluate_layers(stage, comp, (time, frame), &instance, only);
         *reads = self.frame_reads.take().expect("trace installed");
         result
     }
@@ -3419,7 +3855,13 @@ impl Evaluator {
         time: Time,
         instance: &[(&PrimPath, Time)],
     ) -> Result<EvaluatedComp, EvalError> {
-        self.evaluate_layers(stage, comp, (time, time), &around(comp, instance, &[]))
+        self.evaluate_layers(
+            stage,
+            comp,
+            (time, time),
+            &around(comp, instance, &[]),
+            None,
+        )
     }
 
     fn evaluate_layers(
@@ -3428,6 +3870,7 @@ impl Evaluator {
         comp: &PrimPath,
         (time, frame): (Time, Time),
         instance: &[Around<'_>],
+        only: Option<&[Sampled]>,
     ) -> Result<EvaluatedComp, EvalError> {
         if sequence::is_laid_out(stage, comp) {
             return self.sequence_layers(stage, comp, time);
@@ -3438,7 +3881,20 @@ impl Evaluator {
             self.instance(stage, comp, instance)?
         };
         let begin = self.frame_reads.as_ref().map_or(0, |r| r.samples.len());
-        let out = self.evaluate_compiled(stage, &compiled, (time, frame), None);
+        let only = only.map(|only| {
+            // Where a layer is goes by its parents.
+            let mut only = only.to_vec();
+            only.resize(compiled.layers.len(), Sampled::ALL);
+            for i in 0..only.len() {
+                let mut next = compiled.layers[i].parent.filter(|_| only[i].place);
+                while let Some(j) = next {
+                    let known = std::mem::replace(&mut only[j].place, true);
+                    next = compiled.layers[j].parent.filter(|_| !known);
+                }
+            }
+            only
+        });
+        let out = self.evaluate_compiled(stage, &compiled, (time, frame), None, only.as_deref());
         let traced = self.frame_reads.is_some() && !instance.is_empty();
         let given = if traced {
             self.given(stage, comp, instance)
@@ -3496,7 +3952,7 @@ impl Evaluator {
         outer: &[OuterLayer],
     ) -> Result<EvaluatedComp, EvalError> {
         let instance = around(comp, instance, outer);
-        let mut out = self.evaluate_layers(stage, comp, (time, time), &instance)?;
+        let mut out = self.evaluate_layers(stage, comp, (time, time), &instance, None)?;
         // (AE lets a comp publish a property of a comp further in.)
         let further = instance.iter().filter(|(layer, _, shown)| {
             let view = stage.prim(layer);
@@ -3536,6 +3992,7 @@ impl Evaluator {
         if sequence::is_laid_out(stage, comp) {
             return self.evaluate_comp(stage, comp, time).map(Arc::new);
         }
+        let known = self.only_seen.map(|only| (only.known)());
         let last = self
             .last
             .iter()
@@ -3545,6 +4002,7 @@ impl Evaluator {
         if let Some(l) = last.as_ref()
             && !l.edited
             && !l.waiting
+            && l.known == known
             && l.dirty.as_ref().is_some_and(Vec::is_empty)
         {
             let out = l.out.clone();
@@ -3589,7 +4047,7 @@ impl Evaluator {
                 }
                 reuse
             });
-        let mut out = self.evaluate_compiled(stage, &compiled, (time, time), reuse);
+        let mut out = self.evaluate_compiled(stage, &compiled, (time, time), reuse, None);
         self.evaluate_precomps(stage, comp, &mut out, &mut Vec::new(), &[]);
         let out = Arc::new(out);
         if self.last.len() == KEPT_EVALUATIONS {
@@ -3602,6 +4060,7 @@ impl Evaluator {
             dirty: Some(Vec::new()),
             edited: false,
             waiting: self.samples.as_ref().is_some_and(|s| s.is_waiting()),
+            known,
         });
         Ok(out)
     }
@@ -3613,11 +4072,12 @@ impl Evaluator {
         compiled: &Arc<CompiledComp>,
         (time, frame): (Time, Time),
         reuse: Option<Reuse>,
+        only: Option<&[Sampled]>,
     ) -> EvaluatedComp {
         if compiled.has_expressions {
-            self.evaluate_with_expressions(stage, compiled, (time, frame), reuse)
+            self.evaluate_with_expressions(stage, compiled, (time, frame), reuse, only)
         } else {
-            compiled.evaluate(time, frame, 0, None, reuse)
+            compiled.evaluate(time, frame, 0, None, reuse, only)
         }
     }
 
@@ -3634,12 +4094,22 @@ impl Evaluator {
         outer: &[OuterLayer],
     ) {
         stack.push(comp.clone());
-        for layer in &mut out.layers {
+        let unseen = self.unseen(out);
+        let unseen = |i: usize| unseen.get(i) == Some(&true);
+        for (i, layer) in out.layers.iter_mut().enumerate() {
             let (path, layer_time) = (layer.path.clone(), layer.layer_time);
             if let LayerSource::Comp { comp, time, nested } = &mut layer.source
                 && !stack.contains(comp)
                 && stack.len() < MAX_NESTING
             {
+                if unseen(i) {
+                    *nested = compile_settings(stage, comp).ok().map(|comp| {
+                        let mut empty = comp.evaluate(*time, *time, 0, None, None, None);
+                        empty.unseen = true;
+                        Box::new(empty)
+                    });
+                    continue;
+                }
                 *nested = self
                     .evaluate_nested(stage, comp, *time, stack, &[(&path, layer_time)], outer)
                     .ok()
@@ -3655,7 +4125,8 @@ impl Evaluator {
         let mut layers = out.layers.iter();
         if layers.any(|l| l.pace == Pace::Playing && l.active && l.visible) {
             out.pace = Pace::Playing;
-        } else if !out.layers.iter().all(|l| l.pace == Pace::Still) {
+        } else if !(out.layers.iter().enumerate()).all(|(i, l)| unseen(i) || l.pace == Pace::Still)
+        {
             out.pace = Pace::Unknown;
         }
         self.evaluate_read_precomps(stage, out, stack, outer);
@@ -3676,10 +4147,10 @@ impl Evaluator {
     ) {
         let mut wanted: Vec<(usize, PrimPath, PrimPath, Time, Time)> = Vec::new();
         for (i, layer) in out.layers.iter().enumerate() {
-            let LayerSource::Comp { comp, .. } = &layer.source else {
+            let LayerSource::Comp { comp, nested, .. } = &layer.source else {
                 continue;
             };
-            if !layer.switches.effects {
+            if !layer.switches.effects || nested.as_ref().is_some_and(|n| n.unseen) {
                 continue;
             }
             let from = wanted.len();
@@ -3749,9 +4220,7 @@ impl Evaluator {
         attr: &str,
     ) -> Option<AttrSpec> {
         self.overrides
-            .iter()
-            .find(|o| o.prim == *layer && o.attr == attr)
-            .map(|o| o.spec.clone())
+            .spec(layer, attr)
             .or_else(|| view.and_then(|v| v.attr(attr)).cloned())
     }
 
@@ -3807,7 +4276,7 @@ impl Evaluator {
         {
             return Ok(i.compiled.clone());
         }
-        let mut overrides: Vec<AttrOverride> = self.overrides.iter().cloned().collect();
+        let mut overrides: Vec<AttrOverride> = self.overrides.values.clone();
         let mut any = false;
         let mut held = false;
         // An expression on an Essential Property runs where the pre-comp layer
@@ -3878,7 +4347,7 @@ impl Evaluator {
         if !any {
             return self.compiled(stage, comp);
         }
-        let overrides: Arc<[AttrOverride]> = overrides.into();
+        let overrides = Overrides::new(overrides);
         let c = Arc::new(with_overrides(&overrides, || compile_comp(stage, comp))?);
         let mut deps = c.deps.clone();
         // What those expressions read: anything in the layers' comp.
@@ -3930,7 +4399,7 @@ impl Evaluator {
     fn compiled(&mut self, stage: &Stage, comp: &PrimPath) -> Result<Arc<CompiledComp>, EvalError> {
         // (What a step did so far is not in the stage's revision; nor is what changes in projects
         // attached to it.)
-        let shares = self.overrides.is_empty()
+        let shares = self.overrides.values.is_empty()
             && !stage.in_step()
             && stage.attached_projects().next().is_none();
         if let Some(c) = self.comps.get(comp) {
@@ -4003,6 +4472,7 @@ impl Evaluator {
         compiled: &Arc<CompiledComp>,
         (time, frame): (Time, Time),
         reuse: Option<Reuse>,
+        only: Option<&[Sampled]>,
     ) -> EvaluatedComp {
         let (scope, id) = self.expression_scope(stage, compiled);
         let scope = if self.frame_reads.is_some() {
@@ -4011,7 +4481,7 @@ impl Evaluator {
             scope
         };
         let (mut out, result) = expr::with_scope(scope, || {
-            expr::with_js(|ctx| compiled.evaluate(time, frame, id, Some(ctx), reuse))
+            expr::with_js(|ctx| compiled.evaluate(time, frame, id, Some(ctx), reuse, only))
         });
         if let Some(r) = result {
             if let Some(frame) = &mut self.frame_reads {
@@ -4056,6 +4526,53 @@ impl Evaluator {
     ) -> Result<Value, EvalError> {
         self.attribute(stage, prim, attr, time, false)
             .map(|(v, _)| v)
+    }
+
+    /// Evaluate a series of comp times in order. A displayed expression curve
+    /// shares its compiled keyframes and its scope across all points, including
+    /// the two samples on either side of each speed point.
+    pub fn evaluate_attribute_samples(
+        &mut self,
+        stage: &Stage,
+        prim: &PrimPath,
+        attr: &str,
+        times: &[Time],
+    ) -> Result<Vec<Value>, EvalError> {
+        if self.frame_reads.is_none()
+            && let Some((layer, comp)) = enclosing_layer(stage, prim)
+            && let Ok(compiled) = self.compiled(stage, &comp)
+            && let Some((index, layer)) = compiled
+                .layers
+                .iter()
+                .enumerate()
+                .find(|(_, l)| l.path == layer)
+            && let Some(prop @ Prop::Expr(_)) = layer.find_prop(prim.as_str(), attr)
+        {
+            let (scope, id) = self.expression_scope(stage, &compiled);
+            let (samples, _) = expr::with_scope(scope, || {
+                expr::with_js(|ctx| {
+                    times
+                        .iter()
+                        .map(|&time| {
+                            let cx = Cx {
+                                comp: id,
+                                layer: index,
+                                ct: time,
+                                lt: layer.timing.layer_time(time),
+                                js: Some(ctx),
+                            };
+                            expr::from_the_far_end(ctx, || prop.sample(&cx))
+                                .unwrap_or_else(|| prop.sample(&cx))
+                        })
+                        .collect()
+                })
+            });
+            return Ok(samples);
+        }
+        times
+            .iter()
+            .map(|&time| self.evaluate_attribute(stage, prim, attr, time))
+            .collect()
     }
 
     /// [`Evaluator::evaluate_attribute`] and what the value was read from: the
@@ -4142,6 +4659,18 @@ impl Evaluator {
         attr: &str,
         time: Time,
     ) -> Option<String> {
+        self.expression_diagnostic(stage, prim, attr, time)
+            .map(|e| e.message)
+    }
+
+    /// Like [`Self::expression_error`], retaining the location for editors.
+    pub fn expression_diagnostic(
+        &mut self,
+        stage: &Stage,
+        prim: &PrimPath,
+        attr: &str,
+        time: Time,
+    ) -> Option<crate::AttrError> {
         let view = stage.prim(prim)?;
         let spec = spec_of(&view, attr)?;
         spec.expression.as_ref().filter(|e| e.enabled)?;
@@ -4155,7 +4684,6 @@ impl Evaluator {
             .into_iter()
             .map(|(_, e)| e)
             .find(|e| e.prim == *prim && e.attr == attr)
-            .map(|e| e.message)
     }
 
     /// `evaluate_attribute` for an attribute with an expression: runs it in the scope of
@@ -4217,13 +4745,14 @@ impl Evaluator {
                 let prop = index
                     .and_then(|i| compiled.layers[i].find_prop(prim.as_str(), attr))
                     .unwrap_or(fallback);
-                prop.sample(&Cx {
+                let cx = Cx {
                     comp: id,
                     layer: li,
                     ct: time,
                     lt,
                     js: Some(ctx),
-                })
+                };
+                expr::from_the_far_end(ctx, || prop.sample(&cx)).unwrap_or_else(|| prop.sample(&cx))
             })
         });
         (v, result)
@@ -4447,6 +4976,9 @@ impl CompiledLayer {
             .chain(&self.layer_styles)
             .find(|e| e.path.as_str() == prim)
         {
+            if attr == bae_model::effect::OPACITY_ATTR {
+                return Some(&e.opacity);
+            }
             let id = attr.strip_prefix(fx::PARAM_PREFIX)?;
             return e.params.iter().find(|(i, _)| i == id).map(|(_, p)| p);
         }
@@ -4511,21 +5043,49 @@ impl CompiledLayer {
         }
     }
 
+    /// Of these the ones a shutter sample reads ([`Sampled`]).
+    fn for_each_sampled_expr<'a>(
+        &'a self,
+        place: bool,
+        drawing: bool,
+        f: &mut dyn FnMut(&'a ExprProp),
+    ) {
+        let mut visit = |p: &'a Prop| {
+            if let Prop::Expr(e) = p {
+                f(e);
+            }
+        };
+        if place {
+            self.for_each_place(&mut visit);
+            self.time_remap.iter().for_each(&mut visit);
+        }
+        if drawing {
+            self.for_each_drawn(false, &mut visit);
+        }
+    }
+
     /// The properties of what it draws.
     fn for_each_content<'a>(&'a self, visit: &mut dyn FnMut(&'a Prop)) {
+        self.for_each_drawn(true, visit);
+    }
+
+    /// Those, `effects`: with its effects'.
+    fn for_each_drawn<'a>(&'a self, effects: bool, visit: &mut dyn FnMut(&'a Prop)) {
         self.text.iter().for_each(&mut *visit);
         for m in &self.masks {
             for p in [&m.shape, &m.feather, &m.opacity, &m.expansion] {
                 visit(p);
             }
         }
-        for e in self.effects.iter().chain(&self.layer_styles) {
+        let all = self.effects.iter().chain(&self.layer_styles);
+        for e in all.filter(|_| effects) {
             e.params.iter().for_each(|(_, p)| visit(p));
+            visit(&e.opacity);
         }
         let below = self.contents.iter().chain(&self.text_animators);
         // Paint strokes and Puppet pins are below their effect.
-        let of_effects = self.effects.iter().flat_map(|e| &e.children);
-        for c in below.chain(of_effects) {
+        let of_effects = self.effects.iter().filter(|_| effects);
+        for c in below.chain(of_effects.flat_map(|e| &e.children)) {
             c.walk(visit);
         }
         if let Some(t) = &self.text_path {
@@ -4649,6 +5209,17 @@ impl CompiledLayer {
         }
     }
 
+    /// The point of the layer's own pixels AE takes a path from one layer to another by: a
+    /// path expression that gives another layer's path puts it as far from here as it is from
+    /// there in that layer. (Text and shapes have it at their origin.)
+    pub(crate) fn path_middle(&self, comp: &CompiledComp) -> [f64; 2] {
+        if matches!(self.kind, LayerKind::Text | LayerKind::Shape) {
+            return [0.0; 2];
+        }
+        let (w, h) = self.source_size(comp);
+        [f64::from(w) / 2.0, f64::from(h) / 2.0]
+    }
+
     /// AE's `hasVideo` / `hasAudio`: what the layer's source carries (a pre-comp
     /// has audio when a layer inside it does). `comp_of` finds nested comps.
     pub(crate) fn has_video_audio(
@@ -4687,9 +5258,18 @@ impl CompiledComp {
         Time(((self.frame_rate.frame_duration().0 as f64) / 1024.0).round() as i64)
     }
 
+    /// The default camera (camera space → comp space) and its zoom: the one it
+    /// keeps, else AE's own for its size.
+    fn default_camera(&self) -> (DMat4, f64) {
+        match &self.default_camera {
+            Some(kept) => (kept.world_matrix, kept.zoom),
+            None => crate::default_camera(self.width, self.height, self.pixel_aspect),
+        }
+    }
+
     /// View matrix (comp space → camera space, camera looking along +z) and zoom of the
     /// active camera at comp time `ct`: the topmost enabled camera layer that is active,
-    /// else AE's default camera at (w/2, h/2, −zoom), zoom = width·50/36.
+    /// else the comp's default camera.
     pub(crate) fn camera_at(&self, ct: Time, comp_id: usize, js: Option<&Ctx<'_>>) -> (DMat4, f64) {
         let cam = self.layers.iter().position(|l| {
             l.kind == LayerKind::Camera && l.switches.enabled && l.timing.is_active(ct)
@@ -4715,8 +5295,7 @@ impl CompiledComp {
                 (self.world_at(i, ct, comp_id, js).inverse(), zoom)
             }
             None => {
-                let (world, zoom) =
-                    crate::default_camera(self.width, self.height, self.pixel_aspect);
+                let (world, zoom) = self.default_camera();
                 (world.inverse(), zoom)
             }
         }
@@ -4809,6 +5388,34 @@ mod sharing {
         };
         let done = stage.transact(&author, "set", |tx| tx.apply(op));
         done.map_err(|e: bae_model::ModelError| e).unwrap().1
+    }
+
+    #[test]
+    fn drag_groups_keep_child_changes_and_original_attribute_order() {
+        let layer = PrimPath::new("/c/layers/a").unwrap();
+        let other = PrimPath::new("/c/layers/ab").unwrap();
+        let child = PrimPath::new("/c/layers/a/effects/blur").unwrap();
+        let edit = |prim: &PrimPath, attr: &str, x| AttrOverride {
+            prim: prim.clone(),
+            attr: attr.into(),
+            spec: AttrSpec::with_value(Value::Int(x)),
+        };
+        let edits = Overrides::new(vec![
+            edit(&layer, "transform:opacity", 50),
+            edit(&child, "radius", 1),
+            edit(&layer, "transform:opacity", 60),
+            edit(&child, "direction", 2),
+        ]);
+        with_overrides(&edits, || {
+            assert_eq!(dragged(&layer), (true, true));
+            assert_eq!(dragged(&other), (false, false));
+            assert_eq!(override_names(&child), ["radius", "direction"]);
+            assert_eq!(
+                edits.spec(&layer, "transform:opacity").unwrap().value,
+                Some(Value::Int(50))
+            );
+        });
+        assert_eq!(dragged(&layer), (false, false));
     }
 
     /// One compilation for all; after an edit of one layer the others are still the same ones.

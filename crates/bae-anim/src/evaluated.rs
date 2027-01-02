@@ -59,6 +59,10 @@ pub struct EvaluatedComp {
     /// Index of the active camera: the topmost camera layer that is visible (switched
     /// on, active at this time, not hidden by another camera's solo). `None` = AE's default comp camera.
     pub camera: Option<usize>,
+    /// The default camera the comp keeps, for when there is none; `None`: AE's
+    /// own for its size ([`crate::default_camera`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_camera: Option<CameraState>,
     /// Attribute evaluation problems (expression errors, type mismatches), shown on the
     /// offending property in the UI like AE's expression error bar.
     pub errors: Vec<AttrError>,
@@ -66,6 +70,14 @@ pub struct EvaluatedComp {
     /// further in than theirs a value. Motion blur's samples have it too.
     #[serde(skip)]
     pub outer: Vec<OuterLayer>,
+    /// It was left out, as nobody sees it and nothing uses it ([`crate::OnlySeen`]): it has
+    /// its settings and no layers.
+    #[serde(skip)]
+    pub unseen: bool,
+    /// Some of its expressions read each other in a circle: what they give goes by which of
+    /// them is worked out first.
+    #[serde(skip)]
+    pub circular: bool,
 }
 
 /// A pre-comp layer some comps further out, with values for properties its comp
@@ -80,6 +92,27 @@ pub struct OuterLayer {
 }
 
 impl EvaluatedComp {
+    /// Its [`EvaluatedComp::errors`], then those of the comps in it, each once.
+    pub fn all_errors(&self) -> Vec<AttrError> {
+        fn add(comp: &EvaluatedComp, all: &mut Vec<AttrError>) {
+            for error in &comp.errors {
+                if !all.contains(error) {
+                    all.push(error.clone());
+                }
+            }
+            for layer in &comp.layers {
+                if let LayerSource::Comp { nested, .. } = &layer.source
+                    && let Some(nested) = nested
+                {
+                    add(nested, all);
+                }
+            }
+        }
+        let mut all = Vec::new();
+        add(self, &mut all);
+        all
+    }
+
     /// Layer by prim path.
     pub fn layer(&self, path: &PrimPath) -> Option<&EvaluatedLayer> {
         self.layers.iter().find(|l| &l.path == path)
@@ -237,7 +270,8 @@ impl EvaluatedLayer {
                 LayerSource::Asset { info, .. } => info.kind == "vector",
                 LayerSource::None => false,
             };
-        bae_model::effect::effects_in_comp_space(self.kind.as_str(), collapsed)
+        let adjustment = self.switches.adjustment || self.kind == LayerKind::Adjustment;
+        bae_model::effect::effects_in_comp_space(self.kind.as_str(), collapsed, adjustment)
     }
 
     /// Effect points to composition pixels. A shape or text raster has
@@ -498,6 +532,12 @@ pub struct EvaluatedEffect {
     /// The mask of its layer it is limited to (Compositing Options > Masks,
     /// [`bae_model::effect::MASK_ATTR`]).
     pub mask: Option<PrimPath>,
+    /// Further references in the order of the effect's mask parade.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub additional_masks: Option<Arc<[PrimPath]>>,
+    /// How much of its result shows, 0 to 1 (Compositing Options > Effect Opacity,
+    /// [`bae_model::effect::OPACITY_ATTR`]).
+    pub opacity: f64,
 }
 
 impl EvaluatedEffect {

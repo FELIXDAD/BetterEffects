@@ -1,5 +1,5 @@
 //! Vector artwork on the system clipboard: the PDF that Illustrator and other vector
-//! programs copy. Text and pictures are read through `arboard` where they are pasted.
+//! programs copy. On Windows, bitmap formats are read on explicit paste only.
 
 use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
 
@@ -31,6 +31,30 @@ pub fn alone() -> Alone {
 /// See [`alone`]; ends when dropped.
 #[must_use]
 pub struct Alone(#[expect(dead_code, reason = "held")] MutexGuard<'static, ()>);
+
+/// Windows clipboard representations, in order of fidelity.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Picture {
+    /// Registered PNG stream.
+    Png,
+    /// MIME PNG stream.
+    MimePng,
+    /// Device independent bitmap with color masks.
+    V5,
+    /// Device independent bitmap.
+    Dib,
+    /// Explorer's DROPFILES.
+    Files,
+    /// CF_HTML fragment.
+    Html,
+    /// MIME HTML fragment.
+    MimeHtml,
+    /// A copied file path.
+    Path,
+}
+
+#[cfg(windows)]
+pub use imp::{has_picture, picture};
 
 /// A number that changes whenever any program copies something. `None`: the system has none.
 pub fn sequence() -> Option<u64> {
@@ -166,12 +190,47 @@ pub fn text() -> Option<String> {
     Some(text).filter(|t| !t.is_empty())
 }
 
+/// Versioned, private format. Other applications can ignore it without
+/// interpreting a serialized style as text or vector artwork.
+const STYLES: &str = "org.bettereffects.layer-styles.v1";
+
+pub fn copy_layer_styles(data: Vec<u8>) -> bool {
+    Saved {
+        items: vec![vec![(STYLES.into(), data)]],
+    }
+    .put_back()
+}
+
+pub fn has_layer_styles() -> bool {
+    let Ok(_alone) = ONE.try_lock() else {
+        return false;
+    };
+    imp::has_styles()
+}
+
+pub fn layer_styles() -> Option<Vec<u8>> {
+    let _alone = alone();
+    let mut bytes = imp::read(Kind::Styles)?;
+    // Windows can round up a global allocation.
+    while bytes.last() == Some(&0) {
+        bytes.pop();
+    }
+    Some(bytes)
+}
+
 /// What can be read.
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
+    Styles,
     Pdf,
     Illustrator,
     Text,
+}
+
+/// Copies a picture: a PNG and the same picture without transparency, `size` pixels from the top
+/// left on. False: another program keeps the clipboard.
+pub fn copy_picture(png: Vec<u8>, size: [u32; 2], shown: impl Iterator<Item = [u8; 4]>) -> bool {
+    Saved::picture(png, size, shown).put_back()
 }
 
 /// Everything on the clipboard, to put it back later: what another program had to copy for
@@ -185,6 +244,7 @@ pub struct Saved {
 const SAVED: &[u8; 8] = b"BAECLIP1";
 
 /// Whether a kind is worth saving beside the others.
+#[cfg(any(target_os = "macos", windows, test))]
 fn worth(kind: &str, all: &[String]) -> bool {
     let own = |k: &str| {
         k.starts_with("com.adobe.illustrator.pgf") || k.starts_with("Adobe Illustrator PGF")
@@ -222,6 +282,36 @@ impl Saved {
     pub fn put_back(&self) -> bool {
         let _alone = alone();
         imp::replace(&self.items)
+    }
+
+    /// A picture as programs take it: `png` as it is, and for those on Windows that know no PNG
+    /// its `pixels` (red, green, blue, and one that counts for nothing), row by row from the top.
+    fn picture(png: Vec<u8>, size: [u32; 2], pixels: impl Iterator<Item = [u8; 4]>) -> Self {
+        if cfg!(target_os = "macos") {
+            return Self {
+                items: vec![vec![("public.png".into(), png)]],
+            };
+        }
+        // `CF_DIB`: a BITMAPINFOHEADER, then the rows from the bottom up.
+        let [width, height] = size;
+        let row = width as usize * 4;
+        let bytes = row * height as usize;
+        let mut dib = Vec::with_capacity(40 + bytes);
+        dib.extend(40_u32.to_le_bytes());
+        dib.extend(width.to_le_bytes());
+        dib.extend(height.to_le_bytes());
+        dib.extend(1_u16.to_le_bytes());
+        dib.extend(32_u16.to_le_bytes());
+        dib.extend([0; 4]);
+        dib.extend((bytes as u32).to_le_bytes());
+        dib.extend([0; 16]);
+        let down: Vec<u8> = pixels.flat_map(|[r, g, b, a]| [b, g, r, a]).collect();
+        for row in down.chunks_exact(row.max(1)).rev() {
+            dib.extend(row);
+        }
+        Self {
+            items: vec![vec![("PNG".into(), png), ("#8".into(), dib)]],
+        }
     }
 
     /// For a file, should BAE end before it is put back.
@@ -506,8 +596,18 @@ mod imp {
         watched(artwork).unwrap_or(false)
     }
 
+    pub fn has_styles() -> bool {
+        watched(|board, _| {
+            let items = board.items();
+            let mut kinds = items.into_iter().flat_map(|i| board.kinds(i));
+            kinds.any(|k| k.isEqualToString(&NSString::from_str(super::STYLES)))
+        })
+        .unwrap_or(false)
+    }
+
     pub fn read(kind: Kind) -> Option<Vec<u8>> {
         let wanted = |k: &str| match kind {
+            Kind::Styles => k == super::STYLES,
             Kind::Pdf => k == "com.adobe.pdf",
             // (`….pgf.14.0`: the number is the format's, the same since Illustrator CS4.)
             Kind::Illustrator => k.starts_with("com.adobe.illustrator.pgf"),
@@ -605,6 +705,67 @@ mod imp {
         unsafe { RegisterClipboardFormatW(name.as_ptr()) }
     }
 
+    pub fn has_styles() -> bool {
+        static FORMAT: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| {
+            let name: Vec<u16> = super::STYLES.encode_utf16().chain([0]).collect();
+            // SAFETY: the name is NUL-terminated and lives through the call.
+            unsafe { RegisterClipboardFormatW(name.as_ptr()) }
+        });
+        // SAFETY: takes a format number only.
+        unsafe { IsClipboardFormatAvailable(*FORMAT) != 0 }
+    }
+
+    use super::Picture;
+    use Picture::*;
+
+    static PICTURES: std::sync::LazyLock<[(Picture, u32); 8]> = std::sync::LazyLock::new(|| {
+        let register = |name: &str| {
+            let name: Vec<_> = name.encode_utf16().chain([0]).collect();
+            // SAFETY: name is NUL terminated and valid for this call.
+            unsafe { RegisterClipboardFormatW(name.as_ptr()) }
+        };
+        [
+            (Png, register("PNG")),
+            (MimePng, register("image/png")),
+            (V5, 17),
+            (Dib, 8),
+            (Files, 15),
+            (Html, register("HTML Format")),
+            (MimeHtml, register("text/html")),
+            (Path, 13),
+        ]
+    });
+
+    /// Test formats without opening the clipboard or triggering delayed rendering.
+    pub fn has_picture() -> bool {
+        PICTURES.iter().any(|&(kind, id)| {
+            // SAFETY: this only queries a format number.
+            kind != Path && id != 0 && unsafe { IsClipboardFormatAvailable(id) != 0 }
+        })
+    }
+
+    /// Take one bounded snapshot. Never mix two different copies.
+    pub fn picture(kind: Picture, number: u64) -> Option<Vec<u8>> {
+        let _alone = super::alone();
+        let id = PICTURES.iter().find(|&&(k, _)| k == kind)?.1;
+        // SAFETY: this only queries a format number.
+        if id == 0 || unsafe { IsClipboardFormatAvailable(id) == 0 } {
+            return None;
+        }
+        let open = Open::new(10)?;
+        if sequence()? != number {
+            return None;
+        }
+        open.read_limited(
+            id,
+            match kind {
+                Files | Path => 65536,
+                Dib | V5 => 256_001_024,
+                _ => 40_001_024,
+            },
+        )
+    }
+
     /// The registered kinds on the open clipboard, with their names.
     fn kinds() -> impl Iterator<Item = (u32, String)> {
         // SAFETY: the caller has the clipboard open; 0 after the last.
@@ -666,11 +827,15 @@ mod imp {
         }
 
         fn read(&self, format: u32) -> Option<Vec<u8>> {
+            self.read_limited(format, usize::MAX)
+        }
+
+        fn read_limited(&self, format: u32, limit: usize) -> Option<Vec<u8>> {
             // SAFETY: the clipboard is open; its data belongs to it and stays valid while it is
             // locked and the clipboard open. `GlobalSize` bytes are readable from the lock.
             unsafe {
                 let data = GetClipboardData(format);
-                if data.is_null() {
+                if data.is_null() || GlobalSize(data) > limit {
                     return None;
                 }
                 let bytes = GlobalLock(data).cast::<u8>();
@@ -787,6 +952,7 @@ mod imp {
             return None;
         }
         let is_it = |(format, name): &(u32, String)| match kind {
+            Kind::Styles => name == super::STYLES,
             Kind::Pdf => *format == pdf(),
             // `CF_UNICODETEXT`.
             Kind::Text => *format == 13,
@@ -857,6 +1023,9 @@ mod imp {
     pub fn has_artwork() -> bool {
         false
     }
+    pub fn has_styles() -> bool {
+        false
+    }
     pub fn read(_: super::Kind) -> Option<Vec<u8>> {
         None
     }
@@ -873,7 +1042,7 @@ mod imp {
 fn may_change() -> bool {
     // (A new one forgets what is put on it until somebody looks at it.)
     let _ = sequence();
-    cfg!(target_os = "macos") || std::env::var_os("CI").is_some()
+    cfg!(target_os = "macos") || cfg!(windows) && std::env::var_os("CI").is_some()
 }
 
 /// The tests that use the clipboard take turns.
@@ -883,6 +1052,27 @@ static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[cfg(test)]
 mod saved_tests {
     use super::*;
+
+    #[test]
+    fn a_picture_is_what_other_programs_take() {
+        let pixels = [[1, 2, 3, 255], [4, 5, 6, 255]];
+        let copied = Saved::picture(b"png".to_vec(), [1, 2], pixels.into_iter());
+        let [item] = copied.items.as_slice() else {
+            panic!("{copied:?}");
+        };
+        if cfg!(target_os = "macos") {
+            return assert_eq!(*item, [("public.png".to_owned(), b"png".to_vec())]);
+        }
+        assert_eq!(item[0], ("PNG".to_owned(), b"png".to_vec()));
+        let (kind, dib) = &item[1];
+        assert_eq!((kind.as_str(), dib.len()), ("#8", 48));
+        assert_eq!(
+            dib[..16],
+            [40, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 1, 0, 32, 0]
+        );
+        // The lower row first, blue first.
+        assert_eq!(dib[40..], [6, 5, 4, 255, 3, 2, 1, 255]);
+    }
 
     #[test]
     fn what_was_saved_is_read_from_its_file() {

@@ -27,6 +27,7 @@ const ON_ITEMS: &[&str] = &[
     ids::SELECT_ALL,
     ids::DESELECT_ALL,
     ids::LABEL,
+    ids::SELECT_LABEL_GROUP,
     ids::LAYER_SETTINGS,
 ];
 
@@ -108,7 +109,7 @@ pub(crate) fn enabled(cx: &MenuContext<'_>, action: &str) -> Option<bool> {
     let session = common::session(cx.resources);
     let s = session.lock();
     Some(match action {
-        ids::PASTE => !s.item_clipboard.is_empty() || s.artwork.is_last(),
+        ids::PASTE => !s.item_clipboard.is_empty() || s.artwork.external(),
         ids::SELECT_ALL => true,
         ids::LAYER_SETTINGS => solid(cx.stage, &s.selected_items).is_some(),
         _ => !s.selected_items.is_empty(),
@@ -149,9 +150,16 @@ pub(crate) fn run(
     };
     let copies = || {
         let before = items(stage);
-        session.lock().expect(Pending::NewItems { before });
+        let rename = false;
+        session.lock().expect(Pending::NewItems { before, rename });
     };
-    let on_selected = [ids::DUPLICATE, ids::COPY, ids::CUT, ids::LABEL];
+    let on_selected = [
+        ids::DUPLICATE,
+        ids::COPY,
+        ids::CUT,
+        ids::LABEL,
+        ids::SELECT_LABEL_GROUP,
+    ];
     if selected.is_empty() && on_selected.contains(&id) {
         why::say(cx, id, why::NO_ITEM);
         return true;
@@ -172,7 +180,7 @@ pub(crate) fn run(
             }
         }
         // (What Illustrator copied goes into the open comp, whichever panel is in front.)
-        ids::PASTE if session.lock().artwork.is_last() => {
+        ids::PASTE if session.lock().artwork.external() => {
             return actions::handle(action, cx, session);
         }
         ids::PASTE => {
@@ -192,6 +200,18 @@ pub(crate) fn run(
         }
         ids::SELECT_ALL => session.lock().selected_items = all(),
         ids::DESELECT_ALL => session.lock().selected_items.clear(),
+        ids::SELECT_LABEL_GROUP => {
+            // Keep the original selection first, then follow project order.
+            let labels: std::collections::HashSet<_> = selected
+                .iter()
+                .map(|p| actions::label_of(stage, p))
+                .collect();
+            let mut seen: std::collections::HashSet<_> = selected.iter().cloned().collect();
+            let others = all().into_iter().filter(|p| {
+                labels.contains(&actions::label_of(stage, p)) && seen.insert(p.clone())
+            });
+            session.lock().selected_items = selected.into_iter().chain(others).collect();
+        }
         ids::LABEL => {
             let label = action.params["label"].as_i64().unwrap_or(0).clamp(0, 16);
             if !selected.is_empty() {

@@ -1,0 +1,18 @@
+schema_version = 1
+
+[plugin]
+id = "com.example.panel-align"
+name = "Align positions"
+description = "Align X or Y to the first selected layer."
+version = "1.0.0"
+license = "Apache-2.0"
+api = "1.2"
+host = ">=0.2.18"
+
+[permissions]
+project = "write"
+
+[[panel]]
+id = "panel-align"
+name = "Align positions"
+page = "index.html"

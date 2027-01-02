@@ -62,13 +62,19 @@ impl Panel for ParagraphPanel {
             })
             .or(defaults)
             .unwrap_or_else(|| bae_motion::text::new_document("", DEFAULT_SIZE));
-        let range = session.lock().text_range(layers.first());
+        let range = {
+            let s = session.lock();
+            s.text_range(layers.first())
+                .or_else(|| s.caret(layers.first()).map(|i| i..i))
+        };
         let selected = common::SelectedStyles {
             doc: &doc,
             range: range.clone().unwrap_or(0..usize::MAX),
         };
+        // Mixed selections show the first paragraph's direction only.
+        let rtl = doc.paragraph_at(selected.range.start).right_to_left;
         let token = selected
-            .paragraph(|p| p.justification.clone())
+            .paragraph(|p| p.alignment().to_owned())
             .unwrap_or_default();
         let current = if token == "justify_last_full" {
             "justify_all"
@@ -139,23 +145,22 @@ impl Panel for ParagraphPanel {
                     dialog::at_x(ui, ICONS[column]);
                     if tip.is_empty() {
                         // AE: the text direction buttons.
-                        ui.add_enabled_ui(false, |ui| {
-                            for (dir, tip) in [
-                                ("\u{25b8}\u{00b6}", "Left to right text direction"),
-                                ("\u{00b6}\u{25c2}", "Right to left text direction"),
-                            ] {
-                                let (r, resp) =
-                                    ui.allocate_exact_size(vec2(23.0, 21.0), Sense::hover());
-                                bae_ui::widgets::unfaded(ui).text(
-                                    r.center(),
-                                    Align2::CENTER_CENTER,
-                                    dir,
-                                    egui::FontId::proportional(13.0),
-                                    bae_ui::widgets::DISABLED_INK,
-                                );
-                                resp.on_hover_text(tr(tip));
+                        for (right, dir, tip) in [
+                            (false, "▸¶", "Left to right text direction"),
+                            (true, "¶◂", "Right to left text direction"),
+                        ] {
+                            let (r, resp) = choice(ui, right == rtl, tr(tip));
+                            ui.painter().text(
+                                r.center(),
+                                Align2::CENTER_CENTER,
+                                dir,
+                                egui::FontId::proportional(13.0),
+                                bae_ui::theme::color::ICON,
+                            );
+                            if resp.clicked() {
+                                change["right_to_left"] = json!(right);
                             }
-                        });
+                        }
                         continue;
                     }
                     let (r, resp) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
@@ -198,15 +203,7 @@ impl Panel for ParagraphPanel {
     }
 }
 
-/// One alignment button: a Spectrum icon, or for the "justify last line"
-/// ones AE's four lines with the last one short on its side.
-pub(crate) fn align_button(
-    ui: &mut Ui,
-    on: bool,
-    icon: Option<Icon>,
-    token: &str,
-    tip: &str,
-) -> egui::Response {
+fn choice(ui: &mut Ui, on: bool, tip: &str) -> (Rect, egui::Response) {
     let (rect, resp) = ui.allocate_exact_size(vec2(24.0, 22.0), Sense::click());
     use bae_ui::a11y::Accessible as _;
     let resp = resp
@@ -218,6 +215,20 @@ pub(crate) fn align_button(
     } else if resp.hovered() {
         p.rect_filled(rect, 3.0, bae_ui::theme::color::HOVER);
     }
+    (rect, resp)
+}
+
+/// One alignment button: a Spectrum icon, or for the "justify last line"
+/// ones AE's four lines with the last one short on its side.
+pub(crate) fn align_button(
+    ui: &mut Ui,
+    on: bool,
+    icon: Option<Icon>,
+    token: &str,
+    tip: &str,
+) -> egui::Response {
+    let (rect, resp) = choice(ui, on, tip);
+    let p = ui.painter();
     let c = bae_ui::theme::color::ICON;
     match icon {
         Some(i) => icons::paint(

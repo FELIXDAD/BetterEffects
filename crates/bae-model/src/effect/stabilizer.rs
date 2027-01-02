@@ -1,5 +1,7 @@
 //! On-disk analysis track shared by the tracker command and Warp Stabilizer.
 //! Each sample is the cumulative layer-pixel motion of nine cells in row-major order.
+pub mod saved;
+
 pub const MATCH_NAME: &str = "ADBE SubspaceStabilizer";
 pub const MOTION: u32 = 9001;
 pub const QUALITY: u32 = 9002;

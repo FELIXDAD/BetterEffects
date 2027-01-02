@@ -106,6 +106,66 @@ fn blue_key_and_standard_spill_preserve_premultiplication() {
     assert_eq!(suppressed.get(10, 8)[3], 0.5);
 }
 
+/// Neighbours can fall into the same 8-bit bin without being interchangeable.
+/// The threshold must compare the original samples even at a cropped edge.
+#[test]
+fn narrow_medians_retain_the_selected_sample() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::new(-7, 3, 17, 18);
+    let roi = IRect::new(-7, 5, 15, 18);
+    let input = Pixels::new(rect, |x, y| {
+        let seed = (x + 7) * 157 + y * 31;
+        let a = [0., 0.5, 1.][seed as usize % 3];
+        let small = (seed % 13) as f32 / 8192.;
+        premultiply([0.5 + small, (seed % 29) as f32 / 32., 1. - small, a])
+    });
+    for (name, clip, threshold) in [
+        ("ADBE PS Median", false, 0.),
+        ("ADBE Median", true, 0.),
+        ("ADBE Dust & Scratches", true, 0.125),
+    ] {
+        for r in [2, 3, 5] {
+            let mut params = vec![(1, Value::Int(i64::from(r)))];
+            if threshold != 0. {
+                params.push((2, Value::Float(threshold)));
+            }
+            let got = run_depth(
+                &gpu,
+                Rgba32Float,
+                builtin(name),
+                params,
+                &input,
+                roi,
+                1.,
+                false,
+            );
+            let expected = Pixels::new(roi, |x, y| {
+                let src = unpremultiply(input.get(x, y));
+                let mut samples = Vec::new();
+                for j in y - r..=y + r {
+                    for i in x - r..=x + r {
+                        if !clip
+                            || ((rect.x0..rect.x1).contains(&i) && (rect.y0..rect.y1).contains(&j))
+                        {
+                            samples.push(unpremultiply(input.get_clamped(i, j)));
+                        }
+                    }
+                }
+                let mut c = src;
+                let mid = samples.len() / 2;
+                for (i, v) in c.iter_mut().take(3).enumerate() {
+                    *v = samples
+                        .select_nth_unstable_by(mid, |a, b| a[i].total_cmp(&b[i]))
+                        .1[i];
+                }
+                let replace = (0..3).any(|i| (src[i] - c[i]).abs() > threshold as f32);
+                premultiply(if replace { c } else { src })
+            });
+            assert_close(&got, &expected, roi, 0., name);
+        }
+    }
+}
+
 /// Wide windows keep a histogram; the exact median of the window is the
 /// reference. The legacy effect takes the pixels inside the layer only.
 #[test]
@@ -1556,5 +1616,163 @@ fn keylight_corrects_and_replaces_as_ae_does() {
                 assert!(off < 0.004, "{said}, colour {colour}: {c:?}, AE {want:?}");
             }
         }
+    }
+}
+
+#[test]
+fn unmult_removes_the_selected_background_level() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(4, 3);
+    let input = Pixels::new(rect, |_, _| [0.375, 0.1875, 0.125, 0.5]);
+    for (background, level, want) in [
+        (2, 1., [0.25, 0.0625, 0., 0.375]),
+        (1, 0.25, [0.25, 0.125, 0.0625, 0.25]),
+    ] {
+        let params = vec![(30, Value::Int(background)), (31, Value::Float(level))];
+        let got = run(
+            &gpu,
+            Rgba32Float,
+            builtin("ADBE Unmult"),
+            params,
+            &input,
+            rect,
+            1.,
+        );
+        assert_close(
+            &got,
+            &Pixels::new(rect, |_, _| want),
+            rect,
+            1e-5,
+            "remove matte",
+        );
+    }
+}
+
+#[test]
+fn guided_matte_keeps_only_the_filtered_moments() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::new(-8, 3, 104, 67);
+    let image = test_image(rect).upload(&gpu, Rgba16Float);
+    for name in ["ADBE KeyCleaner", "ADBE RefineMatte"] {
+        let inst = instance(name, vec![]);
+        let p = EffectParams::new(&inst);
+        let mut target = Standalone::new(gpu.clone(), Rgba16Float);
+        let result = builtin(name).render(&mut target, &p, &image, rect).unwrap();
+        target.finish().unwrap();
+        assert!(
+            target.allocations <= 10,
+            "{name}: {} images",
+            target.allocations
+        );
+        let out = Pixels::download(&gpu, &result);
+        assert!(out.data.iter().flatten().all(|v| v.is_finite()));
+        assert!(out.data.iter().any(|c| c[3] > 0. && c[3] < 1.));
+    }
+}
+
+#[test]
+fn key_cleaner_contrast_preserves_the_toe_and_shoulder() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(256, 1);
+    let input = Pixels::new(rect, |x, _| [x as f32 / 255.; 4]);
+    // With no spatial filter the alpha ramp isolates the transfer curve.
+    for (contrast, levels) in [
+        (25., [36, 82, 115, 181]),
+        (50., [18, 64, 109, 200]),
+        (75., [8, 48, 102, 217]),
+    ] {
+        let params = vec![(6, Value::Float(0.)), (16, Value::Float(contrast))];
+        let got = run(
+            &gpu,
+            Rgba32Float,
+            builtin("ADBE KeyCleaner"),
+            params,
+            &input,
+            rect,
+            1.,
+        );
+        for (x, y) in [64, 100, 120, 160].into_iter().zip(levels) {
+            let alpha = got.get(x, 0)[3] * 255.;
+            assert!(
+                (alpha - y as f32).abs() < 0.55,
+                "{contrast}% at {x} gave {alpha}"
+            );
+        }
+    }
+}
+
+#[test]
+fn refine_soft_matte_distinguishes_edge_overlay_and_decontamination_map() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(32, 12);
+    let input = Pixels::new(rect, |x, _| {
+        let a = if x < 8 {
+            0.
+        } else if x < 20 {
+            0.5
+        } else {
+            1.
+        };
+        [0.5 * a, 0.25 * a, a, a]
+    });
+    let render = |id| {
+        let params = vec![(25, Value::Float(2.)), (id, Value::Bool(true))];
+        run(
+            &gpu,
+            Rgba32Float,
+            builtin("ADBE RefineMatte2"),
+            params,
+            &input,
+            rect,
+            1.,
+        )
+    };
+    let map = render(20);
+    for (x, level) in [(2, 0.), (13, 1.), (28, 100. / 255.)] {
+        assert!((map.get(x, 6)[0] - level).abs() < 1e-5);
+    }
+    let overlay = render(26);
+    for x in [13, 21] {
+        assert_eq!(overlay.get(x, 6), [0.75, 0.75, 0.5, 1.]);
+    }
+    assert_eq!(overlay.get(22, 6), [0.5, 0.25, 1., 1.]);
+}
+
+#[test]
+fn refine_soft_matte_shapes_alpha_without_spatial_filtering() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(256, 1);
+    let input = Pixels::new(rect, |x, _| [x as f32 / 255.; 4]);
+    for (id, amount, x, expected) in [
+        (30, 25., 125, 82),
+        (30, 50., 195, 134),
+        (30, 75., 195, 57),
+        (30, 100., 218, 83),
+        (33, -50., 195, 81),
+        (33, 50., 195, 244),
+        (33, -100., 218, 27),
+        (33, 100., 218, 254),
+    ] {
+        let params = vec![
+            (24, Value::Bool(false)),
+            (11, Value::Bool(false)),
+            (id, Value::Float(amount)),
+        ];
+        let got = run(
+            &gpu,
+            Rgba32Float,
+            builtin("ADBE RefineMatte2"),
+            params,
+            &input,
+            rect,
+            1.,
+        );
+        assert_eq!(got.get(0, 0)[3], 0.);
+        assert_eq!(got.get(255, 0)[3], 1.);
+        let alpha = got.get(x, 0)[3] * 255.;
+        assert!(
+            (alpha - expected as f32).abs() < 0.51,
+            "{id} {amount}% at {x} gave {alpha}"
+        );
     }
 }

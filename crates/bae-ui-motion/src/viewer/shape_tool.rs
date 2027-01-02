@@ -24,7 +24,7 @@ use super::overlay;
 use crate::common;
 use crate::render::View;
 use crate::session::{Pending, SharedSession};
-use crate::tools::{FillRequest, PaintKind, SharedTools, Tool, ToolOptions};
+use crate::tools::{FillRequest, SharedTools, Tool, ToolOptions};
 
 /// Where a drawn shape goes (AE-SHP-051).
 #[derive(Clone, Debug, PartialEq)]
@@ -63,7 +63,7 @@ impl Target {
         !matches!(self, Target::Mask(_))
     }
 
-    fn layer(&self) -> Option<&PrimPath> {
+    pub(super) fn layer(&self) -> Option<&PrimPath> {
         match self {
             Target::NewLayer => None,
             Target::Shape(l) | Target::Mask(l) => Some(l),
@@ -320,6 +320,22 @@ impl ShapeDrag {
         Some(g)
     }
 
+    pub(super) fn previews_mask(&self) -> bool {
+        matches!(self.target, Target::Mask(_))
+            && matches!(self.tool, Tool::Rectangle | Tool::Ellipse)
+    }
+
+    pub(super) fn mask_preview(&self) -> Option<crate::live_preview::DraftMask> {
+        let Target::Mask(layer) = &self.target else {
+            return None;
+        };
+        let g = self.geometry()?;
+        Some(crate::live_preview::DraftMask {
+            layer: layer.clone(),
+            shape: g.to_path(g.position).ok()?,
+        })
+    }
+
     /// The live outline.
     pub(crate) fn paint(&self, painter: &Painter, view: &View) {
         let Some(g) = self.geometry() else {
@@ -355,10 +371,6 @@ impl ShapeDrag {
     }
 }
 
-fn paint_json(p: &crate::tools::Paint) -> Option<serde_json::Value> {
-    (p.kind != PaintKind::None).then(|| json!({"color": p.color, "opacity": p.opacity}))
-}
-
 /// Create the shape or mask `g` (target space) for `target`; new shape layers are
 /// selected once they exist. Returns the layer that gets it (for a new layer, the
 /// path it will have).
@@ -373,6 +385,42 @@ pub(crate) fn run(
     options: &ToolOptions,
     outline: Color32,
 ) -> Option<PrimPath> {
+    let (layer, command, params) = prepare(cx, session, info, target, g, bezier, options, outline)?;
+    match target {
+        Target::Mask(_) => crate::masks::select_new(cx.stage, session, &layer),
+        Target::Shape(_) => {
+            let before = crate::session::shape_groups(cx.stage, &layer);
+            session.lock().expect(Pending::NewGroup {
+                layer: layer.clone(),
+                before,
+            });
+        }
+        Target::NewLayer => {
+            let mut s = session.lock();
+            s.expect(Pending::Layer(layer.clone()));
+            s.expect(Pending::NewGroup {
+                layer: layer.clone(),
+                before: Vec::new(),
+            });
+        }
+    }
+    cx.invoke_with(command, params);
+    Some(layer)
+}
+
+/// A replacement commits these parameters with its controls, then selects the
+/// actual path from its receipt. Do not schedule a second selection here.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn prepare(
+    cx: &PanelContext<'_>,
+    session: &SharedSession,
+    info: &CompInfo,
+    target: &Target,
+    g: Geometry,
+    bezier: bool,
+    options: &ToolOptions,
+    outline: Color32,
+) -> Option<(PrimPath, &'static str, serde_json::Value)> {
     let stage = cx.stage;
     let mut params = serde_json::to_value(&g).unwrap();
     let obj = params.as_object_mut().expect("geometry is an object");
@@ -385,9 +433,7 @@ pub(crate) fn run(
                 "color".into(),
                 json!(outline.to_array().map(|v| f64::from(v) / 255.0)),
             );
-            crate::masks::select_new(stage, session, layer);
-            cx.invoke_with("mask.create", params);
-            Some(layer.clone())
+            Some((layer.clone(), "mask.create", params))
         }
         Target::Shape(layer) => {
             obj.insert("layer".into(), json!(layer));
@@ -403,14 +449,7 @@ pub(crate) fn run(
                 obj.insert("above".into(), json!(above));
             }
             add_paint(obj, bezier, options);
-            let before = crate::session::shape_groups(stage, layer);
-            cx.invoke_with("shape.add", params);
-            // AE selects the new group: its box scales it around its anchor.
-            session.lock().expect(Pending::NewGroup {
-                layer: layer.clone(),
-                before,
-            });
-            Some(layer.clone())
+            Some((layer.clone(), "shape.add", params))
         }
         Target::NewLayer => {
             let folder = query::layers_folder(&info.path);
@@ -442,15 +481,8 @@ pub(crate) fn run(
                 bae_model::LayerKind::Shape,
                 &mut params,
             );
-            cx.invoke_with("shape.add", params);
-            let mut s = session.lock();
-            s.expect(Pending::Layer(path.clone()));
-            s.expect(Pending::NewGroup {
-                layer: path.clone(),
-                before: Vec::new(),
-            });
-            s.reserve_name(path.clone(), name);
-            Some(path)
+            session.lock().reserve_name(path.clone(), name);
+            Some((path, "shape.add", params))
         }
     }
 }
@@ -461,13 +493,11 @@ fn add_paint(
     options: &ToolOptions,
 ) {
     obj.insert("bezier".into(), json!(bezier));
-    if let Some(f) = paint_json(&options.fill) {
-        obj.insert("fill".into(), f);
-    }
-    if let Some(mut s) = paint_json(&options.stroke) {
-        s["width"] = json!(options.stroke_width);
-        obj.insert("stroke".into(), s);
-    }
+    // (With None both are there, but off, as in AE.)
+    let mut stroke = options.stroke.of_new_shape();
+    stroke["width"] = json!(options.stroke_width);
+    obj.insert("fill".into(), options.fill.of_new_shape());
+    obj.insert("stroke".into(), stroke);
 }
 
 /// Size of a layer's own pixels (solid, footage, pre-comp source) in layer space;
@@ -615,7 +645,8 @@ pub(super) fn preview_color(
 const SHAPE_LABEL: usize = 8;
 
 /// Shape-tool input for one viewer frame: start a drag with a shape tool, follow
-/// the pointer, modifiers and keys, commit on release, cancel with Esc.
+/// the pointer, modifiers and keys, commit on release, cancel with Esc. `on`: the
+/// layer of a Layer panel, where every shape is a mask of it.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn frame(
     slot: &mut Option<ShapeDrag>,
@@ -628,6 +659,7 @@ pub(super) fn frame(
     view: &View,
     tool: Tool,
     start_color: Option<[u8; 4]>,
+    on: Option<&PrimPath>,
 ) {
     let tools = crate::tools::shared(cx.resources);
     if slot.is_none() && tool.is_shape() && resp.drag_started_by(PointerButton::Primary) {
@@ -637,7 +669,10 @@ pub(super) fn frame(
         if let Some(pos) = origin {
             let options = tools.lock().options.clone();
             let selected = session.lock().selected_layers.clone();
-            let target = Target::of(cx.stage, &info.path, &selected, options.creates_mask);
+            let target = match on {
+                Some(layer) => Target::Mask(layer.clone()),
+                None => Target::of(cx.stage, &info.path, &selected, options.creates_mask),
+            };
             let to_comp = target_matrix(info, comp, &target, view);
             let alt = ui.input(|i| i.modifiers.alt);
             let color = preview_color(cx, &target, info, start_color);
@@ -653,6 +688,18 @@ pub(super) fn frame(
             ));
         }
     }
+    follow(slot, ui, resp, cx, session, info, view);
+}
+
+pub(super) fn follow(
+    slot: &mut Option<ShapeDrag>,
+    ui: &Ui,
+    resp: &Response,
+    cx: &mut PanelContext<'_>,
+    session: &SharedSession,
+    info: &CompInfo,
+    view: &View,
+) {
     let Some(drag) = slot.as_mut() else {
         return;
     };
@@ -708,6 +755,7 @@ pub(super) fn frame(
     }
     if resp.drag_stopped() || !down {
         let d = slot.take().expect("checked above");
+        let tools = crate::tools::shared(cx.resources);
         let options = tools.lock().options.clone();
         d.commit(cx, session, info, &options);
         // Each tool remembers its last roundness / points (AE-SHP-052/053).

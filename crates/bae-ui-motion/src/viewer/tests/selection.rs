@@ -106,6 +106,86 @@ fn marquee_selects_the_layers_it_touches() {
 }
 
 #[test]
+fn guide_layers_can_be_clicked_and_marquee_selected() {
+    for three_d in [false, true] {
+        let mut h = H::new();
+        let r = h.draw(Tool::Rectangle, (200., 100.), (300., 200.));
+        h.apply(&r);
+        let shape = query::comp_layers(&h.stage, &h.comp)[0].clone();
+        for attr in ["guide", "three_d"] {
+            h.run(
+                "attr.set",
+                json!({"path": shape, "attr": attr, "value": Value::Bool(attr == "guide" || three_d)}),
+            );
+        }
+        h.select(&[]);
+        h.tools().lock().set(Tool::Selection);
+        h.frame(Vec::new(), Modifiers::NONE);
+        h.drag((100., 40.), (380., 240.), Modifiers::NONE);
+        assert_eq!(
+            h.session().lock().selected_layers,
+            std::slice::from_ref(&shape)
+        );
+        h.select(&[]);
+        h.click(250., 150., Modifiers::NONE);
+        assert_eq!(
+            h.session().lock().selected_layers,
+            std::slice::from_ref(&shape)
+        );
+        h.run(
+            "attr.set",
+            json!({"path": shape, "attr":"locked", "value":Value::Bool(true)}),
+        );
+        h.select(&[]);
+        h.click(235., 135., Modifiers::NONE);
+        assert!(h.session().lock().selected_layers.is_empty());
+    }
+}
+
+#[test]
+fn guide_layers_can_be_edited_with_the_type_tool() {
+    let mut h = H::new();
+    h.fonts();
+    let layer = path(
+        &h.run(
+            "text.create",
+            json!({"comp": h.comp, "text": "Hello", "position": [100., 200.]}),
+        )["path"],
+    );
+    h.run(
+        "attr.set",
+        json!({"path": layer, "attr":"guide", "value": Value::Bool(true)}),
+    );
+    h.tools().lock().set(Tool::TypeHorizontal);
+    h.click(101., 180., Modifiers::NONE);
+    assert_eq!(h.viewer.type_tool.edited_layer(), Some(&layer));
+    assert_eq!(query::comp_layers(&h.stage, &h.comp), [layer]);
+}
+
+#[test]
+fn click_and_marquee_skip_hidden_layers() {
+    for (switch, on) in [("solo", true), ("enabled", false)] {
+        let mut h = H::new();
+        let hidden = h.solid([100.0, 100.0], [100.0, 100.0]);
+        let shown = h.solid([100.0, 100.0], [320.0, 180.0]);
+        let target = if switch == "solo" { &shown } else { &hidden };
+        for (layer, attr, value) in [(&hidden, "three_d", true), (target, switch, on)] {
+            h.run(
+                "attr.set",
+                json!({"path": layer, "attr": attr, "value": Value::Bool(value)}),
+            );
+        }
+        h.tools().lock().set(Tool::Selection);
+        h.click(100.0, 100.0, Modifiers::NONE);
+        assert!(h.session().lock().selected_layers.is_empty(), "{switch}");
+        h.drag_to((10.0, 10.0), (400.0, 250.0), Modifiers::NONE);
+        assert_eq!(corner_marks(&h), 1, "{switch}");
+        h.release((400.0, 250.0), Modifiers::NONE);
+        assert_eq!(h.session().lock().selected_layers, [shown], "{switch}");
+    }
+}
+
+#[test]
 fn rotation_tool_rotates_around_the_anchor_shift_in_45_degree_steps() {
     let mut h = H::new();
     let a = h.solid([200.0, 100.0], [320.0, 180.0]);
@@ -413,6 +493,34 @@ fn double_clicking_shape_and_text_layers_edits_them() {
     h.frame(Vec::new(), Modifiers::NONE);
     assert_eq!(h.tools().lock().current(), Tool::TypeHorizontal);
     assert_eq!(h.viewer.type_tool.edited_layer(), Some(&text));
+}
+
+/// The box of text on a path is around its characters where they are, along the mask, and not
+/// where they were in a line (AE 26.2.1).
+#[test]
+fn the_box_of_text_on_a_path_goes_with_it() {
+    bae_anim::set_source_bounds(bae_text::render::TextProvider::shared());
+    let mut h = H::new();
+    let made = h.run(
+        "text.create",
+        json!({"comp": h.comp, "text": "Hello", "position": [100.0, 200.0]}),
+    );
+    let text = path(&made["path"]);
+    // Far below the line, and its characters go around it.
+    let mask = h.run(
+        "mask.create",
+        json!({"layer": text, "kind": "ellipse", "position": [0.0, 400.0], "size": [100.0, 100.0]}),
+    );
+    let bounds = |h: &H| {
+        let comp = bae_anim::evaluate_comp(&h.stage, &h.comp, bae_model::Time::ZERO).unwrap();
+        crate::render::layer_bounds(comp.layer(&text).unwrap()).unwrap()
+    };
+    let (_, line) = bounds(&h);
+    assert!(line.y < 100.0, "{line}");
+    let on = json!({"layer": text, "mask": mask["mask"]});
+    h.run("text.set_path", on);
+    let (from, to) = bounds(&h);
+    assert!(from.y > 250.0 && to.y < 550.0, "{from} to {to}");
 }
 
 /// AE 26.2: a double-click on a text layer with the Selection tool edits it
@@ -965,4 +1073,62 @@ fn shift_makes_the_hand_tool_pan_faster() {
         plain.x > 0.0 && (fast.x / plain.x - 11.0).abs() < 0.2,
         "{plain:?} {fast:?}"
     );
+}
+
+#[test]
+fn scale_corner_uses_the_same_default_and_explicit_chain() {
+    for explicit in [false, true] {
+        let mut h = H::new();
+        let a = h.solid([200., 100.], [320., 180.]);
+        h.select(&[&a]);
+        h.tools().lock().set(Tool::Selection);
+        if explicit {
+            h.run(
+                "attr.constrain",
+                json!({"paths":[a],"attr":"transform:scale","on":true}),
+            );
+        }
+        let r = h.drag((420., 230.), (520., 240.), Modifiers::SHIFT);
+        h.apply(&r);
+        assert!(close3(h.v3(&a, "transform:scale"), [200., 200., 100.]));
+        h.stage.undo(&h.author).unwrap();
+        assert!(close3(h.v3(&a, "transform:scale"), [100.; 3]));
+    }
+}
+
+#[test]
+fn timeline_key_controls_distinguish_points_outlines_motion_and_mixed_layers() {
+    use crate::viewer::select_tool::KeyView;
+    use bae_model::Time;
+    use bae_motion::KeyRef;
+
+    let mut h = H::new();
+    let (a, masks) = masked_solid(&mut h, &[[70., 60.]]);
+    let b = h.solid([100., 100.], [320., 180.]);
+    let session = h.session();
+    let mut s = session.lock();
+    s.deselect_all();
+    s.selected_layers.push(a.clone());
+    let mask = &masks[0];
+    for (p, attr, expected) in [
+        (mask, "path", KeyView::Vertices(mask.clone())),
+        (mask, "feather", KeyView::Outline),
+        (&a, "transform:position", KeyView::Motion),
+    ] {
+        s.selected_props = vec![(p.clone(), attr.into())];
+        s.selected_keys = vec![KeyRef::new(p.clone(), attr, Time::ZERO)];
+        assert_eq!(KeyView::of(&s), expected);
+    }
+    s.selected_layers.push(b);
+    s.selected_props.push((mask.clone(), "path".into()));
+    s.selected_keys
+        .push(KeyRef::new(mask.clone(), "path", Time::ZERO));
+    assert_eq!(KeyView::of(&s), KeyView::Layers);
+    s.selected_keys.clear();
+    assert_eq!(KeyView::of(&s), KeyView::Layers);
+    s.selected_layers.pop();
+    s.selected_props.remove(0);
+    assert_eq!(KeyView::of(&s), KeyView::Vertices(mask.clone()));
+    s.deselect_all();
+    assert_eq!(KeyView::of(&s), KeyView::Normal);
 }

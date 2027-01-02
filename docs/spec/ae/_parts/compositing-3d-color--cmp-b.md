@@ -136,6 +136,7 @@
   - Opacity multiplies the layer's coverage before depth compositing; a 0 % 3D layer still casts shadows if Casts Shadows is On (shadow strength uses layer alpha × opacity, UNVERIFIED: AE uses alpha only, ignoring Opacity, for shadow maps).
   - Blend mode: each fragment of a 3D layer is blended (with its blend mode) over the already composited, farther fragments of the same group at that pixel; content of other groups or 2D layers below is reached only through the group's composite with the layers beneath, i.e. a 3D group image is first composited onto transparent and then the group (with Normal mode) onto the layers below. UNVERIFIED: whether AE renders each group onto the background below (letting a 3D layer's Multiply mode see a 2D layer below the group). Best-known behaviour: blend modes of 3D layers do see the 2D layers below the group (AE passes the underlying comp buffer to the 3D renderer).
   - Track matte on a 3D layer: the matte layer is rendered from the camera's view (if 3D) into comp space and applied to the matted layer's projected image in comp space. Track matte formulas: see compositing-3d-color.md, Track mattes.
+  - AE 26.2.1 实测，三维图层的“图层样式”总开关开启时，远离图层的 Alpha、亮度及其反转遮罩和覆盖一半的 Alpha、亮度遮罩都与无遮罩逐字节相同。单独关闭外发光仍然如此。二维图层仍受遮罩限制。
   - Preserve Underlying Transparency on a 3D layer: applied against the composite below as in 2D (see compositing-3d-color.md, Preserve transparency).
 - **Priority:** P1
 - **Owner:** bae-render

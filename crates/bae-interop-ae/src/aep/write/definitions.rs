@@ -29,6 +29,16 @@ pub(super) struct Definition<'d> {
     pub(super) part: Option<&'d [u8]>,
 }
 
+impl Definition<'_> {
+    /// Whether the effect's parameters are named here, not by a plug-in of AE's:
+    /// one of BAE's own kind of plug-ins (`<plug-in>/<effect>`), or one named
+    /// after the file it is from.
+    pub(super) fn is_ours(&self) -> bool {
+        let slash = |def: &Cow<'_, EffectDef>| def.match_name.contains('/');
+        self.part.is_some() || self.def.as_ref().is_some_and(slash)
+    }
+}
+
 impl<'a> Definitions<'a> {
     pub(super) fn new(doc: &'a Interchange, app: &'a dyn EffectDefs) -> Self {
         let project = doc.prims.iter().find(|t| t.name == "project");
@@ -85,7 +95,7 @@ impl<'a> Definitions<'a> {
         // One with a longer name than AE opens is written anew where that can be.
         let anew = mn != bae_model::effect::ae_name(mn) && self.app.def(mn).is_some();
         if let Some(kept) = self.kept.get(mn).filter(|_| !anew)
-            && effects::misfit(effect, mn, &kept.def).is_none()
+            && effects::misfit(effect, mn, &kept.def, true).is_none()
         {
             return Definition {
                 def: Some(Cow::Borrowed(&kept.def)),
@@ -105,10 +115,17 @@ impl<'a> Definitions<'a> {
         self.app.default_names(mn)
     }
 
-    /// Whether an expression may find an effect by this name: any that has it
-    /// between quotes, whichever effect it means.
-    pub(super) fn is_quoted(&self, name: &str) -> bool {
-        self.quoted.contains(name)
+    /// The name an expression may find effect `mn` by that is called `name`:
+    /// this, else what it is called in another language while nobody renamed
+    /// it. Any expression that has it between quotes counts, whichever effect it
+    /// means.
+    pub(super) fn quoted_name(&self, mn: &str, name: &str) -> Option<String> {
+        if self.quoted.contains(name) {
+            return Some(name.to_owned());
+        }
+        let shown = self.app.shown_names(mn);
+        let mut others = bae_model::effect::names_elsewhere(&shown, name).into_iter();
+        others.find(|n| self.quoted.contains(n.as_str()))
     }
 }
 
@@ -127,7 +144,7 @@ fn psd(tree: &PrimTree, folder: &str, out: &mut HashSet<String>) {
 
 /// What the expressions of `tree` and its children have between two quotes
 /// of a kind, and what is between those (a quote in a comment shifts them).
-fn quotes<'a>(tree: &'a PrimTree, out: &mut HashSet<&'a str>) {
+pub(super) fn quotes<'a>(tree: &'a PrimTree, out: &mut HashSet<&'a str>) {
     for x in tree
         .spec
         .attrs

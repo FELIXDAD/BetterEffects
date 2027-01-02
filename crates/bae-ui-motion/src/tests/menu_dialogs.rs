@@ -51,6 +51,7 @@ fn pick(h: &Harness, id: &str) -> PanelRequests {
 fn a_custom_output_is_kept_as_my_custom_rgb() {
     const CUSTOM: &str = "menu.view.simulate_output.custom";
     const MINE: &str = "menu.view.simulate_output.my_custom_rgb";
+    let _alone = display_color::testing::changes();
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("dialogs.json");
     let mut h = Harness::new();
@@ -193,4 +194,104 @@ fn a_photoshop_picture_becomes_its_layers() {
     let said = pick(&h, ITEM);
     h.dialog_frame(Vec::new());
     assert!(!h.dialogs().is_open() && said.invocations.is_empty());
+}
+
+#[test]
+fn gaps_settings_title_tracks_the_active_target() {
+    let mut h = Harness::new();
+    let (comp, solid, shape) = h.comp_with_layers();
+    let spec = item(crate::actions::ids::LAYER_SETTINGS);
+    let title = |h: &Harness, focus| {
+        spec.label(&MenuContext::new(&h.stage, &h.resources, "motion").with_focused(Some(focus)))
+    };
+    h.session().lock().selected_items =
+        vec![bae_motion::solid::layer_solid(&h.stage, &solid).unwrap()];
+    h.session().lock().selected_layers = vec![solid];
+    assert_eq!(title(&h, "timeline").as_deref(), Some("Solid Settings..."));
+    for (kind, expected) in [
+        ("light", "Light Settings..."),
+        ("camera", "Camera Settings..."),
+    ] {
+        let created = h.run("layer.create", json!({"comp":comp,"kind":kind}));
+        h.session().lock().selected_layers =
+            vec![PrimPath::new(created["path"].as_str().unwrap()).unwrap()];
+        assert_eq!(title(&h, "timeline").as_deref(), Some(expected));
+        assert_eq!(title(&h, "project").as_deref(), Some("Solid Settings..."));
+    }
+    h.session().lock().selected_layers = vec![shape];
+    assert_eq!(title(&h, "timeline"), None);
+}
+
+/// The last composition and image sequences deliberately have different
+/// frame rates. A fixed still length only shortens the pixel layers.
+#[test]
+fn layered_psd_import_uses_the_same_timing_for_the_outer_comp_and_groups() {
+    use crate::dialogs::photoshop::PhotoshopDialog;
+    use bae_model::psd::ImportKind;
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../bae-interop-psd/tests/fixtures/art.psd");
+    for (kind, seconds, still) in [
+        (ImportKind::Composition, 17., Some(Time::from_seconds(5.))),
+        (ImportKind::RetainSize, 2., None),
+    ] {
+        let mut h = Harness::new();
+        let remembered = Time::from_seconds(seconds);
+        {
+            let dialogs = h.dialogs();
+            let mut d = dialogs.lock();
+            let values = d.comp.values.get_or_insert_with(Default::default);
+            values.duration = remembered;
+            values.fps = 25.;
+            values.bg = [1., 0., 0., 1.];
+            values.start = Time::from_seconds(2.);
+            let defaults = bae_import::ImportDefaults {
+                sequence_fps: 30.,
+                still_duration: still,
+                ..Default::default()
+            };
+            d.photoshop_queue.push_back(PhotoshopDialog::new(
+                file.clone(),
+                None,
+                None,
+                None,
+                defaults,
+                kind,
+            ));
+        }
+        let deadline = hang_deadline();
+        h.dialog_frame(Vec::new());
+        loop {
+            let requests = h.dialog_frame(vec![key(egui::Key::Enter)]);
+            if !requests.invocations.is_empty() {
+                assert_eq!(requests.invocations[0].id, "item.import_photoshop");
+                h.apply(requests);
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the dialog did not import the file"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let comps = query::comps(&h.stage);
+        assert!(comps.len() >= 2, "document and nested group");
+        for comp in comps {
+            let info = query::comp_info(&h.stage, &comp).unwrap();
+            assert_eq!(info.duration, remembered, "{comp}");
+            assert_eq!(info.frame_rate, bae_model::FrameRate::FPS_25);
+            assert_eq!(&info.bg_color[..3], &[0.; 3]);
+            assert_eq!(info.display_start, Time::ZERO);
+            for layer in query::comp_layers(&h.stage, &comp) {
+                let t = query::layer_timing(&h.stage, &layer);
+                let end = if query::layer_kind(&h.stage, &layer).as_deref() == Some("footage") {
+                    still.unwrap_or(remembered)
+                } else {
+                    remembered
+                };
+                assert_eq!((t.in_point, t.out_point), (Time::ZERO, end), "{layer}");
+            }
+        }
+        h.stage.undo(&h.author).unwrap();
+        assert!(query::comps(&h.stage).is_empty());
+    }
 }

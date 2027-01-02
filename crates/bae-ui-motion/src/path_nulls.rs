@@ -33,7 +33,7 @@ pub(crate) const ACTIONS: &[(&str, &str)] = &[
 ];
 
 pub(crate) fn register(app: &mut AppBuilder) {
-    bae_ui::i18n::register(&[
+    bae_ui::i18n::register_table!(&[
         // AE's Chinese UI keeps script names.
         (TITLE, TITLE),
         ("Points Follow Nulls", "点跟随空对象"),

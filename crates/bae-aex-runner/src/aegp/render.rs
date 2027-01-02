@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use after_effects_sys as ae;
 use bae_aex_host::ipc::{LayerRender, LayerTime};
 
-use super::{STUB_SLOTS, Stub, bad, ok, stubs_of, table};
+use super::{STUB_SLOTS, Stub, bad, fresh, ok, stubs_of, table};
 use crate::host::{
     ARGB32, ARGB64, ARGB128, OtherEffect, When, free_world, load_pixel, make_world, pixel_bytes,
     running, store_pixel, unsupported, world_format,
@@ -18,8 +18,11 @@ use crate::host::{
 
 /// What a layer render options handle holds.
 #[derive(Clone, Copy)]
-struct Options {
+pub(super) struct Options {
     upstream: bool,
+    /// Asked for while no frame is drawn: BAE draws the layer when it is wanted, with all its
+    /// effects if `effects` is [`ALL`].
+    alone: bool,
     layer: u32,
     effects: u32,
     time: ae::A_Time,
@@ -29,11 +32,58 @@ struct Options {
     matte: ae::AEGP_MatteMode,
 }
 
+impl PartialEq for Options {
+    fn eq(&self, other: &Self) -> bool {
+        self.upstream == other.upstream
+            && self.alone == other.alone
+            && self.layer == other.layer
+            && self.effects == other.effects
+            && self.time.value == other.time.value
+            && self.time.scale == other.time.scale
+            && self.step.value == other.step.value
+            && self.step.scale == other.step.scale
+            && self.world == other.world
+            && self.downsample == other.downsample
+            && self.matte == other.matte
+    }
+}
+
+const ALL: u32 = u32::MAX;
+
 /// A checked-out layer render: its world (none while only the bounds are
 /// asked) and where it is in the layer's pixels.
-struct Receipt {
+pub(super) struct Receipt {
     world: ae::AEGP_WorldH,
     region: ae::A_LRect,
+}
+
+impl Receipt {
+    /// A handle of one.
+    pub(super) fn give(world: ae::AEGP_WorldH, region: ae::A_LRect) -> ae::AEGP_FrameReceiptH {
+        Box::into_raw(Box::new(Receipt { world, region })).cast()
+    }
+
+    /// Another independent receipt for a completed, read-only frame.
+    /// # Safety
+    /// The receipt is either null or live and was produced by this suite.
+    pub(super) unsafe fn share(
+        handle: ae::AEGP_FrameReceiptH,
+        budget: &mut usize,
+    ) -> Option<ae::AEGP_FrameReceiptH> {
+        // SAFETY: the owner has not checked the receipt back in.
+        let receipt = unsafe { handle.cast::<Self>().as_ref() }?;
+        // SAFETY: the receipt owns this world. A pending render has none.
+        let world = unsafe { world_ref(receipt.world) }?;
+        if world.reserved0.is_null() || world.rowbytes <= 0 || world.height <= 0 {
+            return None;
+        }
+        let cost = (world.rowbytes as usize).checked_mul(world.height as usize)?;
+        *budget = budget.checked_sub(cost)?;
+        // SAFETY: a live world allocated by make_world. Each receipt releases
+        // its own reference, even if they are returned in reverse order.
+        let copy = Box::new(unsafe { crate::host::share_world(world) });
+        Some(Self::give(Box::into_raw(copy).cast(), receipt.region))
+    }
 }
 
 fn world_type(format: u32) -> ae::AEGP_WorldType {
@@ -44,7 +94,7 @@ fn world_type(format: u32) -> ae::AEGP_WorldType {
     }) as ae::AEGP_WorldType
 }
 
-fn format_of(ty: ae::AEGP_WorldType) -> Option<u32> {
+pub(super) fn format_of(ty: ae::AEGP_WorldType) -> Option<u32> {
     match ty as u32 {
         t if t == ae::AEGP_WorldType_8 as u32 => Some(ARGB32),
         t if t == ae::AEGP_WorldType_16 as u32 => Some(ARGB64),
@@ -60,6 +110,7 @@ fn options(when: &When, input: &ae::PF_EffectWorld, layer: u32, effects: u32) ->
     let factor = (1.0 / when.scale).round() as ae::A_short;
     Options {
         upstream: false,
+        alone: false,
         layer,
         effects,
         time: when.time(when.comp_seconds()),
@@ -84,25 +135,56 @@ unsafe fn options_mut<'a>(handle: ae::AEGP_LayerRenderOptionsH) -> Option<&'a mu
     unsafe { handle.cast::<Options>().as_mut() }
 }
 
+/// Options for layer `layer` with its first `effects` effects while no frame is drawn: at the
+/// time its comp is at (`when`), all of its pixels.
+fn alone(when: &When, layer: u32, effects: u32) -> Options {
+    Options {
+        upstream: false,
+        alone: true,
+        layer,
+        effects,
+        time: when.time(when.comp_seconds()),
+        step: ae::A_Time {
+            value: when.comp_step(),
+            scale: when.at.scale,
+        },
+        world: ae::AEGP_WorldType_8 as ae::AEGP_WorldType,
+        downsample: [1, 1],
+        matte: ae::AEGP_MatteMode_STRAIGHT as ae::AEGP_MatteMode,
+    }
+}
+
+/// A precomp's clock can differ from the requesting comp because of stretch and remapping.
+fn frame_options(f: &crate::host::FrameCall, layer: u32, effects: u32) -> Options {
+    let mut o = options(&f.when, &f.input, layer, effects);
+    if let Some(slot) = f.slot(layer).filter(|_| f.nested_around(layer).is_some()) {
+        o.time = f.when.time(slot.when.comp_seconds());
+    }
+    o
+}
+
 /// AEGP_NewFromLayer: the layer with its masks and effects.
 unsafe extern "C" fn new_from_layer(
     _: ae::AEGP_PluginID,
     layer: ae::AEGP_LayerH,
     out: *mut ae::AEGP_LayerRenderOptionsH,
 ) -> ae::A_Err {
-    // SAFETY: called while the plug-in runs a command; layer handles are
-    // `When`s; `out` is the plug-in's out value.
-    let (Some(call), Some(when), Some(out)) = (
-        unsafe { running() },
-        unsafe { layer.cast::<When>().as_ref() },
-        unsafe { out.as_mut() },
-    ) else {
+    // SAFETY: layer handles are `When`s; `out` is the plug-in's out value.
+    let (Some(when), Some(out)) = (unsafe { (layer.cast::<When>().as_ref(), fresh(out)) }) else {
         return bad();
     };
     let id = when.layer.id;
+    if !super::draws() && super::idle::expr_of(layer).is_some() {
+        new_options(alone(when, id, ALL), out);
+        return ok();
+    }
+    // SAFETY: called while the plug-in runs a command or an idle hook.
+    let Some(call) = (unsafe { running() }) else {
+        return bad();
+    };
     let made = call.frame.as_ref().map(|f| {
         f.layer_effects(id)
-            .map(|e| options(&f.when, &f.input, id, e.len() as u32))
+            .map(|e| frame_options(f, id, e.len() as u32))
     });
     match made {
         Some(Some(o)) => {
@@ -121,26 +203,51 @@ unsafe extern "C" fn new_from_effect<const DOWN: bool>(
     effect: ae::AEGP_EffectRefH,
     out: *mut ae::AEGP_LayerRenderOptionsH,
 ) -> ae::A_Err {
-    // SAFETY: called while the plug-in runs a command; `out` is the
-    // plug-in's out value.
-    let (Some(call), Some(out)) = (unsafe { running() }, unsafe { out.as_mut() }) else {
+    // SAFETY: the plug-in's out value.
+    let Some(out) = (unsafe { fresh(out) }) else {
         return bad();
     };
-    if !DOWN
-        && call.dialog.is_some()
-        && std::ptr::eq(call, crate::host::resolve(effect.cast()))
+    if let Some((layer, place)) =
+        super::idle_effects::number(effect).and_then(super::idle_effects::placed)
+        && let Some(when) = super::idle::when_of(layer)
+    {
+        new_options(alone(&when, layer, place - u32::from(!DOWN)), out);
+        return ok();
+    }
+    // SAFETY: called while the plug-in runs a command or an idle hook.
+    let Some(call) = (unsafe { running() }) else {
+        return bad();
+    };
+    // (The user works with it, and no frame is drawn.)
+    if call.dialog.is_some()
         && let Some(f) = call.frame.as_ref()
     {
-        let mut upstream = options(&f.when, &f.input, f.when.layer.id, 0);
-        upstream.upstream = true;
-        new_options(upstream, out);
-        return ok();
+        let own = std::ptr::eq(call, crate::host::resolve(effect.cast()));
+        let place = if own {
+            super::own_place(call)
+        } else {
+            let mut all = call.other_effects.iter();
+            let other = all.find(|e| std::ptr::eq(&***e, effect.cast::<OtherEffect>()));
+            other.map(|e| (e.layer, e.index))
+        };
+        // (Its editor has what is before it already.)
+        if own && !DOWN {
+            let (layer, before) = place.unwrap_or((f.when.layer.id, 0));
+            let mut upstream = options(&f.when, &f.input, layer, before);
+            (upstream.upstream, upstream.alone) = (true, place.is_some());
+            new_options(upstream, out);
+            return ok();
+        }
+        if let Some((layer, index)) = place {
+            new_options(alone(&f.when, layer, index + u32::from(DOWN)), out);
+            return ok();
+        }
     }
     let made = call.frame.as_ref().map(|f| {
         call.other_effects
             .iter()
             .find(|e| std::ptr::eq(&***e, effect.cast::<OtherEffect>()))
-            .map(|e| options(&f.when, &f.input, e.layer, e.index + u32::from(DOWN)))
+            .map(|e| frame_options(f, e.layer, e.index + u32::from(DOWN)))
     });
     match made {
         Some(Some(o)) => {
@@ -159,7 +266,7 @@ unsafe extern "C" fn duplicate(
     copy: *mut ae::AEGP_LayerRenderOptionsH,
 ) -> ae::A_Err {
     // SAFETY: an options handle; `copy` is the plug-in's out value.
-    match unsafe { (options_mut(options), copy.as_mut()) } {
+    match unsafe { (options_mut(options), fresh(copy)) } {
         (Some(o), Some(out)) => {
             new_options(*o, out);
             ok()
@@ -176,6 +283,32 @@ unsafe extern "C" fn dispose(options: ae::AEGP_LayerRenderOptionsH) -> ae::A_Err
     // SAFETY: a box `new_options` made, disposed once.
     drop(unsafe { Box::from_raw(options.cast::<Options>()) });
     ok()
+}
+
+/// # Safety
+/// `options` is from [`some_options`], disposed of once.
+#[cfg(test)]
+pub(super) unsafe fn dispose_options(options: ae::AEGP_LayerRenderOptionsH) {
+    // SAFETY: as the caller says.
+    unsafe { dispose(options) };
+}
+
+/// Options for a layer no project has.
+#[cfg(test)]
+pub(super) fn some_options() -> ae::AEGP_LayerRenderOptionsH {
+    let time = ae::A_Time { value: 0, scale: 1 };
+    let options = Options {
+        upstream: false,
+        alone: true,
+        layer: 1,
+        effects: ALL,
+        time,
+        step: time,
+        world: ae::AEGP_WorldType_8 as ae::AEGP_WorldType,
+        downsample: [1, 1],
+        matte: ae::AEGP_MatteMode_STRAIGHT as ae::AEGP_MatteMode,
+    };
+    Box::into_raw(Box::new(options)).cast()
 }
 
 /// A setter and getter of one field of the options.
@@ -233,7 +366,7 @@ unsafe extern "C" fn get_downsample(
     y: *mut ae::A_short,
 ) -> ae::A_Err {
     // SAFETY: an options handle; `x` and `y` are the plug-in's out values.
-    match unsafe { (options_mut(options), x.as_mut(), y.as_mut()) } {
+    match unsafe { (options_mut(options), fresh(x), fresh(y)) } {
         (Some(o), Some(x), Some(y)) => {
             [*x, *y] = o.downsample;
             ok()
@@ -244,7 +377,7 @@ unsafe extern "C" fn get_downsample(
 
 /// `pixels` (BAE sent them `premultiplied`, or straight as a frame's are) as a
 /// new AEGP world of `format`, straight when `straight`.
-fn world_from(
+pub(super) fn world_from(
     pixels: &ae::PF_EffectWorld,
     premultiplied: bool,
     format: u32,
@@ -273,6 +406,117 @@ fn world_from(
     Box::into_raw(world).cast()
 }
 
+/// A layer already sent for a running frame, requested on a different
+/// pixel grid. Intersect in full-size coordinates so negative borders,
+/// partial pixels and different horizontal and vertical steps agree.
+fn scaled_layer(
+    input: &ae::PF_EffectWorld,
+    factor: ae::A_short,
+    down: [ae::A_short; 2],
+    format: u32,
+    straight: bool,
+) -> Option<Receipt> {
+    if factor <= 0 || down.iter().any(|&v| v <= 0) || input.data.is_null() {
+        return None;
+    }
+    let from = i64::from(factor);
+    let [dx, dy] = down.map(i64::from);
+    let bounds = |origin: i32, size: i32, step: i64| {
+        let first = i64::from(origin) * from;
+        let last = first + i64::from(size) * from;
+        let left = i32::try_from(first.div_euclid(step)).ok()?;
+        let right = i32::try_from((last + step - 1).div_euclid(step)).ok()?;
+        Some((left, right, right.checked_sub(left)?))
+    };
+    let (left, right, width) = bounds(input.origin_x, input.width, dx)?;
+    let (top, bottom, height) = bounds(input.origin_y, input.height, dy)?;
+    let row = (usize::try_from(width).ok()? * pixel_bytes(format))
+        .next_multiple_of(bae_aex_host::ipc::ROW_ALIGN);
+    if width <= 0 || height <= 0 || row.checked_mul(height as usize)? > i32::MAX as usize {
+        return None;
+    }
+    let span = |v: i32, step: i64, origin: i32, size: i32| {
+        let start = i64::from(v) * step - i64::from(origin) * from;
+        let end = start + step;
+        let first = start.div_euclid(from).max(0);
+        let last = (end + from - 1).div_euclid(from).min(i64::from(size));
+        (first..last).map(move |pos| {
+            let length = end.min((pos + 1) * from) - start.max(pos * from);
+            (pos as i32, length as f32)
+        })
+    };
+    // SAFETY: all-zero is a valid world before allocation.
+    let mut world = Box::new(unsafe { std::mem::zeroed::<ae::PF_EffectWorld>() });
+    make_world(width, height, format, &mut world);
+    let area = (dx * dy) as f32;
+    for y in top..bottom {
+        for x in left..right {
+            let mut sum = [0.0; 4];
+            for (sy, wy) in span(y, dy, input.origin_y, input.height) {
+                for (sx, wx) in span(x, dx, input.origin_x, input.width) {
+                    // SAFETY: both spans are clipped to input bounds.
+                    let [a, r, g, b] = unsafe { load_pixel(input, sx, sy) };
+                    let w = wx * wy * a;
+                    for (dst, c) in sum.iter_mut().zip([1., r, g, b]) {
+                        *dst += w * c;
+                    }
+                }
+            }
+            let [a, r, g, b] = sum;
+            let by = if straight && a > 0.0 { a } else { area };
+            // SAFETY: destination starts at its receipt's top left.
+            unsafe {
+                store_pixel(
+                    &world,
+                    x - left,
+                    y - top,
+                    [a / area, r / by, g / by, b / by],
+                )
+            };
+        }
+    }
+    Some(Receipt {
+        world: Box::into_raw(world).cast(),
+        region: ae::A_LRect {
+            left,
+            top,
+            right,
+            bottom,
+        },
+    })
+}
+
+impl Options {
+    /// Start while the requester is still running. Editor inputs and frame-local layers
+    /// belong to this call only and must be obtained from it on the calling thread.
+    pub(super) fn begin(&self) -> Option<u32> {
+        if !self.alone || self.upstream || super::draws() {
+            return None;
+        }
+        super::pictures::begin(
+            &format!("app.project.layerByID({})", self.layer),
+            self.world,
+            self.time,
+            self.downsample,
+            super::pictures::Settings::Layer((self.effects != ALL).then_some(self.effects)),
+        )
+    }
+
+    pub(super) fn collect(
+        &self,
+        id: u32,
+        wait: bool,
+    ) -> Result<Option<ae::AEGP_FrameReceiptH>, ae::A_Err> {
+        let format = format_of(self.world).ok_or_else(bad)?;
+        let straight = self.matte == ae::AEGP_MatteMode_STRAIGHT as ae::AEGP_MatteMode;
+        let frame = super::pictures::collect(format, id, wait)?;
+        Ok(frame.map(|f| {
+            f.grid(self.downsample)
+                .receipt(format, self.downsample, straight, false)
+        }))
+    }
+}
+
 /// Suite 4 has one more argument before the cancellation callback. Reading
 /// its receipt from the v5 slot would dereference the cancel refcon.
 unsafe extern "C" fn render_layer_v4(
@@ -288,36 +532,38 @@ unsafe extern "C" fn render_layer_v4(
 
 /// AEGP_RenderAndCheckoutLayerFrame: the render BAE sent, else a receipt
 /// without a world (the render is noted).
-unsafe extern "C" fn render_layer(
+pub(super) unsafe extern "C" fn render_layer(
     options: ae::AEGP_LayerRenderOptionsH,
     _: ae::AEGP_RenderSuiteCheckForCancel,
     _: ae::AEGP_CancelRefcon,
     receipt: *mut ae::AEGP_FrameReceiptH,
 ) -> ae::A_Err {
-    // SAFETY: called while the plug-in runs a command; an options handle;
-    // `receipt` is the plug-in's out value.
-    let (Some(call), Some(o), Some(out)) = (
-        unsafe { running() },
-        unsafe { options_mut(options) },
-        unsafe { receipt.as_mut() },
-    ) else {
+    // SAFETY: an options handle; `receipt` is the plug-in's out value.
+    let (Some(o), Some(out)) = (unsafe { (options_mut(options), fresh(receipt)) }) else {
         return bad();
     };
     let Some(format) = format_of(o.world) else {
         return bad();
     };
-    if o.upstream {
-        let Some(frames) = &call.dialog else {
-            return bad();
-        };
+    // SAFETY: called while the plug-in runs a command or an idle hook.
+    let call = unsafe { running() };
+    // (What its editor has before it; where there is none it is drawn as any other.)
+    let before = call.as_ref().filter(|_| o.upstream).and_then(|call| {
         let time = LayerTime {
             time: o.time.value,
             scale: o.time.scale,
         };
-        let scale = o.downsample[0].max(1) as u32;
-        let Some(([width, height], mut pixels)) = frames.pixels(time, scale) else {
-            return bad();
-        };
+        let frames = call.dialog.as_ref()?;
+        frames.pixels(time, super::pictures::factor(o.downsample) as u32)
+    });
+    if let Some(([width, height], mut pixels)) = before {
+        if o.downsample[0] != o.downsample[1] {
+            let straight = o.matte == ae::AEGP_MatteMode_STRAIGHT as ae::AEGP_MatteMode;
+            *out = super::pictures::Drawn::editor([width, height], pixels)
+                .grid(o.downsample)
+                .receipt(format, o.downsample, straight, false);
+            return ok();
+        }
         let mut world = crate::host::World {
             width,
             height,
@@ -338,17 +584,42 @@ unsafe extern "C" fn render_layer(
         .cast();
         return ok();
     }
+    if o.alone {
+        if super::draws() {
+            return super::locked();
+        }
+        let of = format!("app.project.layerByID({})", o.layer);
+        let time = f64::from(o.time.value) / f64::from(o.time.scale.max(1));
+        let every = super::pictures::factor(o.downsample);
+        let effects = (o.effects != ALL).then_some(o.effects);
+        return match super::pictures::drawn(
+            &of,
+            time,
+            every,
+            format,
+            super::pictures::Settings::Layer(effects),
+        ) {
+            Ok(picture) => {
+                let straight = o.matte == ae::AEGP_MatteMode_STRAIGHT as ae::AEGP_MatteMode;
+                *out = picture
+                    .grid(o.downsample)
+                    .receipt(format, o.downsample, straight, false);
+                ok()
+            }
+            Err(e) => e,
+        };
+    }
+    let (Some(call), false) = (call, o.upstream) else {
+        return bad();
+    };
     let Some(frame) = call.frame.as_mut() else {
         return bad();
     };
     let factor = (1.0 / frame.when.scale).round() as ae::A_short;
-    if o.downsample != [factor, factor] {
-        return unsupported(
-            call,
-            "a layer rendered at another resolution than the frame",
-        );
-    }
+    let full = factor > 1 && o.downsample.iter().any(|step| step % factor != 0);
+    let factor = if full { 1 } else { factor };
     let r = LayerRender {
+        full,
         layer: o.layer,
         effects: o.effects,
         time: LayerTime {
@@ -361,6 +632,12 @@ unsafe extern "C" fn render_layer(
         frame.renders_read.push(r);
     }
     let made = match frame.rendered(&r) {
+        Some(pixels) if o.downsample != [factor, factor] => {
+            let Some(receipt) = scaled_layer(pixels, factor, o.downsample, format, straight) else {
+                return bad();
+            };
+            receipt
+        }
         Some(pixels) => Receipt {
             world: world_from(pixels, false, format, straight),
             region: ae::A_LRect {
@@ -390,7 +667,7 @@ unsafe extern "C" fn render_layer(
 }
 
 /// AEGP_CheckinFrame.
-unsafe extern "C" fn checkin(receipt: ae::AEGP_FrameReceiptH) -> ae::A_Err {
+pub(super) unsafe extern "C" fn checkin(receipt: ae::AEGP_FrameReceiptH) -> ae::A_Err {
     if receipt.is_null() {
         return bad();
     }
@@ -409,7 +686,7 @@ unsafe extern "C" fn receipt_world(
     world: *mut ae::AEGP_WorldH,
 ) -> ae::A_Err {
     // SAFETY: a receipt; `world` is the plug-in's out value.
-    match unsafe { (receipt.cast::<Receipt>().as_ref(), world.as_mut()) } {
+    match unsafe { (receipt.cast::<Receipt>().as_ref(), fresh(world)) } {
         (Some(r), Some(out)) => {
             *out = r.world;
             ok()
@@ -425,7 +702,7 @@ unsafe extern "C" fn receipt_guid(
     guid: *mut ae::AEGP_MemHandle,
 ) -> ae::A_Err {
     // SAFETY: a receipt; `guid` is the plug-in's out value.
-    let (Some(r), Some(out)) = (unsafe { (receipt.cast::<Receipt>().as_ref(), guid.as_mut()) })
+    let (Some(r), Some(out)) = (unsafe { (receipt.cast::<Receipt>().as_ref(), fresh(guid)) })
     else {
         return bad();
     };
@@ -473,7 +750,7 @@ unsafe extern "C" fn rendered_region(
     region: *mut ae::A_LRect,
 ) -> ae::A_Err {
     // SAFETY: a receipt; `region` is the plug-in's out value.
-    match unsafe { (receipt.cast::<Receipt>().as_ref(), region.as_mut()) } {
+    match unsafe { (receipt.cast::<Receipt>().as_ref(), fresh(region)) } {
         (Some(r), Some(out)) => {
             *out = r.region;
             ok()
@@ -491,7 +768,7 @@ unsafe fn world_ref<'a>(world: ae::AEGP_WorldH) -> Option<&'a ae::PF_EffectWorld
     unsafe { world.cast::<ae::PF_EffectWorld>().as_ref() }
 }
 
-/// AEGP_New (worlds).
+/// AEGP_New (worlds): of 8 bits when the type is none (AE 26.2.1).
 unsafe extern "C" fn new_world(
     _: ae::AEGP_PluginID,
     ty: ae::AEGP_WorldType,
@@ -500,9 +777,10 @@ unsafe extern "C" fn new_world(
     world: *mut ae::AEGP_WorldH,
 ) -> ae::A_Err {
     // SAFETY: `world` is the plug-in's out value.
-    let (Some(format), Some(out)) = (format_of(ty), unsafe { world.as_mut() }) else {
+    let Some(out) = (unsafe { fresh(world) }) else {
         return bad();
     };
+    let format = format_of(ty).unwrap_or(ARGB32);
     let mut w = Box::new(
         // SAFETY: all-zero is a valid PF_EffectWorld.
         unsafe { std::mem::zeroed::<ae::PF_EffectWorld>() },
@@ -529,7 +807,7 @@ unsafe extern "C" fn dispose_world(world: ae::AEGP_WorldH) -> ae::A_Err {
 /// AEGP_GetType.
 unsafe extern "C" fn get_type(world: ae::AEGP_WorldH, ty: *mut ae::AEGP_WorldType) -> ae::A_Err {
     // SAFETY: a world; `ty` is the plug-in's out value.
-    match unsafe { (world_ref(world), ty.as_mut()) } {
+    match unsafe { (world_ref(world), fresh(ty)) } {
         (Some(w), Some(out)) => {
             *out = world_type(world_format(w));
             ok()
@@ -545,7 +823,7 @@ unsafe extern "C" fn get_size(
     height: *mut ae::A_long,
 ) -> ae::A_Err {
     // SAFETY: a world; the sizes are the plug-in's out values.
-    match unsafe { (world_ref(world), width.as_mut(), height.as_mut()) } {
+    match unsafe { (world_ref(world), fresh(width), fresh(height)) } {
         (Some(w), Some(x), Some(y)) => {
             (*x, *y) = (w.width, w.height);
             ok()
@@ -560,7 +838,7 @@ unsafe extern "C" fn get_row_bytes(
     row_bytes: *mut ae::A_u_long,
 ) -> ae::A_Err {
     // SAFETY: a world; `row_bytes` is the plug-in's out value.
-    match unsafe { (world_ref(world), row_bytes.as_mut()) } {
+    match unsafe { (world_ref(world), fresh(row_bytes)) } {
         (Some(w), Some(out)) => {
             *out = w.rowbytes as ae::A_u_long;
             ok()
@@ -575,7 +853,7 @@ unsafe extern "C" fn base_addr<const FORMAT: u32>(
     base: *mut *mut std::ffi::c_void,
 ) -> ae::A_Err {
     // SAFETY: a world; `base` is the plug-in's out value.
-    match unsafe { (world_ref(world), base.as_mut()) } {
+    match unsafe { (world_ref(world), fresh(base)) } {
         (Some(w), Some(out)) if world_format(w) == FORMAT => {
             *out = w.data.cast();
             ok()
@@ -587,13 +865,75 @@ unsafe extern "C" fn base_addr<const FORMAT: u32>(
 /// AEGP_FillOutPFEffectWorld.
 unsafe extern "C" fn fill_out(world: ae::AEGP_WorldH, pf: *mut ae::PF_EffectWorld) -> ae::A_Err {
     // SAFETY: a world; `pf` is the plug-in's out value.
-    match unsafe { (world_ref(world), pf.as_mut()) } {
+    match unsafe { (world_ref(world), fresh(pf)) } {
         (Some(w), Some(out)) => {
             *out = *w;
             ok()
         }
         _ => bad(),
     }
+}
+
+/// AEGP_FastBlur: AE's own blur, all of the picture and what is around it, nothing.
+unsafe extern "C" fn fast_blur(
+    radius: ae::A_FpLong,
+    mode: ae::PF_ModeFlags,
+    quality: ae::PF_Quality,
+    world: ae::AEGP_WorldH,
+) -> ae::A_Err {
+    let straight = mode as i32 & ae::PF_MF_Alpha_STRAIGHT as i32 != 0;
+    let draft = quality as i32 == ae::PF_Quality_LO as i32;
+    // SAFETY: a world.
+    unsafe { crate::host::blur_all(radius, straight, draft, world.cast()) }
+}
+
+/// AEGP_NewPlatformWorld: a world as those of AEGP_New, but known by another handle: the
+/// address of its pointer.
+unsafe extern "C" fn new_platform_world(
+    id: ae::AEGP_PluginID,
+    ty: ae::AEGP_WorldType,
+    width: ae::A_long,
+    height: ae::A_long,
+    out: *mut ae::AEGP_PlatformWorldH,
+) -> ae::A_Err {
+    let mut world = std::ptr::null_mut();
+    // SAFETY: the plug-in's out value; `world` is a local.
+    unsafe {
+        let Some(out) = fresh(out) else {
+            return bad();
+        };
+        let err = new_world(id, ty, width, height, &mut world);
+        if err == ok() {
+            *out = Box::into_raw(Box::new(world)).cast();
+        }
+        err
+    }
+}
+
+/// AEGP_DisposePlatformWorld: its pixels stay while a reference has them.
+unsafe extern "C" fn dispose_platform_world(platform: ae::AEGP_PlatformWorldH) -> ae::A_Err {
+    if platform.is_null() {
+        return bad();
+    }
+    // SAFETY: a box from `new_platform_world`, disposed of once.
+    unsafe { dispose_world(*Box::from_raw(platform.cast::<ae::AEGP_WorldH>())) }
+}
+
+/// AEGP_NewReferenceFromPlatformWorld: a world of the same pixels.
+unsafe extern "C" fn reference(
+    _: ae::AEGP_PluginID,
+    platform: ae::AEGP_PlatformWorldH,
+    out: *mut ae::AEGP_WorldH,
+) -> ae::A_Err {
+    // SAFETY: a box from `new_platform_world`; the plug-in's out value.
+    unsafe {
+        let world = platform.cast::<ae::AEGP_WorldH>().as_ref();
+        let (Some(world), Some(out)) = (world.and_then(|w| world_ref(*w)), fresh(out)) else {
+            return bad();
+        };
+        *out = Box::into_raw(Box::new(crate::host::share_world(world))).cast();
+    }
+    ok()
 }
 
 // ---------------------------------------------------------------- tables
@@ -669,16 +1009,23 @@ type RenderLayer = unsafe extern "C" fn(
 ) -> ae::A_Err;
 type Checkin = unsafe extern "C" fn(ae::AEGP_FrameReceiptH) -> ae::A_Err;
 type ReceiptWorld = unsafe extern "C" fn(ae::AEGP_FrameReceiptH, *mut ae::AEGP_WorldH) -> ae::A_Err;
+type Stamp = unsafe extern "C" fn(*mut ae::AEGP_TimeStamp) -> ae::A_Err;
+type Guid = unsafe extern "C" fn(ae::AEGP_FrameReceiptH, *mut ae::AEGP_MemHandle) -> ae::A_Err;
 type Region = unsafe extern "C" fn(ae::AEGP_FrameReceiptH, *mut ae::A_LRect) -> ae::A_Err;
 
 /// The Render suite from version 4 (AEGP_RenderSuite4) on: version 5 put
 /// the asynchronous render and its cancel after RenderAndCheckoutLayerFrame.
 fn render_table(async_slots: usize) -> [Stub; STUB_SLOTS] {
-    type Stamp = unsafe extern "C" fn(*mut ae::AEGP_TimeStamp) -> ae::A_Err;
-    type Guid = unsafe extern "C" fn(ae::AEGP_FrameReceiptH, *mut ae::AEGP_MemHandle) -> ae::A_Err;
+    let [frame, enough, has_changed, worthwhile] = super::pictures::render_slots();
+    let later = [
+        (2, slot!(super::later::render_layer, Later)),
+        (3, slot!(super::later::cancel, Cancel)),
+    ];
+    let later = later.into_iter().take(async_slots);
     table(
         stubs_of(ae::kAEGPRenderSuite),
         &[
+            (0, frame),
             (
                 1,
                 if async_slots == 0 {
@@ -699,15 +1046,80 @@ fn render_table(async_slots: usize) -> [Stub; STUB_SLOTS] {
             (2 + async_slots, slot!(checkin, Checkin)),
             (3 + async_slots, slot!(receipt_world, ReceiptWorld)),
             (4 + async_slots, slot!(rendered_region, Region)),
+            (5 + async_slots, enough),
             (
                 7 + async_slots,
                 slot!(super::script::current_timestamp, Stamp),
             ),
+            (8 + async_slots, has_changed),
+            (9 + async_slots, worthwhile),
+            (10 + async_slots, slot!(rendered_elsewhere, Elsewhere)),
             (11 + async_slots, slot!(receipt_guid, Guid)),
-        ],
+            (6 + async_slots, super::item_sound::slot_of_render_suite()),
+        ]
+        .into_iter()
+        .chain(later)
+        .collect::<Vec<_>>(),
     )
 }
 
+/// AEGP_CheckinRenderedFrame: a frame the plug-in drew itself, for AE's cache. AE (26.2.1)
+/// refused ours, and BAE has no use for one.
+unsafe extern "C" fn rendered_elsewhere(
+    _: ae::AEGP_RenderOptionsH,
+    _: *const ae::AEGP_TimeStamp,
+    _: ae::A_u_long,
+    _: ae::AEGP_PlatformWorldH,
+) -> ae::A_Err {
+    crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err)
+}
+
+type Elsewhere = unsafe extern "C" fn(
+    ae::AEGP_RenderOptionsH,
+    *const ae::AEGP_TimeStamp,
+    ae::A_u_long,
+    ae::AEGP_PlatformWorldH,
+) -> ae::A_Err;
+type Later = unsafe extern "C" fn(
+    ae::AEGP_LayerRenderOptionsH,
+    ae::AEGP_AsyncFrameReadyCallback,
+    ae::AEGP_AsyncFrameRequestRefcon,
+    *mut ae::AEGP_AsyncRequestId,
+) -> ae::A_Err;
+type Cancel = unsafe extern "C" fn(ae::AEGP_AsyncRequestId) -> ae::A_Err;
+
+/// The Render suite up to version 3: frames of comps alone. (The time a project is at came with
+/// version 2, the ids of frames with version 3.)
+fn old_render_table(version: u32) -> [Stub; STUB_SLOTS] {
+    let [frame, enough, has_changed, worthwhile] = super::pictures::render_slots();
+    let mut slots = vec![
+        (0, frame),
+        (1, slot!(checkin, Checkin)),
+        (2, slot!(receipt_world, ReceiptWorld)),
+        (3, slot!(rendered_region, Region)),
+        (4, enough),
+        (5, super::item_sound::slot_of_render_suite()),
+    ];
+    if version >= 2 {
+        slots.push((6, slot!(super::script::current_timestamp, Stamp)));
+        slots.extend([
+            (7, has_changed),
+            (8, worthwhile),
+            (9, slot!(rendered_elsewhere, Elsewhere)),
+        ]);
+    }
+    if version >= 3 {
+        slots.push((10, slot!(receipt_guid, Guid)));
+    }
+    table(stubs_of(ae::kAEGPRenderSuite), &slots)
+}
+
+pub(super) static RENDER_SUITE1: std::sync::LazyLock<[Stub; STUB_SLOTS]> =
+    std::sync::LazyLock::new(|| old_render_table(1));
+pub(super) static RENDER_SUITE2: std::sync::LazyLock<[Stub; STUB_SLOTS]> =
+    std::sync::LazyLock::new(|| old_render_table(2));
+pub(super) static RENDER_SUITE3: std::sync::LazyLock<[Stub; STUB_SLOTS]> =
+    std::sync::LazyLock::new(|| old_render_table(3));
 pub(super) static RENDER_SUITE4: std::sync::LazyLock<[Stub; STUB_SLOTS]> =
     std::sync::LazyLock::new(|| render_table(0));
 pub(super) static RENDER_SUITE5: std::sync::LazyLock<[Stub; STUB_SLOTS]> =
@@ -725,9 +1137,29 @@ type GetType = unsafe extern "C" fn(ae::AEGP_WorldH, *mut ae::AEGP_WorldType) ->
 type GetSize = unsafe extern "C" fn(ae::AEGP_WorldH, *mut ae::A_long, *mut ae::A_long) -> ae::A_Err;
 type GetRowBytes = unsafe extern "C" fn(ae::AEGP_WorldH, *mut ae::A_u_long) -> ae::A_Err;
 type BaseAddr = unsafe extern "C" fn(ae::AEGP_WorldH, *mut *mut std::ffi::c_void) -> ae::A_Err;
+type NewPlatformWorld = unsafe extern "C" fn(
+    ae::AEGP_PluginID,
+    ae::AEGP_WorldType,
+    ae::A_long,
+    ae::A_long,
+    *mut ae::AEGP_PlatformWorldH,
+) -> ae::A_Err;
+type DisposePlatformWorld = unsafe extern "C" fn(ae::AEGP_PlatformWorldH) -> ae::A_Err;
+type Reference = unsafe extern "C" fn(
+    ae::AEGP_PluginID,
+    ae::AEGP_PlatformWorldH,
+    *mut ae::AEGP_WorldH,
+) -> ae::A_Err;
+type FastBlur = unsafe extern "C" fn(
+    ae::A_FpLong,
+    ae::PF_ModeFlags,
+    ae::PF_Quality,
+    ae::AEGP_WorldH,
+) -> ae::A_Err;
 type FillOut = unsafe extern "C" fn(ae::AEGP_WorldH, *mut ae::PF_EffectWorld) -> ae::A_Err;
 
-/// The World suite: version 3 added GetBaseAddr32 after GetBaseAddr16.
+/// The World suite: version 2 added the platform worlds, version 3 GetBaseAddr32 after
+/// GetBaseAddr16.
 fn world_table(version: u32) -> [Stub; STUB_SLOTS] {
     let float = usize::from(version >= 3);
     let mut slots = vec![
@@ -739,13 +1171,26 @@ fn world_table(version: u32) -> [Stub; STUB_SLOTS] {
         (5, slot!(base_addr::<ARGB32>, BaseAddr)),
         (6, slot!(base_addr::<ARGB64>, BaseAddr)),
         (7 + float, slot!(fill_out, FillOut)),
+        (8 + float, slot!(fast_blur, FastBlur)),
     ];
     if float == 1 {
         slots.push((7, slot!(base_addr::<ARGB128>, BaseAddr)));
     }
+    if version >= 2 {
+        slots.extend([
+            (9 + float, slot!(new_platform_world, NewPlatformWorld)),
+            (
+                10 + float,
+                slot!(dispose_platform_world, DisposePlatformWorld),
+            ),
+            (11 + float, slot!(reference, Reference)),
+        ]);
+    }
     table(stubs_of(ae::kAEGPWorldSuite), &slots)
 }
 
+pub(super) static WORLD_SUITE1: std::sync::LazyLock<[Stub; STUB_SLOTS]> =
+    std::sync::LazyLock::new(|| world_table(1));
 pub(super) static WORLD_SUITE2: std::sync::LazyLock<[Stub; STUB_SLOTS]> =
     std::sync::LazyLock::new(|| world_table(2));
 pub(super) static WORLD_SUITE3: std::sync::LazyLock<[Stub; STUB_SLOTS]> =
@@ -810,10 +1255,47 @@ mod tests {
         }
     }
 
+    #[test]
+    fn layer_checkout_defaults_to_the_precomps_own_remapped_time() {
+        let mut container = layer(12, &[]);
+        let mut inside = layer(18, &["first", "second"]);
+        inside.start = 0.2;
+        inside.stretch = 2.;
+        container.nested = Some(bae_aex_host::ipc::NestedComp {
+            info: super::super::comp::alone(&WHEN),
+            time: 1.2,
+            layers: vec![inside],
+        });
+        let mut pixels = [0; 16];
+        let mut input = World {
+            width: 2,
+            height: 2,
+            depth: Depth::Eight,
+            origin: [0, 0],
+            pixels: &mut pixels,
+        };
+        Call::running_frame(WHEN, &mut input, &mut [], &[container], true, |call| {
+            let handle = call.frame.as_mut().unwrap().layer_handle(18).unwrap();
+            let mut out = std::ptr::null_mut();
+            // SAFETY: this frame owns the layer. The test owns the resulting options.
+            let err = unsafe { new_from_layer(1, handle, &mut out) };
+            assert_eq!(err, ok());
+            assert!(!out.is_null());
+            // SAFETY: take back sole ownership of the successful result.
+            let o = unsafe { Box::from_raw(out.cast::<Options>()) };
+            assert_eq!(o.effects, 2);
+            assert_eq!(o.time.value, 36);
+        });
+    }
+
     /// FMT Liquid Glass's capture in a running frame: the layer below
     /// looked up by id, the layer rendered upstream of its first effect, 32
     /// bpc, straight. The first element is the receipt's first pixel (ARGB).
     fn capture(call: &mut Call) -> (Option<[f32; 4]>, ae::A_LRect) {
+        capture_at(call, [1, 1])
+    }
+
+    fn capture_at(call: &mut Call, [dx, dy]: [ae::A_short; 2]) -> (Option<[f32; 4]>, ae::A_LRect) {
         let (mut own, mut comp, mut tap_layer) = (
             std::ptr::null_mut(),
             std::ptr::null_mut(),
@@ -846,6 +1328,7 @@ mod tests {
             assert_eq!(layer_effect_by_index(0, tap_layer, 0, &mut tap), ok());
             assert_eq!(new_from_effect::<false>(0, tap, &mut options), ok());
             set_world(options, ae::AEGP_WorldType_32 as ae::AEGP_WorldType);
+            assert_eq!(set_downsample(options, dx, dy), ok());
             let rendered = render_layer(options, None, std::ptr::null_mut(), &mut receipt);
             dispose(options);
             if rendered != ok() {
@@ -857,6 +1340,108 @@ mod tests {
             checkin(receipt);
             (pixel, region)
         }
+    }
+
+    #[test]
+    fn a_full_checkout_cannot_reuse_the_half_preview_of_the_same_layer() {
+        let comp = [
+            layer(7, &["BAE Layer Tap"]),
+            layer(9, &["FMT Tap", "ADBE Invert"]),
+        ];
+        let half = LayerRender {
+            layer: 9,
+            effects: 0,
+            full: false,
+            time: LayerTime { time: 0, scale: 30 },
+        };
+        let full = LayerRender { full: true, ..half };
+        let mut owned = [0; 4];
+        let mut input = World {
+            width: 1,
+            height: 1,
+            depth: Depth::Eight,
+            origin: [0, 0],
+            pixels: &mut owned,
+        };
+        let mut blue = [255, 0, 0, 255];
+        let mut red = [255, 255, 0, 0, 255, 0, 255, 0];
+        let mut sent = [
+            (
+                half,
+                World {
+                    width: 1,
+                    height: 1,
+                    depth: Depth::Eight,
+                    origin: [0, 0],
+                    pixels: &mut blue,
+                },
+            ),
+            (
+                full,
+                World {
+                    width: 2,
+                    height: 1,
+                    depth: Depth::Eight,
+                    origin: [0, 0],
+                    pixels: &mut red,
+                },
+            ),
+        ];
+        let small = When { scale: 0.5, ..WHEN };
+        Call::running_frame(small, &mut input, &mut sent, &comp, true, |call| {
+            assert_eq!(capture_at(call, [2, 2]).0, Some([1., 0., 0., 1.]));
+            let (pixel, region) = capture_at(call, [1, 1]);
+            assert_eq!((pixel, region.right), (Some([1., 1., 0., 0.]), 2));
+            assert_eq!(call.frame.as_ref().unwrap().renders_read, [half, full]);
+        });
+    }
+
+    #[test]
+    fn layer_checkout_resamples_the_requested_grid_with_signed_origin() {
+        let comp = [
+            layer(7, &["BAE Layer Tap"]),
+            layer(9, &["FMT Tap", "ADBE Invert"]),
+        ];
+        let asked = LayerRender {
+            full: false,
+            layer: 9,
+            effects: 0,
+            time: LayerTime { time: 0, scale: 30 },
+        };
+        let mut bytes = [255, 255, 0, 0, 0, 0, 255, 0, 255, 0, 0, 255];
+        let mut sent = [(
+            asked,
+            World {
+                width: 3,
+                height: 1,
+                depth: Depth::Eight,
+                origin: [-2, 3],
+                pixels: &mut bytes,
+            },
+        )];
+        let mut own = [0; 8];
+        let mut input = World {
+            width: 2,
+            height: 1,
+            depth: Depth::Eight,
+            origin: [0, 0],
+            pixels: &mut own,
+        };
+        Call::running_frame(WHEN, &mut input, &mut sent, &comp, true, |call| {
+            let (pixel, region) = capture_at(call, [2, 1]);
+            assert_eq!(
+                (region.left, region.top, region.right, region.bottom),
+                (-1, 3, 1, 4)
+            );
+            assert_eq!(pixel, Some([0.5, 1.0, 0.0, 0.0]));
+            let (pixel, region) = capture_at(call, [1, 2]);
+            assert_eq!(
+                (region.left, region.top, region.right, region.bottom),
+                (-2, 1, 1, 2)
+            );
+            assert_eq!(pixel, Some([0.5, 1.0, 0.0, 0.0]));
+            assert_eq!(call.frame.as_ref().unwrap().renders_read, [asked]);
+        });
     }
 
     #[test]
@@ -894,6 +1479,239 @@ mod tests {
     }
 
     #[test]
+    fn the_current_item_receives_view_switches_and_its_own_region() {
+        use super::super::{pictures, script};
+        use crate::host::dialog::{Asks, Session};
+        let mut input = World {
+            width: 2,
+            height: 1,
+            depth: Depth::Eight,
+            origin: [0, 0],
+            pixels: &mut [],
+        };
+        Call::running_frame(WHEN, &mut input, &mut [], &[], false, |call| {
+            call.frame.as_mut().unwrap().comp_info = Some(bae_aex_host::ipc::CompInfo {
+                id: 731,
+                ..Default::default()
+            });
+            call.dialog = Some(Box::new(Session::new(Asks {
+                frames: Box::new(|at, scale, item| {
+                    (at.time == 12
+                        && at.scale == 30
+                        && scale == 1
+                        && item
+                            == Some(bae_aex_host::ipc::ItemView::Composition {
+                                draft: true,
+                                guides: true,
+                            }))
+                    .then(|| ([2, 1], vec![255, 0, 0, 0, 85, 14, 0, 0]))
+                }),
+                ..Asks::none()
+            })));
+            let suite =
+                pictures::options_suite(ae::kAEGPRenderOptionsSuiteVersion4 as i32).unwrap();
+            let mut options = std::ptr::null_mut();
+            let mut receipt = std::ptr::null_mut();
+            let mut world = std::ptr::null_mut();
+            let time = ae::A_Time {
+                value: 12,
+                scale: 30,
+            };
+            // SAFETY: the v4 suite lives through the running call. The receipt
+            // owns its pixels until check-in, independently of the options.
+            unsafe {
+                let suite = &*suite.cast::<ae::AEGP_RenderOptionsSuite4>();
+                assert_eq!(
+                    suite.AEGP_NewFromItem.unwrap()(0, script::item_handle(731), &mut options),
+                    ok()
+                );
+                assert_eq!(suite.AEGP_SetTime.unwrap()(options, time), ok());
+                assert_eq!(
+                    suite.AEGP_SetRenderQuality.unwrap()(options, ae::AEGP_ItemQuality_DRAFT as _),
+                    ok()
+                );
+                assert_eq!(suite.AEGP_SetRenderGuideLayers.unwrap()(options, 1), ok());
+                // Only the second pixel, with its premultiplied red made straight.
+                let region = ae::A_LRect {
+                    left: 1,
+                    top: 0,
+                    right: 2,
+                    bottom: 1,
+                };
+                assert_eq!(
+                    suite.AEGP_SetRegionOfInterest.unwrap()(options, &region),
+                    ok()
+                );
+                assert_eq!(
+                    pictures::render(options, None, std::ptr::null_mut(), &mut receipt),
+                    ok()
+                );
+                assert_eq!(suite.AEGP_Dispose.unwrap()(options), ok());
+                assert_eq!(receipt_world(receipt, &mut world), ok());
+                let image = world_ref(world).unwrap();
+                assert_eq!((image.width, image.height), (1, 1));
+                let pixel = load_pixel(image, 0, 0);
+                assert!((pixel[0] - 85.0 / 255.0).abs() < 1e-5);
+                assert!((pixel[1] - 42.0 / 255.0).abs() < 1e-5);
+                assert_eq!(checkin(receipt), ok());
+            }
+        });
+    }
+
+    /// In AE 26.2.1 the three field choices on a progressive item
+    /// return the same rows, including a half-size ROI starting at y=3.
+    #[test]
+    fn progressive_item_fields_keep_every_row_of_the_requested_region() {
+        use super::super::{pictures, script};
+        use crate::host::dialog::{Asks, Session};
+        use std::ptr::null_mut;
+        let mut input = World {
+            width: 12,
+            height: 9,
+            depth: Depth::Eight,
+            origin: [0; 2],
+            pixels: &mut [],
+        };
+        Call::running_frame(WHEN, &mut input, &mut [], &[], false, |call| {
+            call.frame.as_mut().unwrap().comp_info = Some(bae_aex_host::ipc::CompInfo {
+                id: 731,
+                ..Default::default()
+            });
+            call.dialog = Some(Box::new(Session::new(Asks {
+                frames: Box::new(|_, scale, _| {
+                    let [w, h] = if scale == 1 { [12, 9] } else { [6, 5] };
+                    let bytes = (0..h)
+                        .flat_map(|y| {
+                            let row = ((y + 1) * scale - 1).min(8) as u8;
+                            [255, 13 + 25 * row, 235 - 23 * row, 33 + 7 * row].repeat(w as usize)
+                        })
+                        .collect();
+                    Some(([w, h], bytes))
+                }),
+                ..Asks::none()
+            })));
+            let p = pictures::options_suite(ae::kAEGPRenderOptionsSuiteVersion4 as i32).unwrap();
+            // SAFETY: all options and receipts are live until their single dispose or check-in.
+            unsafe {
+                let s = &*p.cast::<ae::AEGP_RenderOptionsSuite4>();
+                let mut h = null_mut();
+                assert_eq!(
+                    s.AEGP_NewFromItem.unwrap()(0, script::item_handle(731), &mut h),
+                    ok()
+                );
+                for down in [1, 2] {
+                    let roi = ae::A_LRect {
+                        left: 0,
+                        top: if down == 1 { 0 } else { 3 },
+                        right: 12,
+                        bottom: 9,
+                    };
+                    assert_eq!(s.AEGP_SetRegionOfInterest.unwrap()(h, &roi), ok());
+                    assert_eq!(s.AEGP_SetDownsampleFactor.unwrap()(h, down, down), ok());
+                    let (w, top, rows): (_, _, &[u8]) = if down == 1 {
+                        (12, 0, &[13, 38, 63, 88, 113, 138, 163, 188, 213])
+                    } else {
+                        (6, 1, &[88, 138, 188, 213])
+                    };
+                    for field in [ae::PF_Field_FRAME, ae::PF_Field_UPPER, ae::PF_Field_LOWER] {
+                        assert_eq!(s.AEGP_SetFieldRender.unwrap()(h, field as _), ok());
+                        let mut receipt = null_mut();
+                        assert_eq!(pictures::render(h, None, null_mut(), &mut receipt), ok());
+                        let mut area = roi;
+                        assert_eq!(rendered_region(receipt, &mut area), ok());
+                        let height = rows.len() as i32;
+                        assert_eq!(
+                            [area.left, area.top, area.right, area.bottom],
+                            [0, top, w, top + height]
+                        );
+                        let mut world = null_mut();
+                        assert_eq!(receipt_world(receipt, &mut world), ok());
+                        let image = world_ref(world).unwrap();
+                        assert_eq!((image.width, image.height), (w, height));
+                        for (y, &red) in rows.iter().enumerate() {
+                            assert_eq!(
+                                (load_pixel(image, 0, y as i32)[1] * 255.).round() as u8,
+                                red
+                            );
+                        }
+                        assert_eq!(checkin(receipt), ok());
+                    }
+                }
+                assert_eq!(s.AEGP_Dispose.unwrap()(h), ok());
+            }
+        });
+    }
+
+    #[test]
+    fn deferred_item_requests_keep_their_time_and_purpose() {
+        use super::super::{later, pictures, script};
+        use crate::host::dialog::{Asks, Session};
+        use std::ptr::null_mut;
+        let mut input = World {
+            width: 1,
+            height: 1,
+            depth: Depth::Eight,
+            origin: [0; 2],
+            pixels: &mut [],
+        };
+        Call::running_frame(WHEN, &mut input, &mut [], &[], false, |call| {
+            call.frame.as_mut().unwrap().comp_info = Some(bae_aex_host::ipc::CompInfo {
+                id: 731,
+                ..Default::default()
+            });
+            call.dialog = Some(Box::new(Session::new(Asks {
+                frames: Box::new(|at, _, _| Some(([1, 1], vec![255, at.time as u8, 0, 0]))),
+                ..Asks::none()
+            })));
+            let ro = pictures::options_suite(ae::kAEGPRenderOptionsSuiteVersion4 as i32).unwrap();
+            let am = later::suite(1).unwrap();
+            let mut context: *mut ae::PF_Context = null_mut();
+            let handle = &raw mut context;
+            let draw = later::draw::Draw::begin(handle, None);
+            // SAFETY: the manager uses only the identity of this context.
+            // Options and receipts are distinct and released once per call.
+            unsafe {
+                let ro = &*ro.cast::<ae::AEGP_RenderOptionsSuite4>();
+                let am = &*am.cast::<ae::AEGP_RenderAsyncManagerSuite1>();
+                let get = am.AEGP_CheckoutOrRender_ItemFrame_AsyncManager.unwrap();
+                let ask = |purpose, value| {
+                    let mut opts = null_mut();
+                    let mut receipt = null_mut();
+                    let mut world = null_mut();
+                    assert_eq!(
+                        ro.AEGP_NewFromItem.unwrap()(0, script::item_handle(731), &mut opts),
+                        ok()
+                    );
+                    assert_eq!(
+                        ro.AEGP_SetTime.unwrap()(opts, ae::A_Time { value, scale: 30 }),
+                        ok()
+                    );
+                    assert_eq!(get(handle.cast(), purpose, opts, &mut receipt), ok());
+                    assert_eq!(ro.AEGP_Dispose.unwrap()(opts), ok());
+                    assert_eq!(!receipt.is_null(), draw.redraw());
+                    if receipt.is_null() {
+                        return None;
+                    }
+                    assert_eq!(receipt_world(receipt, &mut world), ok());
+                    let pixel =
+                        world_ref(world).map(|w| (load_pixel(w, 0, 0)[1] * 255.).round() as u8);
+                    assert_eq!(checkin(receipt), ok());
+                    pixel
+                };
+                assert_eq!(ask(1, 9), None);
+                assert_eq!(ask(1, 13), None);
+                assert_eq!(ask(2, 8), None);
+                assert!(!draw.redraw());
+                later::draw::finish(handle);
+                assert!(draw.redraw());
+                assert_eq!(ask(1, 13), Some(13));
+                assert_eq!(ask(1, 9), Some(9));
+                // No second request for purpose 2: the host must release it.
+            }
+        });
+    }
+
+    #[test]
     fn dialog_checks_out_upstream_pixels_by_comp_time_in_both_suites() {
         let mut when = WHEN;
         when.layer.start = 1.0;
@@ -910,7 +1728,8 @@ mod tests {
             // SAFETY: a zeroed definition is the input layer.
             frame.defs.push(unsafe { std::mem::zeroed() });
             let asks = crate::host::dialog::Asks {
-                frames: Box::new(|at, scale| {
+                frames: Box::new(|at, scale, item| {
+                    assert!(item.is_none());
                     assert_eq!(scale, 1);
                     Some(([2, 1], vec![255, at.time as u8, 10, 20, 255, 0, 0, 0]))
                 }),
@@ -979,6 +1798,7 @@ mod tests {
             }
         }
         let asked = LayerRender {
+            full: false,
             layer: 9,
             effects: 0,
             time: LayerTime { time: 0, scale: 30 },

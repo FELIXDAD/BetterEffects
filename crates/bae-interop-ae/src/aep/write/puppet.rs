@@ -8,7 +8,7 @@
 use super::super::puppet::{self as read, DENSITY, EXPANSION, MESHES, OUTLINES, TRIANGLES};
 use super::effects::{FLOAT_SLIDER, POINT_3D};
 use super::*;
-use bae_anim::puppet::{Mesh, legacy_meshes_of_ae, mesh_of, reach};
+use bae_anim::puppet::{Mesh, MeshSize, legacy_meshes_of_ae, mesh_for, reach};
 use bae_model::ColdSort as _;
 use bae_model::{EffectParamDef, ParamKind};
 use glam::DVec2;
@@ -98,17 +98,32 @@ pub(super) fn group(
             .collect()
     };
     let legacy = read::legacy(&effect.spec);
+    let count = value(effect, read::TRI_COUNT).and_then(Value::as_f64);
+    let triangles = count.unwrap_or_else(|| {
+        if legacy {
+            (density * read::BY_DENSITY).round()
+        } else {
+            TRIANGLES
+        }
+    });
+    let signature = if legacy {
+        count.map_or(density, |n| n / read::BY_DENSITY)
+    } else {
+        density
+    };
     let stiffens = |k: &str| legacy && k == "starch";
-    let deforming = pins(&|k| KINDS.contains(&k) && !stiffens(k));
+    let mut deforming = pins(&|k| KINDS.contains(&k) && !stiffens(k));
+    // (One a script made is on no mesh: AE ignores it, and reading leaves it out.)
+    deforming.retain(|t| t.spec.attrs.contains_key("rest"));
     let overlaps = pins(&|k| k == "overlap");
     let starch = pins(&stiffens);
     let kept = match value(effect, MESHES) {
-        Some(Value::Bytes(b)) if made_with(b, [density, expansion]) => Some(b),
+        Some(Value::Bytes(b)) if made_with(b, [signature, expansion]) => Some(b),
         _ => None,
     };
     let outlines = outlines(value(effect, OUTLINES), size);
     let fpol = match value(effect, OUTLINES) {
-        Some(Value::Bytes(b)) => b.clone(),
+        Some(Value::Bytes(b)) => b.to_vec(),
         _ => {
             let mut out = (outlines.len() as u32).to_be_bytes().to_vec();
             outlines
@@ -124,7 +139,12 @@ pub(super) fn group(
             .unwrap_or_else(|| {
                 let bounds = [DVec2::ZERO, DVec2::new(size[0], size[1])];
                 let grow = reach(expansion, true);
-                let mesh = mesh_of(value(effect, OUTLINES), bounds, grow, density);
+                let mesh = mesh_for(
+                    value(effect, OUTLINES),
+                    bounds,
+                    grow,
+                    MeshSize::new(legacy, density, count),
+                );
                 of_legacy(&mesh, &outlines, &deforming, share, long)
             })
     } else {
@@ -156,17 +176,26 @@ pub(super) fn group(
         atom.leaf(b"fpms", &m.mesh);
         atom.list(b"tdbs", data_row(timing));
         let [unset, no_expansion] = read::UNSET;
-        let density = if legacy {
-            let triangles = (density * read::BY_DENSITY).round();
-            let mn = "ADBE FreePin3 Mesh Tri Count";
-            (mn, triangles, TRIANGLES, (2.0, 1500.0))
+        let density = if legacy && count.is_none() {
+            unset
         } else {
-            let mn = "ADBE FreePin3 Mesh Tri Density";
-            (mn, density, unset, (0.0, 12.0))
+            density
         };
+        let density = (
+            "ADBE FreePin3 Mesh Tri Density",
+            density,
+            unset,
+            (0.0, 12.0),
+        );
+        let triangles = (
+            "ADBE FreePin3 Mesh Tri Count",
+            triangles,
+            TRIANGLES,
+            (2.0, 1500.0),
+        );
         let mn = "ADBE FreePin3 Mesh Expansion";
         let expansion = (mn, expansion, no_expansion, (-2000.0, 2000.0));
-        for (mn, v, unset, range) in [density, expansion] {
+        for (mn, v, unset, range) in [triangles, density, expansion] {
             if v != unset {
                 let v = v.clamp(range.0, range.1);
                 atom.slider(mn, &still(v), timing, range, size)?;

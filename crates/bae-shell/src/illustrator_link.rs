@@ -729,6 +729,7 @@ mod tests {
     }
 
     /// Copies as a program does.
+    #[cfg(any(windows, target_os = "macos"))]
     fn copy(kind: &str, data: &[u8]) {
         let number = |n: usize| (n as u64).to_le_bytes().to_vec();
         let (one, name) = (number(1), kind.as_bytes());
@@ -740,6 +741,8 @@ mod tests {
     /// Whatever the user copied last comes back, also when it came between the pointer over the
     /// panel and the click, and when the paste was cancelled before Illustrator had copied. Only
     /// where nobody is at work, or with a clipboard of its own: it uses the clipboard.
+    /// The Illustrator clipboard formats are only implemented on Windows and macOS.
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn the_user_gets_back_what_they_copied_last() {
         if ["CI", "BAE_CLIPBOARD"]

@@ -213,6 +213,7 @@ pub fn link_expression(stage: &bae_model::Stage, kind: &PointKind, control: &str
 
 impl Command for NullControllers {
     type Params = NullControllersParams;
+    bae_model::read_command_params!(NullControllersParams { points });
     type Output = NullControllersOutput;
     const ID: &'static str = "layer.null_controllers";
     const TITLE: &'static str = "Create Control Nulls For Position Points";

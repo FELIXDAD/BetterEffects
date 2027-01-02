@@ -17,6 +17,8 @@ use bae_model::ColdSort as _;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
+use bae_model::font_axis::{self, Axis};
+use bae_model::schema::TEXT_AXIS_PREFIX;
 use bae_model::{
     AttrSpec, FrameRate, PrimPath, PrimSpec, PrimTree, PrimType, Specifier, Stage, Time, Value,
 };
@@ -36,6 +38,9 @@ pub const GRAD_STOPS: &str = "ae:gradientColorStops";
 /// the rest, no midpoints.
 pub const GRAD_OPACITY_STOPS: &str = "ae:gradientOpacityStops";
 
+/// Of a font's name and an axis' four letters: how far the axis goes, and where the font is on it.
+pub type PlaceOnAxis = fn(&str, &str) -> Option<(Axis, f64)>;
+
 /// Where the exported file goes and where the project's relative paths start.
 #[derive(Clone, Debug, Default)]
 pub struct ExportOptions {
@@ -44,6 +49,9 @@ pub struct ExportOptions {
     pub output_dir: Option<PathBuf>,
     /// The project folder: the start of the project's own `file:relative`.
     pub project_dir: Option<PathBuf>,
+    /// Where a font is on one of its axes, by the font's name and the axis' tag: what a font axis of
+    /// BAE up to 0.2.11 is counted from. Without it those are not in the file.
+    pub place_on_axis: Option<PlaceOnAxis>,
 }
 
 /// The interchange document of the whole project on `stage`.
@@ -223,6 +231,55 @@ struct Exporter {
     source_styles: HashMap<String, PrimTree>,
     /// 3D models (BAE path) → the animations in their files.
     model_clips: HashMap<String, Vec<(String, f64)>>,
+    /// Of the text layer the prims now are of.
+    text: TextAxes,
+}
+
+/// What of a text layer its animators' older font axes are counted from.
+#[derive(Default)]
+struct TextAxes {
+    /// The fonts it is set in, at any time; none where an expression may choose others.
+    fonts: Vec<String>,
+    /// The tag of each font axis its animators have, as often as they have it.
+    moved: Vec<String>,
+}
+
+impl TextAxes {
+    fn of(layer: &PrimTree) -> Self {
+        let mut out = Self::default();
+        if let Some(text) = layer.spec.attrs.get("text:source") {
+            let docs = text
+                .value
+                .iter()
+                .chain(text.keyframes.values().map(|k| &k.value));
+            for doc in docs {
+                if let Value::TextDocument(doc) = doc {
+                    let styles = std::iter::once(&doc.style);
+                    for style in styles.chain(doc.runs.iter().map(|run| &run.style)) {
+                        out.fonts.push(style.font.clone());
+                    }
+                }
+            }
+            let styled = |e: &bae_model::Expression| {
+                let source = e.source.to_lowercase();
+                source.contains("font") || source.contains("style")
+            };
+            if text.expression.as_ref().is_some_and(styled) {
+                out.fonts.clear();
+            }
+        }
+        out.fonts.cold_sort();
+        out.fonts.dedup();
+        let folder = layer.children.iter().filter(|c| c.name == "animators");
+        for animator in folder.flat_map(|folder| &folder.children) {
+            out.moved
+                .extend(animator.spec.attrs.keys().filter_map(|name| {
+                    let new = name.strip_prefix(font_axis::PREFIX);
+                    Some(new.or(name.strip_prefix(TEXT_AXIS_PREFIX))?.to_owned())
+                }));
+        }
+        out
+    }
 }
 
 /// What a prim's times are relative to.
@@ -281,6 +338,35 @@ fn static_value<'a>(tree: &'a PrimTree, attr: &str) -> Option<&'a Value> {
     tree.spec.attrs.get(attr)?.value.as_ref()
 }
 
+/// Whether the text animator `tree` selects every character, all of it, at all times: it has no
+/// selector, or only Range Selectors as they are when they are added.
+fn selects_all(tree: &PrimTree) -> bool {
+    let whole = |selector: &PrimTree| {
+        let is = |attr: &str, usual: Value| {
+            let spec = selector.spec.attrs.get(attr);
+            spec.is_none_or(|spec| {
+                spec.keyframes.is_empty()
+                    && spec.expression.is_none()
+                    && spec.value.as_ref().is_none_or(|value| *value == usual)
+            })
+        };
+        let word = |text: &str| Value::Enum(text.into());
+        is("selector_type", word("range"))
+            && is("enabled", Value::Bool(true))
+            && is("mode", word("add"))
+            && is("shape", word("square"))
+            && [
+                ("start", 0.0),
+                ("end", 100.0),
+                ("offset", 0.0),
+                ("amount", 100.0),
+            ]
+            .into_iter()
+            .all(|(attr, usual)| is(attr, Value::Float(usual)))
+    };
+    tree.children.iter().all(whole)
+}
+
 /// The settings both BAE and the file call the same (interchange §6).
 /// A layer's unset attributes that AE has a property or setting for, at
 /// their schema default (for the layer's kind).
@@ -325,6 +411,8 @@ fn kept_out_of_ae(prim_type: &str, attr: &str) -> bool {
                     | bae_model::document::CORNER
                     | bae_model::document::SIZE
             )
+            // (What it says is in the mask's mode by now, `none_along_text`.)
+            | ("Layer", "text:path_mask_mode")
             // What BAE read of a PSD's layer, which AE reads from the file:
             // whether to show its styles, and a type layer's text.
             | ("Asset", "psd:ignore_styles" | "psd:text" | "psd:text_origin")
@@ -342,6 +430,9 @@ fn kept_out_of_ae(prim_type: &str, attr: &str) -> bool {
                     | "model:clips"
                     | "model:pictures"
             )
+            // The importer derives the starting smoothness from the native
+            // stabilizer settings and the solution in the effect's state.
+            | ("Effect", bae_model::effect::stabilizer::saved::ORIGINAL)
             // The plug-in providing an effect: AE finds it by the effect's
             // matchName. And which controls it shows, which AE asks it.
             | (
@@ -374,12 +465,18 @@ fn shared_setting(prim_type: &str, attr: &str) -> bool {
         "has_audio",
         "alpha_mode",
         "premultiply_color",
+        "preserve_rgb",
         "linear_light",
         "color_space",
         "solid_color",
         "loop",
         "guides",
+        // What the Footage panel's in and out point are.
+        "footage:in",
+        "footage:out",
+        "guide_colors",
         "file:frame_rate",
+        "timecode:override",
         "sequence:first_frame",
         "sequence:pattern",
         "sequence:part",
@@ -392,7 +489,14 @@ fn shared_setting(prim_type: &str, attr: &str) -> bool {
         // its index; a script can only import the whole file.
         "psd:layer",
         "psd:canvas",
+        bae_model::psd::LayerImage::AE_SOURCE,
         "psd:layer_name",
+        // And one of an Illustrator or PDF file (`bae_model::art_layer`).
+        "ai:layer",
+        "ai:layer_name",
+        "ai:layer_count",
+        "ai:layer_area",
+        "ai:page",
     ];
     const COMP: &[&str] = &[
         "name",
@@ -414,6 +518,7 @@ fn shared_setting(prim_type: &str, attr: &str) -> bool {
         "preserve_frame_rate",
         "preserve_resolution",
         "guides",
+        "guide_colors",
     ];
     const LAYER: &[&str] = &[
         "kind",
@@ -523,6 +628,8 @@ fn shared_setting(prim_type: &str, attr: &str) -> bool {
         _ => ITEM,
     };
     list.contains(&attr)
+        // (The `.aep` writer has a place for it, a script has not.)
+        || prim_type == "Comp" && attr.starts_with(bae_model::schema::DEFAULT_CAMERA)
 }
 
 /// The AE property of `attr` of a `prim_type` prim laid out as `layout`.
@@ -538,6 +645,35 @@ fn property_of_attr(
             .or_else(|| mapping::property_of_attr(prim_type, attr)),
         _ => mapping::property_of_attr(prim_type, attr),
     }
+}
+
+/// `attr` of the prim `path` in AE's words, as the file has it
+/// (`ae:ADBE_Transform_Group:ADBE_Opacity`, a parameter by its own name);
+/// `None` where AE has no property for it.
+pub fn ae_attr(stage: &Stage, path: &PrimPath, attr: &str) -> Option<String> {
+    let view = stage.prim(path)?;
+    let ty = view.prim_type()?.as_str().to_owned();
+    if attr.starts_with(names::PREFIX) || (ty == "Effect" && attr.starts_with("param:")) {
+        return Some(attr.to_owned());
+    }
+    let mut own = PrimTree {
+        name: String::new(),
+        spec: PrimSpec::default(),
+        children: Vec::new(),
+    };
+    for name in ["kind", "mesh:shape", "selector_type", "units"] {
+        if let Some(a) = view.attr(name) {
+            own.spec.attrs.insert(name.into(), a.clone());
+        }
+    }
+    // (A camera's point of interest is its anchor point: `Exporter::prim`.)
+    let attr = match attr {
+        "transform:point_of_interest" => "transform:anchor_point",
+        attr => attr,
+    };
+    let m = property_of_attr(&ty, attr, layout_of(&own))?;
+    let segments: Vec<Segment> = m.ae.iter().map(|s| Segment::new(*s)).collect();
+    Some(names::encode(&segments))
 }
 
 /// What a Clone Stamp stroke of an earlier version of BAE samples, relative
@@ -678,6 +814,23 @@ fn exportable(prim_type: &str) -> bool {
     )
 }
 
+/// The masks texts go along where their own mode does not count (`text:path_mask_mode`,
+/// projects from before 0.2.9): None, as they are drawn. AE would cut the text by them.
+fn none_along_text(tree: &mut PrimTree) {
+    let on = static_value(tree, "text:path").and_then(Value::as_prim_ref);
+    let counts = static_value(tree, "text:path_mask_mode").and_then(Value::as_bool);
+    if let Some(mask) = on.filter(|_| counts != Some(true)).cloned() {
+        let masks = tree.children.iter_mut().filter(|c| c.name == "masks");
+        for m in masks.flat_map(|c| &mut c.children) {
+            if m.name == mask.name() {
+                let none = AttrSpec::with_value(Value::Enum("none".into()));
+                m.spec.attrs.insert("mode".into(), none);
+            }
+        }
+    }
+    tree.children.iter_mut().for_each(none_along_text);
+}
+
 impl Exporter {
     /// Pass 1: the file path of every folder, asset and comp.
     fn assign(&mut self, trees: &[PrimTree], parent: &str, folder: Option<String>) {
@@ -701,10 +854,14 @@ impl Exporter {
             let name = unique(&mut self.taken[slot], &t.name);
             let path = format!("/{group}/{name}");
             self.links.push((bae.clone(), path.clone()));
+            let mut tree = t.clone();
+            if ty == "Comp" {
+                none_along_text(&mut tree);
+            }
             self.items.push(Item {
                 path: path.clone(),
                 folder: folder.clone(),
-                tree: t.clone(),
+                tree,
             });
             if ty == "Folder" {
                 self.assign(&t.children, &bae, Some(path));
@@ -773,6 +930,10 @@ impl Exporter {
         } else if prim_type == "Comp" {
             self.stats[0] += 1;
         }
+        if prim_type == "Layer" {
+            self.text = TextAxes::of(tree);
+        }
+        let mut offsets = Vec::new();
         let mut attrs = bae_model::AttrMap::new();
         let aims = prim_type == "Layer"
             && matches!(
@@ -793,6 +954,18 @@ impl Exporter {
             .iter()
             .chain(defaults.iter().map(|(n, a)| (n, a)))
         {
+            // A linked CSV is read from the file in both applications.
+            if prim_type == "Asset"
+                && matches!(
+                    name.as_str(),
+                    bae_model::data::SOURCE | bae_model::data::FORMAT
+                )
+                && static_value(tree, "file:original")
+                    .and_then(Value::as_str)
+                    .is_some_and(crate::relink::is_csv)
+            {
+                continue;
+            }
             // A pre-comp layer's value for a published property: in AE's
             // units of that property.
             if let Some(entry) = name.strip_prefix(bae_model::essential::OVERRIDE_PREFIX) {
@@ -813,6 +986,27 @@ impl Exporter {
                     ),
                 }
                 continue;
+            }
+            // A font axis of BAE up to 0.2.11: After Effects' number (below, after the others).
+            if prim_type == "TextAnimator" && name.starts_with(TEXT_AXIS_PREFIX) {
+                offsets.push((name.clone(), spec));
+                continue;
+            }
+            // An axis an older BAE only kept of the `.aep`: as what is read of it now.
+            if prim_type == "TextAnimator" && name.starts_with(font_axis::KEPT_PREFIX) {
+                let one = self.property(spec, Conv::Same, &ctx);
+                if let Some((tag, one)) = crate::aep::kept_font_axis(name, &one) {
+                    let place = self.options.place_on_axis;
+                    let mut places = self.text.fonts.iter().map(|font| place?(font, &tag));
+                    if let Some((mut axis, _)) = places.find_map(|found| found) {
+                        let slot = name[font_axis::KEPT_PREFIX.len()..].parse();
+                        axis.slot = slot.unwrap_or_default();
+                        let said = AttrSpec::with_value(axis.value());
+                        attrs.insert(format!("{}{tag}", font_axis::OF_PREFIX).into(), said);
+                    }
+                    attrs.insert(format!("{}{tag}", font_axis::PREFIX).into(), one);
+                    continue;
+                }
             }
             // A published property's attribute, in AE's words.
             if prim_type == "EssentialProperty" && name == "target_attr" {
@@ -851,6 +1045,26 @@ impl Exporter {
                 attrs.insert(name.into(), spec);
             }
         }
+        for (name, spec) in offsets {
+            if !self.offset_axis(&name, spec, selects_all(tree), &ctx, &mut attrs) {
+                self.unsupported(
+                    "no_ae_equivalent",
+                    path,
+                    Some(&name),
+                    "an offset After Effects' font axis has no one number for",
+                );
+            }
+        }
+        // (More than After Effects has: two people added some at once.)
+        let axes = attrs
+            .keys()
+            .filter(|name| name.starts_with(font_axis::PREFIX));
+        let more = axes.skip(font_axis::MOST).map(|name| name.to_string());
+        for name in more.collect::<Vec<_>>() {
+            attrs.remove(&name);
+            let why = "a text animator of After Effects has eight font axes at most";
+            self.unsupported("no_ae_equivalent", path, Some(&name), why);
+        }
         // How it is drawn, whether it says so or not.
         if aims {
             let said = |a: &str| static_value(tree, a).and_then(Value::as_str);
@@ -888,7 +1102,10 @@ impl Exporter {
             for c in &tree.children {
                 let cty = c.spec.prim_type.as_ref().map_or("", PrimType::as_str);
                 let cpath = format!("{path}/{}", c.name);
-                if cty.is_empty() || cty == "Folder" {
+                if cty.is_empty()
+                    || cty == "Folder"
+                    || (prim_type == "Layer" && c.name == "contents" && cty == "ShapeGroup")
+                {
                     // BAE's layers / masks / effects … folders: the file's untyped containers.
                     children.push(self.prim_in(c, "", &cpath, &ctx, true));
                 } else if prim_type == "TextAnimator" && cty == "TextSelector" {
@@ -904,6 +1121,29 @@ impl Exporter {
                     );
                 }
             }
+        }
+        // Low-level commands can put shapes directly in a group. The renderer
+        // visits those and the contents folder in sibling order. AE has just
+        // one contents list. Build it on the export copy only.
+        if prim_type == "ShapeGroup"
+            && children
+                .iter()
+                .any(|c| c.name != "contents" || c.spec.prim_type.is_some())
+        {
+            avoid_shape_collisions(&mut children);
+            let mut items = Vec::new();
+            for child in children.drain(..) {
+                if child.spec.prim_type.is_none() {
+                    items.extend(child.children);
+                } else {
+                    items.push(child);
+                }
+            }
+            children.push(PrimTree {
+                name: "contents".into(),
+                spec: PrimSpec::default(),
+                children: items,
+            });
         }
         if !selectors.is_empty() {
             children.push(PrimTree {
@@ -1011,6 +1251,9 @@ impl Exporter {
         layout: Layout,
         ctx: &Ctx,
     ) -> Option<(String, AttrSpec)> {
+        if name.starts_with("extension:data:") || name.starts_with("extension:effect:") {
+            return Some((name.to_owned(), spec.clone()));
+        }
         // Only an expression (BAE keeps only what was set): AE's file needs
         // the value under it, the default.
         let mut under = None;
@@ -1046,6 +1289,12 @@ impl Exporter {
         if kept_out_of_ae(prim_type, name) {
             return None;
         }
+        // A font axis, and what is said of it: `aep::font_axes` writes them.
+        if prim_type == "TextAnimator"
+            && (name.starts_with(font_axis::PREFIX) || name.starts_with(font_axis::OF_PREFIX))
+        {
+            return Some((name.to_owned(), self.property(spec, Conv::Same, ctx)));
+        }
         // The animation a 3D model plays: AE has its number.
         if prim_type == "Layer" && name == "model:clip" {
             let chosen = spec.value.as_ref().and_then(Value::as_str).unwrap_or("");
@@ -1064,7 +1313,14 @@ impl Exporter {
             }
         }
         // The mask an effect keeps to (its Compositing Options).
-        if prim_type == "Effect" && name == bae_model::effect::MASK_ATTR {
+        if prim_type == "Effect"
+            && (name == bae_model::effect::MASK_ATTR
+                || name
+                    .strip_prefix(bae_model::effect::MASK_ATTR)
+                    .and_then(|s| s.strip_prefix(':'))
+                    .and_then(|slot| slot.parse::<usize>().ok())
+                    .is_some_and(|slot| slot >= 2))
+        {
             return Some((name.to_owned(), self.property(spec, Conv::Same, ctx)));
         }
         // A pseudo effect's definition: written as its parameters' `pard`. What
@@ -1159,6 +1415,9 @@ impl Exporter {
         if name.starts_with("mesh:") && matches!(layout, Layout::Mesh(_)) {
             return None;
         }
+        if crate::aep::editing(prim_type, name, spec) {
+            return Some((name.to_owned(), spec.clone()));
+        }
         self.unsupported(
             "no_ae_equivalent",
             path,
@@ -1166,6 +1425,60 @@ impl Exporter {
             "AE has no property or setting for this attribute",
         );
         None
+    }
+
+    /// Puts the font axis `name` of BAE up to 0.2.11, an offset from where the text's font is, into
+    /// `attrs` as After Effects' number; whether that is the same: all of the text's fonts are at one
+    /// place on the axis, and nothing else moves it. What is beyond an end of the axis is drawn as
+    /// that end: of characters that are all selected (`all`) that end is the number, but not on the way there.
+    fn offset_axis(
+        &mut self,
+        name: &str,
+        spec: &AttrSpec,
+        all: bool,
+        ctx: &Ctx,
+        attrs: &mut bae_model::AttrMap,
+    ) -> bool {
+        let tag = &name[TEXT_AXIS_PREFIX.len()..];
+        let once = self.text.moved.iter().filter(|moved| *moved == tag).count() == 1;
+        let (Some(place), true, None) = (self.options.place_on_axis, once, &spec.expression) else {
+            return false;
+        };
+        let mut places = self.text.fonts.iter().map(|font| place(font, tag));
+        let Some((mut axis, own)) = places.next().flatten() else {
+            return false;
+        };
+        if !places.all(|other| other.is_some_and(|(_, at)| at == own)) {
+            return false;
+        }
+        let mut out = self.property(spec, Conv::Same, ctx);
+        // (Where the key before is on its way to, and where that ends up.)
+        let mut before: Option<(f64, f64)> = None;
+        let mut put = |value: &mut Value, stays: bool| {
+            let to = own + value.as_f64().unwrap_or_default();
+            let end = to.clamp(axis.min, axis.max);
+            let same =
+                before.is_none_or(|(was, was_end)| (was, to) == (was_end, end) || was_end == end);
+            before = (!stays).then_some((to, end));
+            *value = Value::Float(end);
+            same && (all || to == end)
+        };
+        let mut same = out.value.iter_mut().all(|value| put(value, true));
+        for key in out.keyframes.values_mut() {
+            let stays = key.interp_out == bae_model::Interpolation::Hold;
+            same &= put(&mut key.value, stays);
+        }
+        if !same {
+            return false;
+        }
+        let there = attrs
+            .keys()
+            .filter(|name| name.starts_with(font_axis::PREFIX));
+        axis.slot = there.count() as u8 + 1;
+        let said = AttrSpec::with_value(axis.value());
+        attrs.insert(format!("{}{tag}", font_axis::OF_PREFIX).into(), said);
+        attrs.insert(format!("{}{tag}", font_axis::PREFIX).into(), out);
+        true
     }
 
     /// A property value: converted values, key times in comp time, references followed.
@@ -1181,8 +1494,7 @@ impl Exporter {
             expression: spec.expression.clone(),
         };
         for (t, k) in &spec.keyframes {
-            let mut k = k.clone();
-            k.value = value(self, &k.value);
+            let k = conv.key(k, value(self, &k.value));
             out.keyframes.insert(ctx.key_time(*t), k);
             self.stats[2] += 1;
         }
@@ -1242,8 +1554,9 @@ impl Exporter {
                 .and_then(Value::as_str)
                 .map(str::to_owned)
         };
+        // (Solids and placeholders have none.)
         let kind = attr("kind").unwrap_or_default();
-        if kind != "footage" && kind != "sequence" {
+        if !["footage", "sequence", "vector", "model", "data"].contains(&&*kind) {
             return;
         }
         // The project may only name it, or say where it is from itself.
@@ -1297,6 +1610,51 @@ impl Exporter {
     }
 }
 
+// A group's content("name") looks in its contents folder (find_content
+// in bae-anim). A direct item moved before it must not take over that name.
+fn avoid_shape_collisions(children: &mut [PrimTree]) {
+    fn shown(t: &PrimTree) -> &str {
+        static_value(t, "name")
+            .and_then(Value::as_str)
+            .unwrap_or(&t.name)
+    }
+    let Some(folder) = children
+        .iter()
+        .find(|t| t.name == "contents" && t.spec.prim_type.is_none())
+    else {
+        return;
+    };
+    let mut paths = HashSet::new();
+    let mut names = HashSet::new();
+    for t in &folder.children {
+        paths.insert(t.name.clone());
+        names.insert(shown(t).to_owned());
+    }
+    let mut used_names = names.clone();
+    let mut used_paths = paths.clone();
+    for t in children.iter() {
+        used_names.insert(shown(t).to_owned());
+        used_paths.insert(t.name.clone());
+    }
+    for item in children.iter_mut().filter(|c| c.spec.prim_type.is_some()) {
+        let rename_path = paths.contains(&item.name);
+        let name = shown(item);
+        if names.contains(name) || rename_path {
+            let name = if names.contains(name) {
+                unique(&mut used_names, name)
+            } else {
+                name.to_owned()
+            };
+            item.spec
+                .attrs
+                .insert("name".into(), AttrSpec::with_value(Value::String(name)));
+        }
+        if rename_path {
+            item.name = unique(&mut used_paths, &item.name);
+        }
+    }
+}
+
 /// `name`, or `name_2`, `name_3` … when it is taken.
 fn unique(taken: &mut HashSet<String>, name: &str) -> String {
     let mut n = 1;
@@ -1346,6 +1704,7 @@ mod tests {
         assert!(kept_out_of_ae("Effect", "plugin:version"));
         assert!(kept_out_of_ae("Effect", "aex:controls"));
         assert!(kept_out_of_ae("Fill", bae_model::artwork::FROM));
+        assert!(kept_out_of_ae("Effect", "stabilizer:originalSmoothness"));
         assert!(!kept_out_of_ae("Effect", "state"));
         assert!(!kept_out_of_ae("Effect", "param:0050"));
         assert!(!kept_out_of_ae("Layer", "plugin:id"));
@@ -1409,6 +1768,43 @@ mod tests {
         t
     }
 
+    /// As it is added a selector takes all characters; with anything else set, not all or not wholly.
+    #[test]
+    fn only_a_selector_as_it_was_added_selects_all() {
+        let tree = |children| PrimTree {
+            name: "a".into(),
+            spec: Default::default(),
+            children,
+        };
+        let animator = |selector: &[(&str, AttrSpec)]| {
+            let mut child = tree(Vec::new());
+            for (name, spec) in selector {
+                child.spec.attrs.insert((*name).into(), spec.clone());
+            }
+            tree(vec![child])
+        };
+        let is = |value: Value| AttrSpec::with_value(value);
+        let mut keyed = is(Value::Float(100.0));
+        let key = bae_model::Keyframe::linear(Value::Float(0.0));
+        keyed.keyframes.insert(Time::ZERO, key);
+        assert!(selects_all(&tree(Vec::new())));
+        assert!(selects_all(&animator(&[])));
+        assert!(selects_all(&animator(&[
+            ("end", is(Value::Float(100.0))),
+            ("name", is(Value::String("Range Selector 1".into()))),
+        ])));
+        for (name, spec) in [
+            ("end", is(Value::Float(50.0))),
+            ("amount", is(Value::Float(50.0))),
+            ("end", keyed),
+            ("selector_type", is(Value::Enum("wiggly".into()))),
+            ("mode", is(Value::Enum("subtract".into()))),
+            ("enabled", is(Value::Bool(false))),
+        ] {
+            assert!(!selects_all(&animator(&[(name, spec)])), "{name}");
+        }
+    }
+
     /// Text selectors in AE's places: a Range Selector's range in Index
     /// units, a Wiggly Selector's properties at its top level.
     #[test]
@@ -1455,6 +1851,100 @@ mod tests {
     }
 
     #[test]
+    fn direct_shape_items_survive_aep_save() {
+        use crate::aep;
+        use serde_json::json;
+        let mut items: Vec<_> = (0..12)
+            .map(|i| {
+                json!({
+                    "name": format!("Dot{i}"), "prim_type": "Ellipse",
+                    "attrs": {"size": {"value": {"type": "vec2", "value": [10, 10]}}}
+                })
+            })
+            .collect();
+        items.push(json!({"name":"Paint","prim_type":"Fill"}));
+        let group = json!({"name":"Spots","prim_type":"ShapeGroup","children":items,
+            "attrs":{"transform:rotation":{"keyframes":{
+                "0":{"value":{"type":"float","value":0}},
+                (Time::FLICKS_PER_SECOND.to_string()):{"value":{"type":"float","value":90}}
+            },"expression":{"source":"value + 1"}}}});
+        let st = stage(json!([{"name":"comps","prim_type":"Folder","children":[
+            {"name":"Scene","prim_type":"Comp","children":[{"name":"layers","children":[
+                {"name":"Ink","prim_type":"Layer","attrs":{"kind":{"value":{"type":"enum","value":"shape"}}},
+                 "children":[{"name":"contents","prim_type":"ShapeGroup","children":[group]}]}
+            ]}]}
+        ]}]));
+        let doc = aep::with_ids(export(&st, &Default::default()), None);
+        let bytes = aep::encode(&doc, &|_: &str| None).unwrap();
+        assert_eq!(aep::missing(&doc, &bytes, true), None);
+        let back = aep::read_aep(&bytes, "dots.aep").unwrap();
+        let group = find(&back.prims, "/comps/Scene/layers/Ink/contents/Spots");
+        let inner = find(&group.children, "contents");
+        assert_eq!(inner.children.len(), 13);
+        assert_eq!(inner.children[12].name, "Paint");
+        let rot = group
+            .spec
+            .attrs
+            .values()
+            .find(|a| a.keyframes.len() == 2)
+            .unwrap();
+        assert_eq!(rot.expression.as_ref().unwrap().source, "value + 1");
+        assert!(st.has_prim(&prim_path("/comps/Scene/layers/Ink/contents/Spots/Dot0")));
+    }
+
+    #[test]
+    fn mixed_shape_names_keep_the_expression_target() {
+        use crate::aep;
+        use serde_json::json;
+        let dot = |width: i32| {
+            json!({"name":"Dot","prim_type":"Ellipse",
+            "attrs":{"size":{"value":{"type":"vec2","value":[width,12]}}}})
+        };
+        let expr = r#"content("Spots").content("Dot").size"#;
+        let items = json!([dot(18), {"name":"contents","prim_type":"Folder","children":[dot(44)]},
+            {"name":"Probe","prim_type":"Ellipse","attrs":{"size":{
+                "value":{"type":"vec2","value":[10,10]},"expression":{"source":expr}}}}]);
+        let st = stage(json!([{"name":"comps","prim_type":"Folder","children":[
+            {"name":"Scene","prim_type":"Comp","children":[{"name":"layers","children":[
+                {"name":"Ink","prim_type":"Layer","attrs":{"kind":{"value":{"type":"enum","value":"shape"}}},
+                 "children":[{"name":"contents","children":[
+                    {"name":"Spots","prim_type":"ShapeGroup","children":items}
+                 ]}]}
+            ]}]}
+        ]}]));
+        let doc = aep::with_ids(export(&st, &Default::default()), None);
+        let bytes = aep::encode(&doc, &|_: &str| None).unwrap();
+        let back = aep::read_aep(&bytes, "mixed.aep").unwrap();
+        let group = find(
+            &back.prims,
+            "/comps/Scene/layers/Ink/contents/Spots/contents",
+        );
+        assert_eq!(group.children.len(), 3);
+        let shown = |i: usize| {
+            static_value(&group.children[i], "name")
+                .unwrap()
+                .as_str()
+                .unwrap()
+        };
+        assert_ne!(shown(0), "Dot");
+        assert_eq!(shown(1), "Dot");
+        assert!(
+            group.children[1]
+                .spec
+                .attrs
+                .values()
+                .any(|a| a.value == Some(Value::Vec2([44., 12.])))
+        );
+        assert!(
+            group.children[2]
+                .spec
+                .attrs
+                .values()
+                .any(|a| a.expression.as_ref().is_some_and(|e| e.source == expr))
+        );
+    }
+
+    #[test]
     fn a_bae_project_in_ae_words() {
         let sec = Time::FLICKS_PER_SECOND;
         let st = stage(serde_json::json!([
@@ -1485,7 +1975,7 @@ mod tests {
             &st,
             &ExportOptions {
                 output_dir: Some(abs("/media/out")),
-                project_dir: None,
+                ..Default::default()
             },
         );
         let comp = find(&doc.prims, "/comps/Main");
@@ -1527,6 +2017,48 @@ mod tests {
             Some("../shots/clip.mov")
         );
         assert_eq!(doc.assets[0].prim, "/assets/clip");
+    }
+
+    /// The project names its footage `local:…` where it says how to get there from itself:
+    /// AE is told the path, whatever the file is (an Illustrator file was missing in AE).
+    #[test]
+    fn ae_is_told_where_every_file_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path().join("shot").join("Film.bae");
+        let footage = tmp.path().join("shot").join("footage");
+        std::fs::create_dir_all(&footage).unwrap();
+        for (kind, name) in [
+            ("footage", "clip.mov"),
+            ("vector", "board.ai"),
+            ("model", "box.glb"),
+            ("data", "table.csv"),
+        ] {
+            let file = footage.join(name);
+            std::fs::write(&file, name).unwrap();
+            let text =
+                |value: &str| serde_json::json!({"value": {"type": "string", "value": value}});
+            let st = stage(serde_json::json!([
+                {"name": "assets", "prim_type": "Folder", "children": [
+                    {"name": "item", "prim_type": "Asset", "attrs": {
+                        "kind": {"value": {"type": "enum", "value": kind}},
+                        "file:relative": text(&format!("../footage/{name}")),
+                        "file:original": text(&format!("local:0123456789abcdef/{name}"))}}]}
+            ]));
+            let doc = export(
+                &st,
+                &ExportOptions {
+                    output_dir: Some(tmp.path().join("for_ae")),
+                    project_dir: Some(project.clone()),
+                    ..Default::default()
+                },
+            );
+            let item = find(&doc.prims, "/assets/item");
+            let says = |attr: &str| static_value(item, attr).and_then(Value::as_str);
+            assert_eq!(says("file:original"), Some(&*slashes(&file)), "{kind}");
+            let relative = format!("../shot/footage/{name}");
+            assert_eq!(says("file:relative"), Some(&*relative), "{kind}");
+            assert!(!doc.assets[0].missing, "{kind}");
+        }
     }
 
     #[test]

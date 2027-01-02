@@ -23,11 +23,9 @@
 //!   its character, mode Difference (so counters cut holes), placed where the
 //!   glyphs are in the comp at that time (parents included).
 
-use std::collections::BTreeMap;
-
 use bae_model::{
-    AttrSpec, Command, CommandError, LayerKind, Place, PrimPath, PrimSpec, PrimTree, PrimType,
-    Specifier, Stage, Time, Transaction, Value,
+    AttrSpec, ColdCollect, Command, CommandError, LayerKind, Place, PrimPath, PrimSpec, PrimTree,
+    PrimType, Specifier, Stage, Time, Transaction, Value,
 };
 use bae_text::{CharOutline, FontSystem};
 use bae_vector::kurbo::{Affine, BezPath};
@@ -150,7 +148,7 @@ fn prim(name: &str, ty: PrimType, attrs: Vec<(&str, Value)>, children: Vec<PrimT
             attrs: attrs
                 .into_iter()
                 .map(|(k, v)| (k.to_owned(), AttrSpec::with_value(v)))
-                .collect::<BTreeMap<_, _>>()
+                .cold_map()
                 .into(),
             references: Vec::new(),
         },
@@ -208,41 +206,47 @@ fn char_group(c: &CharOutline, text: &str, prim_name: String) -> PrimTree {
             Vec::new(),
         ));
     }
-    let fill = c.paint.fill.map(|color| {
-        let name = format!("{} 1", local("Fill"));
-        prim(
-            &unique(&mut names, &name),
-            PrimType::FILL,
-            vec![("name", Value::String(name)), ("color", rgba(color))],
-            Vec::new(),
-        )
-    });
-    let stroke = c.paint.stroke.map(|s| {
-        let name = format!("{} 1", local("Stroke"));
-        let join = match s.join {
-            bae_vector::paint::LineJoin::Miter => "miter",
-            bae_vector::paint::LineJoin::Round => "round",
-            bae_vector::paint::LineJoin::Bevel => "bevel",
-        };
-        prim(
-            &unique(&mut names, &name),
-            PrimType::STROKE,
-            vec![
-                ("name", Value::String(name)),
-                ("color", rgba(s.color)),
-                ("width", Value::Float(s.width)),
-                ("line_join", Value::Enum(join.into())),
-                // AE gives the shape 4, though it draws the text with 2.5.
-                ("miter_limit", Value::Float(4.0)),
-            ],
-            Vec::new(),
-        )
-    });
+    // Both are there; the one the character does without is off, in AE's colors (26.2.1).
+    let off = |on: bool| (!on).then_some(("enabled", Value::Bool(false)));
+    let (has_fill, has_stroke) = (c.paint.fill.is_some(), c.paint.stroke.is_some());
+    let name = format!("{} 1", local("Fill"));
+    let color = c.paint.fill.map_or(rgba([0.922, 0.922, 0.922, 1.0]), rgba);
+    let mut attrs = vec![("name", Value::String(name.clone())), ("color", color)];
+    attrs.extend(off(has_fill));
+    let fill = prim(
+        &unique(&mut names, &name),
+        PrimType::FILL,
+        attrs,
+        Vec::new(),
+    );
+    let name = format!("{} 1", local("Stroke"));
+    let join = match c.paint.stroke.map(|s| s.join) {
+        None | Some(bae_vector::paint::LineJoin::Miter) => "miter",
+        Some(bae_vector::paint::LineJoin::Round) => "round",
+        Some(bae_vector::paint::LineJoin::Bevel) => "bevel",
+    };
+    let (color, width) =
+        (c.paint.stroke).map_or(([0.0, 0.0, 0.0, 1.0], 2.0), |s| (s.color, s.width));
+    let mut attrs = vec![
+        ("name", Value::String(name.clone())),
+        ("color", rgba(color)),
+        ("width", Value::Float(width)),
+        ("line_join", Value::Enum(join.into())),
+        // AE gives the shape 4, though it draws the text with 2.5.
+        ("miter_limit", Value::Float(4.0)),
+    ];
+    attrs.extend(off(has_stroke));
+    let stroke = prim(
+        &unique(&mut names, &name),
+        PrimType::STROKE,
+        attrs,
+        Vec::new(),
+    );
     // Items listed first are drawn on top.
-    if c.paint.stroke_over_fill {
-        items.extend(stroke.into_iter().chain(fill));
+    if c.paint.stroke_over_fill || !has_stroke || !has_fill {
+        items.extend([stroke, fill]);
     } else {
-        items.extend(fill.into_iter().chain(stroke));
+        items.extend([fill, stroke]);
     }
     prim(
         &prim_name,
@@ -386,6 +390,12 @@ pub struct CreateShapesFromText;
 
 impl Command for CreateShapesFromText {
     type Params = OutlinesParams;
+    bae_model::read_command_params!(OutlinesParams {
+        layers,
+        time = default,
+        chars = default,
+        label = default,
+    });
     type Output = OutlinesOutput;
     const ID: &'static str = "text.create_shapes";
     const TITLE: &'static str = "Create Outlines";
@@ -429,6 +439,12 @@ pub struct CreateMasksFromText;
 
 impl Command for CreateMasksFromText {
     type Params = OutlinesParams;
+    bae_model::read_command_params!(OutlinesParams {
+        layers,
+        time = default,
+        chars = default,
+        label = default,
+    });
     type Output = OutlinesOutput;
     const ID: &'static str = "text.create_masks";
     const TITLE: &'static str = "Create Outlines";
@@ -505,6 +521,7 @@ const ANIMATOR_3D: &[(&str, f64)] = &[
 
 impl Command for PerCharacter3d {
     type Params = PerCharacter3dParams;
+    bae_model::read_command_params!(PerCharacter3dParams { layers, enabled = default });
     type Output = OutlinesOutput;
     const ID: &'static str = "text.per_character_3d";
     const TITLE: &'static str = "Toggle Per-character 3D";
@@ -527,6 +544,21 @@ impl Command for PerCharacter3d {
             .unwrap_or_else(|| !texts.iter().all(|l| per_character_3d(tx.stage(), l)));
         for layer in &texts {
             if on {
+                // Where there is a Rotation, X and Y Rotation come to it (AE 26.2.1).
+                let before = per_character_3d(tx.stage(), layer);
+                for animator in crate::text_animators::animators_of(tx.stage(), layer) {
+                    let has = |stage: &Stage, attr: &str| {
+                        query::attr_spec(stage, &animator, attr).is_some()
+                    };
+                    if before || !has(tx.stage(), "animator:rotation") {
+                        continue;
+                    }
+                    for attr in crate::text_animators::TURNS {
+                        if !has(tx.stage(), attr) {
+                            set(tx, &animator, attr, Value::Float(0.0))?;
+                        }
+                    }
+                }
                 set(tx, layer, "three_d", Value::Bool(true))?;
                 set(tx, layer, PER_CHAR_3D, Value::Bool(true))?;
                 continue;
@@ -537,7 +569,7 @@ impl Command for PerCharacter3d {
             write_attr(tx, layer, PER_CHAR_3D, AttrSpec::default())?;
             for animator in crate::text_animators::animators_of(tx.stage(), layer) {
                 // X and Y Rotation go too (AE).
-                for attr in ["animator:rotation_x", "animator:rotation_y"] {
+                for attr in crate::text_animators::TURNS {
                     if query::attr_spec(tx.stage(), &animator, attr).is_some() {
                         write_attr(tx, &animator, attr, AttrSpec::default())?;
                     }
@@ -658,7 +690,7 @@ mod tests {
             .iter()
             .map(|g| query::display_name_of(stage, g))
             .collect();
-        assert_eq!(items, ["i", "i", "Merge Paths 1", "Fill 1"]);
+        assert_eq!(items, ["i", "i", "Merge Paths 1", "Stroke 1", "Fill 1"]);
         // The paths are the glyphs where the text draws them: "i" right of "A".
         let path_x = |g: &PrimPath| -> f64 {
             let first = stage.children(&g.child("contents").unwrap())[0].clone();
@@ -725,5 +757,84 @@ mod tests {
             Some(Value::Bool(true)),
             "AE keeps the layer 3D"
         );
+    }
+
+    /// X and Y Rotation of an animator: one alone, and what the switch does with them, as
+    /// in AE 26.2.1.
+    #[test]
+    fn x_and_y_rotation_come_and_go_with_per_character_3d() {
+        let (mut fx, _, text) = stage_with_text("xy");
+        let add = |fx: &mut Fx, of: &str, path: &PrimPath, property: &str| {
+            let what = if of == "layers" {
+                json!([path])
+            } else {
+                json!(path)
+            };
+            let out = fx.run("text.animate", json!({of: what, "property": property}));
+            PrimPath::new(out["animators"][0].as_str().unwrap()).unwrap()
+        };
+        let turns = |fx: &Fx, animator: &PrimPath| {
+            [
+                "animator:rotation_x",
+                "animator:rotation_y",
+                "animator:rotation",
+            ]
+            .map(|attr| {
+                query::attr_spec(&fx.stage, animator, attr)
+                    .and_then(|spec| spec.value.as_ref()?.as_f64())
+            })
+        };
+        let switch = |fx: &mut Fx, on: bool| {
+            fx.run(
+                "text.per_character_3d",
+                json!({"layers": [text], "enabled": on}),
+            );
+        };
+        // Each alone, without Per-character 3D as well.
+        let one = add(&mut fx, "layers", &text, "rotation_x");
+        assert_eq!(turns(&fx, &one), [Some(0.0), None, None]);
+        let two = add(&mut fx, "layers", &text, "rotation");
+        assert_eq!(turns(&fx, &two), [None, None, Some(0.0)]);
+        let set = |fx: &mut Fx, attr: &str, v: f64| {
+            let value = json!({"type": "float", "value": v});
+            fx.run(
+                "attr.set",
+                json!({"path": two, "attr": attr, "value": value}),
+            );
+        };
+        set(&mut fx, "animator:rotation", 25.0);
+        // On: both come where there is a Rotation, and only there.
+        switch(&mut fx, true);
+        assert_eq!(turns(&fx, &one), [Some(0.0), None, None]);
+        assert_eq!(turns(&fx, &two), [Some(0.0), Some(0.0), Some(25.0)]);
+        // One there already stays as it is.
+        set(&mut fx, "animator:rotation_x", 40.0);
+        switch(&mut fx, true);
+        assert_eq!(turns(&fx, &two), [Some(40.0), Some(0.0), Some(25.0)]);
+        // Off: they go for good, back on they are at 0.
+        switch(&mut fx, false);
+        assert_eq!(turns(&fx, &one), [None; 3]);
+        assert_eq!(turns(&fx, &two), [None, None, Some(25.0)]);
+        switch(&mut fx, true);
+        assert_eq!(turns(&fx, &two), [Some(0.0), Some(0.0), Some(25.0)]);
+        // A value of one of them turns the switch on, 0 as well; of the third it does not.
+        switch(&mut fx, false);
+        let set_at = |fx: &mut Fx, animator: &PrimPath, attr: &str| {
+            let value = json!({"type": "float", "value": 0.0});
+            let params = json!({"path": animator, "attr": attr, "time": 0, "value": value});
+            fx.run("attr.set_at", params);
+            per_character_3d(&fx.stage, &text)
+        };
+        assert!(!set_at(&mut fx, &two, "animator:rotation"));
+        let three = add(&mut fx, "layers", &text, "rotation_y");
+        assert!(!per_character_3d(&fx.stage, &text));
+        assert!(set_at(&mut fx, &three, "animator:rotation_y"));
+        // The menu's Rotation is all three there, `rotation_z` that one.
+        let three = add(&mut fx, "layers", &text, "rotation");
+        assert_eq!(turns(&fx, &three), [Some(0.0); 3]);
+        let four = add(&mut fx, "layers", &text, "rotation_z");
+        assert_eq!(turns(&fx, &four), [None, None, Some(0.0)]);
+        assert_eq!(add(&mut fx, "animator", &four, "rotation_y"), four);
+        assert_eq!(turns(&fx, &four), [None, Some(0.0), Some(0.0)]);
     }
 }

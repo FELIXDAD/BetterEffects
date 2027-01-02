@@ -28,10 +28,43 @@ pub const VIEW_OVERLAY: i64 = 2;
 pub const VIEW_COLOR: u32 = 50_008;
 /// Refine Edge X-ray: the refined region shows its matte in grey (`Bool`).
 pub const XRAY: u32 = 50_009;
-/// A mode per STROKES segment. 0 (also absent) is Object Matte, 1 is
-/// the exact Selection Brush and 2 is local Quick Selection.
+/// One mode per STROKES segment. Old readers interpret every mode except
+/// 1 and 2 as Object Matte (originally 0 or absent).
 pub const STROKE_MODES: u32 = 50_010;
+pub const SELECTION_BRUSH: f64 = 1.;
+pub const QUICK_SELECTION: f64 = 2.;
+/// Object Matte with motion constraints.
+pub const KEEPS_NEAR: f64 = 3.;
 pub const SEGMENT_SHADER: &str = include_str!("segment.wgsl");
+
+const TAG_MASK: u64 = (1 << 20) - 1;
+const TRACKING_TAG: u64 = 0xbae18;
+
+/// Only for newly drawn segments. Keep modes 1 and 2 exact for older readers.
+/// They copy the signed f64 radius intact when trimming or saving, so the tag
+/// stays with its segment. It sits below the precision of the GPU radius.
+pub fn stroke_radius(mode: f64, radius: f64) -> f64 {
+    if ![SELECTION_BRUSH, QUICK_SELECTION].contains(&mode) {
+        return radius;
+    }
+    let bits = (radius.to_bits() & !TAG_MASK) | TRACKING_TAG;
+    let tagged = f64::from_bits(bits);
+    if tagged as f32 == radius as f32 {
+        tagged
+    } else {
+        // An exact f32 midpoint rounded down. Put the tag just below it.
+        f64::from_bits(bits - (TAG_MASK + 1))
+    }
+}
+
+/// Untagged Selection Brush and Quick Selection strokes retain their original
+/// propagation. Never interpret radius bits on ordinary or refine strokes.
+#[inline]
+pub fn carries_correction(mode: f64, radius: f64) -> bool {
+    mode == KEEPS_NEAR
+        || ([SELECTION_BRUSH, QUICK_SELECTION].contains(&mode)
+            && radius.to_bits() & TAG_MASK == TRACKING_TAG)
+}
 
 /// Consecutive segments preserve pen order and the source time of each seed.
 /// Layout: layer time in flicks, signed brush radius, start.xy, end.xy.
@@ -48,6 +81,27 @@ pub fn segments(value: Option<&Value>) -> &[[f64; SEGMENT_LEN]] {
         Some(Value::FloatList(data)) => data.as_chunks().0,
         _ => &[],
     }
+}
+
+/// Whether a base frame is still selected as in 0.2.17: it has strokes of
+/// Object Matte, and none was drawn there since.
+pub fn selects_as_before(
+    span: Option<&Value>,
+    strokes: Option<&Value>,
+    modes: Option<&Value>,
+) -> bool {
+    let modes = match modes {
+        Some(Value::FloatList(v)) => v.as_slice(),
+        _ => &[],
+    };
+    spans(span, strokes).iter().any(|span| {
+        let mut drawn = (segments(strokes).iter().enumerate())
+            .filter(|(_, s)| s[0] as i64 == span.base.0 && s[1] > 0.)
+            .map(|(i, _)| modes.get(i).copied().unwrap_or(0.))
+            .filter(|mode| [0., KEEPS_NEAR].contains(mode))
+            .peekable();
+        drawn.peek().is_some() && drawn.all(|mode| mode != KEEPS_NEAR)
+    })
 }
 
 /// Endpoints of a single span, including the legacy encoding. Multiple
@@ -149,6 +203,57 @@ pub const FILL_SHADER: &str = include_str!("fill.wgsl");
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signed_radii_keep_the_legacy_gpu_width_and_only_new_strokes_are_tagged() {
+        let check = |radius: f64| {
+            assert_eq!(stroke_radius(KEEPS_NEAR, radius), radius);
+            for mode in [SELECTION_BRUSH, QUICK_SELECTION] {
+                assert!(!carries_correction(mode, radius));
+                let tagged = stroke_radius(mode, radius);
+                assert!(carries_correction(mode, tagged));
+                assert_eq!(tagged as f32, radius as f32);
+                assert_eq!(stroke_radius(mode, tagged), tagged);
+                assert!(!carries_correction(0., tagged));
+            }
+        };
+        let mut state = 1_u64;
+        for _ in 0..10_000 {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            let exponent = 1022 + state % 12;
+            let radius = f64::from_bits((exponent << 52) | (state >> 12));
+            check(radius);
+            check(-radius);
+        }
+        for radius in [0.5, 10.5, 1. + f64::from(f32::EPSILON) / 2.] {
+            check(radius);
+            check(-radius);
+        }
+    }
+
+    #[test]
+    fn one_more_stroke_on_the_base_frame_renews_the_selection() {
+        let base = |modes: &[f64], times: &[i64]| {
+            let mut data = Vec::new();
+            for time in times {
+                append_stroke(&mut data, Time(*time), 3., &[[2., 1.]]);
+            }
+            let modes = Value::FloatList(modes.to_vec());
+            selects_as_before(None, Some(&Value::FloatList(data)), Some(&modes))
+        };
+        assert!(base(&[], &[5]) && base(&[0., 0.], &[5, 5]));
+        assert!(!base(&[KEEPS_NEAR], &[5]) && !base(&[0., KEEPS_NEAR], &[5, 5]));
+        // A correction on a later frame leaves the first selection as it was; the exact
+        // brush and Quick Selection are as ever.
+        assert!(base(&[0., KEEPS_NEAR], &[5, 7]));
+        assert!(!base(&[], &[]));
+        for mode in [SELECTION_BRUSH, QUICK_SELECTION] {
+            assert!(!base(&[mode], &[5]));
+            assert!(base(&[0., mode], &[5, 5]));
+        }
+    }
 
     #[test]
     fn legacy_range_uses_the_first_stroke_as_its_base() {

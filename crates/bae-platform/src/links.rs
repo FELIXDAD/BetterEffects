@@ -1,0 +1,115 @@
+//! Where BAE is on the web. Every address the program opens is made from these, and the
+//! front page (README.md) has the same ones (`the_front_page_has_the_same_links`).
+
+/// The project: its code, issues and releases. (GitHub leads the addresses that 0.2.6 and older
+/// versions have here, as long as no new repository takes the name in them.)
+pub const REPOSITORY: &str = "https://github.com/FELIXDAD/BetterEffects";
+/// Whether rimlight.studio has the downloads. With `false` nothing in BAE names it as a place
+/// to get BAE from, and nobody asks it for new versions: this is all there is to change.
+const SITE_HAS_DOWNLOADS: bool = true;
+/// The downloads at the maker's own site, where it has them.
+pub const DOWNLOADS: Option<&str> = match SITE_HAS_DOWNLOADS {
+    true => Some("https://rimlight.studio/docs/bae/#download"),
+    false => None,
+};
+/// The same releases as at GitHub, for a BAE that brings itself up to date where GitHub cannot
+/// be reached.
+pub const OTHER_RELEASES: Option<&str> = match SITE_HAS_DOWNLOADS {
+    true => Some("https://rimlight.studio/bae/releases"),
+    false => None,
+};
+/// The license, as the project has it.
+pub const LICENSE: &str = "https://github.com/FELIXDAD/BetterEffects/blob/main/LICENSE";
+/// The maker's own site. (Their other pages: `MAKER` in `apps/bae/src/ui/about.rs`.)
+pub const SITE: &str = "https://rimlight.studio/";
+/// What BAE is, shown in a few minutes (Bilibili, in Chinese).
+pub const VIDEO: &str = "https://www.bilibili.com/video/BV1cbSGz1EgS";
+/// A BAE user group. About lists the groups in this order.
+pub struct QqGroup {
+    pub name: &'static str,
+    pub number: &'static str,
+    pub join: &'static str,
+}
+
+pub const QQ_GROUPS: [QqGroup; 2] = [
+    QqGroup {
+        name: "BAE 交流 2 群",
+        number: "619894043",
+        join: "https://qm.qq.com/q/HYsLePH8US",
+    },
+    QqGroup {
+        name: "BAE 交流 1 群",
+        number: "1141870662",
+        join: "https://qm.qq.com/q/wgpptdayJM",
+    },
+];
+
+/// How a plug-in is handed in to the plug-in market: the guide in the language with this BCP 47
+/// tag, or in English where nobody translated it.
+pub fn plug_in_guide(tag: &str) -> String {
+    let file = match tag {
+        "zh-CN" => "market.md",
+        _ => "market.en.md",
+    };
+    format!("{REPOSITORY}/blob/main/docs/plugins/{file}")
+}
+
+/// The downloads at GitHub, of `version` (what is new in it is there, too) or the newest one.
+pub fn github_downloads(version: Option<&str>) -> String {
+    match version {
+        Some(version) => format!("{REPOSITORY}/releases/tag/v{version}"),
+        None => format!("{REPOSITORY}/releases/latest"),
+    }
+}
+
+/// A new issue with `text` in it, for the user to go on with. Nothing is sent before they do.
+pub fn new_issue(text: &str) -> String {
+    let mut url = format!("{REPOSITORY}/issues/new?body=");
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                url.push(char::from(byte));
+            }
+            _ => url.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    url
+}
+
+/// A page of the documentation, `path` in `docs/`.
+pub fn docs(path: &str) -> String {
+    format!("{REPOSITORY}/blob/dev/docs/{path}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_front_page_has_the_same_links() {
+        let page = include_str!("../../../README.md");
+        for link in [REPOSITORY, SITE, VIDEO] {
+            assert!(page.contains(link), "README.md has no {link}");
+        }
+        for group in QQ_GROUPS {
+            let badge = page.lines().find(|line| line.contains(group.join)).unwrap();
+            assert!(
+                badge.contains(group.name) && badge.contains(group.number),
+                "{badge}"
+            );
+        }
+        if let Some(downloads) = DOWNLOADS {
+            for readme in [page, include_str!("../../../README.en.md")] {
+                assert!(readme.contains(&format!("]({downloads})")));
+            }
+        }
+        assert!(LICENSE.starts_with(REPOSITORY));
+    }
+
+    #[test]
+    fn an_issue_begins_with_its_text() {
+        let url = new_issue("a b&c=100 %\n系统");
+        let text = url.split_once("?body=").unwrap().1;
+        assert_eq!(text, "a%20b%26c%3D100%20%25%0A%E7%B3%BB%E7%BB%9F");
+    }
+}

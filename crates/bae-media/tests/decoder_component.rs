@@ -4,6 +4,34 @@
 use bae_media::{AudioSource, FileAudio, FrameRequest, MediaFormats, OpenOptions, component};
 use std::path::{Path, PathBuf};
 
+#[test]
+fn h264_422_10_suggests_the_decoder_before_transcoding() {
+    let error = bae_media::MediaError::UnsupportedH264422TenBit;
+    assert!(error.needs_component());
+    assert!(error.to_string().contains("decoder component"));
+}
+
+#[test]
+#[cfg(not(target_vendor = "apple"))]
+#[ignore = "requires the optional decoder component"]
+fn h264_422_10_preserves_alternating_chroma_rows() {
+    assert!(component::installed());
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/h264-422-10-rows.mp4");
+    let mut source = MediaFormats::builtin()
+        .open(&path, &OpenOptions::default())
+        .unwrap();
+    let frame = source.decode_cpu(&FrameRequest::new(0)).unwrap();
+    assert_eq!(frame.format, bae_media::PixelFormat::Rgba16);
+    assert_eq!((frame.width, frame.height), (128, 64));
+    for y in 0..frame.height {
+        for x in 0..frame.width {
+            let [r, g, b, _] = frame.pixel_f32(x, y);
+            let (on, off) = if y % 2 == 0 { (r, b) } else { (b, r) };
+            assert!(on > 0.94 && g < 0.06 && off < 0.06, "pixel {x},{y}");
+        }
+    }
+}
+
 fn samples() -> PathBuf {
     assert!(
         component::installed(),
@@ -29,7 +57,6 @@ fn component_decodes_video_seeks_and_sound() {
     check_samples(&[
         "4444.mov",
         "4444xq.mov",
-        "anim.gif",
         "animation.mov",
         "av1.mkv",
         "avc422.mp4",
@@ -185,7 +212,7 @@ fn decoder_planes_match_cpu() {
 fn movie_decoder_selection_at_open() {
     let root = PathBuf::from(std::env::var_os("BAE_DECODER_SAMPLES").unwrap());
     let formats = MediaFormats::builtin();
-    for name in ["cfhd.mov", "dnxhd.mov", "dnxhr.mov", "av1.mkv", "anim.gif"] {
+    for name in ["cfhd.mov", "dnxhd.mov", "dnxhr.mov", "av1.mkv"] {
         let result = formats.open(&root.join(name), &OpenOptions::default());
         if !component::installed() && result.is_err() {
             assert!(

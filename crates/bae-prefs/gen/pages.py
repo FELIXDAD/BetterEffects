@@ -1,6 +1,6 @@
 """Generates crates/bae-prefs/src/pages.rs from R1's AE 26 Preferences data.
 
-    python3 -I crates/bae-prefs/gen/pages.py [docs/reference/ae/ui/preferences-dialog.json]
+    python3 -I crates/bae-prefs/gen/pages.py [--check] [docs/reference/ae/ui/preferences-dialog.json]
 
 Every control becomes an item of `PAGES` (keys are `<page>.<control id>`), and
 every English label with its Chinese text goes into `ZH`. Hand-made adaptations
@@ -8,12 +8,13 @@ every English label with its Chinese text goes into `ZH`. Hand-made adaptations
 dynamic defaults) are listed below.
 """
 
+import argparse
 import json
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-SRC = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "docs/reference/ae/ui/preferences-dialog.json"
+SRC = ROOT / "docs/reference/ae/ui/preferences-dialog.json"
 OUT = ROOT / "crates/bae-prefs/src/pages.rs"
 
 # Read-only path displays become path values; their Choose button asks the host.
@@ -35,8 +36,78 @@ BAE_ITEMS = {
     "appearance": (
         'Item::P(choice("appearance.language", "Language / 语言", '
         '&[Opt::new("system", "Follow System"), Opt::new("zh-CN", "简体中文"), Opt::new("en", "English")], '
-        '"system", Style::Dropdown))',
-        {"Language / 语言": "语言 / Language", "Follow System": "跟随系统", "简体中文": "简体中文", "English": "English"},
+        '"system", Style::Dropdown)), '
+        'Item::P(choice("appearance.interface_size", "Interface Size", '
+        '&[Opt::new("auto", "Automatic (Follow System)"), '
+        + ', '.join(f'Opt::new("{n}", "{n}%")' for n in (90, 100, 110, 125, 150, 175, 200))
+        + '], "auto", Style::Dropdown).hint("Scales the interface relative to the system. Native menus, title bars and separate plug-in windows keep their system size."))',
+        {
+            "Language / 语言": "语言 / Language", "Follow System": "跟随系统", "简体中文": "简体中文", "English": "English",
+            "Interface Size": "界面大小", "Automatic (Follow System)": "自动（跟随系统）",
+            "Scales the interface relative to the system. Native menus, title bars and separate plug-in windows keep their system size.":
+                "在系统缩放的基础上调整界面大小。原生菜单、系统标题栏和插件独立窗口仍跟随系统。",
+            "This window fits up to {size}%. Enlarge it to use the selected size.":
+                "当前窗口最多能显示 {size}%。放大窗口后会恢复所选大小。",
+        },
+    ),
+    # How much of the computer BAE takes (`bae_gpu::level`), and who has the graphics card's
+    # memory. One line each; what needs more words says them under the pointer.
+    "memory_cpu": (
+        'Item::Group("Performance", &['
+        'Item::Row(&[Item::P(choice("memory_cpu.performance_level", "Performance Level:", '
+        '&[Opt::new("auto", "Automatic"), Opt::new("low", "Low"), Opt::new("medium", "Medium"), '
+        'Opt::new("high", "High"), Opt::new("very_high", "Very High"), Opt::new("ultra", "Ultra"), '
+        'Opt::new("custom", "Custom")], "auto", Style::Dropdown)), '
+        'Item::Info("Previews and speed only", "")]), '
+        'Item::Row(&[Item::P(graphics_card("memory_cpu.graphics_card", "Graphics Card:")), '
+        'Item::Info("After a restart", "")]), '
+        'Item::Preview("graphics_memory"), '
+        'Item::Fold("Details", &['
+        'Item::P(int("memory_cpu.max_gpu_memory_percent", "Maximum GPU Memory:", 80, 20, 95).unit("%")'
+        '.hint("The bar shows actual use, while the preview budget depends on available graphics memory and the performance level.")), '
+        'Item::P(int("memory_cpu.preview_cache_mib", "GPU Preview Cache:", 512, 0, 32768).unit("MB")'
+        '.hint("Graphics memory kept for layers that are drawn already")), '
+        'Item::P(choice("memory_cpu.play_size", "Size While Playing:", '
+        '&[Opt::new("full", "As in the Viewer"), Opt::new("hd", "Up to 1920 × 1080"), Opt::new("half_hd", "Up to 960 × 540")], '
+        '"full", Style::Dropdown).hint("Larger comps are drawn smaller while they play")), '
+        'Item::P(int("memory_cpu.frames_at_once", "Frames at Once:", 3, 1, 3)'
+        '.hint("Frames of an export that are drawn at the same time")), '
+        'Item::P(int("memory_cpu.plug_in_processes", "Plug-in Processes:", 8, 1, 8)'
+        '.hint("Processes one plug-in may draw in at the same time")), '
+        'Item::P(int("memory_cpu.movie_decoders", "Movie Decoders:", 6, 1, 6)'
+        '.hint("Places in one movie that are read at the same time"))])])',
+        {
+            "Performance": "性能",
+            "Performance Level:": "性能档位:",
+            "Automatic": "自动",
+            "Low": "低",
+            "Medium": "中",
+            "High": "高",
+            "Very High": "超高",
+            "Ultra": "极致",
+            "Custom": "自定义",
+            "now: {level}": "现在是：{level}",
+            "Previews and speed only": "只影响预览和速度，导出都一样",
+            "Graphics Card:": "显卡:",
+            "After a restart": "重启生效",
+            "GPU Memory:": "显存:",
+            "Details": "细项",
+            "Maximum GPU Memory:": "最大显存占用:",
+            "The bar shows actual use, while the preview budget depends on available graphics memory and the performance level.": "上方显示实际占用，预览预算还受可用显存和性能档位影响。",
+            "GPU Preview Cache:": "显存预览缓存:",
+            "Graphics memory kept for layers that are drawn already": "显存里至少留多少给画好的图层",
+            "Size While Playing:": "播放时画面:",
+            "As in the Viewer": "和查看器一样",
+            "Up to 1920 × 1080": "最大 1920 × 1080",
+            "Up to 960 × 540": "最大 960 × 540",
+            "Larger comps are drawn smaller while they play": "更大的合成，播放时缩小了画",
+            "Frames at Once:": "同时画几帧:",
+            "Frames of an export that are drawn at the same time": "导出时一起画的帧数",
+            "Plug-in Processes:": "插件进程:",
+            "Processes one plug-in may draw in at the same time": "一个插件最多开几个进程一起画",
+            "Movie Decoders:": "影片解码器:",
+            "Places in one movie that are read at the same time": "一个影片最多同时读几处",
+        },
     ),
 }
 
@@ -48,7 +119,7 @@ BAE_PAGES = [
         'Item::Table("BAE looks for plug-ins and scripts in these folders, the first first:", '
         '&["Folder", "What", "Found", "Whose"]), '
         'Item::Row(&[Item::Button("folders.add", "Add Folder..."), Item::Button("folders.remove", "Remove"), '
-        'Item::Button("folders.open", "Open Folder"), Item::Button("folders.again", "Search Again")]), '
+        'Item::Button("folders.open", "Open Folder"), Item::Button("folders.again", "Search Again")]), Item::Button("folders.failures", "Manage Installed Plug-ins..."), '
         'Item::Info("A folder you add can hold plug-ins and scripts, or be an After Effects that was copied here: '
         'then its Plug-ins, Scripts and Presets are used.", ""), '
         'Item::Info("Plug-ins with an installer (Sapphire, Red Giant) have to be installed with it: '
@@ -59,6 +130,7 @@ BAE_PAGES = [
             "Folder": "文件夹", "What": "内容", "Found": "找到", "Whose": "来源",
             "Add Folder...": "添加文件夹...", "Remove": "移除", "Open Folder": "打开文件夹",
             "Search Again": "重新查找",
+            "Manage Installed Plug-ins...": "管理已安装的插件…",
             "A folder you add can hold plug-ins and scripts, or be an After Effects that was copied here: "
             "then its Plug-ins, Scripts and Presets are used.":
                 "添加的文件夹里可以放插件和脚本；也可以选拷贝过来的 AE 主文件夹，会用它里面的 Plug-ins、Scripts 和 Presets。",
@@ -67,6 +139,41 @@ BAE_PAGES = [
                 "带安装程序的插件（蓝宝石、Red Giant）要用它的安装程序装，只拷文件不行。",
         },
     ),
+    # New versions of BAE (`apps/bae/src/updates.rs`).
+    (
+        "updates", "Updates", "更新",
+        'Item::Group("New Versions", &['
+        'Item::P(b("updates.check_automatically", "Check for new versions automatically", true)), '
+        'Item::P(b("updates.download_in_background", "Download new versions in the background, then ask", true)'
+        '.when(When::On("updates.check_automatically")).indent()), '
+        'Item::P(b("updates.install_automatically", "Install them when BAE quits, without asking", false)'
+        '.when(When::On("updates.check_automatically")).indent()), '
+        'Item::Row(&[Item::Button("updates.check_now", "Check Now"), Item::Info("", "<UpdateStatus>")])]), '
+        'Item::Group("Plug-ins", &['
+        'Item::P(b("updates.plug_ins_automatically", "Update plug-ins that carry no code by themselves, once a day", true)'
+        '.when(When::On("updates.check_automatically"))), '
+        'Item::Info("Only versions that draw the same. The one before is kept: Window > Plug-in Market > Installed goes back to it.", "")]), '
+        'Item::Info("This version:", "<Version>"), Item::Info("Last checked:", "<LastChecked>"), '
+        'Item::Row(&[Item::Button("updates.github", "GitHub Downloads"), '
+        'Item::Button("updates.site", "rimlight.studio Downloads")])',
+        {
+            "Plug-ins": "插件",
+            "New Versions": "新版本",
+            "Check for new versions automatically": "自动检查新版本",
+            "Download new versions in the background, then ask": "在后台先下好，再问我要不要更新",
+            "Install them when BAE quits, without asking": "不用问我，退出 BAE 时直接装好",
+            "Check Now": "现在检查",
+            "Update plug-ins that carry no code by themselves, once a day": "不带代码的插件自动更新，一天一次",
+            "Only versions that draw the same. The one before is kept: Window > Plug-in Market > Installed goes back to it.":
+                "只装画面不变的新版。上一版留着，在“窗口 > 插件市场 > 已安装”里可以退回。",
+            "This version:": "当前版本：",
+            "Last checked:": "上次检查：",
+            "GitHub Downloads": "GitHub 下载页",
+            "rimlight.studio Downloads": "rimlight.studio 下载页",
+        },
+    ),
+    # What BAE is and where it is on the web; the host draws it (`apps/bae/src/ui/about.rs`).
+    ("about", "About", "关于", 'Item::Preview("about")', {}),
 ]
 
 # BAE's own groups (not in AE), last on their page. File Association: which
@@ -116,43 +223,35 @@ BAE_GROUPS = {
                 "项目文件夹里每个协作者有自己的日志。别人的日志里已经有它的全部内容时才删；离开的人回来照样能接上。",
         },
     ),
-    # Plug-ins BAE draws itself where they are installed (bae-aex `DRAWN_BY_BAE`).
+    # What BAE does itself in the place of a plug-in that is installed: each can be given back to the
+    # plug-in. One line each; the rest is said under the pointer. (For effects: bae-aex
+    # `REPLACEMENTS`.)
     "previews": (
-        'Item::Group("Plug-ins", &['
-        'Item::P(b("previews.deep_glow_by_bae", "Draw Deep Glow with BAE\'s Algorithm (Faster)", true)), '
-        'Item::Info("For previews and exports. Effects that use Lens Iris, Lens Dirt, Clamp Chroma or a '
-        'mask layer are still drawn by the plug-in.", ""), '
-        'Item::P(b("previews.laforge_by_bae", "Draw Slow LaForge Effects with BAE\'s Algorithms (Faster)", true)), '
-        'Item::Info("For previews and exports: Crates Long Shadow. The project keeps the plug-in\'s effect.", "")])',
+        'Item::Group("Built-in Replacements", &[Item::Preview("path.pen"), '
+        'Item::P(b("previews.quick_search_by_bae", "Built-in Quick Search", true)'
+        '.hint("In the place of FX Console, whose shortcut opens it. Off: the shortcut is free for FX Console and other plug-ins")), '
+        'Item::P(b("previews.deep_glow_by_bae", "Deep Glow (Faster)", true)'
+        '.hint("For previews and exports. What uses Lens Iris, Lens Dirt, Clamp Chroma or a mask layer is still drawn by the plug-in")), '
+        'Item::P(b("previews.laforge_by_bae", "Slow Effects of LaForge (Faster)", true)'
+        '.hint("For previews and exports: Crates Long Shadow. The project keeps the plug-in\'s effect"))])',
         {
-            "Plug-ins": "插件",
-            "Draw Deep Glow with BAE's Algorithm (Faster)": "Deep Glow 用 BAE 的算法（更快）",
-            "For previews and exports. Effects that use Lens Iris, Lens Dirt, Clamp Chroma or a mask layer are still drawn by the plug-in.":
-                "预览和导出都用它。用到 Lens Iris、Lens Dirt、Clamp Chroma 或遮罩图层的效果，仍由原插件绘制。",
-            "Draw Slow LaForge Effects with BAE's Algorithms (Faster)": "LaForge 里慢的效果用 BAE 的算法（更快）",
-            "For previews and exports: Crates Long Shadow. The project keeps the plug-in's effect.":
-                "预览和导出都用它，现在有 Crates Long Shadow。工程里存的还是插件的效果。",
-        },
-    ),
-    "memory_cpu": (
-        'Item::Group("GPU Memory", &['
-        'Item::P(int("memory_cpu.max_gpu_memory_percent", "Maximum GPU Memory Usage:", 80, 20, 95)'
-        '.unit("%")), '
-        'Item::Info("GPU Memory Available for BAE:", "<GpuMemoryForBAE> GB"), '
-        'Item::Info("GPU Memory on This Graphics Card:", "<GpuMemoryTotal> GB"), '
-        'Item::Info("When BAE nears this limit, cached frames are dropped and idle movie '
-        'decoders are closed.", "")])',
-        {
-            "GPU Memory": "显存",
-            "Maximum GPU Memory Usage:": "最大显存占用:",
-            "GPU Memory Available for BAE:": "BAE 可用的显存:",
-            "GPU Memory on This Graphics Card:": "此显卡的显存:",
-            "When BAE nears this limit, cached frames are dropped and idle movie decoders are closed.":
-                "BAE 接近此上限时，会丢弃缓存的帧并关闭闲置的影片解码器。",
+            "Built-in Replacements": "内置替代",
+            "BAE's Pen": "BAE 自己的",
+            "Pen Tool:": "钢笔工具：",
+            "Choose which tool draws mask and shape paths.": "选择用来绘制蒙版和形状路径的工具。",
+            "Built-in Quick Search": "内置快速搜索",
+            "In the place of FX Console, whose shortcut opens it. Off: the shortcut is free for FX Console and other plug-ins":
+                "代替 FX Console，它的快捷键弹出的是这个。关掉以后，快捷键让给 FX Console 和别的插件",
+            "Deep Glow (Faster)": "Deep Glow（更快）",
+            "For previews and exports. What uses Lens Iris, Lens Dirt, Clamp Chroma or a mask layer is still drawn by the plug-in":
+                "预览和导出都用它。用到 Lens Iris、Lens Dirt、Clamp Chroma 或遮罩图层的，仍由原插件画",
+            "Slow Effects of LaForge (Faster)": "LaForge 里慢的效果（更快）",
+            "For previews and exports: Crates Long Shadow. The project keeps the plug-in's effect":
+                "预览和导出都用它，现在有 Crates Long Shadow。工程里存的还是插件的效果",
         },
     ),
     "startup_repair": (
-        'Item::Group("File Association", &['
+        '#[cfg(any(windows, target_os = "macos"))] Item::Group("File Association", &['
         'Item::Info("Opens After Effects Projects (.aep):", "<AepDefaultApp>"), '
         'Item::Row(&[Item::Button("startup_repair.aep_set_bae", "Set to BAE"), '
         'Item::Button("startup_repair.aep_restore_ae", "Restore to After Effects")]), '
@@ -171,24 +270,41 @@ BAE_GROUPS = {
     ),
 }
 
-# Controls AE 26.2 (macOS) has that R1's 26.0 data lacks, each after the control
+# Additional AE 26.2 (macOS) and BAE controls, each after the control
 # it follows: (page, control id) -> (item, {English: Chinese}).
 AFTER = {
+    ("appearance", "show_tool_tips"): (
+        'Item::P(b("appearance.show_effect_dictionary_tips", "Show original names and notes for translated effects", true)'
+        '.when(When::On("appearance.show_tool_tips")).indent())',
+        {"Show original names and notes for translated effects": "悬停时显示效果和参数的原名及说明"},
+    ),
     ("startup_repair", "enable_home_screen"): (
         'Item::P(b("startup_repair.show_tip_of_the_day", "Show Tip of the Day", true)'
         '.ae("General Section/Show Tip of the Day"))',
         {"Show Tip of the Day": "显示每日提示"},
     ),
+    # BAE's own (apps/bae `ae_import`).
+    ("startup_repair", "migrate_previous_version_settings"): (
+        'Item::Button("startup_repair.import_from_ae", "Import from After Effects..."), '
+        'Item::Info("Takes over the preferences, keyboard shortcuts, workspaces and script panels of an After Effects on this computer, '
+        'or of a copied one. It can be put back.", "")',
+        {
+            "Import from After Effects...": "从 After Effects 导入...",
+            "Takes over the preferences, keyboard shortcuts, workspaces and script panels of an After Effects on this computer, or of a copied one. It can be put back.":
+                "把这台电脑上（或从别处拷来的）After Effects 的首选项、快捷键、工作区和脚本面板搬过来，可以还原。",
+        },
+    ),
 }
 
 # BAE's own controls before an AE control: (page, control id) -> (item,
 # {English: Chinese}). Appearance > Theme > Skin (docs/ui/skins.md): the UI's
-# colors; Color Theme only applies to the Adobe skin. Settings draws the
+# colors; Color Theme only applies to the Classic skin. Settings draws the
 # dropdown and the custom skin controls for it.
 BEFORE = {
     ("appearance", "color_theme"): (
-        'Item::P(text("appearance.skin", "Skin", "adobe"))',
-        {"Skin": "皮肤"},
+        'Item::P(text("appearance.skin", "Skin", "adobe")), '
+        'Item::P(text("appearance.motion_skin", "Response Motion", "follow"))',
+        {"Skin": "皮肤", "Response Motion": "响应动效"},
     ),
 }
 
@@ -243,10 +359,8 @@ def opts(options):
 DEFAULTS = {"composition.use_system_shortcut_keys": True}
 # Settings BAE shows but does not do yet: the dialog draws them greyed.
 UNSUPPORTED = {"project.dynamic_link_highest_number"}
-UNSUPPORTED_GROUPS = {"Mercury Transmit"}
 # Labels naming AE's apps, in BAE's words (with their Chinese).
 LABELS = {"RAM Available for [AE/Pr/AME/Au]:": ("RAM Available for BAE:", "BAE 可用的 RAM:")}
-GROUP = None
 
 
 def pref(page, c):
@@ -309,12 +423,14 @@ def pref(page, c):
         e += ".indent()"
     if c.get("inlineWith") or t == "radio_group":
         e += ".quiet()"
-    if key in UNSUPPORTED or GROUP in UNSUPPORTED_GROUPS:
+    if key in UNSUPPORTED:
         e += ".unsupported()"
-    pk = c.get("preferencesKey")
-    if pk:
-        e += f".ae({s(pk['section'] + '/' + pk['key'])})"
-    return e
+    return e + ae(c.get("preferencesKey"))
+
+
+def ae(pk):
+    """The call that names AE's key, in its preferences files."""
+    return f".ae({s(pk['section'] + '/' + pk['key'])})" if pk else ""
 
 
 def item(page, c):
@@ -324,17 +440,17 @@ def item(page, c):
     tr(label, c.get("labelZh", ""))
     if cid in {"media_cache_database_choose", "media_cache_choose"}:
         key = "disk." + cid.removesuffix("_choose") + "_folder"
-        return f'Item::Row(&[Item::Button({s("choose:" + key)}, {s(label)}), Item::P(path({s(key)}, {s(label)}).quiet())])'
+        return f'Item::Row(&[Item::Button({s("choose:" + key)}, {s(label)}), Item::P(path({s(key)}, {s(label)}).quiet(){ae(c.get("preferencesKey"))})])'
     if cid in PATHS:
         key = PATHS[cid][0]
         e = f"path({s(key)}, {s(label)}).quiet()"
         if "enabledWhen" in c:
             e += f".when({when(c['enabledWhen'], page)})"
-        return f"Item::P({e})"
+        return f"Item::P({e}{ae(c.get('preferencesKey'))})"
     if t == "label_color_entry":
         i = c["index"]
-        color = f"color({s(f'{page}.label_color_{i}')}, \"\", {s(c['defaultColorHex'].lower())}).ae({s(c['preferencesKey']['section'] + '/' + c['preferencesKey']['key'])})"
-        name = f"text({s(f'{page}.label_name_{i}')}, \"\", {s(label)})"
+        color = f"color({s(f'{page}.label_color_{i}')}, \"\", {s(c['defaultColorHex'].lower())}){ae(c['preferencesKey'])}"
+        name = f"text({s(f'{page}.label_name_{i}')}, \"\", {s(label)}){ae(c.get('nameKey'))}"
         return f"Item::Row(&[Item::P({color}), Item::P({name})])"
     if t in ("button", "icon_button", "link"):
         bid = f"choose:{CHOOSE[cid]}" if cid in CHOOSE else f"{page}.{cid}"
@@ -344,7 +460,12 @@ def item(page, c):
         if cid == "reveal_preferences_in_explorer":
             tr("Reveal Preferences in Finder", "在访达中显示首选项")
             mac = f"Item::Button({s(bid)}, {s('Reveal Preferences in Finder')})"
-            return f"Item::Only(Os::Windows, &{b}), Item::Only(Os::Mac, &{mac})"
+            tr("Show Preferences in Folder", "在文件夹中显示首选项")
+            folder = f"Item::Button({s(bid)}, {s('Show Preferences in Folder')})"
+            return (
+                f"Item::Only(Os::Windows, &{b}), Item::Only(Os::Mac, &{mac}), "
+                f'#[cfg(target_os = "linux")] {folder}'
+            )
         return b
     if t == "readonly_text":
         value = str(c.get("default", ""))
@@ -372,8 +493,6 @@ def item(page, c):
 
 
 def group_items(page, g):
-    global GROUP
-    GROUP = g["titleEn"]
     controls = g["controls"]
     rendered = {c["id"]: item(page, c) for c in controls}
     # Inline controls go on the line of the control they follow.
@@ -423,7 +542,11 @@ def group_items(page, g):
 
 
 def main():
-    data = json.loads(SRC.read_text(encoding="utf-8"))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--check", action="store_true", help="compare without writing")
+    parser.add_argument("source", nargs="?", type=Path, default=SRC)
+    args = parser.parse_args()
+    data = json.loads(args.source.read_text(encoding="utf-8"))
     tr(data["dialog"]["titleEn"], data["dialog"]["titleZh"])
     for b in data["dialog"]["buttons"]:
         tr(b["labelEn"], b["labelZh"])
@@ -443,10 +566,6 @@ def main():
         for g in p["groups"]:
             tr(g["titleEn"], g["titleZh"])
             inner = group_items(pid, g)
-            if pid == "memory_cpu" and g["titleEn"] == "Memory":
-                label = "GPU Preview Cache (MB)"
-                tr(label, "显存预览缓存（MB）")
-                inner.append(f'Item::P(int("memory_cpu.preview_cache_mib", {s(label)}, 512, 0, 32768))')
             sub = [c for c in g["controls"] if c.get("subgroupEn")]
             for c in sub:
                 tr(c["subgroupEn"], c.get("subgroupZh", ""))
@@ -465,6 +584,9 @@ def main():
         for a, b in strings.items():
             tr(a, b)
         pages.append(f"Page {{ id: {s(pid)}, title: {s(en)}, items: &[{items}] }}")
+    # Use the same colon advance as the other fields in the memory grid.
+    field = "% CPU Reserved for Other Applications:"
+    zh[field] = zh[field].replace("：", ":")
     rs = [
         "// @generated by crates/bae-prefs/gen/pages.py from",
         "// docs/reference/ae/ui/preferences-dialog.json (R1, AE 26.0 on Windows). Do not edit;",
@@ -481,7 +603,11 @@ def main():
         "",
         "/// Chinese text of every English label in [`PAGES`] (AE's zh_CN UI).",
         "pub const ZH: &[(&str, &str)] = &[",
-        *[f"    ({s(en)}, {s(cn)})," for en, cn in sorted(zh.items())],
+        *[
+            ('    #[cfg(target_os = "linux")]\n' if en == "Show Preferences in Folder" else "")
+            + f"    ({s(en)}, {s(cn)}),"
+            for en, cn in sorted(zh.items())
+        ],
         "];",
         "",
         "/// Labels AE's Chinese UI shows in English (theme names, units, a few titles).",
@@ -490,7 +616,12 @@ def main():
         "];",
         "",
     ]
-    OUT.write_text("\n".join(rs), encoding="utf-8", newline="\n")
+    text = "\n".join(rs)
+    if args.check:
+        if OUT.read_text(encoding="utf-8") != text:
+            sys.exit("Stale pages.rs. Run python3 -I crates/bae-prefs/gen/pages.py")
+        return
+    OUT.write_bytes(text.encode("utf-8"))
     for en, a, b in conflicts:
         print(f"note: {en!r} is {a!r} and also {b!r}; kept the first", file=sys.stderr)
     print(f"wrote {OUT.relative_to(ROOT)}: {len(pages)} pages, {len(zh)} strings")

@@ -34,6 +34,16 @@ use clap::{Arg, ArgAction};
 use crate::document::Document;
 use crate::i18n::tr;
 
+/// What AE plug-ins need besides the project's own files.
+#[derive(Debug)]
+struct PlugInFiles;
+
+impl bae_package::EffectFiles for PlugInFiles {
+    fn of(&self, stage: &bae_model::Stage, effect: &bae_model::PrimPath) -> Option<String> {
+        bae_aex::effect::dialog::files_needed(stage, effect)
+    }
+}
+
 /// Implements the reserved `pack` subcommand.
 #[derive(Debug, Default)]
 pub struct PackCliModule;
@@ -46,6 +56,7 @@ impl AppModule for PackCliModule {
     fn build(&self, app: &mut AppBuilder) {
         bae_package::install_clip_trimmer(std::sync::Arc::new(MediaClipTrimmer));
         bae_package::install_font_finder(std::sync::Arc::new(SystemFontFinder));
+        bae_package::install_effect_files(std::sync::Arc::new(PlugInFiles));
         let registry = app.registry::<CliSubcommand>();
         let pack = CliSubcommand::new("pack", "Pack a project and its assets into a .baez file")
             .with_args(|cmd| {

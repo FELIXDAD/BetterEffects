@@ -1,0 +1,6 @@
+[plugin]
+name = "位置对齐"
+description = "把选中图层的 X 或 Y 坐标对齐到首个选中的图层。"
+
+[panel.panel-align]
+name = "位置对齐"

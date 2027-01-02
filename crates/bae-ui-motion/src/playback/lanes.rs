@@ -207,7 +207,10 @@ impl Evaluate {
         let samples = Arc::new(bae_anim::ImageSamples::new());
         let mut eval = Evaluator::new();
         eval.set_image_samples(Some(samples.clone()));
-        let mut anim = AnimEvaluator::new(None).with_purpose(RenderPurpose::Preview);
+        eval.set_only_seen(Some(bae_render::effect::only_seen(true)));
+        let mut anim = AnimEvaluator::new(None)
+            .with_purpose(RenderPurpose::Preview)
+            .only_seen();
         anim.set_preview_files(scene.files.files.clone(), scene.files.stamps.clone());
         let mut engine = RenderEngine::new(gpu.clone(), 0);
         sync_engine(&mut engine, &scene);
@@ -312,7 +315,7 @@ impl Evaluate {
             stage: version.stage,
             time,
             rc: Arc::new(rc),
-            errors: comp.errors,
+            errors: comp.all_errors(),
             reads: if version.dynamic {
                 FrameReads::untracked()
             } else {
@@ -344,6 +347,7 @@ impl Evaluate {
         job: Job,
         disk: Option<&DiskFrames>,
         soon: Vec<Time>,
+        frame: Duration,
     ) -> Result<Planned, String> {
         let engine = &mut self.engine;
         engine.soon = soon;
@@ -351,7 +355,9 @@ impl Evaluate {
         let disk_key = disk
             .filter(|d| d.enabled() && !job.scene.key.scope_source && !job.scene.key.float)
             .and_then(|d| disk_key(&job, engine, d.binary_stamp()));
-        let from_disk = disk.zip(disk_key).is_some_and(|(d, k)| d.worth_reading(k));
+        let from_disk = disk
+            .zip(disk_key)
+            .is_some_and(|(d, k)| d.worth_reading(k, frame));
         let graph = if from_disk {
             None
         } else {
@@ -363,6 +369,8 @@ impl Evaluate {
             job,
             graph,
             disk_key,
+            from_disk,
+            frame,
         })
     }
 }
@@ -388,6 +396,8 @@ pub(super) struct Planned {
     pub job: Job,
     pub graph: Option<crate::gpu_preview::PlaybackGraph>,
     pub disk_key: Option<u64>,
+    pub from_disk: bool,
+    pub frame: Duration,
 }
 
 /// A frame a lane works on, in its place in the order.
@@ -618,9 +628,9 @@ fn run_lane(
                         local.get_or_insert_with(|| Evaluate::new(scene.clone(), gpu.clone()));
                     local.retarget(&scene);
                     // (An error comes again with the frame itself.)
-                    let done = local
-                        .frame(version, epoch, time, 1)
-                        .and_then(|job| local.plan(job, None, Vec::new()).map(drop));
+                    let done = local.frame(version, epoch, time, 1).and_then(|job| {
+                        local.plan(job, None, Vec::new(), Duration::ZERO).map(drop)
+                    });
                     tracing::debug!(
                         "playback: {} compiled in {:.0} ms ({})",
                         scene.key.path,
@@ -663,10 +673,14 @@ fn run_lane(
             let knew = knows.load(Ordering::Relaxed) == comp;
             let local = local.get_or_insert_with(|| Evaluate::new(scene.clone(), gpu.clone()));
             local.retarget(&scene);
-            let (stage, soon) = (
-                version.stage.clone(),
-                shared.state.lock().unwrap().soon(time),
-            );
+            let stage = version.stage.clone();
+            let (soon, frame) = {
+                let state = shared.state.lock().unwrap();
+                let frame = state.demand.as_ref().map_or(Duration::ZERO, |d| {
+                    Duration::from_secs_f64((1. + f64::from(d.skip)) / d.preview_fps.max(1.))
+                });
+                (state.soon(time), frame)
+            };
             let (view, moving, ahead) = {
                 let state = shared.state.lock().unwrap();
                 let moving = state.demand.as_ref().is_some_and(|d| !d.stands_still());
@@ -717,7 +731,9 @@ fn run_lane(
                 }
                 // Superseded meanwhile: no graph for it.
                 let soon = soon.clone();
-                wanted().then(|| local.plan(job, disk, soon)).transpose()
+                wanted()
+                    .then(|| local.plan(job, disk, soon, frame))
+                    .transpose()
             });
             knows.store(comp, Ordering::Relaxed);
             match prepared {
@@ -806,10 +822,19 @@ pub(super) fn worker(
                 }
                 // Frames that are drawn while the one before is still on the
                 // GPU hold as many working textures again.
-                state.lanes = if bae_media::memory::under_pressure() && set.is_none() {
+                let limit = preview_limit();
+                state.lanes = if limit >= PreviewLimit::OneFrame {
+                    ahead.clear();
+                    lanes.list.truncate(1);
+                    1
+                } else if set.is_some() {
+                    throttle.lanes()
+                } else if bae_media::memory::under_pressure() {
                     1
                 } else {
-                    throttle.lanes()
+                    let drawn = shared.rendered.load(std::sync::atomic::Ordering::Relaxed);
+                    let (asked, now) = (throttle.lanes(), state.lanes);
+                    bae_media::memory::frames_with_room(asked, now, drawn)
                 };
                 let mailbox = &*state;
                 ahead.retain(|c| {
@@ -826,7 +851,7 @@ pub(super) fn worker(
                 });
                 state.ahead = ahead.iter().map(|c| c.time).collect();
                 let urgent = state.demand.as_ref().is_some_and(|d| d.idle.is_none());
-                match state.next_frame() {
+                match state.next_frame(limit) {
                     Work::Render(scene, time, stride) => {
                         state.queued.push(time);
                         let cached = state.cache.ram.get(&scene.key.frame(time)).cloned();
@@ -869,6 +894,7 @@ pub(super) fn worker(
                 let still = state.demand.as_ref().filter(|d| d.stands_still());
                 let still = still.map(|d| (d.scene.clone(), d.at));
                 if let Some((scene, at)) = still
+                    && limit == PreviewLimit::Normal
                     && state.queued.is_empty()
                     && let Some(p) = &current
                     && Arc::ptr_eq(&p.version.scene, &scene)
@@ -883,7 +909,7 @@ pub(super) fn worker(
                     }
                 }
                 // Frames finishing on the GPU or a new demand wake us.
-                state = shared.changed.wait(state).unwrap();
+                state = shared.wait(state);
             }
         };
         bae_gpu::warm_up::raise_priority(urgent);

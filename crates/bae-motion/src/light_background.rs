@@ -88,6 +88,7 @@ pub struct CreateEnvironmentBackgroundParams {
 
 impl Command for CreateEnvironmentBackground {
     type Params = CreateEnvironmentBackgroundParams;
+    bae_model::read_command_params!(CreateEnvironmentBackgroundParams { light });
     type Output = LayersOutput;
     const ID: &'static str = "light.create_environment_background";
     const TITLE: &'static str = "Create Environment Light Background Layer";

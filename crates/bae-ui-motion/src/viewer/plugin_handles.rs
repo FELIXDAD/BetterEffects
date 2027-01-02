@@ -1,7 +1,7 @@
 //! The handles AE plug-ins draw over the picture ([`crate::effects::plugin_ui`]):
 //! in the Composition panel for the selected effects of the selected layers, in
 //! the Layer panel for the effect it shows.
-//! A press on or near one is the plug-in's; anywhere else it is the tool's.
+//! The plug-in gets first refusal on a press near a handle.
 
 use std::collections::HashMap;
 
@@ -24,6 +24,8 @@ use super::effect_points::{PointsFrame, Shown};
 #[derive(Default)]
 pub(crate) struct PluginHandles {
     effects: HashMap<PrimPath, Own>,
+    pub(super) declined: Option<(egui::Pos2, drawn::Modifiers)>,
+    passing: bool,
 }
 
 /// How the panel shows the input of `layer`'s effects
@@ -159,6 +161,15 @@ pub(crate) fn frame(
     now: Time,
     taken: bool,
 ) -> PointsFrame {
+    state.declined = None;
+    if state.passing
+        && ui.input(|i| {
+            i.pointer.primary_pressed()
+                || (!i.pointer.primary_down() && !i.pointer.primary_released())
+        })
+    {
+        state.passing = false;
+    }
     let mut out = PointsFrame {
         owns: false,
         cursor: None,
@@ -176,6 +187,7 @@ pub(crate) fn frame(
     let Some(registries) = crate::effects::registries(cx.resources) else {
         return out;
     };
+    let current_tool = crate::tools::shared(cx.resources).lock().plugin_id();
     state.effects.retain(|effect, _| effects.contains(effect));
     // AE's coordinates in the panel begin at the corner of the picture. (Not
     // between two points: what is drawn is on whole ones.)
@@ -208,6 +220,8 @@ pub(crate) fn frame(
                 playing: false,
                 enabled: tool == Tool::Selection || own.is_held(),
                 visible: true,
+                active: cx.focused,
+                selected: effects.len() == 1,
                 hover: resp.hover_pos().filter(|_| tool == Tool::Selection),
                 rect: area,
                 look: Look {
@@ -220,21 +234,30 @@ pub(crate) fn frame(
                         .collect(),
                     frame: [left, top, left + width, top + height],
                     scale: ui.pixels_per_point(),
-                    interface: interface(),
+                    interface: interface(current_tool),
                     over: Some(over),
+                    refreshed: drawn::refreshed(),
                 },
             };
             let near = resp
                 .hover_pos()
                 .is_some_and(|p| own.is_near(p - area.min) && !taken && !out.owns);
-            own.step(ui, cx, asked, near);
+            if let Some(press) = own.step(ui, cx, asked, near && !state.passing)
+                && matches!(panel, Panel::Comp)
+                && !taken
+                && tool == Tool::Selection
+            {
+                state.declined = Some(press);
+                state.passing = true;
+            }
+            own.inform(session);
             if own.is_never() {
                 continue;
             }
             own.paint(painter, area.min, Some(over), Color32::WHITE);
             out.owns |= own.is_held();
-            if (near || own.is_held()) && tool == Tool::Selection {
-                out.cursor = Some(CursorIcon::Move);
+            if (near || own.is_held()) && !state.passing && tool == Tool::Selection {
+                out.cursor = own.icon().or(Some(CursorIcon::Move));
             }
         }
     }

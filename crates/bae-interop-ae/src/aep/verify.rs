@@ -2,7 +2,7 @@
 //! before it replaces anything.
 
 use bae_model::ColdSort as _;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use bae_model::PrimTree;
 use bae_model::effect::ae_name;
@@ -100,18 +100,12 @@ pub(super) fn unsound(file: &[u8]) -> Result<Option<String>, Error> {
 
 /// How much there is of what a project is made of, comp by comp and layer by
 /// layer.
-#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 struct Layer {
     effects: Vec<String>,
     masks: usize,
     shapes: usize,
     animators: usize,
     keyframes: usize,
-}
-
-struct Comp<'a> {
-    name: &'a str,
-    layers: Vec<(&'a str, Layer)>,
 }
 
 fn list<'a>(t: &'a PrimTree, name: &str) -> &'a [PrimTree] {
@@ -137,15 +131,31 @@ fn layer(t: &PrimTree) -> Layer {
     let attrs = t.spec.attrs.iter().filter(transform);
     // And of the effects' parameters, but the ones that show what is in the
     // effect's own data.
-    let parameters = effects.iter().flat_map(|e| {
+    let parameters = |e: &PrimTree| -> usize {
         let mn = text(e, "match_name").unwrap_or_default();
         // Paint and Puppet have theirs in strokes and pins.
-        let own = mn != super::paint::EFFECT && mn != super::puppet::EFFECT;
-        e.spec.attrs.iter().filter(move |(name, _)| {
+        if mn == super::paint::EFFECT || mn == super::puppet::EFFECT {
+            return 0;
+        }
+        // Several of Lumetri's are one property in AE.
+        let mut together = BTreeMap::new();
+        let mut alone = 0;
+        for (name, a) in &e.spec.attrs {
             let id = bae_model::effect::param_id(name);
-            own && id.is_some_and(|id| !super::shown::is_shown(mn, id))
-        })
-    });
+            let Some(id) = id.filter(|id| !super::shown::is_shown(mn, *id)) else {
+                continue;
+            };
+            let data = super::lumetri::in_data(id).filter(|_| mn == super::lumetri::EFFECT);
+            match data {
+                Some(data) => {
+                    let most: &mut usize = together.entry(data).or_default();
+                    *most = (*most).max(a.keyframes.len());
+                }
+                None => alone += a.keyframes.len(),
+            }
+        }
+        alone + together.into_values().sum::<usize>()
+    };
     Layer {
         effects: effects
             .iter()
@@ -157,31 +167,61 @@ fn layer(t: &PrimTree) -> Layer {
             .map(|c| count(c, |t| usize::from(t.spec.attrs.contains_key("match_name"))))
             .sum(),
         animators: list(t, "animators").len(),
-        keyframes: attrs
-            .chain(parameters)
-            .map(|(_, a)| a.keyframes.len())
-            .sum(),
+        keyframes: attrs.map(|(_, a)| a.keyframes.len()).sum::<usize>()
+            + effects.iter().map(parameters).sum::<usize>(),
     }
 }
 
-fn comps(doc: &Interchange) -> Vec<Comp<'_>> {
-    let comps = doc.prims.iter().filter(|t| t.name == "comps");
-    let mut comps: Vec<Comp<'_>> = comps
-        .flat_map(|t| &t.children)
-        .map(|t| Comp {
-            name: text(t, "name").unwrap_or(&t.name),
-            layers: list(t, "layers")
-                .iter()
-                .map(|l| (text(l, "name").unwrap_or(&l.name), layer(l)))
-                .collect(),
-        })
-        .collect();
-    // Those of one name in any order.
-    let made_of = |c: &Comp<'_>| c.layers.iter().map(|(_, l)| l.clone()).collect::<Vec<_>>();
-    comps.cold_sort_by(|a, b| a.name.cmp(b.name).then_with(|| made_of(a).cmp(&made_of(b))));
-    comps
+fn display(t: &PrimTree) -> &str {
+    text(t, "name").unwrap_or(&t.name)
 }
 
+fn file_id(t: &PrimTree) -> Option<u32> {
+    super::write::id_in(t, "ae:id").or_else(|| super::write::id_in(t, bae_model::AE_ID))
+}
+
+// Only on failure. Shape items lack ids, so compare paths with multiplicity:
+// several paths in the same group may have the same display name.
+fn missing_names(a: &PrimTree, b: &PrimTree, shapes: bool) -> Vec<String> {
+    fn collect(t: &PrimTree, parent: &str, out: &mut Vec<String>) {
+        for child in &t.children {
+            if child.spec.attrs.contains_key("match_name") {
+                let name = format!("{parent}{}", display(child));
+                collect(child, &format!("{name} › "), out);
+                out.push(name);
+            } else {
+                collect(child, parent, out);
+            }
+        }
+    }
+    let names = |t: &PrimTree| {
+        let mut out = Vec::new();
+        if shapes {
+            if let Some(root) = t.children.iter().find(|c| c.name == "contents") {
+                collect(root, "", &mut out);
+            }
+        } else {
+            out.extend(list(t, "layers").iter().map(|l| display(l).to_owned()));
+        }
+        out
+    };
+    let mut have = BTreeMap::<String, usize>::new();
+    for name in names(b) {
+        *have.entry(name).or_default() += 1;
+    }
+    names(a)
+        .into_iter()
+        .filter(|n| {
+            if let Some(count) = have.get_mut(n)
+                && *count > 0
+            {
+                *count -= 1;
+                return false;
+            }
+            true
+        })
+        .collect()
+}
 /// What a file lacks, and where.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Missing {
@@ -193,6 +233,8 @@ pub struct Missing {
     pub what: &'static str,
     /// How many there are, and how many there should be.
     pub count: (usize, usize),
+    /// Layers or shape items absent when the file is opened again.
+    pub names: Vec<String>,
 }
 
 /// What of `doc` is not in `written`, an `.aep` of it ([`ReadBack::missing`]).
@@ -208,12 +250,13 @@ pub struct ReadBack(Interchange);
 
 impl ReadBack {
     pub fn of(written: &[u8]) -> Result<ReadBack, Missing> {
-        super::read_as_named(written, "written.aep")
+        super::read_as_named(written, "written.aep", false)
             .map(ReadBack)
             .map_err(|_| Missing {
                 place: String::new(),
                 what: "file",
                 count: (0, 1),
+                names: Vec::new(),
             })
     }
 
@@ -231,16 +274,47 @@ impl ReadBack {
 }
 
 fn compared(doc: &Interchange, back: &Interchange, keyframes: bool) -> Option<Missing> {
-    let lacks = |place: String, what, count| Some(Missing { place, what, count });
-    let (ours, theirs) = (comps(doc), comps(back));
+    let lacks = |place: String, what, count| {
+        Some(Missing {
+            place,
+            what,
+            count,
+            names: Vec::new(),
+        })
+    };
+    fn comps(doc: &Interchange) -> Vec<&PrimTree> {
+        doc.prims
+            .iter()
+            .filter(|t| t.name == "comps")
+            .flat_map(|t| &t.children)
+            .collect()
+    }
+    let (mut ours, mut theirs) = (comps(doc), comps(back));
     if ours.len() != theirs.len() {
         return lacks(String::new(), "comps", (theirs.len(), ours.len()));
     }
-    for (a, b) in ours.iter().zip(&theirs) {
-        if a.layers.len() != b.layers.len() {
-            return lacks(a.name.into(), "layers", (b.layers.len(), a.layers.len()));
+    // A changed item must not switch two same-named comps around. Only raw
+    // interchange documents can lack the file ids assigned by with_ids.
+    let numbered = ours.iter().chain(&theirs).all(|c| file_id(c).is_some());
+    for side in [&mut ours, &mut theirs] {
+        if numbered {
+            side.cold_sort_by_key(|c| file_id(c));
+        } else {
+            side.cold_sort_by(|a, b| display(a).cmp(display(b)).then_with(|| a.name.cmp(&b.name)));
         }
-        for ((name, a_layer), (_, b_layer)) in a.layers.iter().zip(&b.layers) {
+    }
+    for (a, b) in ours.into_iter().zip(theirs) {
+        let (expected, saved) = (list(a, "layers"), list(b, "layers"));
+        if expected.len() != saved.len() {
+            return Some(Missing {
+                place: display(a).into(),
+                what: "layers",
+                count: (saved.len(), expected.len()),
+                names: missing_names(a, b, false),
+            });
+        }
+        for (src, dst) in expected.iter().zip(saved) {
+            let (a_layer, b_layer) = (layer(src), layer(dst));
             let of = |l: &Layer| {
                 [
                     ("effects", l.effects.len()),
@@ -250,9 +324,17 @@ fn compared(doc: &Interchange, back: &Interchange, keyframes: bool) -> Option<Mi
                     ("keyframes", if keyframes { l.keyframes } else { 0 }),
                 ]
             };
-            let place = || format!("{} › {name}", a.name);
-            for ((what, is), (_, should)) in of(b_layer).into_iter().zip(of(a_layer)) {
+            let place = || format!("{} › {}", display(a), display(src));
+            for ((what, is), (_, should)) in of(&b_layer).into_iter().zip(of(&a_layer)) {
                 if is != should {
+                    if what == "shapes" && is < should {
+                        return Some(Missing {
+                            place: place(),
+                            what,
+                            count: (is, should),
+                            names: missing_names(src, dst, true),
+                        });
+                    }
                     return lacks(place(), what, (is, should));
                 }
             }
@@ -268,6 +350,36 @@ fn compared(doc: &Interchange, back: &Interchange, keyframes: bool) -> Option<Mi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn same_named_comps_are_checked_by_id_even_when_shapes_are_missing() {
+        use serde_json::json;
+        let comp = |id, layers: Vec<serde_json::Value>| {
+            json!({"name":format!("Scene{id}"),"attrs":{
+            "name":{"value":{"type":"string","value":"Scene"}},
+            "ae:id":{"value":{"type":"int","value":id}}
+        },"children":[{"name":"layers","children":layers}]})
+        };
+        let layer = |n: usize| {
+            let items: Vec<_> = (0..n).map(|i|json!({"name":format!("Dot{i}"),
+                "attrs":{"match_name":{"value":{"type":"string","value":"ADBE Vector Shape - Ellipse"}}}})).collect();
+            json!({"name":"Ink","children":[{"name":"contents","children":items}]})
+        };
+        let doc = |cs: Vec<serde_json::Value>| {
+            let mut d = Interchange::new(Default::default());
+            d.prims
+                .push(serde_json::from_value(json!({"name":"comps","children":cs})).unwrap());
+            d
+        };
+        let other = comp(2, vec![layer(1), json!({"name":"Top"})]);
+        let ours = doc(vec![comp(1, vec![layer(2)]), other.clone()]);
+        let back = doc(vec![other, comp(1, vec![layer(0)])]);
+        let missing = compared(&ours, &back, false).unwrap();
+        assert_eq!(missing.place, "Scene › Ink");
+        assert_eq!(missing.names, ["Dot0", "Dot1"]);
+        let fewer = doc(vec![comp(2, vec![layer(1)]), comp(1, vec![layer(2)])]);
+        assert_eq!(compared(&ours, &fewer, false).unwrap().names, ["Top"]);
+    }
 
     /// Every project AE made for the tests is sound: what is said of one that
     /// is not holds for BAE's.

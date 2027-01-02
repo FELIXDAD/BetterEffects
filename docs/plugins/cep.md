@@ -32,17 +32,19 @@ BAE 读 AE 用的同一套扩展文件夹，装给 AE 的扩展不用再装一�
 
 ## 面板
 
-CEP 面板和 BAE 自己的面板一样：可以停靠、拖成标签页、浮动，布局随工作区保存，下次启动还在。manifest 写了 `<Size>` 的面板，第一次打开时和 AE 一样是这个大小的浮动面板（当前工作区放了它的除外）；`<MinSize>` 是面板的最小尺寸。页面和 CEP 一样是 `file:` 页面（`file:///…/扩展文件夹/index.html`）：很多扩展从 `location.href` 里截出自己的文件夹，也直接用 `file:` 地址的图片。相对路径的脚本（包括 `type="module"`）、样式、图片照常可用，页面读自己文件夹里的文件（XHR、`fetch`）不用另外声明。只有写了内容安全策略（`Content-Security-Policy`）的页面例外：它只许访问 `'self'`，从 `file:` 页面就找不到 BAE 了，所以由 BAE 从 `bae-cep://` 给它，`location.href` 不是文件路径。
+CEP 面板和 BAE 自己的面板一样：可以停靠、拖成标签页、浮动，布局随工作区保存，下次启动还在。manifest 写了 `<Size>` 的面板，第一次打开时和 AE 一样是这个大小的浮动面板（当前工作区放了它的除外）；`<MinSize>` 是面板的最小尺寸。普通页面从 `file:` 地址打开，中文和空格按 UTF-8 转义。相对路径的脚本（包括 `type="module"`）、样式和图片照常可用，XHR 和 `fetch` 读取本扩展文件不用额外声明。
+
+主页面 HTML 含有 `Content-Security-Policy` 字样时，BAE 通过本地地址提供页面，让 `'self'` 能访问宿主接口。Windows 用 `http://bae-cep.localhost/…`，macOS 用 `bae-cep://localhost/…`。直接从 `location.href` 删掉 `file:///`、截取 `location.pathname` 或对地址做一次 `decodeURI` 再拼文件名，都会把本地地址中的标识当成磁盘目录。取扩展根目录用 `CSInterface.getSystemPath(SystemPath.EXTENSION)` 或启用 Node 后的 `__dirname`。取当前页面或相邻文件的磁盘路径，用 `require("url").fileURLToPath(new URL("./data.json", location.href))`，BAE 只转换本页所属扩展的本地地址和标准文件地址。
 
 面板菜单（☰）的最后是页面用 `setPanelFlyoutMenu` 设的项目（子菜单、分隔线、勾选都照 XML），点了发 `com.adobe.csxs.events.flyoutMenuClicked`（`data` 是 `{menuId, menuName}`），打开、关上发 `flyoutMenuOpened`、`flyoutMenuClosed`；`updatePanelMenuItem` 改启用和勾选。页面用 `setContextMenu` 或 `setContextMenuByJSON` 设了右键菜单时，右键弹出系统原生菜单，选中的项目的 id 交给回调；没设时只在文本框里有剪切、拷贝、粘贴这类菜单。`setWindowTitle` 改标签上的名字，`resizeContent` 改浮动面板的大小（停靠的面板大小不变，和 AE 一样）。
 
 **按键**：和 CEP 一样，焦点不在文本框或下拉框时，在面板里按的键交给 BAE，BAE 的快捷键照常可用（比如空格预览、Cmd/Ctrl+Z 撤销）；页面用 `registerKeyEventsInterest` 登记过的键留给页面（`keyCode` 用平台的键码：macOS 的虚拟键码，Windows 的虚拟键码）。焦点在页面的文本框里时，编辑菜单的撤销、重做、剪切、拷贝、粘贴、全选作用于文本框。
 
-BAE 画的菜单、对话框或浮动面板挡住 CEP 面板时，面板会暂时隐藏，挡住的东西拿开后再显示：系统 WebView 总是盖在 BAE 自己画的界面上面。
+BAE 画的菜单、对话框或浮动面板盖住 CEP 面板的一部分时，只有那一部分看不见、点不到，其余照常显示。系统的 WebView 总是在 BAE 自己画的界面上面，所以是把被盖住的地方从它上面剪掉（`shell/cep_cut.rs`：Windows 用窗口区域，Mac 用遮罩）。模态对话框开着时页面照常显示，但不收点击和按键。
 
 ## 模态对话框
 
-`<UI><Type>` 是 `ModalDialog` 的扩展和 AE 一样打开成模态对话框：标题栏写菜单名（页面用 `setWindowTitle` 可以改），右上角有关闭按钮，下面是页面，大小取清单里的 `<Size>`（没写时取 `<MinSize>`，都没写是 400×300），`resizeContent` 在 `<MinSize>`、`<MaxSize>` 之间改它。对话框开着时 BAE 的其他部分不能操作：快捷键不起作用，菜单栏变灰，其他 CEP 面板暂时隐藏。页面调用 `closeExtension()` 或点关闭按钮时关上。同一时间只开一个。
+`<UI><Type>` 是 `ModalDialog` 的扩展和 AE 一样打开成模态对话框：标题栏写菜单名（页面用 `setWindowTitle` 可以改），右上角有关闭按钮，下面是页面，大小取清单里的 `<Size>`（没写时取 `<MinSize>`，都没写是 400×300），`resizeContent` 在 `<MinSize>`、`<MaxSize>` 之间改它。对话框开着时 BAE 的其他部分不能操作：快捷键不起作用，菜单栏变灰，其他 CEP 面板看得见、不收点击。页面调用 `closeExtension()` 或点关闭按钮时关上。同一时间只开一个。
 
 ## 已经可用的接口
 
@@ -50,14 +52,16 @@ BAE 画的菜单、对话框或浮动面板挡住 CEP 面板时，面板会暂�
 
 | 接口 | 说明 |
 |---|---|
-| `getHostEnvironment()` | `appName` 为 `AEFT`，`appVersion` 为 `26.2.0`，语言跟 BAE 的界面语言；`appSkinInfo` 的面板颜色、高亮色来自 BAE 的界面主题 |
+| `getHostEnvironment()` | `appName` 为 `AEFT`，`appVersion` 默认为 `26.2.1`，选择其他 AE 设置来源后新开的页面报告对应版本，语言跟 BAE 的界面语言，`appSkinInfo` 的面板颜色、高亮色来自 BAE 的界面主题 |
 | `evalScript(script, callback)` | 在 BAE 的 ExtendScript 引擎里对当前工程执行，回调拿到结果的字符串；出错时是 `EvalScript error.`，和 AE 一样。扩展的主机脚本（manifest 的 `ScriptPath`）在第一次调用前执行一次，之后的调用共用同一个环境：主机脚本和之前的调用定义的函数、全局变量都还在。各扩展默认共用 AE 的 main 引擎；主机脚本写了 `#targetengine "名字"` 的进同名的独立引擎，最后一个用它的面板关掉时释放。每次调用是一个撤销步骤，`app.beginUndoGroup` 的名字照用。`alert()` 显示成 BAE 的提示框 |
 | `addEventListener` / `removeEventListener` / `dispatchEvent` | CSXS 事件，在所有打开的 CEP 面板之间传递 |
 | 主题变化事件 | `com.adobe.csxs.events.ThemeColorChanged`：BAE 的界面语言变化时，新的主机环境连同这个事件一起发给每个面板 |
 | 面板显示、隐藏事件 | `com.adobe.csxs.events.WindowVisibilityChanged`：面板因为换了标签、折叠、所在的面板组关闭而看不见时发 `data` 为 `false`，重新显示时发 `true`（`appId` 是 `CSXS`，`data` 是布尔值，同 AE 26.2）。BAE 自己的菜单、弹出框临时盖住面板时不发。 |
 | `requestOpenExtension(id)` / `closeExtension()` | 打开另一个扩展的面板（或启动后台扩展），关闭自己 |
-| `getSystemPath(type)` | `userData`、`commonFiles`、`myDocuments`、`application`、`hostApplication`、`extension` |
-| `getExtensions()`、`getExtensionId()`、`getCurrentApiVersion()`（12.0.0）、`initResourceBundle()`、`getScaleFactor()`、`getHostCapabilities()` | 和 AE 的格式相同 |
+| `getSystemPath(type)` | `userData`、`commonFiles`、`myDocuments`、`application` 和 `extension` 指向扩展目录，`hostApplication` 指向 BAE 程序 |
+| `getExtensions()` | 按 AE 26.2.1 的顺序读 `Size`、`MinSize`、`MaxSize`，遇到缺项时返回前面的字段。三项齐全时还会给出 `defaultExtensionDataXML`、`specialExtensionDataXML` 和 `requiredRuntimeList` 等字段 |
+| `getCurrentApiVersion()` | `major`、`minor`、`micro` 分别是字符串 `"12"`、`"0"`、`"1"` |
+| `getExtensionId()`、`initResourceBundle()`、`getScaleFactor()`、`getHostCapabilities()` | 和 AE 的格式相同 |
 | `setPanelFlyoutMenu`、`updatePanelMenuItem`、`setContextMenu`、`setContextMenuByJSON`、`updateContextMenuItem`、`setWindowTitle`、`resizeContent`、`registerKeyEventsInterest` | 见上面「面板」 |
 
 `window.cep`（所有扩展都有，和 CEP 一样）：
@@ -66,7 +70,7 @@ BAE 画的菜单、对话框或浮动面板挡住 CEP 面板时，面板会暂�
 |---|---|
 | `cep.fs` | `readFile`、`writeFile`（`cep.encoding.UTF8` / `Base64`）、`makedir`、`rename`、`readdir`、`stat`（`isFile()`、`isDirectory()`、`mtime`）、`deleteFile`、`chmod`，返回 `{err, data}`，错误码和 CEP 相同；`showOpenDialog`、`showOpenDialogEx`、`showSaveDialogEx` 打开系统的文件对话框 |
 | `cep.process` | `createProcess`、`stdout`、`stderr`、`onquit`、`isRunning`、`terminate`、`stdin`、`waitfor`、`getWorkingDirectory`：启动程序，输出随时回调 |
-| `cep.encoding` | `UTF8`、`Base64`，`convertion` 的 `utf8_to_b64`、`b64_to_utf8`、`binary_to_b64`、`b64_to_binary`、`ascii_to_b64` |
+| `cep.encoding` | `UTF8`、`Base64`，`convertion` 的 `utf8_to_b64`、`b64_to_utf8`、`binary_to_b64`、`b64_to_binary`、`ascii_to_b64`、`b64_to_ascii` |
 | `cep.util` | `openURLInDefaultBrowser`（只接受 http、https、mailto；CEP 也接受 file:，BAE 不接受，因为系统的「打开」会直接运行程序包）、`registerExtensionUnloadCallback`、`storeProxyCredentials`（WebView 用系统的代理设置，不需要） |
 
 和 AE 一样，页面读写文件、启动程序不受 **首选项 ▸ 脚本和表达式 ▸ 允许脚本写入文件和访问网络** 限制：这个开关只管 ExtendScript（包括 `evalScript` 里的 `File` 写入），不管 CEP 自己的 `cep.fs`、`cep.process` 和 Node。
@@ -74,6 +78,7 @@ BAE 画的菜单、对话框或浮动面板挡住 CEP 面板时，面板会暂�
 manifest 里有 `--enable-nodejs` 的扩展和在 AE 26.2（CEP 12，Node 17.7.2）里一样，页面里有 `require`、`module`、`process`、`Buffer`、`global`（就是 `window`）、`cep_node`（`global`、`process`、`Buffer`、`require`）、`__dirname`、`__filename`，有没有 `--mixed-context` 都一样。BAE 不带 Node 运行时，这些是 BAE 自己做的：
 
 - `require` 照 Node 的规则加载扩展自己的 CommonJS 文件（`.js`、`.json`）和 `node_modules` 里的 npm 包（纯 JavaScript，按 `package.json` 的 `exports` 或 `main`，没有时找 `index.js`）。模块只加载一次（`require.cache`），有 `require.resolve`；找不到时报 `Cannot find module '…'`，`code` 是 `MODULE_NOT_FOUND`。
+- `cep.fs.readFile` 默认或指定 UTF-8 时会去掉开头的一个 BOM，换行符保留。要逐字节比对文件，可用 `cep.encoding.Base64` 或 Node 的 `fs.readFileSync`。Node 的 UTF-8 文本、`Buffer.toString()` 和 `StringDecoder` 保留 BOM。`require` 可以加载带 BOM 的 JS 和 JSON，直接把带 BOM 的文件交给 `JSON.parse` 会报错。
 - 和 AE 一样，`__dirname` 是扩展的文件夹（不是页面所在的文件夹），页面 `require` 包时从扩展文件夹的 `node_modules` 往上找（页面所在子文件夹里的 `node_modules` 不找）。页面里的相对路径（`require("./lib/a.js")`）从页面所在的文件夹算起。macOS 上的 AE 因为扩展路径里有空格（`Application Support`），相对路径 `require` 会失败；BAE 能用，Windows 上的 AE 也能用。
 - `process`：`env` 是 BAE 的环境变量，`platform`、`arch`、`pid`、`execPath`、`argv`、`cwd()` 是 BAE 进程的，`versions` 是 `{node: "17.7.2", cep: "12.0.0"}`，另有 `nextTick`、`hrtime`、`uptime`，能 `on` 监听。
 
@@ -81,20 +86,24 @@ manifest 里有 `--enable-nodejs` 的扩展和在 AE 26.2（CEP 12，Node 17.7.2
 
 | 模块 | 有的 |
 |---|---|
-| `fs` | 读写：`readFileSync`、`writeFileSync`、`appendFileSync`、`truncateSync`、`openSync` 这类按编号读写的、`createReadStream`、`createWriteStream`。整理：`copyFileSync`、`cpSync`、`renameSync`（目标有同名文件时盖掉）、`unlinkSync`、`rmSync`、`rmdirSync`、`mkdirSync`、`mkdtempSync`、`symlinkSync`、`linkSync`。查看：`existsSync`、`accessSync`、`statSync`、`lstatSync`、`readdirSync`（`withFileTypes`、`recursive`）、`opendirSync`、`realpathSync`、`readlinkSync`、`chmodSync`、`utimesSync`、`constants`。以上都有回调版和 `fs.promises`；读到的是 `Buffer`。`watch`、`watchFile` 靠隔一会儿看一次，`watch` 每秒一次。没有的：改所有者（`chown`）、`glob`、`statfs`、`readv` / `writev` |
+| `fs` | 读写：`readFileSync`、`writeFileSync`、`appendFileSync`、`truncateSync`、`openSync` 这类按编号读写的、`createReadStream`、`createWriteStream`。整理：`copyFileSync`、`cpSync`、`renameSync`（目标有同名文件时盖掉）、`unlinkSync`、`rmSync`、`rmdirSync`、`mkdirSync`、`mkdtempSync`、`symlinkSync`、`linkSync`。查看：`existsSync`、`accessSync`、`statSync`、`lstatSync`、`readdirSync`（`withFileTypes`、`recursive`）、`opendirSync`、`realpathSync`、`readlinkSync`、`chmodSync`、`utimesSync`、`constants`。以上都有回调版和 `fs.promises`；读到的是 `Buffer`。`watch`、`watchFile` 靠隔一会儿看一次，`watch` 每秒一次；`chown`、`fchown`、`lchown`（Windows 上和 Node 一样什么都不做）、`fchmodSync`、`futimesSync`、`lutimesSync`、`readv` / `writev`，`bigint: true` |
 | `path` | `join`、`resolve`、`relative`、`normalize`、`dirname`、`basename`、`extname`、`parse`、`format`、`isAbsolute`、`sep`、`delimiter` |
-| `os` | `platform()`、`type()`、`arch()`、`endianness()`、`homedir()`、`tmpdir()`、`cpus()`（只有个数）、`userInfo()`、`EOL` |
-| `child_process` | `exec`、`execSync`、`spawn`（`stdout` / `stderr` 的 `data`，`exit` / `close`） |
+| `os` | 全部，除了 `setPriority()`：`hostname()`、`release()`、`version()`、`totalmem()`、`freemem()`、`uptime()`、`loadavg()`、`networkInterfaces()`（带网卡地址）、`cpus()`（个数和型号，没有频率）、`userInfo()`、`constants` |
+| `child_process` | `spawn`、`exec`、`execFile` 和它们的 `Sync`：`cwd`、`env`、`shell`、`stdio`、`input`、`timeout`、`encoding` 都算数；`stdin`、`stdout`、`stderr` 是流，`kill`、`unref`、`exitCode`，找不到程序时的 `ENOENT` 和 Node 一样。没有 `fork`（要另一个 Node） |
 | `buffer` | `Buffer`：`from`、`alloc`、`concat`、`byteLength`、`isBuffer`、`compare`，`toString` / `write` / `fill` / `indexOf` 支持 utf8、hex、base64、base64url、latin1、ascii、utf16le，`readUInt32LE` 这类读写，`slice` 和 Node 一样共享内存 |
 | `events` | `EventEmitter`：`on`、`once`、`off`、`emit`、`prependListener`、`listeners`、`listenerCount`、`removeAllListeners`、`EventEmitter.once` |
 | `util` | `format`、`inspect`、`promisify`、`callbackify`、`inherits`、`deprecate`、`isDeepStrictEqual`、`types`、`TextEncoder` / `TextDecoder` 和旧的 `isXxx` |
-| `crypto` | `createHash`、`createHmac`（md5、sha1、sha224、sha256、sha384、sha512，结果和 Node 一致）、`randomBytes`、`randomUUID`、`randomInt`、`getRandomValues`、`timingSafeEqual`、`webcrypto` |
+| `crypto` | `createHash`、`createHmac`（md5、sha1、sha224、sha256、sha384、sha512，结果和 Node 一致）、`randomBytes`、`randomUUID`、`randomInt`、`timingSafeEqual`、`webcrypto`；AES 的加解密（`createCipheriv`，128、192、256 位，cbc、ecb、ctr、gcm）、`pbkdf2`、`scrypt`、`hkdf`；RSA 的签名、核对、加解密（PEM、DER、证书里的公钥）。没有椭圆曲线、DH 和生成密钥 |
 | `url` | `URL`、`URLSearchParams`、`parse`、`format`、`resolve`、`fileURLToPath`、`pathToFileURL` |
-| `querystring`、`assert`、`string_decoder`、`timers`、`module` | 常用的函数（`module.createRequire`、`builtinModules`） |
+| `querystring`、`assert`、`string_decoder`、`timers`、`module` | 常用的函数；`module` 就是 `Module` 类，能自己建模块（`_compile`）、加文件种类（`_extensions`）、改查找（`_resolveFilename`、`_load`） |
 
-`stream`、`zlib`、`readline`、`dns` 有常用的函数；`http`、`https` 只有 `request` 和 `get`。`net` 只能连本机的端口、开本机的服务。`tls`、`cluster`、`worker_threads` 能 `require`，开线程、开进程这些一调用就报 `ERR_METHOD_NOT_IMPLEMENTED`。原生插件（`.node`）没有。
+`stream`、`zlib`、`readline`、`dns`、`vm`、`punycode`、`async_hooks` 有常用的函数。`http`、`https` 的 `request`、`get` 由系统自带的 `curl` 收发，和 Node 一样不管网页的跨域限制，走系统的证书；`http.createServer` 能在本机开服务，`https.createServer` 没有。`net` 和 Node 一样能连本机和外面的端口；开服务时没写地址的只收这台电脑的（Node 是谁都收），写了 `0.0.0.0` 的照写的来。`tls`、`cluster`、`worker_threads` 能 `require`，开线程、开进程这些一调用就报 `ERR_METHOD_NOT_IMPLEMENTED`。Mac 上 `Error.captureStackTrace`、`Error.prepareStackTrace` 也和 Node 一样给出一层层的调用（Express 用的 `depd` 要它）。原生插件（`.node`）没有；bytenode 编译的 `.jsc` 是 V8 的字节码，读不了，`cachedDataRejected` 是 `true`。
+
+页面调用了 BAE 没有的函数时，日志里写出它的名字（`BAE has no tls.connect, which the page called`），每个名字只写一次；页面自己把错误吞掉时也写。AE 26.2 里有哪些名字，列在 `crates/bae-cep/tests/names.txt`；做出来的结果和 AE 逐项比，见 `crates/bae-cep/tests/panel`。
 
 manifest 的 `<CEFCommandLine>` 写了 `--allow-file-access-from-files`（或 `--allow-file-access`）的扩展，页面可以用 `file:` 地址经 XHR 和 `fetch` 读本机文件，和 CEP 一样，这类地址由 BAE 代读。没写这个参数的扩展只读得到自己文件夹里的。
+
+页面用 `fetch`、XHR、`EventSource` 取本机服务（ComfyUI、自己写的服务这类）和别的网站的数据时，不要求对方允许跨域（`Access-Control-Allow-Origin`），和 AE 26.2 里一样，manifest 里不用写什么（`--disable-web-security` 写不写都一样）。只给扩展自己的页面，而且不带 cookie 的请求才行：页面里用 `iframe` 嵌的别的网站拿不到，这一点比 AE 严。
 
 BAE 0.2.4 和以前，页面都在 `bae-cep://` 下。换成 `file:` 以后，页面存在 `localStorage` 里的东西（登录、偏好）换了地方，BAE 在第一次打开面板时搬过来一次（记在 `state/cep-stored.json`）；`IndexedDB` 里的不搬。
 
@@ -106,6 +115,7 @@ BAE 0.2.4 和以前，页面都在 `bae-cep://` 下。换成 `file:` 以后，�
 
 ## 和 AE 的差别
 
+- 没有登录 Adobe：`__adobe_cep__` 里问账号的（`imsFetchAccessToken` 等）能调用，没有回答，日志里有名字。
 - 没有完整的 Node 运行时：内置模块只有上面这些替身，原生插件不能用。
 - 时间戳只核对它盖的是这份签名、时间在证书有效期内，不验证签发时间戳的机构；签名证书也不核对吊销状态。
 - AE 26.2 实测不给 CEP 扩展发 `documentAfterActivate`、`documentAfterSave`、`applicationBeforeQuit` 这类工程和退出事件（新建、打开、保存、关闭工程和脚本退出 AE 时都没有），BAE 也不发；所以后台扩展只能随启动、由面板的事件或 `requestOpenExtension` 启动。AE 在打开、保存工程和退出时会给浮动面板多发一次 `WindowVisibilityChanged`（`false`），之后不再补发 `true`，BAE 不照做。

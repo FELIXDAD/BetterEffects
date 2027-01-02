@@ -66,6 +66,12 @@ fn traced_name(name: &str) -> String {
 
 impl Command for AutoTrace {
     type Params = AutoTraceParams;
+    bae_model::read_command_params!(AutoTraceParams {
+        layer,
+        frames,
+        new_layer = default,
+        label = default,
+    });
     type Output = AutoTraceOutput;
     const ID: &'static str = "mask.auto_trace";
     const TITLE: &'static str = "Auto-trace";

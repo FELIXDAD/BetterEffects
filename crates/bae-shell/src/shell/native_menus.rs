@@ -3,15 +3,24 @@
 //! the chosen line handed back to the popup.
 
 use bae_ui::keymap::Keymap;
-use bae_ui::native_menu::{Item, Request};
+#[cfg(any(target_os = "macos", windows))]
+use bae_ui::native_menu::Item;
+use bae_ui::native_menu::Request;
 
 /// The menu ids of a popup's system menu lines: `ui.popup.<n>`.
 pub const POPUP: &str = "ui.popup.";
+
+/// No other system has its floating panels in windows of their own.
+#[cfg(not(any(target_os = "macos", windows)))]
+pub fn show(_: &winit::window::Window, _: &Request, _: f32, _: &Keymap) -> (Vec<Vec<usize>>, bool) {
+    (Vec::new(), false)
+}
 
 /// Shows `request` in `window` at its place (`zoom`: logical pixels per
 /// egui point), the menu bar's shortcuts beside its commands. Returns the
 /// path of each line by its id number, and whether one was chosen (its
 /// menu event follows).
+#[cfg(any(target_os = "macos", windows))]
 pub fn show(
     window: &winit::window::Window,
     request: &Request,
@@ -25,6 +34,7 @@ pub fn show(
     (paths, chosen)
 }
 
+#[cfg(any(target_os = "macos", windows))]
 fn add(
     menu: &muda::Submenu,
     items: &[Item],
@@ -75,6 +85,7 @@ fn add(
 
 /// Muda applies the monitor scale to logical positions. Only egui zoom
 /// needs to be factored into the client coordinates here.
+#[cfg(any(target_os = "macos", windows))]
 pub(super) fn show_at(
     menu: &muda::Submenu,
     window: &winit::window::Window,
@@ -86,8 +97,16 @@ pub(super) fn show_at(
     let y = from_view_bottom(window, y);
     let at =
         muda::dpi::Position::Logical(muda::dpi::LogicalPosition::new(f64::from(pos.x * zoom), y));
+    popup(menu, window, at)
+}
+
+/// Shows `menu` as a context menu of `window` at `at`; whether a line was
+/// chosen.
+#[cfg(any(target_os = "macos", windows))]
+fn popup(menu: &muda::Submenu, window: &winit::window::Window, at: muda::dpi::Position) -> bool {
     use muda::ContextMenu as _;
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let _away = super::dialogs::in_a_window();
     match window.window_handle().map(|h| h.as_raw()) {
         #[cfg(target_os = "macos")]
         // SAFETY: the window's own view, alive while the window is.

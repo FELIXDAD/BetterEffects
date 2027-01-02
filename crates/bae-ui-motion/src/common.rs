@@ -1,23 +1,26 @@
 //! Helpers shared by the motion panels: the session resource, a cached evaluator,
 //! time formatting, property labels and value editors that turn edits into commands.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use bae_anim::Evaluator;
 use bae_app::Resources;
 use bae_model::{LayerKind, PrimPath, PrimType, Stage, StageEvent, Time, Value};
+use bae_motion::KeyRef;
 use bae_motion::query::{self, CompInfo};
 use bae_ui::Accessible as _;
+use bae_ui::color_picker::{self, ColorEdit};
 use bae_ui::theme::{self, color};
-use bae_ui::widgets;
+use bae_ui::widgets::{self, HotNumber};
 use bae_ui::{PanelContext, tr};
-pub(crate) use bae_ui_panels::fields::{context_menu, rename_field};
-pub(crate) use bae_ui_panels::values::{
-    EXPRESSION_VALUE, Edit, NumStyle, goto, offset, value_editor, value_editor_styled, value_range,
-};
-use egui::Ui;
-use serde_json::json;
 
+mod time_style;
+use egui::{Color32, Id, Ui};
+use serde_json::json;
+pub(crate) use time_style::TimeStyle;
+
+use crate::args;
 use crate::session::{Pending, Scrub, SharedSession};
 
 /// The session resource (inserted by [`crate::MotionUiModule`]); a private one when
@@ -83,6 +86,14 @@ pub(crate) fn session(resources: &Resources) -> SharedSession {
             }
             LOCAL.with(Clone::clone)
         })
+}
+
+/// [`crate::session::Session::sync`] with what the preferences say of the comps' times.
+pub(crate) fn sync_session(cx: &PanelContext<'_>, session: &SharedSession) {
+    let prefs = crate::prefs::current(cx.resources);
+    let mut s = session.lock();
+    s.go_together(prefs.bool("composition.synchronize_time_all_related_items"));
+    s.sync(cx.stage);
 }
 
 /// A panel evaluator that invalidates only the compositions touched by an edit.
@@ -237,6 +248,18 @@ impl ActionEval {
         let mut cache = self.0.lock().unwrap_or_else(|e| e.into_inner());
         cache.get(stage).evaluate_comp_shared(stage, comp, time)
     }
+
+    /// [`current_value`] of `attr` of `path` at comp time `time`.
+    pub(crate) fn value(
+        &self,
+        stage: &Stage,
+        path: &PrimPath,
+        attr: &str,
+        time: Time,
+    ) -> Option<Value> {
+        let mut cache = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        current_value(cache.get(stage), stage, path, attr, time)
+    }
 }
 
 /// The app's [`ActionEval`] (a thread's own without one, as in panel tests).
@@ -304,10 +327,18 @@ pub(crate) fn font_axis_name(tag: &str) -> &str {
     }
 }
 
+/// What a font axis of BAE up to 0.2.11 is, said over its name.
+pub(crate) const OFFSET_AXIS: &str = "Added to where the font is on this axis. A font axis added now is the axis' own number, as in After Effects.";
+
 pub(crate) fn attr_label(prim_type: Option<&PrimType>, attr: &str, three_d: bool) -> String {
     // A variable font axis: AE's "Font Axis @0" with the axis's name.
+    let axis = |title: &str, tag| bae_ui::tr(title).replace("@0", bae_ui::tr(font_axis_name(tag)));
+    if let Some(tag) = attr.strip_prefix(bae_model::font_axis::PREFIX) {
+        return axis("Font Axis @0", tag);
+    }
+    // One of BAE up to 0.2.11 ([`OFFSET_AXIS`]).
     if let Some(tag) = attr.strip_prefix(bae_model::schema::TEXT_AXIS_PREFIX) {
-        return bae_ui::tr("Font Axis @0").replace("@0", bae_ui::tr(font_axis_name(tag)));
+        return axis("Font Axis @0 (offset)", tag);
     }
     let fixed = match attr {
         "audio:levels" => "Audio Levels",
@@ -397,6 +428,34 @@ pub(crate) fn attr_label(prim_type: Option<&PrimType>, attr: &str, three_d: bool
         "temporal_phase" => "Temporal Phase",
         "spatial_phase" => "Spatial Phase",
         "lock_dimensions" => "Lock Dimensions",
+        // Trim Paths, Repeater, Offset Paths, Round Corners, Twist, Pucker & Bloat, Zig Zag.
+        "trim:start" => "Start",
+        "trim:end" => "End",
+        "trim:offset" | "repeater:offset" => "Offset",
+        "trim:mode" => "Trim Multiple Shapes",
+        "repeater:copies" | "offset:copies" => "Copies",
+        "repeater:composite" => "Composite",
+        "repeater:anchor_point" => "Anchor Point",
+        "repeater:position" => "Position",
+        "repeater:rotation" => "Rotation",
+        "repeater:start_opacity" => "Start Opacity",
+        "repeater:end_opacity" => "End Opacity",
+        "offset:amount" | "pucker_bloat:amount" => "Amount",
+        "offset:line_join" => "Line Join",
+        "offset:miter_limit" => "Miter Limit",
+        "offset:copy_offset" => "Copy Offset",
+        "round_corners:radius" => "Radius",
+        "twist:angle" => "Angle",
+        // (“Center” is 居中 elsewhere.)
+        "twist:center" => {
+            return match bae_ui::i18n::lang() {
+                bae_ui::i18n::Lang::Zh => "中心".into(),
+                _ => "Center".into(),
+            };
+        }
+        "zig_zag:size" => "Size",
+        "zig_zag:detail" => "Ridges per segment",
+        "zig_zag:points" => "Points",
         // Wiggle Paths and Wiggle Transform.
         "wiggle_paths:size" => "Size",
         "wiggle_paths:detail" => "Detail",
@@ -410,7 +469,7 @@ pub(crate) fn attr_label(prim_type: Option<&PrimType>, attr: &str, three_d: bool
         "wiggle_transform:position" => "Position",
         "wiggle_transform:rotation" => "Rotation",
         // AE's Chinese UI says 比例 here, not 缩放.
-        "wiggle_transform:scale" => {
+        "wiggle_transform:scale" | "repeater:scale" => {
             return match bae_ui::i18n::lang() {
                 bae_ui::i18n::Lang::Zh => "比例".into(),
                 _ => "Scale".into(),
@@ -474,6 +533,7 @@ pub(crate) fn attr_label(prim_type: Option<&PrimType>, attr: &str, three_d: bool
         "colors" => "Colors",
         "opacity" if prim_type == Some(&PrimType::MASK) => "Mask Opacity",
         "opacity" => "Opacity",
+        bae_model::effect::OPACITY_ATTR => "Effect Opacity",
         "width" => "Stroke Width",
         "path" if prim_type == Some(&PrimType::MASK) => "Mask Path",
         "path" => "Path",
@@ -580,6 +640,660 @@ pub(crate) fn attr_label(prim_type: Option<&PrimType>, attr: &str, three_d: bool
     tr(fixed).to_owned()
 }
 
+/// A layer's Audio Levels: decibels, the left side first.
+pub(crate) const LEVELS: &str = "audio:levels";
+
+/// The loudest a level is dragged to; typed ones go up to 24 (AE 26.2.1).
+pub(crate) const LEVEL_DRAGGED: f64 = 12.0;
+
+/// Unit drawn after a value.
+fn suffix(attr: &str) -> &'static str {
+    match attr {
+        "transform:scale"
+        | "transform:opacity"
+        | "opacity"
+        | bae_model::effect::OPACITY_ATTR
+        | "roundness"
+        | "inner_roundness"
+        | "outer_roundness"
+        | "text:grouping_alignment"
+        | "gradient_scale"
+        | "wiggle_transform:scale"
+        | "trim:start"
+        | "trim:end"
+        | "repeater:scale"
+        | "repeater:start_opacity"
+        | "repeater:end_opacity"
+        | "taper:start_length"
+        | "taper:end_length"
+        | "taper:start_width"
+        | "taper:end_width"
+        | "taper:start_ease"
+        | "taper:end_ease"
+        | "wave:amount" => "%",
+        "transform:rotation"
+        | "transform:rotation_x"
+        | "transform:rotation_y"
+        | "transform:orientation"
+        | "rotation"
+        | "transform:skew"
+        | "transform:skew_axis"
+        | "gradient_rotation"
+        | "wiggle_transform:rotation"
+        | "trim:offset"
+        | "repeater:rotation"
+        | "twist:angle"
+        | "wave:phase" => "°",
+        LEVELS => "dB",
+        // (Of a mask.)
+        "feather" | "expansion" => tr(" pixels"),
+        _ => "",
+    }
+}
+
+fn decimals(attr: &str) -> usize {
+    match attr {
+        "transform:opacity" | "opacity" | bae_model::effect::OPACITY_ATTR | "points" => 0,
+        LEVELS => 2,
+        _ => 1,
+    }
+}
+
+/// What a value editor did this frame.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Edit {
+    None,
+    /// A value is being typed: nothing changes yet, but the user is editing
+    /// it (others on a shared project see so).
+    Typing,
+    /// Being dragged: preview only.
+    Live(Value),
+    /// Finished: run the command.
+    Commit(Value),
+    /// Given up: what was previewed is gone.
+    Cancel,
+}
+
+/// The color swatch of a property in the Timeline and in Effect Controls.
+const SWATCH: egui::Vec2 = egui::Vec2::new(32.0, 14.0);
+
+pub(crate) enum Num {
+    None,
+    Typing,
+    Live(f64),
+    /// A drag has ended.
+    Commit(f64),
+    /// A number was typed.
+    Typed(f64),
+}
+
+/// A hot number whose scrubbed value is kept until the drag ends (one command per drag).
+/// Moves the cursor of a left-to-right row to `x` (no-op when past it).
+pub(crate) fn goto(ui: &mut Ui, x: f32) {
+    let gap = x - ui.cursor().left();
+    if gap > 0.0 {
+        ui.add_space(gap);
+    }
+}
+
+/// The least and greatest number of `attr` of the prim at `path`.
+pub(crate) fn value_range(stage: &Stage, path: &PrimPath, attr: &str) -> Option<(f64, f64)> {
+    match attr.strip_prefix(bae_model::schema::TEXT_AXIS_PREFIX) {
+        Some(tag) => offset_range(stage, path, tag),
+        None => bae_anim::value_range(&stage.prim(path)?, attr),
+    }
+}
+
+/// How far down and up the offset of a font axis of BAE up to 0.2.11 takes the text's font: what is
+/// beyond is drawn as that. `None`: its characters are not in one font, or that is not known.
+fn offset_range(stage: &Stage, animator: &PrimPath, tag: &str) -> Option<(f64, f64)> {
+    let layer = query::owning_layer(stage, animator)?;
+    let doc = bae_motion::text_paste::document_at(stage, &layer, Time::ZERO)?;
+    let font = &doc.style.font;
+    if doc.runs.iter().any(|run| run.style.font != *font) {
+        return None;
+    }
+    let axes = crate::ae_panels::character::font_axes(font);
+    let at = axes.iter().position(|axis| axis.tag == tag)?;
+    let (axis, own) = (
+        &axes[at],
+        *crate::ae_panels::character::font_place(font)?.get(at)?,
+    );
+    Some((f64::from(axis.min - own), f64::from(axis.max - own)))
+}
+
+/// `value` as it is shown: an offset an older project has beyond the font's end is that end, as it
+/// is drawn. The project is not written for that.
+pub(crate) fn within_font<'a>(
+    attr: &str,
+    value: &'a Value,
+    range: Option<(f64, f64)>,
+) -> Cow<'a, Value> {
+    match (value, range) {
+        (Value::Float(v), Some((least, most)))
+            if attr.starts_with(bae_model::schema::TEXT_AXIS_PREFIX) && least <= most =>
+        {
+            Cow::Owned(Value::Float(v.clamp(least, most)))
+        }
+        _ => Cow::Borrowed(value),
+    }
+}
+
+/// The decimals of a font axis that is only a few long (Skia's Weight, 0.48 to 3.2); `None`: as any.
+pub(crate) fn axis_places(attr: &str, range: Option<(f64, f64)>) -> Option<usize> {
+    let axis = attr.starts_with(bae_model::font_axis::PREFIX)
+        || attr.starts_with(bae_model::schema::TEXT_AXIS_PREFIX);
+    (axis && range.is_some_and(|(least, most)| most - least < 5.0)).then_some(2)
+}
+
+/// A pick whip frames only the name and the number under the pointer.
+pub(crate) fn whip_border(ui: &egui::Ui, rect: egui::Rect) {
+    ui.painter().rect_stroke(
+        rect,
+        3.,
+        egui::Stroke::new(2., egui::Color32::from_gray(115)),
+        egui::StrokeKind::Inside,
+    );
+}
+
+/// How a value editor draws its numbers.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct NumStyle {
+    pub whip_target: Option<egui::Pos2>,
+    /// Each number in a field this wide with the gray underline, the next
+    /// one `step` on from the first (AE 26's Properties panel).
+    pub field: Option<(f32, f32)>,
+    /// Whole values without decimals ("960", "100%", "0x+0°").
+    pub trim: bool,
+    /// Components (bit 0 = X …) that differ across the edited properties:
+    /// shown as "–" (AE 26's Properties panel with several layers or
+    /// shapes selected).
+    pub mixed: u8,
+    /// Scale's or Size's Constrain Proportions chain is off: the components
+    /// change on their own.
+    pub unlinked: bool,
+    /// The least and greatest number that can be entered
+    /// ([`bae_anim::value_range`]).
+    pub range: Option<(f64, f64)>,
+    /// A plus before what is not negative ("+4.40").
+    pub plus: bool,
+    /// One half of an angle: show the normalized preview, keep the full drag distance.
+    pub angle_part: bool,
+    /// As many decimals, not what the property has.
+    pub places: Option<usize>,
+    /// Decibels written and typed as the share of the loudness they leave, in percent.
+    pub share: bool,
+    /// The number typing begins with, where it is not the one that is shown: the value
+    /// under an expression (AE).
+    pub own: Option<f64>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn number(
+    ui: &mut Ui,
+    id: Id,
+    model: f64,
+    attr: &str,
+    suffix: &str,
+    name: &str,
+    tint: Color32,
+    style: NumStyle,
+) -> Num {
+    let key = id.with("scrub");
+    let held = ui.data(|d| d.get_temp::<f64>(key));
+    let mut v = held.unwrap_or(model);
+    let places = style.places.unwrap_or_else(|| decimals(attr));
+    // AE's Properties panel drops a whole value's decimals ("960", "100%").
+    let mixed = style.mixed & 1 != 0;
+    let display = |x: f64| {
+        if mixed {
+            "–".to_owned()
+        } else {
+            let x = if style.angle_part && held == Some(x) {
+                model
+            } else if style.share {
+                100.0 * 10.0_f64.powf(x / 20.0)
+            } else {
+                x
+            };
+            let text = if style.trim {
+                crate::ae_panels::character::trimmed(x, places)
+            } else {
+                format!("{x:.places$}")
+            };
+            if style.plus && !text.starts_with('-') {
+                format!("+{text}")
+            } else {
+                text
+            }
+        }
+    };
+    let levels = attr == LEVELS;
+    let parse = |t: &str| {
+        let t = t.trim_end().trim_end_matches(suffix);
+        if style.angle_part {
+            return widgets::eval_angle(t);
+        }
+        if style.share {
+            let share = widgets::eval(t.trim_end_matches('%'))?;
+            return (share >= 0.0).then(|| 20.0 * (share / 100.0).log10());
+        }
+        widgets::eval(t)
+    };
+    let resp = ui
+        .push_id(id, |ui| {
+            let mut hot = HotNumber::new(&mut v)
+                .tint(tint)
+                .decimals(places)
+                .suffix(suffix)
+                .label(name);
+            if style.trim || style.plus || style.angle_part || mixed || levels {
+                hot = hot.text(&display, &parse);
+            }
+            if let Some((min, max)) = style.range {
+                hot = hot.range(min..=max);
+            }
+            if let Some((width, _)) = style.field {
+                hot = hot.field_width(width);
+            }
+            ui.add(hot.typed_from(style.own))
+        })
+        .inner;
+    if style.whip_target.is_some_and(|p| resp.rect.contains(p)) {
+        whip_border(ui, resp.rect);
+    }
+    if levels
+        && (resp.dragged_by(egui::PointerButton::Primary)
+            || resp.drag_stopped_by(egui::PointerButton::Primary))
+    {
+        v = v.min(LEVEL_DRAGGED);
+    }
+    if resp.drag_stopped_by(egui::PointerButton::Primary) {
+        ui.data_mut(|d| d.remove::<f64>(key));
+        return Num::Commit(v);
+    }
+    if resp.dragged_by(egui::PointerButton::Primary) {
+        ui.data_mut(|d| d.insert_temp(key, v));
+        return Num::Live(v);
+    }
+    if resp.changed() {
+        return Num::Typed(v);
+    }
+    if resp.has_focus() {
+        return Num::Typing;
+    }
+    Num::None
+}
+
+/// Between two numbers of one value: AE leaves no space there.
+fn comma(ui: &mut Ui) {
+    let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.x, 0.0);
+    ui.add_space(-gap - 1.0);
+    ui.label(",");
+    ui.add_space(-1.0);
+    ui.spacing_mut().item_spacing.x = gap;
+}
+
+/// `style` for component `i` of a vector: its own mixed bit, and what is under an expression.
+fn component(style: NumStyle, i: usize, own: Option<[f64; 3]>) -> NumStyle {
+    NumStyle {
+        mixed: (style.mixed >> i) & 1,
+        own: own.map(|own| own[i]),
+        ..style
+    }
+}
+
+/// The numbers of a value.
+fn numbers(value: &Value) -> Option<[f64; 3]> {
+    Some(match value {
+        Value::Float(v) => [*v, 0.0, 0.0],
+        Value::Int(v) => [*v as f64, 0.0, 0.0],
+        Value::Vec2(v) => [v[0], v[1], 0.0],
+        Value::Vec3(v) => *v,
+        _ => return None,
+    })
+}
+
+/// Values an enabled expression drives are red (AE).
+pub(crate) const EXPRESSION_VALUE: Color32 = Color32::from_rgb(0xe0, 0x5a, 0x5a);
+
+/// Editor for one property value (hot numbers, color swatch, checkbox, text).
+/// `dims` limits vector components (2 for 2D layers). `name` is what screen
+/// readers call the property ("Layer “Solid 1” · Position"); components get
+/// X / Y / Z after it (issue #128). `under`: with an expression, the value under
+/// it, which is what is typed over (AE); `value` is what the expression gives.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn value_editor(
+    ui: &mut Ui,
+    id: Id,
+    attr: &str,
+    value: &Value,
+    dims: usize,
+    name: &str,
+    under: Option<&Value>,
+    range: Option<(f64, f64)>,
+) -> Edit {
+    value_editor_styled(
+        ui,
+        id,
+        attr,
+        value,
+        dims,
+        name,
+        under,
+        NumStyle {
+            range,
+            ..NumStyle::default()
+        },
+    )
+}
+
+/// The numbers `v` with number `i` at `x`. `linked` (Constrain Proportions): the others in
+/// proportion, and what was the same stays the same, from 0 as well.
+fn with_number(mut v: [f64; 3], i: usize, x: f64, linked: bool) -> [f64; 3] {
+    let from = v[i];
+    for (j, v) in v.iter_mut().enumerate() {
+        if j == i || linked && *v == from {
+            *v = x;
+        } else if linked && from != 0.0 {
+            *v *= x / from;
+        }
+    }
+    v
+}
+
+/// [`value_editor`] drawing its numbers in `style`; in fields, the
+/// components start at the cursor, each `step` on from the last, and
+/// rotation's "0x+0°" shares one field.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn value_editor_styled(
+    ui: &mut Ui,
+    id: Id,
+    attr: &str,
+    value: &Value,
+    dims: usize,
+    name: &str,
+    under: Option<&Value>,
+    style: NumStyle,
+) -> Edit {
+    let value = &*within_font(attr, value, style.range);
+    let start = ui.cursor().left();
+    let column = |ui: &mut Ui, i: usize| {
+        if let Some((_, step)) = style.field {
+            let gap = start + step * i as f32 - ui.cursor().left();
+            if gap > 0.0 {
+                ui.add_space(gap);
+            }
+        }
+    };
+    let fields = style.field.is_some();
+    let shown = numbers(value).unwrap_or_default();
+    let own = under.and_then(numbers);
+    // Numbers of a proportion keep the one they have as the drag of one of them begins: of
+    // each other's last values there is none left once they come to 0.
+    let chained = attr.ends_with("scale") || matches!(attr, "size" | "feather");
+    let linked = chained && !style.unlinked;
+    // The degrees under the pointer already include every turn crossed since
+    // the press. Adding the turns of the last preview counts them again.
+    let angle = matches!(value, Value::Float(_))
+        && (attr.ends_with("rotation")
+            || attr.ends_with("rotation_x")
+            || attr.ends_with("rotation_y")
+            || attr.ends_with("skew_axis"));
+    let keep_start = linked || angle;
+    let begun = id.with("begun");
+    let start = ui
+        .data(|d| d.get_temp::<[f64; 3]>(begun))
+        .filter(|_| keep_start);
+    let start = start.unwrap_or(shown);
+    let tint = if under.is_some() {
+        EXPRESSION_VALUE
+    } else {
+        color::ACCENT
+    };
+    let axis = |i: usize| bae_ui::a11y::context(&[name, ["X", "Y", "Z"][i.min(2)]]);
+    let mut out = Edit::None;
+    // `f` puts the number into the others: those shown, or those under the expression.
+    let mut apply = |n: Num, f: &dyn Fn([f64; 3], f64) -> Value| match n {
+        Num::None => {}
+        Num::Typing => {
+            if out == Edit::None {
+                out = Edit::Typing;
+            }
+        }
+        Num::Live(v) => out = Edit::Live(f(start, v)),
+        Num::Commit(v) => out = Edit::Commit(f(start, v)),
+        Num::Typed(v) => out = Edit::Commit(f(own.unwrap_or(shown), v)),
+    };
+    ui.spacing_mut().item_spacing.x = 4.0;
+    match value {
+        Value::Float(v) if angle => {
+            // AE shows rotation as revolutions and degrees: 1x+30.0°, 0x-30.0°. (Without the
+            // minus of a zero: −30° is not −0 revolutions.)
+            let turns = |v: f64| {
+                let revs = (v / 360.0).trunc() + 0.0;
+                (revs, v - revs * 360.0 + 0.0)
+            };
+            let (revs, deg) = turns(*v);
+            let under = own.map(|own| turns(own[0]));
+            // In fields: "0x+0°" over one underline (AE's Properties panel).
+            let plain = NumStyle {
+                field: None,
+                angle_part: true,
+                mixed: style.mixed & 1,
+                ..style
+            };
+            let x0 = ui.cursor().left();
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let n = number(
+                ui,
+                id.with(0),
+                revs,
+                "points",
+                "x",
+                &bae_ui::a11y::context(&[name, tr("Revolutions")]),
+                tint,
+                NumStyle {
+                    own: under.map(|(revs, _)| revs),
+                    ..plain
+                },
+            );
+            apply(n, &|v, r| Value::Float(r.trunc() * 360.0 + turns(v[0]).1));
+            // The numbers' insets would read as a space: "0x+0°" (AE).
+            ui.add_space(-3.0);
+            let n = number(
+                ui,
+                id.with(1),
+                deg,
+                attr,
+                "°",
+                &bae_ui::a11y::context(&[name, tr("Degrees")]),
+                tint,
+                NumStyle {
+                    plus: true,
+                    own: under.map(|(_, deg)| deg),
+                    ..plain
+                },
+            );
+            apply(n, &|v, d| Value::Float(turns(v[0]).0 * 360.0 + d));
+            if let Some((width, _)) = style.field {
+                let r = ui.min_rect();
+                let right = (x0 + width + 14.0).max(ui.cursor().left());
+                ui.painter().hline(
+                    x0..=right,
+                    r.center().y + 8.5,
+                    egui::Stroke::new(1.0, color::UNDERLINE),
+                );
+                ui.add_space((right - ui.cursor().left()).max(0.0));
+            }
+        }
+        Value::Float(v) => {
+            let style = component(style, 0, own);
+            let n = number(ui, id, *v, attr, suffix(attr), name, tint, style);
+            apply(n, &|_, x| Value::Float(x));
+        }
+        Value::Int(v) => {
+            let style = component(style, 0, own);
+            let n = number(ui, id, *v as f64, "points", "", name, tint, style);
+            apply(n, &|_, x| Value::Int(x.round() as i64));
+        }
+        Value::Vec2(v) if attr == LEVELS => {
+            // AE 26.2.1: one number where both sides are as loud, "+0.00dB", and it sets
+            // both; else the left, then the right, "+4.40,6.80dB". What is being dragged or
+            // typed stays what it is until it is let go.
+            let kept = id.with("sides");
+            let was = ui.data(|d| d.get_temp::<bool>(kept));
+            let shown = v.map(|x| (x * 100.0).round());
+            let apart = was.unwrap_or(shown[0] != shown[1]);
+            for i in 0..=usize::from(apart) {
+                column(ui, i);
+                let side = [name, tr(["Left", "Right"][i])];
+                let n = number(
+                    ui,
+                    id.with(i),
+                    v[i],
+                    attr,
+                    if i == 1 || fields || !apart {
+                        suffix(attr)
+                    } else {
+                        ""
+                    },
+                    &bae_ui::a11y::context(if apart { &side } else { &side[..1] }),
+                    tint,
+                    NumStyle {
+                        plus: i == 0,
+                        ..component(style, i, own)
+                    },
+                );
+                apply(n, &|v, x| {
+                    let mut w = if apart { [v[0], v[1]] } else { [x; 2] };
+                    w[i] = x;
+                    Value::Vec2(w)
+                });
+                if i == 0 && apart && !fields {
+                    comma(ui);
+                }
+            }
+            if out != Edit::None {
+                ui.data_mut(|d| d.insert_temp(kept, apart));
+            } else if was.is_some() {
+                ui.data_mut(|d| d.remove::<bool>(kept));
+                ui.ctx().request_repaint();
+            }
+        }
+        Value::Vec2(v) | Value::Vec3([v @ .., _])
+            if matches!(value, Value::Vec2(_)) || dims == 2 =>
+        {
+            let v = [v[0], v[1]];
+            let deep = matches!(value, Value::Vec3(_));
+            for i in 0..2 {
+                column(ui, i);
+                let n = number(
+                    ui,
+                    id.with(i),
+                    v[i],
+                    attr,
+                    if i == 1 || fields { suffix(attr) } else { "" },
+                    &axis(i),
+                    tint,
+                    component(style, i, own),
+                );
+                apply(n, &|v, x| match with_number(v, i, x, linked) {
+                    w if deep => Value::Vec3(w),
+                    w => Value::Vec2([w[0], w[1]]),
+                });
+                if i == 0 && !fields {
+                    comma(ui);
+                }
+            }
+        }
+        Value::Vec3(v) => {
+            let v = *v;
+            // Orientation: each angle with its degree sign, 0.0°,0.0°,0.0° (AE).
+            let each = attr.ends_with("orientation");
+            for i in 0..3 {
+                column(ui, i);
+                let n = number(
+                    ui,
+                    id.with(i),
+                    v[i],
+                    attr,
+                    if i == 2 || fields || each {
+                        suffix(attr)
+                    } else {
+                        ""
+                    },
+                    &axis(i),
+                    tint,
+                    component(style, i, own),
+                );
+                apply(n, &|v, x| Value::Vec3(with_number(v, i, x, linked)));
+                if i < 2 && !fields {
+                    comma(ui);
+                }
+            }
+        }
+        Value::Color(c) => {
+            // AE: the swatch opens the Color Picker, the eyedropper beside it
+            // takes a color from the window.
+            let edit = color_picker::color_button(ui, id, &mut c.clone(), SWATCH, name, name);
+            match edit {
+                ColorEdit::Live(c) => out = Edit::Live(Value::Color(c)),
+                ColorEdit::Commit(c) => out = Edit::Commit(Value::Color(c)),
+                ColorEdit::Cancel => out = Edit::Cancel,
+                ColorEdit::None => {}
+            }
+            if let Some([r, g, b]) = color_picker::eyedropper_button(ui, id.with("dropper")) {
+                out = Edit::Commit(Value::Color([r, g, b, c[3]]));
+            }
+        }
+        Value::Bool(b) => {
+            let mut b2 = *b;
+            if widgets::checkbox(ui, &mut b2, "")
+                .labeled_toggle(egui::WidgetType::Checkbox, name, b2)
+                .changed()
+            {
+                out = Edit::Commit(Value::Bool(b2));
+            }
+        }
+        Value::TextDocument(doc) => {
+            let key = id.with("text");
+            let mut text = ui
+                .data(|d| d.get_temp::<String>(key))
+                .unwrap_or_else(|| doc.text.clone());
+            let resp = ui
+                .add(
+                    egui::TextEdit::singleline(&mut text)
+                        .desired_width(160.0)
+                        .text_color(color::TEXT_STRONG),
+                )
+                .labeled(egui::WidgetType::TextEdit, name);
+            if resp.changed() {
+                ui.data_mut(|d| d.insert_temp(key, text.clone()));
+            }
+            if resp.lost_focus() {
+                ui.data_mut(|d| d.remove::<String>(key));
+                if text != doc.text {
+                    let mut d = (**doc).clone();
+                    d.set_text(&text);
+                    out = Edit::Commit(Value::TextDocument(Box::new(d)));
+                }
+            }
+        }
+        Value::Enum(s) | Value::String(s) => {
+            ui.label(egui::RichText::new(s).color(color::TEXT_DIM));
+        }
+        _ => {}
+    }
+    ui.data_mut(|d| match &out {
+        Edit::Live(_) if keep_start => {
+            d.insert_temp(begun, start);
+        }
+        _ => d.remove::<[f64; 3]>(begun),
+    });
+    out
+}
+
 /// Turn an edit into a command (or a live preview) for `attr` of `path` at comp
 /// time `t`.
 pub(crate) fn apply_edit(
@@ -604,6 +1318,33 @@ pub(crate) fn apply_edit_with(
     edit: Edit,
     also: &[PrimPath],
 ) {
+    edit_all(cx, session, path, attr, t, edit, also, None);
+}
+
+/// [`apply_edit`] whose command also gives another attribute of `path` its value.
+pub(crate) fn apply_edit_beside(
+    cx: &mut PanelContext<'_>,
+    session: &SharedSession,
+    path: &PrimPath,
+    attr: &str,
+    t: Time,
+    edit: Edit,
+    beside: (&str, Value),
+) {
+    edit_all(cx, session, path, attr, t, edit, &[], Some(beside));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn edit_all(
+    cx: &mut PanelContext<'_>,
+    session: &SharedSession,
+    path: &PrimPath,
+    attr: &str,
+    t: Time,
+    edit: Edit,
+    also: &[PrimPath],
+    beside: Option<(&str, Value)>,
+) {
     let peers_of = |stage: &Stage| {
         let mut peers = edit_peers(stage, session, path, attr);
         for p in also {
@@ -612,6 +1353,24 @@ pub(crate) fn apply_edit_with(
             }
         }
         peers
+    };
+    // What is dragged is the number that is shown.
+    let live = matches!(edit, Edit::Live(_));
+    let dragged = live || {
+        let s = session.lock();
+        let scrub = s.scrub.as_ref();
+        scrub.is_some_and(|s| s.path == *path && s.attr == attr && s.committed.is_none())
+    };
+    let edit = match edit {
+        Edit::Live(to) | Edit::Commit(to) if dragged => {
+            let own = own_value(cx, path, attr, t, to);
+            if live {
+                Edit::Live(own)
+            } else {
+                Edit::Commit(own)
+            }
+        }
+        edit => edit,
     };
     // What others on a shared project see this user editing.
     if edit != Edit::None {
@@ -649,11 +1408,6 @@ pub(crate) fn apply_edit_with(
         }
         Edit::Commit(value) => {
             // A drag moves the others by as much; a typed value sets them all.
-            let dragged = session
-                .lock()
-                .scrub
-                .as_ref()
-                .is_some_and(|s| s.path == *path && s.attr == attr && s.committed.is_none());
             let peers = peers_of(cx.stage);
             let peers = peer_values(cx.stage, path, attr, t, &value, &peers, dragged);
             // Shown as committed until the command has run.
@@ -679,25 +1433,44 @@ pub(crate) fn apply_edit_with(
                 .map(|k| k.time)
                 .collect();
             let mut also_keys = Vec::new();
-            if selected.contains(&kt) {
+            let here = key_here(cx.stage, path, attr, t).unwrap_or(kt);
+            if selected.contains(&here) {
                 let from = query::sample_attr(cx.stage, path, attr, kt);
                 let range = value_range(cx.stage, path, attr);
-                for k in selected.into_iter().filter(|k| *k != kt) {
+                for k in selected.into_iter().filter(|k| *k != here) {
                     let v = match (&from, query::sample_attr(cx.stage, path, attr, k)) {
                         (Some(from), Some(base)) if dragged => offset(&base, from, &value, range),
                         _ => value.clone(),
                     };
-                    also_keys.push(json!({"path": path, "attr": attr, "time": k, "value": v}));
+                    also_keys.push(args!({"path": path, "attr": attr, "time": k, "value": v}));
                 }
             }
             let edits: Vec<serde_json::Value> = std::iter::once((path.clone(), value))
                 .chain(peers)
-                .map(|(p, v)| {
+                .flat_map(|(p, v)| {
                     let time = query::to_key_time(cx.stage, &p, t);
-                    json!({"path": p, "attr": attr, "time": time, "value": v})
+                    let edit = args!({"path": p, "attr": attr, "time": time, "value": v});
+                    // Only a menu change follows the default matte level.
+                    // Keep explicit levels and direct command writes independent.
+                    let level = if attr == "param:0030"
+                        && let Some(prim) = cx.stage.prim(&p)
+                        && let Some((from, level)) = bae_model::effect::static_unmult_matte(&prim)
+                        && matches!((from, &v), (1, Value::Int(2)) | (2, Value::Int(1)))
+                        && level == (from - 1) as f64
+                    {
+                        Some(args!({"path": p, "attr": "param:0031", "time": time,
+                                   "value": Value::Float(1. - level)}))
+                    } else {
+                        None
+                    };
+                    std::iter::once(edit).chain(level)
                 })
                 .chain(also_keys)
+                .chain(beside.map(
+                    |(attr, value)| args!({"path": path, "attr": attr, "time": kt, "value": value}),
+                ))
                 .collect();
+            keep_selected(cx.stage, session, &edits);
             // Timeline ▸ Enable Auto-keyframe keys numbers, vectors and
             // colors; menus, checkboxes and Source Text are not (AE).
             let auto_key = auto_key
@@ -713,10 +1486,142 @@ pub(crate) fn apply_edit_with(
                 // One undo step for all of them.
                 cx.invoke_with(
                     "attr.set_many",
-                    json!({ "edits": edits, "auto_key": auto_key }),
+                    args!({ "edits": edits, "auto_key": auto_key }),
                 );
             }
         }
+    }
+}
+
+/// The keyframe of `attr` of `path` the window takes to be at comp time `now`
+/// ([`query::key_near`]), by its own time.
+pub(crate) fn key_here(stage: &Stage, path: &PrimPath, attr: &str, now: Time) -> Option<Time> {
+    let keys = &query::attr_spec(stage, path, attr)?.keyframes;
+    query::key_near(stage, path, keys, query::to_key_time(stage, path, now))
+}
+
+/// The keyframes beside the frame that `edits` of `attr.set_many` bring to it stay
+/// selected there.
+pub(crate) fn keep_selected(stage: &Stage, session: &SharedSession, edits: &[serde_json::Value]) {
+    let mut s = session.lock();
+    if s.selected_keys.is_empty() {
+        return;
+    }
+    for e in edits {
+        let Ok(e) = serde_json::from_value::<bae_motion::keys::ValueEdit>(e.clone()) else {
+            continue;
+        };
+        let keys = query::attr_spec(stage, &e.path, &e.attr).map(|a| &a.keyframes);
+        let here = keys.and_then(|keys| query::key_near(stage, &e.path, keys, e.time));
+        let moved = |k: &&mut KeyRef| {
+            k.path == e.path && k.attr == e.attr && Some(k.time) == here && k.time != e.time
+        };
+        if let Some(k) = s.selected_keys.iter_mut().find(moved) {
+            k.time = e.time;
+        }
+    }
+}
+
+/// What a drag in the picture ends with, `edits` of `attr.set_many`: with the current
+/// time on one of several selected keyframes of a property, the others go along by as
+/// much, as they do under its number.
+pub(crate) fn with_selected_keys(
+    stage: &Stage,
+    selected: &[KeyRef],
+    mut edits: Vec<serde_json::Value>,
+) -> Vec<serde_json::Value> {
+    if selected.len() < 2 {
+        return edits;
+    }
+    let mut also = Vec::new();
+    for e in &edits {
+        let Ok(e) = serde_json::from_value::<bae_motion::keys::ValueEdit>(e.clone()) else {
+            continue;
+        };
+        let same = |k: &&KeyRef| k.path == e.path && k.attr == e.attr;
+        let mut times: Vec<Time> = selected.iter().filter(same).map(|k| k.time).collect();
+        let Some(spec) = query::attr_spec(stage, &e.path, &e.attr) else {
+            continue;
+        };
+        let here = query::key_near(stage, &e.path, &spec.keyframes, e.time);
+        let Some(at) = times.iter().position(|t| Some(*t) == here) else {
+            continue;
+        };
+        times.remove(at);
+        let value = |t: Time| query::sample_attr(stage, &e.path, &e.attr, t);
+        let (from, range) = (value(e.time), value_range(stage, &e.path, &e.attr));
+        for t in times {
+            if let (Some(from), Some(base)) = (&from, value(t)) {
+                let v = offset(&base, from, &e.value, range);
+                also.push(args!({"path": e.path, "attr": e.attr, "time": t, "value": v}));
+            }
+        }
+    }
+    edits.extend(also);
+    edits
+}
+
+/// The navigator's diamond for every one of `props` that has keyframes: off, the ones
+/// at `now` go; on, those without one there get one with the value they have. One undo
+/// step, called as AE calls it.
+pub(crate) fn set_keys_here<'p>(
+    cx: &mut PanelContext<'_>,
+    props: impl IntoIterator<Item = (&'p PrimPath, &'p str)>,
+    on: bool,
+    now: Time,
+) {
+    let stage = cx.stage;
+    let (mut keys, mut edits) = (Vec::new(), Vec::new());
+    for (path, attr) in props {
+        if !query::attr_spec(stage, path, attr).is_some_and(|s| s.is_animated()) {
+            continue;
+        }
+        let time = query::to_key_time(stage, path, now);
+        match key_here(stage, path, attr, now) {
+            Some(key) if !on => keys.push(KeyRef::new(path.clone(), attr, key)),
+            None if on => {
+                if let Some(v) = query::sample_attr(stage, path, attr, time) {
+                    edits.push(args!({"path": path, "attr": attr, "time": time, "value": v}));
+                }
+            }
+            _ => {}
+        }
+    }
+    cx.one_step_named("Toggle Keyframes", |cx| {
+        if !keys.is_empty() {
+            cx.invoke_with("key.delete", args!({ "keys": keys }));
+        }
+        if !edits.is_empty() {
+            cx.invoke_with("attr.set_many", args!({ "edits": edits }));
+        }
+    });
+}
+
+/// A click on the stopwatch of every one of `props`: on, a first
+/// keyframe now; off, no keyframes. One undo step, called as AE calls it.
+pub(crate) fn set_stopwatches<'p>(
+    cx: &mut PanelContext<'_>,
+    props: impl IntoIterator<Item = (&'p PrimPath, &'p str)>,
+    on: bool,
+    now: Time,
+) {
+    let stage = cx.stage;
+    cx.one_step_named(stopwatch_step(on), |cx| {
+        for (p, attr) in props {
+            let time = query::to_key_time(stage, p, now);
+            cx.invoke_with(
+                "attr.set_animated",
+                args!({"path": p, "attr": attr, "animated": on, "time": time}),
+            );
+        }
+    });
+}
+
+/// What AE calls the step a stopwatch makes (26.2.1).
+pub(crate) fn stopwatch_step(on: bool) -> &'static str {
+    match on {
+        true => "Enable Stop Watch(es)",
+        false => "Disable Stop Watch(es)",
     }
 }
 
@@ -748,7 +1653,7 @@ pub(crate) fn edit_peers(
             out.extend(
                 s.selected_props
                     .iter()
-                    .filter(|(p, a)| a == attr && same_owner(stage, path, p))
+                    .filter(|(p, a)| a == attr && p != path && same_owner(stage, path, p))
                     .map(|(p, _)| p.clone()),
             );
         }
@@ -763,6 +1668,44 @@ pub(crate) fn edit_peers(
             && seen.insert(p.clone())
     });
     out
+}
+
+/// The properties the stopwatch and the diamond of `attr` of `path` answer for: itself,
+/// its [`edit_peers`] and, when it is selected, every other selected property that can have
+/// keyframes, of whatever kind (AE 26.2.1).
+pub(crate) fn keyed_together(
+    stage: &Stage,
+    session: &SharedSession,
+    path: &PrimPath,
+    attr: &str,
+) -> Vec<(PrimPath, String)> {
+    let peers = edit_peers(stage, session, path, attr);
+    let mut out = vec![(path.clone(), attr.to_owned())];
+    out.extend(peers.into_iter().map(|p| (p, attr.to_owned())));
+    let selected = session.lock().selected_props.clone();
+    if selected.contains(&out[0]) {
+        for prop in selected {
+            let (p, a) = &prop;
+            if !out.contains(&prop)
+                && query::locked_layer_of(stage, p).is_none()
+                && has_stopwatch(stage, p, a)
+            {
+                out.push(prop);
+            }
+        }
+    }
+    out
+}
+
+/// Whether `attr` of `path` can have keyframes. (Another item in one pre-comp layer only has no
+/// stopwatch in AE, nor has an effect's layer.)
+pub(crate) fn has_stopwatch(stage: &Stage, path: &PrimPath, attr: &str) -> bool {
+    let animated = || query::attr_spec(stage, path, attr).is_some_and(|s| s.is_animated());
+    bae_model::essential::media_property(stage, path, attr).is_none()
+        && (crate::effects::layer_stage(stage, path, attr).is_none() || animated())
+        && stage
+            .prim(path)
+            .is_some_and(|v| bae_model::schema::is_animatable(v.prim_type(), attr))
 }
 
 fn match_name(stage: &Stage, path: &PrimPath) -> Option<String> {
@@ -833,6 +1776,108 @@ fn peer_values(
         .collect()
 }
 
+/// The value under the expression of `attr` of `path` at comp time `now`; `None`
+/// without one. `shown`: what the expression gives, for a property that stores nothing.
+pub(crate) fn under_expression(
+    stage: &Stage,
+    path: &PrimPath,
+    attr: &str,
+    now: Time,
+    shown: &Value,
+) -> Option<Value> {
+    let time = query::to_key_time(stage, path, now);
+    let under = || query::sample_attr(stage, path, attr, time).unwrap_or_else(|| shown.clone());
+    has_expression(stage, path, attr).then(under)
+}
+
+/// The value a keyframe of `attr` of `path` gets that is made at comp time `now` and is to
+/// change nothing: the one there is, under the expression if it has one.
+pub(crate) fn value_to_key(
+    eval: &mut Evaluator,
+    stage: &Stage,
+    path: &PrimPath,
+    attr: &str,
+    now: Time,
+) -> Option<Value> {
+    let shown = current_value(eval, stage, path, attr, now)?;
+    Some(under_expression(stage, path, attr, now, &shown).unwrap_or(shown))
+}
+
+/// Whether an expression decides what `attr` of `path` is.
+pub(crate) fn has_expression(stage: &Stage, path: &PrimPath, attr: &str) -> bool {
+    let expression = query::attr_spec(stage, path, attr).and_then(|s| s.expression.as_ref());
+    expression.is_some_and(|e| e.enabled)
+}
+
+/// What `attr` of `path` becomes when a drag took what is shown of it from
+/// `from` to `to`. With an expression, what is shown is the expression's, and
+/// the drag changes the value under it by as much: by the distance, a scale in
+/// proportion (AE 26.2.1, whatever the expression makes of it then). `time`: of
+/// its keyframes.
+pub(crate) fn dragged_value(
+    stage: &Stage,
+    path: &PrimPath,
+    attr: &str,
+    time: Time,
+    from: &Value,
+    to: Value,
+) -> Value {
+    if !has_expression(stage, path, attr) {
+        return to;
+    }
+    let Some(own) = query::sample_attr(stage, path, attr, time) else {
+        return to;
+    };
+    if !attr.ends_with("transform:scale") {
+        return offset(&own, from, &to, value_range(stage, path, attr));
+    }
+    let scaled = |own: f64, from: f64, to: f64| match from.abs() > 1e-9 {
+        true => own * to / from,
+        false => own + to - from,
+    };
+    match (&own, from, &to) {
+        (Value::Vec2(o), Value::Vec2(f), Value::Vec2(t)) => {
+            Value::Vec2(std::array::from_fn(|i| scaled(o[i], f[i], t[i])))
+        }
+        (Value::Vec3(o), Value::Vec3(f), Value::Vec3(t)) => {
+            Value::Vec3(std::array::from_fn(|i| scaled(o[i], f[i], t[i])))
+        }
+        _ => to,
+    }
+}
+
+/// [`dragged_value`] of what was shown at comp time `t` and dragged to `to`.
+fn own_value(cx: &PanelContext<'_>, path: &PrimPath, attr: &str, t: Time, to: Value) -> Value {
+    if !has_expression(cx.stage, path, attr) {
+        return to;
+    }
+    let Some(from) = action_eval(cx.resources).value(cx.stage, path, attr, t) else {
+        return to;
+    };
+    let time = query::to_key_time(cx.stage, path, t);
+    dragged_value(cx.stage, path, attr, time, &from, to)
+}
+
+/// `base` moved by `to - from`, as far as `range` goes (numbers and vectors;
+/// other values become `to`).
+fn offset(base: &Value, from: &Value, to: &Value, range: Option<(f64, f64)>) -> Value {
+    let (min, max) = range.unwrap_or((f64::MIN, f64::MAX));
+    let moved = |b: f64, f: f64, t: f64| (b + (t - f)).clamp(min, max);
+    match (base, from, to) {
+        (Value::Float(b), Value::Float(f), Value::Float(t)) => Value::Float(moved(*b, *f, *t)),
+        (Value::Int(b), Value::Int(f), Value::Int(t)) => {
+            Value::Int(moved(*b as f64, *f as f64, *t as f64).round() as i64)
+        }
+        (Value::Vec2(b), Value::Vec2(f), Value::Vec2(t)) => {
+            Value::Vec2(std::array::from_fn(|i| moved(b[i], f[i], t[i])))
+        }
+        (Value::Vec3(b), Value::Vec3(f), Value::Vec3(t)) => {
+            Value::Vec3(std::array::from_fn(|i| moved(b[i], f[i], t[i])))
+        }
+        _ => to.clone(),
+    }
+}
+
 /// The mask a text layer's characters follow (Path Options > Path), if it
 /// still exists.
 pub(crate) fn text_path_mask(stage: &Stage, layer: &PrimPath) -> Option<PrimPath> {
@@ -881,7 +1926,7 @@ pub(crate) fn text_path_picker(
             }
         });
     if let Some(mask) = chosen.filter(|m| *m != current) {
-        cx.invoke_with("text.set_path", json!({"layer": layer, "mask": mask}));
+        cx.invoke_with("text.set_path", args!({"layer": layer, "mask": mask}));
     }
 }
 
@@ -929,7 +1974,7 @@ pub(crate) fn clone_source_picker(
     if let Some(layer) = chosen.filter(|l| Some(l) != current.as_ref()) {
         cx.invoke_with(
             "attr.set",
-            json!({"path": stroke, "attr": "clone:source", "value": bae_model::Value::PrimRef(layer)}),
+            args!({"path": stroke, "attr": "clone:source", "value": bae_model::Value::PrimRef(layer)}),
         );
     }
 }
@@ -983,7 +2028,7 @@ pub(crate) fn media_picker(
     });
     match chosen {
         Some(None) if current.is_some() => {
-            cx.invoke_with("attr.clear", json!({"path": layer, "attr": attr}));
+            cx.invoke_with("attr.clear", args!({"path": layer, "attr": attr}));
         }
         Some(Some(item)) if current.as_ref() != Some(&item) => {
             replace_media(cx, layer, &attr, &item)
@@ -1001,7 +2046,7 @@ pub(crate) fn replace_media(
 ) {
     cx.invoke_with(
         "essential.replace_media",
-        json!({"layer": layer, "attr": attr, "item": item}),
+        args!({"layer": layer, "attr": attr, "item": item}),
     );
 }
 
@@ -1054,9 +2099,9 @@ pub(crate) fn light_source_picker(
     match chosen.filter(|l| *l != current) {
         Some(Some(layer)) => cx.invoke_with(
             "attr.set",
-            json!({"path": light, "attr": "light:source", "value": bae_model::Value::PrimRef(layer)}),
+            args!({"path": light, "attr": "light:source", "value": bae_model::Value::PrimRef(layer)}),
         ),
-        Some(None) => cx.invoke_with("attr.clear", json!({"path": light, "attr": "light:source"})),
+        Some(None) => cx.invoke_with("attr.clear", args!({"path": light, "attr": "light:source"})),
         None => {}
     }
 }
@@ -1074,6 +2119,37 @@ pub(crate) fn current_value(
         .ok()
         .or_else(|| query::static_value(&stage.prim(path)?, attr))
         .or_else(|| essential_value(eval, stage, path, attr, t))
+}
+
+/// [`current_value`] as the panels show it: with what is being dragged, and what an
+/// expression makes of that.
+pub(crate) fn shown_value(
+    eval: &mut Evaluator,
+    stage: &Stage,
+    session: &SharedSession,
+    path: &PrimPath,
+    attr: &str,
+    t: Time,
+) -> Option<Value> {
+    let (dragged, live) = {
+        let s = session.lock();
+        let dragged = s.preview_value(path, attr).cloned();
+        // The graph previews a whole time mapping, not a single scrubbed
+        // value. Sample that mapping at the playhead just as the viewer does.
+        let remapping = attr == "time_remap"
+            && s.key_preview
+                .as_ref()
+                .is_some_and(|k| k.specs.iter().any(|o| o.prim == *path && o.attr == attr));
+        let follows = remapping || (dragged.is_some() && has_expression(stage, path, attr));
+        (dragged, follows.then(|| s.live_overrides(stage)))
+    };
+    let Some(live) = live else {
+        return dragged.or_else(|| current_value(eval, stage, path, attr, t));
+    };
+    eval.set_overrides(live);
+    let shown = current_value(eval, stage, path, attr, t);
+    eval.set_overrides(Vec::new());
+    shown
 }
 
 /// A pre-comp layer's Essential Property without a value of its own: the
@@ -1138,21 +2214,37 @@ pub(crate) fn new_layer(
     kind: LayerKind,
     extra: serde_json::Value,
 ) {
-    let stage = cx.stage;
-    let (comp, index) = {
-        let s = session.lock();
-        let Some(comp) = s.active_comp.clone() else {
-            return;
-        };
-        let layers = query::comp_layers(stage, &comp);
-        let index = s
-            .selected_layers
-            .iter()
-            .filter_map(|l| layers.iter().position(|x| x == l))
-            .min()
-            .unwrap_or(0);
-        (comp, index)
+    let Some(comp) = session.lock().active_comp.clone() else {
+        return;
     };
+    let index = above_selected(cx.stage, session, &comp);
+    if let Some(layer) = new_layer_in(cx, session, comp, index, kind, extra) {
+        session.lock().expect(Pending::Layer(layer));
+    }
+}
+
+/// Where a new layer of `comp` goes: above its selected ones, else on top.
+pub(crate) fn above_selected(stage: &Stage, session: &SharedSession, comp: &PrimPath) -> usize {
+    let layers = query::comp_layers(stage, comp);
+    let s = session.lock();
+    let selected = s.selected_layers.iter();
+    selected
+        .filter_map(|l| layers.iter().position(|x| x == l))
+        .min()
+        .unwrap_or(0)
+}
+
+/// [`new_layer`] in any comp, at `index` of its layers unless `extra` says otherwise. What is
+/// selected stays so.
+pub(crate) fn new_layer_in(
+    cx: &mut PanelContext<'_>,
+    session: &SharedSession,
+    comp: PrimPath,
+    index: usize,
+    kind: LayerKind,
+    extra: serde_json::Value,
+) -> Option<PrimPath> {
+    let stage = cx.stage;
     let folder = query::layers_folder(&comp);
     let base = match kind {
         LayerKind::Shape => "Shape Layer",
@@ -1172,10 +2264,9 @@ pub(crate) fn new_layer(
         (LayerKind::Text, Some(t)) => t.to_owned(),
         _ => numbered(stage, session, &folder, base),
     };
-    let Ok(path) = folder.child(&query::unique_child_name(stage, &folder, &name)) else {
-        return;
-    };
-    let mut params = json!({"comp": comp, "kind": kind, "name": name, "index": index});
+    let path = query::unique_child_name(stage, &folder, &name);
+    let path = folder.child(&path).ok()?;
+    let mut params = args!({"comp": comp, "kind": kind, "name": name, "index": index});
     if let Some(info) = query::comp_info(stage, &comp) {
         crate::prefs::apply_layer_defaults(cx.resources, session, &info, kind, &mut params);
     }
@@ -1194,9 +2285,8 @@ pub(crate) fn new_layer(
         p.extend(m);
     }
     cx.invoke_with("layer.create", params);
-    let mut s = session.lock();
-    s.expect(Pending::Layer(path.clone()));
-    s.reserve_name(path, name);
+    session.lock().reserve_name(path.clone(), name);
+    Some(path)
 }
 
 /// The comp info of the session's active comp.
@@ -1225,6 +2315,61 @@ pub(crate) fn related_tab(
     }
 }
 
+/// Cache the composition's 3D eligibility independently of the selection.
+#[derive(Debug, Default)]
+pub(crate) struct Comp3d(Option<(PrimPath, u64, u64, bool)>);
+
+impl Comp3d {
+    pub(crate) fn active(&mut self, cx: &PanelContext<'_>) -> bool {
+        let session = session(cx.resources);
+        let path = session.lock().active_comp.clone();
+        path.is_some_and(|path| self.check(cx.stage, &path))
+    }
+
+    pub(crate) fn check(&mut self, stage: &bae_model::Stage, path: &bae_model::PrimPath) -> bool {
+        let revision = stage.revision();
+        if let Some((comp, instance, rev, result)) = &mut self.0
+            && *instance == stage.instance_id()
+            && comp == path
+        {
+            if *rev == revision {
+                return *result;
+            }
+            // Without one, only the layers that changed can be one.
+            let layers = path.child("layers").ok();
+            let mut looked = None;
+            let mut may_differ = |change: &bae_model::Change| {
+                use bae_model::Change;
+                if matches!(change, Change::AttrChanged { attr, .. }
+                    if !matches!(attr.as_str(), "three_d" | "kind"))
+                {
+                    return false;
+                }
+                let at = change.path();
+                if *result || layers.as_ref().is_none_or(|l| at.is_prefix_of(l)) {
+                    return true;
+                }
+                let layer = layers.as_ref().and_then(|l| at.child_of_holding(l));
+                if layer.is_none() || looked == layer {
+                    return false;
+                }
+                let is = layer.as_ref().is_some_and(|l| is_3d(stage, l));
+                looked = layer;
+                is
+            };
+            if stage.holds_since(*rev, &mut may_differ) {
+                *rev = revision;
+                return *result;
+            }
+        }
+        let result = query::comp_layers(stage, path)
+            .iter()
+            .any(|layer| is_3d(stage, layer));
+        self.0 = Some((path.clone(), stage.instance_id(), revision, result));
+        result
+    }
+}
+
 /// Whether a layer is 3D (`three_d` switch; cameras and lights always are).
 pub(crate) fn is_3d(stage: &Stage, layer: &PrimPath) -> bool {
     let Some(v) = stage.prim(layer) else {
@@ -1235,6 +2380,59 @@ pub(crate) fn is_3d(stage: &Stage, layer: &PrimPath) -> bool {
             query::layer_kind(stage, layer).as_deref(),
             Some("camera" | "light")
         )
+}
+
+/// An inline rename field (AE: Enter or clicking elsewhere commits, Esc cancels).
+/// Returns `None` while editing, `Some(None)` when cancelled, `Some(Some(text))`
+/// when committed. Focus is requested once, when the field first appears.
+pub(crate) fn rename_field(
+    ui: &mut Ui,
+    rect: egui::Rect,
+    buf: &mut String,
+    id: Id,
+) -> Option<Option<String>> {
+    let started = ui.data(|d| d.get_temp::<bool>(id)).is_none();
+    let r = ui
+        .put(
+            rect,
+            egui::TextEdit::singleline(buf)
+                .id(id.with("field"))
+                .text_color(color::TEXT_STRONG),
+        )
+        .labeled(egui::WidgetType::TextEdit, tr("Name"));
+    if started {
+        r.request_focus();
+        // AE selects the whole name: typing replaces it.
+        if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), r.id) {
+            let end = egui::text::CCursor::new(buf.chars().count());
+            state
+                .cursor
+                .set_char_range(Some(egui::text::CCursorRange::two(
+                    egui::text::CCursor::new(0),
+                    end,
+                )));
+            state.store(ui.ctx(), r.id);
+        }
+        ui.data_mut(|d| d.insert_temp(id, true));
+        return None;
+    }
+    let (enter, escape) = ui.input(|i| {
+        (
+            i.key_pressed(egui::Key::Enter),
+            i.key_pressed(egui::Key::Escape),
+        )
+    });
+    let result = if escape {
+        Some(None)
+    } else if enter || r.lost_focus() || !r.has_focus() {
+        Some(Some(buf.clone()))
+    } else {
+        None
+    };
+    if result.is_some() {
+        ui.data_mut(|d| d.remove::<bool>(id));
+    }
+    result
 }
 
 /// A centered hint in an empty panel.
@@ -1255,14 +2453,22 @@ pub(crate) fn empty_hint(ui: &mut Ui, title: &str, body: &str) {
 // the closure and costs several KiB per closure type (about 14 KiB for a submenu), so
 // the timeline and Graph Editor menus share one instantiation each.
 
+pub(crate) use bae_ui::native_menu::context_menu;
+
 /// `egui::Popup::menu(resp).show(add)`; scrolling as [`context_menu`].
 pub(crate) fn popup_menu(resp: &egui::Response, add: &mut dyn FnMut(&mut Ui)) {
-    egui::Popup::menu(resp).show(|ui| bae_ui::native_menu::scroll_within_window(ui, |ui| add(ui)));
+    use bae_ui::native_menu::{on_press, show_popup};
+    show_popup(on_press(resp, egui::Popup::menu(resp)), add);
 }
 
 /// `widgets::menu_button(ui, title, add)` (a submenu inside a menu).
 pub(crate) fn submenu(ui: &mut Ui, title: &str, add: &mut dyn FnMut(&mut Ui)) {
-    widgets::menu_button(ui, title, |ui| add(ui));
+    // The lines begin as those of the menu it opens from, which can have room for marks.
+    let room = ui.spacing().button_padding.x;
+    widgets::menu_button(ui, title, |ui| {
+        ui.spacing_mut().button_padding.x = room;
+        add(ui);
+    });
 }
 
 /// Values displayed by the three text panels over the viewer selection.
@@ -1351,7 +2557,7 @@ pub(crate) fn chain_switch(
         let alt = ui.input(|i| i.modifiers.alt);
         cx.invoke_with(
             "attr.constrain",
-            json!({
+            args!({
                 "paths": paths,
                 "attr": attr,
                 "on": !on,

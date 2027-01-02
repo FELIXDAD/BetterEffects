@@ -20,6 +20,8 @@ use bae_render::{
 use std::sync::Arc;
 #[path = "warp_definition.rs"]
 mod definition;
+#[path = "warp_saved.rs"]
+mod saved;
 static SHADER: Shader = Shader {
     label: "bae.effects/warp-stabilizer",
     source: &[
@@ -93,6 +95,9 @@ impl Effect for Warp {
     }
     fn output_bounds(&self, p: &EffectParams<'_>, input: IRect) -> IRect {
         let v = Params::new(&self.def, p);
+        if let Some(map) = saved::Map::at(v) {
+            return map.bounds(input);
+        }
         let Some(raw) = motion(p.value(MOTION)) else {
             return input;
         };
@@ -156,10 +161,13 @@ impl TargetEffect for Warp {
         input: &GpuImage,
         roi: IRect,
     ) -> Result<GpuImage, RenderError> {
+        let v = Params::new(&self.def, p);
+        if let Some(map) = saved::Map::at(v) {
+            return map.draw(target, v, input, roi);
+        }
         let Some(raw) = motion(p.value(MOTION)) else {
             return Ok(input.clone());
         };
-        let v = Params::new(&self.def, p);
         let mut correction = [0.; CELLS * 2];
         let mut weights = 1.;
         if v.popup(19) == 1 {

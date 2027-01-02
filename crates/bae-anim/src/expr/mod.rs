@@ -25,9 +25,10 @@ use bae_model::{PrimPath, Time, Value};
 use rquickjs::context::EvalOptions;
 use rquickjs::function::Args;
 use rquickjs::{
-    Array, CatchResultExt, CaughtError, Context, Ctx, Function, IntoJs, Object, Runtime,
+    Array, CatchResultExt, CaughtError, Context, Ctx, Function, IntoJs, Object, Runtime, TypedArray,
 };
 
+use crate::curve::Curve;
 use crate::eval::{CompiledComp, Cx, ExprProp, Prop, num};
 use crate::evaluated::AttrError;
 use crate::reads::{ExprRead, ReadKind};
@@ -230,9 +231,14 @@ pub(crate) struct Scope {
     replayed: BTreeSet<Arc<[ExprRead]>>,
     untracked: bool,
     /// Set when an evaluation hit [`MAX_DEPTH`]: everything above it on the stack is
-    /// incomplete (not memoised, errors not recorded) and is retried by the caller's
-    /// warm-up passes ([`warm_up`]).
+    /// incomplete (not memoised, errors not recorded) and is retried
+    /// ([`from_the_far_end`]).
     deferred: bool,
+    /// What there was no room for.
+    put_off: Vec<PutOff>,
+    /// How much of `stack` is not on the native stack: what waits for the evaluation that
+    /// was put off.
+    floor: usize,
     /// Tells the JavaScript side a new scope began: its comp and layer facts
     /// (by comp id, which is per scope) are fetched again.
     generation: u32,
@@ -244,8 +250,96 @@ thread_local! {
     static SENT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
+/// An evaluation [`MAX_DEPTH`] left no room for.
+struct PutOff {
+    comp: usize,
+    layer: usize,
+    /// Comp and layer time.
+    at: [Time; 2],
+    prim: PrimPath,
+    attr: Arc<str>,
+    /// Those that read it, one through the other: one of them it reads itself has its
+    /// pre-expression value there, as anywhere on the stack.
+    stack: Vec<Key>,
+}
+
+impl PutOff {
+    /// `false`: the property is not found.
+    fn evaluate(&self, ctx: &Ctx<'_>) -> bool {
+        let comp = scope_comp(self.comp);
+        let layer = comp.as_ref().and_then(|c| c.layers.get(self.layer));
+        let prop = layer.and_then(|l| l.find_prop(self.prim.as_str(), &self.attr));
+        let Some(Prop::Expr(e)) = prop else {
+            return false;
+        };
+        let cx = Cx {
+            comp: self.comp,
+            layer: self.layer,
+            ct: self.at[0],
+            lt: self.at[1],
+            js: Some(ctx),
+        };
+        let on = |stack: Vec<Key>| {
+            SCOPE.with(|s| {
+                if let Some(s) = s.borrow_mut().as_mut() {
+                    s.floor = stack.len();
+                    s.stack = stack;
+                }
+            });
+        };
+        on(self.stack.clone());
+        evaluate(ctx, &cx, e);
+        on(Vec::new());
+        true
+    }
+}
+
+/// Runs `evaluate`, however long the chain of expressions is that it reads: what
+/// [`MAX_DEPTH`] leaves no room for is worked out by itself first, and remembered. `None`:
+/// it could not be.
+pub(crate) fn from_the_far_end<R>(ctx: &Ctx<'_>, mut evaluate: impl FnMut() -> R) -> Option<R> {
+    // (Within another evaluation it is that one's to come back.)
+    if SCOPE.with(|s| s.borrow().as_ref().is_none_or(|s| !s.stack.is_empty())) {
+        return Some(evaluate());
+    }
+    let mut waiting: Vec<PutOff> = Vec::new();
+    let mut result = None;
+    for _ in 0..MOST_TURNS {
+        set_deferred(false);
+        match waiting.last() {
+            None => {
+                let done = evaluate();
+                if !is_deferred() {
+                    result = Some(done);
+                    break;
+                }
+            }
+            Some(next) => {
+                if !next.evaluate(ctx) {
+                    break;
+                }
+                if !is_deferred() {
+                    waiting.pop();
+                    continue;
+                }
+            }
+        }
+        let put_off = SCOPE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.as_mut().map(|s| std::mem::take(&mut s.put_off))
+        });
+        // (The first is the next to be worked out.)
+        waiting.extend(put_off.unwrap_or_default().into_iter().rev());
+    }
+    set_deferred(false);
+    result
+}
+
+/// Evaluations [`from_the_far_end`] goes through before it gives up.
+const MOST_TURNS: usize = 100_000;
+
 /// Nested expression evaluations allowed on the native stack. Deeper dependency
-/// chains are resolved by repeated passes that memoise them from the far end, so the
+/// chains are worked out from the far end ([`from_the_far_end`]), so the
 /// stack use is bounded whatever the chain length.
 const MAX_DEPTH: usize = 4;
 
@@ -275,6 +369,8 @@ impl Scope {
             replayed: BTreeSet::new(),
             untracked: false,
             deferred: false,
+            put_off: Vec::new(),
+            floor: 0,
             generation: GENERATION.with(|g| {
                 g.set(g.get().wrapping_add(1));
                 g.get()
@@ -526,17 +622,17 @@ pub(crate) fn evaluate(ctx: &Ctx<'_>, cx: &Cx<'_, '_>, e: &ExprProp) -> Value {
         return e.base.sample(cx);
     }
     let running = limit::Running::start(&e.source);
+    let older = on_older_engine();
+    let (source, fast) = e.read_by(older);
     // AE's ExtendScript engine knows ES3 only: later syntax is its syntax error.
-    if SCOPE.with(|s| s.borrow().as_ref().is_some_and(|s| s.project.extendscript))
-        && let Some((line, message)) = es3_error(&e.source)
-    {
+    if older && let Some((line, message)) = es3_error(source) {
         record_error(cx, e, format!(" at line {line}: {message}"));
         return e.base.sample(cx);
     }
     // Compiled expressions run in Rust. Those reading only their own property
     // need no stack entry or dependency; the others are on the stack like JS
     // (cycles, the depth limit). Anything unusual falls back to JS.
-    let fast = e.fast.as_ref().filter(|_| fast_enabled());
+    let fast = fast.filter(|_| fast_enabled());
     let comp = fast.and_then(|_| scope_comp(cx.comp));
     if let Some(v) = comp.as_deref().and_then(|c| {
         e.settled.get(c.epoch, |cached| {
@@ -576,10 +672,13 @@ pub(crate) fn evaluate(ctx: &Ctx<'_>, cx: &Cx<'_, '_>, e: &ExprProp) -> Value {
                 .as_ref()
                 .and_then(|s| s.reads.as_ref().map(Vec::len))
         });
+        let before = swap_deferred(false);
         let value = eval_fast(f, cx, e, &pre);
+        let deferred = swap_deferred(before);
         if stacked {
             pop();
-            if is_deferred() {
+            if deferred {
+                swap_deferred(true);
                 return pre;
             }
         }
@@ -609,7 +708,7 @@ pub(crate) fn evaluate(ctx: &Ctx<'_>, cx: &Cx<'_, '_>, e: &ExprProp) -> Value {
         return pre;
     }
     count(&e.source, Run::JavaScript);
-    let (func, reads_value) = match compile(ctx, &e.source) {
+    let (func, reads_value) = match compile(ctx, source) {
         Ok(f) => f,
         Err(msg) => {
             count(&e.source, Run::Error);
@@ -618,13 +717,20 @@ pub(crate) fn evaluate(ctx: &Ctx<'_>, cx: &Cx<'_, '_>, e: &ExprProp) -> Value {
             return pre;
         }
     };
+    let before = swap_deferred(false);
     let result = call(ctx, &func, cx, e, e.seed, reads_value);
+    let deferred = swap_deferred(before);
     pop();
-    if is_deferred() {
-        // A dependency was too deep to finish here; a later warm-up pass retries.
+    if deferred {
+        // A dependency was too deep to finish here: it is tried again after that one.
+        swap_deferred(true);
         return pre;
     }
-    let value = match result.and_then(|js| to_value(js, &pre, e.range, third(&e.attr))) {
+    let result = result.and_then(|js| {
+        let value = to_value(js.clone(), &pre, e.range, third(&e.attr))?;
+        Ok(from_its_layer(cx, &js, value))
+    });
+    let value = match result {
         Ok(v) => v,
         Err(msg) => {
             count(&e.source, Run::Error);
@@ -638,6 +744,30 @@ pub(crate) fn evaluate(ctx: &Ctx<'_>, cx: &Cx<'_, '_>, e: &ExprProp) -> Value {
         }
     });
     value
+}
+
+/// `value`, which an expression gave as `js`: another layer's path comes as far from the
+/// middle as it is there ([`crate::eval::CompiledLayer::path_middle`]).
+fn from_its_layer(cx: &Cx<'_, '_>, js: &rquickjs::Value<'_>, value: Value) -> Value {
+    let Value::Bezier(path) = &value else {
+        return value;
+    };
+    let from = js
+        .as_object()
+        .and_then(|o| o.get::<_, Option<Vec<f64>>>("__middle").ok().flatten());
+    let (Some([x, y]), Some(comp)) = (from.as_deref(), scope_comp(cx.comp)) else {
+        return value;
+    };
+    let to = comp.layers[cx.layer].path_middle(&comp);
+    let (dx, dy) = (to[0] - x, to[1] - y);
+    if (dx, dy) == (0.0, 0.0) {
+        return value;
+    }
+    let mut path = bae_model::BezierPath::clone(path);
+    for v in &mut path.vertices {
+        *v = [v[0] + dx, v[1] + dy];
+    }
+    Value::Bezier(path.into())
 }
 
 /// `e` was stopped in this scope already, at another time or for another unit
@@ -670,7 +800,21 @@ fn push(cx: &Cx<'_, '_>, e: &ExprProp) -> bool {
     SCOPE.with(|s| {
         let mut s = s.borrow_mut();
         let s = s.as_mut().expect("scope");
-        if s.stack.len() >= MAX_DEPTH {
+        if s.stack.len() >= s.floor + MAX_DEPTH {
+            let known = s.put_off.iter().any(|p| {
+                (p.comp, p.layer, p.at[0]) == (cx.comp, cx.layer, cx.ct)
+                    && (&p.prim, &p.attr) == (&e.prim, &e.attr)
+            });
+            if !known {
+                s.put_off.push(PutOff {
+                    comp: cx.comp,
+                    layer: cx.layer,
+                    at: [cx.ct, cx.lt],
+                    prim: e.prim.clone(),
+                    attr: e.attr.clone(),
+                    stack: s.stack.clone(),
+                });
+            }
             s.deferred = true;
             return false;
         }
@@ -688,87 +832,308 @@ fn pop() {
     });
 }
 
-/// One text unit's value of an Expression Selector's Amount (AE-TXT-076): the
-/// expression run with `textIndex` (1-based), `textTotal` and `selectorValue`
-/// (0–100 per component), and `random()` seeded per unit. A number applies
-/// to every component. `None` (the error noted on the property) when it fails.
-pub(crate) fn evaluate_selector(
+/// All text units' values of an Expression Selector's Amount (AE-TXT-076),
+/// normalized to `[-1, 1]` (three per unit) and appended to `out`: the
+/// expression runs once per unit with `textIndex` (1-based), `textTotal`,
+/// `selectorValue` (0–100 per component; `[100, 100, 100]` when `inputs` is
+/// `None`), and `random()` seeded per unit. A single compile / scope check /
+/// pre-expression read is shared across all units of the layer.
+pub(crate) fn evaluate_selector_units(
     ctx: &Ctx<'_>,
     cx: &Cx<'_, '_>,
     e: &ExprProp,
-    index: usize,
-    total: usize,
-    selector_value: [f64; 3],
-) -> Option<[f64; 3]> {
+    count: usize,
+    inputs: Option<&[[f64; 3]]>,
+    out: &mut Vec<f64>,
+) {
+    // Bound a budget by work, not the length of the title. Keep all
+    // selector indices absolute, including on the per-unit JS fallback.
+    const UNITS: usize = 64;
+    if count == 0 {
+        return;
+    }
+    let push_unit = |out: &mut Vec<f64>, v: [f64; 3]| {
+        out.extend(v.map(|x| (x / 100.0).clamp(-1.0, 1.0)));
+    };
+    let fill_default = |out: &mut Vec<f64>, n: usize| {
+        for _ in 0..n {
+            out.extend_from_slice(&[1.0, 1.0, 1.0]);
+        }
+    };
     if SCOPE.with(|s| s.borrow().is_none()) || is_given_up(cx, e) {
-        return None;
+        fill_default(out, count);
+        return;
     }
-    let running = limit::Running::start(&e.source);
-    if let Some(f) = e.fast.as_ref().filter(|_| fast_enabled())
-        && let Some(v) = eval_fast_selector(f, cx, e, index, total, selector_value)
+    let sv_at = |i: usize| inputs.map_or([100.0; 3], |s| s[i]);
+    let (source, fast) = e.read_by(on_older_engine());
+    if let Some(f) = fast.filter(|_| fast_enabled())
+        && let Some(comp) = scope_comp(cx.comp)
+        && let Some(layer) = comp.layers.get(cx.layer)
     {
-        return Some(v);
-    }
-    let (func, reads_value) = match compile(ctx, &e.source) {
-        Ok(f) => f,
-        Err(msg) => {
-            record_error(cx, e, msg);
-            return None;
+        let tick = comp.frame_rate.frame_duration().as_seconds() / 1024.0;
+        let mut js_batch: Option<Option<SelectorJs<'_>>> = None;
+        for start in (0..count).step_by(UNITS) {
+            let mut running = limit::Running::start(&e.source);
+            for i in start..(start + UNITS).min(count) {
+                let sv = sv_at(i);
+                if let Some(v) = eval_fast_selector_in(f, cx, e, (layer, tick), (i, count, sv)) {
+                    push_unit(out, v);
+                    continue;
+                }
+                let over = running.is_over();
+                drop(running);
+                if over {
+                    record_error(cx, e, limit::ENDLESS.to_owned());
+                    fill_default(out, count - i);
+                    return;
+                }
+                if is_given_up(cx, e) {
+                    fill_default(out, count - i);
+                    return;
+                }
+                let state = js_batch.get_or_insert_with(|| SelectorJs::prepare(ctx, cx, e, source));
+                let value = match state {
+                    Some(js) => js.eval_one(ctx, cx, e, i, count, sv).unwrap_or([100.0; 3]),
+                    None => [100.0; 3],
+                };
+                push_unit(out, value);
+                running = limit::Running::start(&e.source);
+            }
         }
-    };
-    let globals = ctx.globals();
-    let names = ["textIndex", "textTotal", "selectorValue"];
-    let set = || -> rquickjs::Result<()> {
-        globals.set(names[0], (index + 1) as f64)?;
-        globals.set(names[1], total as f64)?;
-        globals.set(names[2], selector_value.to_vec())
-    };
-    if let Err(err) = set() {
-        record_error(cx, e, err.to_string());
-        return None;
+        return;
     }
-    let result = call(
-        ctx,
-        &func,
-        cx,
-        e,
-        fast::hash(e.seed, index as u32),
-        reads_value,
-    );
-    // The names exist only inside Expression Selectors (AE).
-    for name in names {
-        let _ = globals.remove(name);
-    }
-    match result.and_then(|js| to_value(js, &Value::FloatList(Vec::new()), None, 0.0)) {
-        Ok(Value::FloatList(c)) if !c.is_empty() => {
-            let at = |i: usize| c.get(i).copied().unwrap_or(c[c.len() - 1]);
-            Some([at(0), at(1), at(2)])
+
+    let Some(js) = SelectorJs::prepare(ctx, cx, e, source) else {
+        fill_default(out, count);
+        return;
+    };
+    let Ok(batch_fn) = ctx.globals().get::<_, Function<'_>>("__callSelector") else {
+        for i in 0..count {
+            let v = js
+                .eval_one(ctx, cx, e, i, count, sv_at(i))
+                .unwrap_or([100.0; 3]);
+            push_unit(out, v);
         }
-        Ok(_) => None,
-        Err(msg) => {
-            record_error(cx, e, over_or(&running, msg));
-            None
+        return;
+    };
+    let js_sv: rquickjs::Value<'_> = match inputs {
+        Some(slice) => {
+            let mut flat = Vec::with_capacity(count * 3);
+            for u in slice {
+                flat.extend_from_slice(u);
+            }
+            match TypedArray::new(ctx.clone(), flat) {
+                Ok(ta) => ta.into_value(),
+                Err(err) => {
+                    record_error(cx, e, err.to_string());
+                    fill_default(out, count);
+                    return;
+                }
+            }
+        }
+        None => rquickjs::Value::new_undefined(ctx.clone()),
+    };
+    let Ok(js_out) = Array::new(ctx.clone()) else {
+        fill_default(out, count);
+        return;
+    };
+
+    let mut from = 0usize;
+    while from < count {
+        if is_given_up(cx, e) {
+            fill_default(out, count - from);
+            return;
+        }
+        let running = limit::Running::start(&e.source);
+        let end = ((from / UNITS + 1) * UNITS).min(count);
+        let mut args = Args::new(ctx.clone(), 13);
+        let pushed = (|| {
+            args.push_arg(js.func.clone())?;
+            args.push_arg(cx.comp as i32)?;
+            args.push_arg(cx.layer as i32)?;
+            args.push_arg(e.prim.as_str())?;
+            args.push_arg(&*e.attr)?;
+            args.push_arg(cx.ct.as_seconds())?;
+            args.push_arg(e.seed)?;
+            args.push_arg(js.pre_val.clone())?;
+            args.push_arg(count as i32)?;
+            args.push_arg(js_sv.clone())?;
+            args.push_arg(from as i32)?;
+            args.push_arg(end as i32)?;
+            args.push_arg(js_out.clone())
+        })();
+        if let Err(err) = pushed {
+            record_error(cx, e, err.to_string());
+            fill_default(out, count - from);
+            return;
+        }
+        match batch_fn.call_arg::<usize>(args).catch(ctx) {
+            Ok(done) => {
+                let done = done.min(end);
+                for i in from..done {
+                    let b = i * 3;
+                    let v = [
+                        js_out.get::<f64>(b).unwrap_or(100.0),
+                        js_out.get::<f64>(b + 1).unwrap_or(100.0),
+                        js_out.get::<f64>(b + 2).unwrap_or(100.0),
+                    ];
+                    push_unit(out, v);
+                }
+                drop(running);
+                if done < end {
+                    let v = js
+                        .eval_one(ctx, cx, e, done, count, sv_at(done))
+                        .unwrap_or([100.0; 3]);
+                    push_unit(out, v);
+                    from = done + 1;
+                } else {
+                    from = end;
+                }
+            }
+            Err(caught) => {
+                // Ensure selector globals are cleaned up if an uncatchable interrupt fired.
+                let globals = ctx.globals();
+                for name in ["textIndex", "textTotal", "selectorValue"] {
+                    let _ = globals.remove(name);
+                }
+                record_error(cx, e, over_or(&running, describe(caught)));
+                fill_default(out, count - from);
+                return;
+            }
         }
     }
 }
 
-/// [`evaluate_selector`] through the fast path: no stack entry, as the JS
+/// Prepared QuickJS state shared across all text units of one Expression Selector.
+struct SelectorJs<'js> {
+    func: Function<'js>,
+    call_fn: Function<'js>,
+    pre_val: rquickjs::Value<'js>,
+}
+
+impl<'js> SelectorJs<'js> {
+    fn prepare(ctx: &Ctx<'js>, cx: &Cx<'_, '_>, e: &ExprProp, source: &Arc<str>) -> Option<Self> {
+        let (func, reads_value) = match compile(ctx, source) {
+            Ok(f) => f,
+            Err(msg) => {
+                record_error(cx, e, msg);
+                return None;
+            }
+        };
+        let call_fn: Function<'js> = match ctx.globals().get("__call") {
+            Ok(f) => f,
+            Err(err) => {
+                record_error(cx, e, err.to_string());
+                return None;
+            }
+        };
+        if let Err(msg) = sync_js_scope(ctx) {
+            record_error(cx, e, msg);
+            return None;
+        }
+        let pre_val = match pre_expression_js(ctx, cx, e, reads_value) {
+            Ok(v) => v,
+            Err(msg) => {
+                record_error(cx, e, msg);
+                return None;
+            }
+        };
+        Some(Self {
+            func,
+            call_fn,
+            pre_val,
+        })
+    }
+
+    fn eval_one(
+        &self,
+        ctx: &Ctx<'js>,
+        cx: &Cx<'_, '_>,
+        e: &ExprProp,
+        index: usize,
+        total: usize,
+        selector_value: [f64; 3],
+    ) -> Option<[f64; 3]> {
+        if is_given_up(cx, e) {
+            return None;
+        }
+        let running = limit::Running::start(&e.source);
+        let globals = ctx.globals();
+        let names = ["textIndex", "textTotal", "selectorValue"];
+        let set = || -> rquickjs::Result<()> {
+            globals.set(names[0], (index + 1) as f64)?;
+            globals.set(names[1], total as f64)?;
+            globals.set(names[2], selector_value.to_vec())
+        };
+        if let Err(err) = set() {
+            record_error(cx, e, err.to_string());
+            return None;
+        }
+        let val = clone_js_array_if_needed(ctx, &self.pre_val);
+        let mut args = Args::new(ctx.clone(), 8);
+        let pushed = (|| {
+            args.push_arg(self.func.clone())?;
+            args.push_arg(cx.comp as i32)?;
+            args.push_arg(cx.layer as i32)?;
+            args.push_arg(e.prim.as_str())?;
+            args.push_arg(&*e.attr)?;
+            args.push_arg(cx.ct.as_seconds())?;
+            args.push_arg(fast::hash(e.seed, index as u32))?;
+            args.push_arg(val)
+        })();
+        let result = match pushed {
+            Ok(()) => self
+                .call_fn
+                .call_arg(args)
+                .catch(ctx)
+                .map_err(|e| describe(e)),
+            Err(err) => Err(err.to_string()),
+        };
+        for name in names {
+            let _ = globals.remove(name);
+        }
+        match result.and_then(|js| to_value(js, &Value::FloatList(Vec::new()), None, 0.0)) {
+            Ok(Value::FloatList(c)) if !c.is_empty() => {
+                let at = |i: usize| c.get(i).copied().unwrap_or(c[c.len() - 1]);
+                Some([at(0), at(1), at(2)])
+            }
+            Ok(_) => None,
+            Err(msg) => {
+                record_error(cx, e, over_or(&running, msg));
+                None
+            }
+        }
+    }
+}
+
+fn clone_js_array_if_needed<'js>(ctx: &Ctx<'js>, v: &rquickjs::Value<'js>) -> rquickjs::Value<'js> {
+    if let Some(arr) = v.as_array()
+        && let Ok(copy) = Array::new(ctx.clone())
+    {
+        for i in 0..arr.len() {
+            if let Ok(item) = arr.get::<rquickjs::Value<'js>>(i) {
+                let _ = copy.set(i, item);
+            }
+        }
+        return copy.into_value();
+    }
+    v.clone()
+}
+
+/// [`evaluate_selector_units`] through the fast path: no stack entry, as the JS
 /// path; `random` seeded per text unit.
-fn eval_fast_selector(
+fn eval_fast_selector_in(
     f: &fast::Fast,
     cx: &Cx<'_, '_>,
     e: &ExprProp,
-    index: usize,
-    total: usize,
-    selector_value: [f64; 3],
+    (layer, tick): (&crate::eval::CompiledLayer, f64),
+    (index, total, selector_value): (usize, usize, [f64; 3]),
 ) -> Option<[f64; 3]> {
-    let comp = scope_comp(cx.comp)?;
-    let layer = comp.layers.get(cx.layer)?;
     let env = FastEnv {
         cx,
         e,
         layer,
-        tick: comp.frame_rate.frame_duration().as_seconds() / 1024.0,
+        tick,
         flat: false,
         seed: e.seed,
         selector: Some(((index + 1) as f64, total as f64, selector_value)),
@@ -969,9 +1334,57 @@ impl FastEnv<'_, '_, '_> {
         (t / self.tick).round() * self.tick
     }
 
+    fn keys(&self) -> Option<CompKeys<'_>> {
+        let curve = self.e.base.curve()?;
+        let timing = &self.layer.timing;
+        Some(CompKeys { curve, timing })
+    }
+
     /// The property read its own value (at `ct`) or keyframes (`None`).
     fn note(&self, ct: Option<Time>) {
         note_read(|| ExprRead::attr(self.e.prim.clone(), &self.e.attr, ct));
+    }
+}
+
+/// The keyframes of a layer's property as an expression counts them: in the layer's
+/// order, which on one with a negative stretch is the comp's from its end (AE 26.2.1).
+/// One is found without the others: sound turned into keyframes has one for every frame.
+struct CompKeys<'a> {
+    curve: &'a Curve,
+    timing: &'a crate::LayerTiming,
+}
+
+impl<'a> CompKeys<'a> {
+    fn get(&self, index: usize) -> Option<(Time, &'a Value)> {
+        let (t, v) = self.curve.key(index)?;
+        Some((self.timing.comp_time(t), v))
+    }
+
+    /// The first of those nearest to `t` seconds; `None` for a time that is none.
+    fn nearest(&self, t: f64) -> Option<usize> {
+        if !t.is_finite() {
+            return None;
+        }
+        let at = |i: usize| self.get(i).map_or(f64::INFINITY, |(t, _)| t.as_seconds());
+        let (mut from, mut to) = (0, self.curve.len());
+        while from < to {
+            let middle = from + (to - from) / 2;
+            let passed = match self.timing.stretch < 0.0 {
+                true => at(middle) > t,
+                false => at(middle) < t,
+            };
+            if passed {
+                from = middle + 1;
+            } else {
+                to = middle;
+            }
+        }
+        // `from` is the first that does not come before `t` in the layer.
+        let off = |i: usize| (at(i) - t).abs();
+        match from.checked_sub(1) {
+            Some(before) if off(before) <= off(from) => Some(before),
+            _ => Some(from),
+        }
     }
 }
 
@@ -991,24 +1404,24 @@ impl fast::Env for FastEnv<'_, '_, '_> {
         (a.min(b), a.max(b))
     }
 
-    fn keys(&self) -> Vec<(f64, fast::Nums)> {
+    fn key_count(&self) -> usize {
         self.note(None);
-        self.e.base.curve().map_or_else(Vec::new, |c| {
-            let mut keys: Vec<_> = c
-                .keys()
-                .map(|(t, v)| {
-                    let mut v = nums(v);
-                    if self.flat {
-                        v.truncate(2);
-                    }
-                    (self.layer.timing.comp_time(t).as_seconds(), v)
-                })
-                .collect();
-            if self.layer.timing.stretch < 0.0 {
-                keys.reverse();
-            }
-            keys
-        })
+        self.keys().map_or(0, |keys| keys.curve.len())
+    }
+
+    fn key(&self, index: usize) -> Option<(f64, fast::Nums)> {
+        self.note(None);
+        let (t, v) = self.keys()?.get(index)?;
+        let mut v = nums(v);
+        if self.flat {
+            v.truncate(2);
+        }
+        Some((t.as_seconds(), v))
+    }
+
+    fn nearest_key(&self, t: f64) -> Option<usize> {
+        self.note(None);
+        self.keys()?.nearest(t)
     }
 
     fn pre_velocity(&self, t: f64) -> fast::Nums {
@@ -1110,7 +1523,9 @@ impl fast::Env for FastEnv<'_, '_, '_> {
             .effects
             .iter()
             .find(|e| e.path == *effect)?;
-        e.names.attr(which, || param_attr(e, which))
+        let attr = e.names.attr(which, || param_attr(e, which))?;
+        // (One that is a layer is no property: the engine makes the layer of it.)
+        layer_param(e, attr.as_str()).is_none().then_some(attr)
     }
 
     fn seed_of(&self, p: &fast::PropRef) -> u32 {
@@ -1272,6 +1687,52 @@ impl fast::Env for FastEnv<'_, '_, '_> {
             }
         }
     }
+
+    fn prop_velocity(&self, p: &fast::PropRef, t: f64) -> Option<(fast::Nums, bool)> {
+        let comp = scope_comp(p.comp)?;
+        let layer = comp.layers.get(p.layer)?;
+        let (prim, attr) = (p.prim_str(), p.attr.as_str());
+        let path = own(prim, layer);
+        let prop = layer.find_prop(path, attr)?;
+        note_dependency(p.comp, p.layer);
+        // Same 1/1024-frame forward difference as `__h.vel`.
+        let tick = comp.frame_rate.frame_duration().as_seconds() / 1024.0;
+        let q = (t / tick).round() * tick;
+        let (t0, t1) = (Time::from_seconds(q), Time::from_seconds(q + tick));
+        for ct in [t0, t1] {
+            note_read(|| ExprRead::attr(prim_path(prim, layer), attr, Some(ct)));
+        }
+        let share = layer.share(path, attr);
+        let at = |ct: Time| {
+            let cx = Cx {
+                comp: p.comp,
+                layer: p.layer,
+                ct,
+                lt: layer.timing.layer_time(ct),
+                js: self.cx.js,
+            };
+            let v = prop.sample(&cx);
+            nums(&match share {
+                Some(share) => share.shown(v),
+                None => v,
+            })
+        };
+        let (a, b) = (at(t0), at(t1));
+        let dt = (t1 - t0).as_seconds();
+        let mut out: fast::Nums = a.iter().zip(&b).map(|(a, b)| (b - a) / dt).collect();
+        if !layer.switches.three_d
+            && path == layer.path.as_str()
+            && matches!(attr, tr::POSITION | tr::ANCHOR_POINT | tr::SCALE)
+        {
+            out.truncate(2);
+        }
+        let settled = match prop {
+            crate::eval::Prop::Static(_) => true,
+            crate::eval::Prop::Curve(_) => false,
+            crate::eval::Prop::Expr(e) => e.settled.get(comp.epoch, |_| true).is_some(),
+        };
+        Some((out, settled))
+    }
 }
 
 /// `e` through the fast path, or `None` when JS has to evaluate it.
@@ -1335,45 +1796,38 @@ fn is_deferred() -> bool {
 }
 
 /// Memoise every expression of a comp before the real pass, so long dependency
-/// chains never recurse deeper than [`MAX_DEPTH`]: each pass completes the
-/// evaluations whose remaining chain fits, and the next pass builds on them.
-/// `eval_one(i)` evaluates property `i`; when a pass makes no progress (a cycle longer
-/// than the depth limit), `cut(i)` memoises property `i`'s pre-expression value,
-/// which is how cycles are cut anyway.
-pub(crate) fn warm_up(count: usize, mut eval_one: impl FnMut(usize), mut cut: impl FnMut(usize)) {
-    let mut pending: Vec<usize> = (0..count).collect();
-    for pass in 0..(4 * count + 8) {
-        let mut still = Vec::new();
-        // Alternate directions: a chain running either way through the layer order
-        // completes within two passes.
-        let order: Vec<usize> = if pass % 2 == 0 {
-            pending.clone()
-        } else {
-            pending.iter().rev().copied().collect()
-        };
-        for &i in &order {
-            set_deferred(false);
-            eval_one(i);
-            if is_deferred() {
-                still.push(i);
-            }
+/// chains never recurse deeper than [`MAX_DEPTH`]. `eval_one(i)` evaluates property `i`;
+/// `cut(i)` memoises the pre-expression value of one that cannot be.
+pub(crate) fn warm_up(
+    ctx: &Ctx<'_>,
+    count: usize,
+    mut eval_one: impl FnMut(usize),
+    mut cut: impl FnMut(usize),
+) {
+    for i in 0..count {
+        if from_the_far_end(ctx, || eval_one(i)).is_none() {
+            cut(i);
         }
-        if still.is_empty() {
-            break;
-        }
-        if still.len() == pending.len() && pass % 2 == 1 {
-            cut(still.remove(0));
-        }
-        still.sort_unstable();
-        pending = still;
     }
-    set_deferred(false);
+}
+
+/// Whether an evaluation was put off since this was asked last, `v` from now on. (Each has
+/// its own answer: one that could be finished is remembered, whatever was read before it.)
+fn swap_deferred(v: bool) -> bool {
+    SCOPE.with(|s| {
+        let mut s = s.borrow_mut();
+        s.as_mut()
+            .is_some_and(|s| std::mem::replace(&mut s.deferred, v))
+    })
 }
 
 fn set_deferred(v: bool) {
     SCOPE.with(|s| {
         if let Some(s) = s.borrow_mut().as_mut() {
             s.deferred = v;
+            if !v {
+                s.put_off.clear();
+            }
         }
     });
 }
@@ -1387,6 +1841,11 @@ pub(crate) fn memoize_pre(cx: &Cx<'_, '_>, e: &ExprProp) {
             s.memo.insert(key, pre);
         }
     });
+}
+
+/// Whether the project's expressions are for AE's legacy ExtendScript engine.
+fn on_older_engine() -> bool {
+    SCOPE.with(|s| s.borrow().as_ref().is_some_and(|s| s.project.extendscript))
 }
 
 /// AE ExtendScript's syntax error for a source: line, message.
@@ -1674,22 +2133,21 @@ fn compile_new<'js>(ctx: &Ctx<'js>, source: &str) -> Result<(Function<'js>, bool
         .map_err(|e| describe(e))
 }
 
-/// Runs the expression's function, giving it `value` (the pre-expression
-/// value, as `thisProperty.__pre(time)` reads it) when it reads it.
-fn call<'js>(
-    ctx: &Ctx<'js>,
-    func: &Function<'js>,
-    cx: &Cx<'_, '_>,
-    e: &ExprProp,
-    seed: u32,
-    reads_value: bool,
-) -> Result<rquickjs::Value<'js>, String> {
-    let call: Function<'js> = ctx.globals().get("__call").map_err(|e| e.to_string())?;
+fn sync_js_scope(ctx: &Ctx<'_>) -> Result<(), String> {
     let generation = SCOPE.with(|s| s.borrow().as_ref().map_or(0, |s| s.generation));
     if SENT.with(|g| g.replace(generation)) != generation {
-        let scope: Function<'js> = ctx.globals().get("__newScope").map_err(|e| e.to_string())?;
+        let scope: Function<'_> = ctx.globals().get("__newScope").map_err(|e| e.to_string())?;
         scope.call::<_, ()>(()).map_err(|e| e.to_string())?;
     }
+    Ok(())
+}
+
+fn pre_expression_js<'js>(
+    ctx: &Ctx<'js>,
+    cx: &Cx<'_, '_>,
+    e: &ExprProp,
+    reads_value: bool,
+) -> Result<rquickjs::Value<'js>, String> {
     let comp = scope_comp(cx.comp).filter(|_| reads_value);
     let value = comp.as_ref().and_then(|comp| {
         let t = cx.ct.as_seconds();
@@ -1711,10 +2169,25 @@ fn call<'js>(
             &v,
         ))
     });
-    let value = match value {
-        Some(v) => v.map_err(|e| e.to_string())?,
-        None => rquickjs::Value::new_undefined(ctx.clone()),
-    };
+    match value {
+        Some(v) => v.map_err(|e| e.to_string()),
+        None => Ok(rquickjs::Value::new_undefined(ctx.clone())),
+    }
+}
+
+/// Runs the expression's function, giving it `value` (the pre-expression
+/// value, as `thisProperty.__pre(time)` reads it) when it reads it.
+fn call<'js>(
+    ctx: &Ctx<'js>,
+    func: &Function<'js>,
+    cx: &Cx<'_, '_>,
+    e: &ExprProp,
+    seed: u32,
+    reads_value: bool,
+) -> Result<rquickjs::Value<'js>, String> {
+    let call: Function<'js> = ctx.globals().get("__call").map_err(|e| e.to_string())?;
+    sync_js_scope(ctx)?;
+    let value = pre_expression_js(ctx, cx, e, reads_value)?;
     let mut args = Args::new(ctx.clone(), 8);
     let pushed = (|| {
         args.push_arg(func.clone())?;
@@ -1978,6 +2451,7 @@ fn property_chain(
         let id = attr.strip_prefix("param:").and_then(|i| i.parse().ok());
         match control_param_names(&e.match_name) {
             Some([name, _]) if attr == "param:0001" => name.to_owned(),
+            _ if attr == bae_model::effect::OPACITY_ATTR => "Effect Opacity".to_owned(),
             _ => id
                 .and_then(|id| crate::effect_params::effect_params()?.name(&e.match_name, id))
                 .unwrap_or_else(|| attr.to_owned()),
@@ -2238,6 +2712,42 @@ fn path_to_js<'js>(ctx: &Ctx<'js>, p: &bae_model::BezierPath) -> rquickjs::Resul
     o.set("outTangents", round(&p.out_tangents))?;
     o.set("closed", p.closed)?;
     Ok(o)
+}
+
+/// What `what` makes of the keyframes of a property (comp, layer, prim, attribute)
+/// that an expression reads; `None`: it has none.
+fn with_keys<'js, T>(
+    ctx: &Ctx<'js>,
+    (c, l, prim, attr): (i32, i32, &str, &str),
+    what: impl FnOnce(&crate::eval::CompiledLayer, CompKeys<'_>) -> Result<T, rquickjs::Error>,
+) -> Result<Option<T>, rquickjs::Error> {
+    let comp = comp_or_throw(ctx, c)?;
+    let layer = &comp.layers[layer_or_throw(ctx, &comp, l)?];
+    note_read(|| ExprRead::attr(prim_path(prim, layer), attr, None));
+    let prop = layer.find_prop(own(prim, layer), attr);
+    let Some(curve) = prop.and_then(|p| p.curve()) else {
+        return Ok(None);
+    };
+    let timing = &layer.timing;
+    what(layer, CompKeys { curve, timing }).map(Some)
+}
+
+/// A keyframe (AE's Key) at comp time `t`.
+fn key_object<'js>(
+    ctx: &Ctx<'js>,
+    layer: &crate::eval::CompiledLayer,
+    (path, attr): (&str, &str),
+    t: Time,
+    v: &Value,
+) -> Result<Object<'js>, rquickjs::Error> {
+    let key = Object::new(ctx.clone())?;
+    key.set("time", t.as_seconds())?;
+    let value = property_value(ctx, layer, path, attr, v)?;
+    match value.as_array().filter(|a| a.len() == 1) {
+        Some(a) => key.set("value", a.get::<rquickjs::Value<'_>>(0)?)?,
+        None => key.set("value", value)?,
+    }
+    Ok(key)
 }
 
 /// Whether `prop` holds a path.
@@ -2835,7 +3345,9 @@ fn legacy_puppet(e: &crate::eval::CompiledEffect) -> bool {
     )
 }
 
-/// An effect by its name (else its match name) or 1-based index (AE).
+/// An effect by its name (else its match name) or 1-based index (AE). One
+/// nobody renamed has its name in the user's language in AE, and here in both:
+/// `effect("滑块控制")` finds a Slider Control added in BAE, which shows it so.
 fn find_effect<'a>(
     effects: &'a [crate::eval::CompiledEffect],
     which: fast::Which<'_>,
@@ -2845,6 +3357,7 @@ fn find_effect<'a>(
         fast::Which::Name(name) => effects
             .iter()
             .find(|e| e.name == name)
+            .or_else(|| (effects.iter()).find(|e| e.elsewhere.iter().any(|n| n == name)))
             .or_else(|| effects.iter().find(|e| e.match_name == name)),
     }
 }
@@ -2977,13 +3490,20 @@ fn param_attr(e: &crate::eval::CompiledEffect, which: fast::Which<'_>) -> Option
             }
         }
     };
-    if e.match_name == "ADBE Layer Control" && id == "0001" {
-        return Some(("param:0001".to_owned(), sure));
+    if e.layers.iter().any(|(i, _)| *i == id) {
+        return Some((format!("param:{id}"), sure));
     }
     e.params
         .iter()
         .find(|(i, _)| *i == id)
         .map(|(i, _)| (format!("param:{i}"), sure))
+}
+
+/// Whether the parameter `attr` of `e` is a layer, and then whether it is the effect's own one
+/// while the effect stores none.
+fn layer_param(e: &crate::eval::CompiledEffect, attr: &str) -> Option<bool> {
+    let id = attr.strip_prefix(crate::schema::effect::PARAM_PREFIX)?;
+    Some(e.layers.iter().find(|(i, _)| *i == id)?.1)
 }
 
 /// An item of the layer's Contents (`parent` empty) or of a group's
@@ -3211,7 +3731,11 @@ fn install_host<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
                     return throw(&ctx, &format!("property {attr} does not exist"));
                 };
                 let layer = &comp.layers[li];
-                property_value(&ctx, layer, own(&prim, layer), &attr, &v)
+                let value = property_value(&ctx, layer, own(&prim, layer), &attr, &v)?;
+                if let (Value::Bezier(_), Some(path)) = (&v, value.as_object()) {
+                    path.set("__middle", layer.path_middle(&comp).to_vec())?;
+                }
+                Ok(value)
             },
         )?,
     )?;
@@ -3260,6 +3784,7 @@ fn install_host<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
                 note_read(|| ExprRead::prim(e.path.clone(), ReadKind::Subtree, None));
                 let o = Object::new(ctx.clone())?;
                 o.set("legacy", legacy_puppet(e))?;
+                o.set("hasCount", e.params.iter().any(|(id, _)| id == "0008"))?;
                 let pins = Array::new(ctx.clone())?;
                 let of_type = |p: &&Arc<crate::eval::CompiledPrim>| {
                     p.prim_type.as_ref() == Some(&bae_model::PrimType::PUPPET_PIN)
@@ -3340,6 +3865,17 @@ fn install_host<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
                 // The properties added to it (AE: no others).
                 let attrs: Vec<&str> = a.attrs.iter().map(|(n, _)| &**n).collect();
                 o.set("attrs", attrs)?;
+                // Its font axes: the attribute, After Effects' place, the names.
+                let axes: Vec<Vec<String>> = (a.attrs.iter())
+                    .filter_map(|(name, _)| {
+                        let tag = name.strip_prefix(bae_model::font_axis::PREFIX)?;
+                        let of = format!("{}{tag}", bae_model::font_axis::OF_PREFIX);
+                        let axis = bae_model::font_axis::Axis::said(a.static_str(&of)?)?;
+                        let place = axis.slot.to_string();
+                        Some(vec![name.to_string(), place, axis.name, axis.title])
+                    })
+                    .collect();
+                o.set("axes", axes)?;
                 Ok(Some(o))
             },
         )?,
@@ -3617,27 +4153,56 @@ fn install_host<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
                     .filter(|p| !matches!(p, crate::eval::Prop::Expr(_)))
                     .and_then(|_| layer.share(path, &attr));
                 if let Some(curve) = prop.and_then(|p| p.curve()) {
-                    let mut samples: Vec<_> = curve
-                        .keys()
-                        .map(|(t, v)| {
-                            let v = share.map_or_else(|| v.clone(), |s| s.shown(v.clone()));
-                            (layer.timing.comp_time(t), v)
-                        })
-                        .collect();
-                    samples.sort_by_key(|(t, _)| *t);
-                    for (i, (t, v)) in samples.into_iter().enumerate() {
-                        let key = Object::new(ctx.clone())?;
-                        key.set("time", t.as_seconds())?;
-                        let value = property_value(&ctx, layer, path, &attr, &v)?;
-                        if let Some(a) = value.as_array().filter(|a| a.len() == 1) {
-                            key.set("value", a.get::<rquickjs::Value<'_>>(0)?)?;
-                        } else {
-                            key.set("value", value)?;
-                        }
-                        keys.set(i, key)?;
+                    for (i, (t, v)) in curve.keys().enumerate() {
+                        let v = share.map_or_else(|| v.clone(), |s| s.shown(v.clone()));
+                        let t = layer.timing.comp_time(t);
+                        keys.set(i, key_object(&ctx, layer, (path, &attr), t, &v)?)?;
                     }
                 }
                 Ok::<_, rquickjs::Error>(keys)
+            },
+        )?,
+    )?;
+
+    // One of them: how many there are, the nearest to a time, and one by its place.
+    h.set(
+        "keyCount",
+        Function::new(
+            ctx.clone(),
+            |ctx: Ctx<'js>, c: i32, l: i32, prim: String, attr: String| {
+                with_keys(&ctx, (c, l, &prim, &attr), |_, keys| Ok(keys.curve.len()))
+                    .map(|n| n.unwrap_or(0) as u32)
+            },
+        )?,
+    )?;
+    h.set(
+        "nearestKey",
+        Function::new(
+            ctx.clone(),
+            |ctx: Ctx<'js>, c: i32, l: i32, prim: String, attr: String, t: f64| {
+                with_keys(&ctx, (c, l, &prim, &attr), |_, keys| Ok(keys.nearest(t)))
+                    .map(|i| i.flatten().map_or(-1, |i| i as i32))
+            },
+        )?,
+    )?;
+    h.set(
+        "oneKey",
+        Function::new(
+            ctx.clone(),
+            |ctx: Ctx<'js>, c: i32, l: i32, prim: String, attr: String, i: u32| {
+                with_keys(&ctx, (c, l, &prim, &attr), |layer, keys| {
+                    let Some((t, v)) = keys.get(i as usize) else {
+                        return Ok(None);
+                    };
+                    let path = own(&prim, layer);
+                    let expression = layer
+                        .find_prop(path, &attr)
+                        .is_some_and(|p| matches!(p, crate::eval::Prop::Expr(_)));
+                    let share = (!expression).then(|| layer.share(path, &attr)).flatten();
+                    let v = share.map_or_else(|| v.clone(), |s| s.shown(v.clone()));
+                    key_object(&ctx, layer, (path, &attr), t, &v).map(Some)
+                })
+                .map(Option::flatten)
             },
         )?,
     )?;
@@ -3777,7 +4342,10 @@ fn install_host<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
                 )?;
                 info.set("name", e.name.as_str())?;
                 info.set("active", e.enabled)?;
-                info.set("layerControl", e.match_name == "ADBE Layer Control")?;
+                if !e.layers.is_empty() {
+                    let attr = |(id, _): &(String, bool)| format!("param:{id}");
+                    info.set("layers", e.layers.iter().map(attr).collect::<Vec<_>>())?;
+                }
                 info.set("puppet", e.match_name == PUPPET)?;
                 // Its parameters plus Compositing Options and Masks (AE).
                 let params = if control_param_names(&e.match_name).is_some() {
@@ -3876,7 +4444,9 @@ fn install_host<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
                 let layer = &comp.layers[li];
                 note_dependency(c as usize, li);
                 let Some(prop) = layer.find_prop(&prim, &attr) else {
-                    return Ok::<_, rquickjs::Error>(li as i32);
+                    let e = layer.effects.iter().find(|e| e.path.as_str() == prim);
+                    let own = e.and_then(|e| layer_param(e, &attr)).unwrap_or(true);
+                    return Ok::<_, rquickjs::Error>(if own { li as i32 } else { -1 });
                 };
                 let ct = Time::from_seconds(t);
                 note_read(|| ExprRead::attr(prim_path(&prim, layer), &attr, Some(ct)));

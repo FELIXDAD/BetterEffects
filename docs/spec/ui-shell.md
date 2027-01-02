@@ -36,6 +36,7 @@ app.register("timeline", PanelKind::new("Timeline", |spawn| Box::new(Timeline::n
   - `author: &AuthorId`：本机用户。
   - `resources: &Resources`：应用资源（`Arc<GpuContext>`、`Arc<ViewportTextureRegistry>`，以及别的模块插入的服务，例如 17 的 Agent 会话）。
   - `invoke(id)` / `invoke_with(id, params)`：请求执行一个命令 id，本帧结束后由外壳执行。**面板不直接改数据**，改动都经过 `bae-model` 的 `CommandRegistry`，成为带作者的一步撤销。
+  - **用户做一次，就只撤消一次。**一个动作（`Panel::on_action`、`ActionHandler::handle`）里发出的几条命令，工作台自动并成一步。面板自己画的时候，一次点击要发几条命令（每个选中的图层一条），放在 `cx.one_step(|cx| …)` 里；`cx.one_step_named("Toggle Keyframes", |cx| …)` 还给这一步起名字，编辑菜单和历史面板都用它，名字和 AE 一样。做法是给这几条命令带上同一个 `undo_group`，第一条带 `undo_label`。几条里有一条做不了（图层刚被别人锁上），其余的照做，左下角说是哪一个，撤消时退掉做了的。测试：`bae_ui::testing::assert_one_undo_step`、`apps/bae/src/acceptance/one_undo.rs`。
   - `open_panel(id)`、`close()`：打开 / 关闭面板。
   - `focused`：是否是获得焦点的面板（AE 的蓝框）。
 
@@ -95,7 +96,12 @@ AE 的模态对话框（合成设置、纯色设置、预合成、首选项…�
 - **吸管**：点吸管后在窗口任意位置点击取色。实现方式是 egui 的 `ViewportCommand::Screenshot`：外壳把这一帧再离屏画一遍、回读，在下一帧以 `Event::Screenshot` 交回；不支持截图的宿主不改颜色。
 - **测试**：`BAE_SMOKE_INVOKE=<动作 id>[,…]` 让无窗口冒烟测试在第一帧后执行这些动作（例如 `motion.comp.composition_settings`），配合 `BAE_SMOKE_SCREENSHOT` 截对话框。`BAE_SMOKE_SIZE=1920x1080` 指定窗口大小（点；默认 1280×720），配 `BAE_SMOKE_SCALE=2` 出 3840×2160 的截图；动作 `smoke.time{"frame":n}` 把当前合成的时间指针放到第 n 帧，截某一时刻的画面（README 的主图就是这样截的）。
 - **面板截图**：`BAE_SMOKE_PANELS=<面板 id>@<宽>x<高>[,…]` 把指定的面板按给定大小并排画出来，不画整个窗口，用来对照排版（窄、宽各画一个）。`BAE_SMOKE_SCALE` 可以是小数（1.5），`BAE_LANG=zh-CN` 换语言。
+- **可搜索的下拉菜单**用 `dialog::searchable_dropdown`。过滤后仍按原列表中非分隔项的顺序计数。`Choice::Unavailable(名称, 原因)` 保留灰项，鼠标悬停显示原因。输出模块的格式和 QuickTime 编码器列表共用这套控件。
 - **表单式面板**（跟踪器、平滑器等）用 `bae_ui::form`：标签右对齐成一列，控件从同一条线开始，并排的按钮等宽，灰掉的颜色和 AE 一致。各面板不要自己写一套列宽和间距。
+
+### 照片导入失败
+
+`MediaError::Photo` 提供系统无法解码照片时的说明。导入对话框翻译后按文件显示，Windows 分别指明 HEIF 配套的 HEVC 或 AV1 扩展。用户不必为 HEIC 安装视频解码组件。
 
 ## 无障碍（accesskit）
 
@@ -104,3 +110,19 @@ AE 的模态对话框（合成设置、纯色设置、预合成、首选项…�
 - 同一面板内同角色的可交互控件名字不能重复（#128）。重复出现的控件在标签里带上下文，用 `bae_ui::a11y::context` 以「 · 」连接，从大到小：图层（`a11y::layer`：图层 2“Solid 1”，带 AE 时间轴的图层编号，两个图层可以同名）、形状组、属性、控件，例如「图层“Solid 1” · 位置 · 时间变化秒表」「图层“Solid 1” · 位置 · X」「图层“Solid 1” · 锁定」；面板标签页上的按钮带面板名（「项目 · 关闭面板」），拆分条带两侧的面板名。`widgets::stopwatch_for` / `keyframe_nav_for` 和 `HotNumber::label` 接收这个名字。
 - 每个面板的内容区是一个以面板标题命名的 accesskit 区域（Pane），读屏会报面板名；测试按它分组检查重名（`startup::interactive_widgets_have_unique_names_per_panel`，中文界面另跑一遍）。
 - 输入控件（下拉框、文本框、数值框）的名字和值分开：名字来自前面的文字标签（`Response::labelled_by`，如渲染队列的「格式」「输出到」），或用 `labeled_value` 直接给出（「帧 · 开始」「源文本」）；屏幕阅读器读成「输出到：…」。
+
+## 界面动效
+
+用户按下、选中或修改数值时，当帧反馈。先更新数据、布局、焦点和命中范围，再处理绘制位置。用户随时可以在最终位置点击或开始拖动。直接拖动的对象跟着指针走，不做插值。动效只用来交代位置或状态的变化。设计参考苹果的[动效指南](https://developer.apple.com/design/human-interface-guidelines/motion)、[连续交互](https://developer.apple.com/videos/play/wwdc2018/803/)和[弹簧动画](https://developer.apple.com/videos/play/wwdc2023/10158/)。
+
+用 `bae_ui::motion` 计算弹簧。默认临界阻尼，无回弹。运动中的每个位置各自保留速度，改变目标时沿用当前的位置和速度。响应时间决定弹簧的快慢。皮肤未指定时按下表选择，不在控件里另写时长。
+
+| 用途 | 档位 | 默认响应时间 |
+| --- | --- | --- |
+| 图层条、关键帧、折叠、开关、选项卡下划线和重排时让位的行 | `Move` | 0.18 秒 |
+| 新增、居中弹窗出现 | `Appear` | 0.12 秒 |
+| 移除、关闭和指针离开 | `Disappear` | 0.08 秒 |
+
+- 皮肤在界面线程应用时用 `set_settings`，切回默认皮肤时传 `Settings::default()`。响应时间限于 0.08 到 0.35 秒，回弹限于 0 到 0.25，染色强度限于 0 到 1。悬停进入时立即亮起。菜单、右键菜单和下拉打开时整幅显示，不缩放，关闭时只淡出。居中弹窗第一帧不透明度为 60%，大小为 99%，两者都逐渐升到 100%。
+- 空闲后第一次收到改动，按预计的一帧推进。已经在动的对象按真实时间推进，帧间隔超过 50 毫秒直接到位。剩余距离不足半个物理像素就停止。只在有变化待显示时请求下一帧。系统要求减弱动态效果、性能档位低或正在播放预览时，直接显示结果。
+- 时间轴为协作者和本机或远端 Agent 的改动提供位置反馈。颜色第一帧给足，在 0.25 秒内淡去。本机 Agent 如果借用用户的撤销栈，只认本次调用覆盖的修订区间。指针停留时用户自己进行的操作仍立即生效。自己的工程修改、撤销、重做、时间轴缩放滚动和查看器内容不做过渡。重排时只有让位的行移动。

@@ -27,6 +27,22 @@ pub enum Imported {
 /// Implemented for [`Stage`] (its sublayers), [`MemDocs`] (plain documents, used by
 /// the hub relay) and by [`crate::history`] wrappers that add the history document.
 pub trait DocSet {
+    /// An editor who was explicitly released cannot publish edits made
+    /// against an incompatible base, even during the last flush on close.
+    fn offline_fork(&self, _client: &crate::ClientId) -> bool {
+        false
+    }
+
+    /// A link prepared a baseline. Opaque relays and unopened branches
+    /// can decline it and take the original bytes instead.
+    fn import_baseline(
+        &mut self,
+        _doc: &DocKey,
+        _next: bae_model::Sublayer,
+    ) -> Result<Option<Imported>, SyncError> {
+        Ok(None)
+    }
+
     /// Keys of the documents this set synchronizes.
     fn doc_keys(&self) -> Vec<DocKey>;
     /// Version of `doc`, or `None` if the set does not hold it.
@@ -35,9 +51,9 @@ pub trait DocSet {
     fn export_updates(&self, doc: &DocKey, since: &VersionVector) -> Result<Vec<u8>, SyncError>;
     /// Full snapshot of `doc`, history included.
     fn export_snapshot(&self, doc: &DocKey) -> Result<Vec<u8>, SyncError>;
-    /// The Loro document of `doc` (a handle to it), for a snapshot exported on
-    /// another thread while it is edited ([`crate::Transport::send_snapshot_of`]).
-    /// The default, `None`: only [`export_snapshot`](Self::export_snapshot).
+    /// A handle to the document for exporting bounded ranges, checking shallow
+    /// history and taking a snapshot on a worker ([`crate::Transport::send_snapshot_of`]).
+    /// The default, `None`, only supports whole exports.
     fn document(&self, doc: &DocKey) -> Option<LoroDoc> {
         let _ = doc;
         None
@@ -85,6 +101,17 @@ pub trait DocSet {
 }
 
 impl DocSet for Stage {
+    fn import_baseline(
+        &mut self,
+        doc: &DocKey,
+        next: bae_model::Sublayer,
+    ) -> Result<Option<Imported>, SyncError> {
+        if doc.as_sublayer() != Some(next.id()) {
+            return Ok(None);
+        }
+        Ok(self.import_baseline(next)?.map(|e| Imported::Done(Some(e))))
+    }
+
     fn doc_keys(&self) -> Vec<DocKey> {
         self.layer_stack().iter().map(DocKey::sublayer).collect()
     }
@@ -386,7 +413,7 @@ impl MemDocs {
         Ok(())
     }
 
-    fn entry(&mut self, doc: DocKey) -> &LoroDoc {
+    fn entry(&mut self, doc: DocKey) -> &mut LoroDoc {
         self.docs.entry(doc).or_default()
     }
 
@@ -417,6 +444,10 @@ impl DocSet for MemDocs {
         Some(self.docs.get(doc)?.oplog_vv())
     }
 
+    fn document(&self, doc: &DocKey) -> Option<LoroDoc> {
+        self.get(doc).cloned()
+    }
+
     fn export_updates(&self, doc: &DocKey, since: &VersionVector) -> Result<Vec<u8>, SyncError> {
         let d = self
             .docs
@@ -435,7 +466,12 @@ impl DocSet for MemDocs {
 
     fn import(&mut self, doc: &DocKey, data: &[u8]) -> Result<Imported, SyncError> {
         if !self.retired(doc) {
-            self.entry(doc.clone()).import(data)?;
+            let d = self.entry(doc.clone());
+            if let Some(base) = bae_model::Sublayer::incoming_baseline(d, data)? {
+                *d = base;
+            } else {
+                d.import(data)?;
+            }
         }
         Ok(Imported::Done(None))
     }

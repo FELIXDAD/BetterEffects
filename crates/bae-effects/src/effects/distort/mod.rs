@@ -5,6 +5,7 @@ mod reach;
 pub(crate) mod warps;
 mod wave_noise;
 
+use crate::effects::image_grid::{Extent, drawn_over, extent, layer_rect};
 use crate::{
     Builtin, EffectTarget, TargetEffect, common, drawn, gpu, params::Params, rust_builtin,
 };
@@ -13,7 +14,7 @@ use bae_model::{EffectDef, Time, Value};
 use bae_render::{Effect, EffectParams, EncodeContext, GpuImage, IRect, RenderError};
 pub(crate) use catalog::entries as builtins;
 pub use catalog::options_zh;
-use glam::{DMat3, DVec2, DVec3};
+use glam::{DAffine2, DMat3, DVec2, DVec3};
 use gpu::{Binding, KernelKey, KernelSource, Resource, UniformWriter};
 use std::sync::Arc;
 
@@ -35,6 +36,16 @@ enum Kind {
     PowerPin,
 }
 
+impl Kind {
+    /// What its sizes in percent, its waves and its maps go by.
+    fn goes_by(self) -> Extent {
+        match self {
+            Kind::WaveWarp | Kind::Twirl | Kind::PolarCoordinates | Kind::Ripple => Extent::Grown,
+            _ => Extent::Layer,
+        }
+    }
+}
+
 struct Distortion {
     kind: Kind,
     def: EffectDef,
@@ -50,6 +61,19 @@ fn layer(p: Params<'_>, input: IRect) -> (DVec2, DVec2) {
     (
         DVec2::new(r.x0 as f64, r.y0 as f64) * s,
         DVec2::new(r.width() as f64, r.height() as f64) * s,
+    )
+}
+
+/// [`layer`], or what the effect goes by in its place ([`Extent`]). Points are the layer's all
+/// the same.
+fn whole(p: Params<'_>, input: IRect, of: Extent) -> (DVec2, DVec2) {
+    let all = extent(p.p, of);
+    if p.p.layer_bounds.is_empty() || all == layer_rect(p.p) {
+        return layer(p, input);
+    }
+    (
+        DVec2::new(all.x0 as f64, all.y0 as f64),
+        DVec2::new(all.width() as f64, all.height() as f64),
     )
 }
 
@@ -85,7 +109,24 @@ fn project(m: DMat3, p: DVec2) -> DVec2 {
 /// Where CC Power Pin puts the corners of the picture: the pins, which Expansion
 /// moves out in the pins' own perspective (AE 26.2.1).
 fn power_pins(p: Params<'_>, origin: DVec2, size: DVec2) -> [DVec2; 4] {
-    let pins = [2, 3, 4, 5].map(|id| point(p, id, origin, size));
+    let mut pins = [2, 3, 4, 5].map(|id| point(p, id, origin, size));
+    // A pin inside the triangle of the other three would send the projective
+    // horizon through the layer. AE stops it one pixel short of the diagonal.
+    for i in 0..4 {
+        let corner = pins[i];
+        let a = pins[i ^ 1];
+        let b = pins[i ^ 2];
+        let opposite = pins[i ^ 3];
+        let side = (b - a).perp_dot(opposite - a).signum();
+        if (b - a).perp_dot(corner - a) * side > 0.
+            && (opposite - b).perp_dot(corner - b) * side > 0.
+            && (a - opposite).perp_dot(corner - opposite) * side > 0.
+        {
+            let normal = (b - a).perp().normalize() * side;
+            pins[i] -= normal * ((corner - a).dot(normal) + p.p.scale);
+            break;
+        }
+    }
     let low = DVec2::new(p.f(10), p.f(9)) * -0.01;
     let high = DVec2::new(p.f(11), p.f(12)) * 0.01 + 1.;
     let quad = square_to_quad(pins);
@@ -230,6 +271,21 @@ impl Effect for Distortion {
         self.kind == Kind::Transform
     }
 
+    fn moved(&self, params: &EffectParams<'_>) -> Option<bae_render::effect::Moved> {
+        if self.kind != Kind::Transform {
+            return None;
+        }
+        let p = Params::new(&self.def, params);
+        let (origin, size) = layer(p, params.layer_bounds);
+        let to = self.matrix(p, origin, size);
+        let shutter = self.blur(p, origin, size).into_iter();
+        (to.determinant() != 0.).then(|| bae_render::effect::Moved {
+            to: DAffine2::from_mat3(to),
+            shutter: shutter.map(|(_, m)| DAffine2::from_mat3(m)).collect(),
+            opacity: (p.f(8) / 100.) as f32,
+        })
+    }
+
     fn parameter_times(&self, p: &EffectParams<'_>) -> Vec<Time> {
         if self.kind != Kind::Transform {
             return Vec::new();
@@ -253,6 +309,7 @@ impl Effect for Distortion {
         if input.is_empty() {
             return input;
         }
+        let input = drawn_over(params, self.kind.goes_by(), input);
         let p = Params::new(&self.def, params);
         let (origin, size) = layer(p, input);
         match self.kind {
@@ -329,6 +386,46 @@ impl Effect for Distortion {
             }
             _ => input,
         }
+    }
+    fn shown_input(&self, params: &EffectParams<'_>, output: IRect) -> Option<IRect> {
+        if self.kind != Kind::Transform || output.is_empty() {
+            return None;
+        }
+        let p = Params::new(&self.def, params);
+        let (origin, size) = layer(p, output);
+        let blur = self.blur(p, origin, size);
+        let matrices = match blur.is_empty() {
+            true => vec![self.matrix(p, origin, size)],
+            false => blur.into_iter().map(|(_, m)| m).collect(),
+        };
+        let mut shown = IRect::EMPTY;
+        // (A picture without a width shows nothing.)
+        for m in matrices.iter().filter(|m| m.determinant() != 0.) {
+            let back = m.inverse();
+            let corners = [output.x0, output.x1].map(|x| {
+                [output.y0, output.y1]
+                    .map(|y| (back * DVec3::new(x as f64, y as f64, 1.)).truncate())
+            });
+            let corners = corners.as_flattened();
+            let lo = corners.iter().fold(DVec2::INFINITY, |a, b| a.min(*b));
+            let hi = corners.iter().fold(DVec2::NEG_INFINITY, |a, b| a.max(*b));
+            if !(lo.is_finite() && hi.is_finite()) {
+                return None;
+            }
+            // What is made smaller reads as many more pixels around each.
+            let more = 4.
+                * back
+                    .x_axis
+                    .truncate()
+                    .length()
+                    .max(back.y_axis.truncate().length())
+                    .max(1.);
+            let far = DVec2::splat((1 << 26) as f64);
+            let [lo, hi] = [(lo - more).max(-far), (hi + more).min(far)];
+            let part = [lo.floor().as_ivec2(), hi.ceil().as_ivec2()];
+            shown = shown.union(&IRect::new(part[0].x, part[0].y, part[1].x, part[1].y));
+        }
+        Some(shown)
     }
     fn input_roi(&self, params: &EffectParams<'_>, roi: IRect) -> IRect {
         // Wrapping and projective maps can reach the opposite side of the
@@ -470,7 +567,8 @@ impl Distortion {
             &[input.rect.x0, input.rect.y0, input.rect.x1, input.rect.y1],
         )
         .i32s(16, &[roi.x0, roi.y0, roi.x1, roi.y1]);
-        for (i, f) in [origin.x, origin.y, size.x, size.y].into_iter().enumerate() {
+        let (from, all) = whole(p, input.rect, self.kind.goes_by());
+        for (i, f) in [from.x, from.y, all.x, all.y].into_iter().enumerate() {
             w.f32(32 + 4 * i, f as f32);
         }
         w.f32(52, params.scale as f32)

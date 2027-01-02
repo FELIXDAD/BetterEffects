@@ -1,0 +1,25 @@
+skin_version = 2
+name = "Studio Motion"
+name_zh = "工作室动效"
+
+[motion]
+enabled = true
+speed = 1.0
+movement = 0.18
+appear = 0.12
+disappear = 0.08
+bounce = 0.0
+tint = 0.35
+lean = 4.0
+pose_fade = 0.08
+
+# Uncomment after adding actors/rest.png next to this file.
+# [[actor]]
+# who = "agent:my-tool"
+# size = 32
+# anchor = [16, 32]
+# flip = false
+# color = "#96b8ff"
+# idle = { file = "actors/rest.png" }
+# portrait = "actors/full.png"
+# move = { file = "actors/move-{n}.png", frames = 4, fps = 12 }

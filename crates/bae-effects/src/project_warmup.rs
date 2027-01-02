@@ -13,7 +13,7 @@ struct Project {
     generation: u64,
     gpu: Arc<GpuContext>,
     format: wgpu::TextureFormat,
-    read: Box<dyn FnOnce() -> bae_model::Result<Stage> + Send>,
+    stage: Arc<Stage>,
 }
 
 static CURRENT: AtomicU64 = AtomicU64::new(0);
@@ -41,9 +41,9 @@ pub fn prepare_distribution(gpu: &Arc<GpuContext>) -> Result<(), bae_render::Ren
     all
 }
 
-/// Snapshot the open project. All traversal and pipeline creation run off the UI
+/// Read a snapshot of the open project. All traversal and pipeline creation run off the UI
 /// thread. Replacing the project discards its remaining work on the same pool.
-pub fn prepare_project(gpu: Arc<GpuContext>, stage: &Stage, format: wgpu::TextureFormat) {
+pub fn prepare_project(gpu: Arc<GpuContext>, stage: Arc<Stage>, format: wgpu::TextureFormat) {
     static QUEUE: OnceLock<mpsc::Sender<Project>> = OnceLock::new();
     let queue = QUEUE.get_or_init(|| {
         let (tx, rx) = mpsc::channel();
@@ -60,7 +60,7 @@ pub fn prepare_project(gpu: Arc<GpuContext>, stage: &Stage, format: wgpu::Textur
         generation,
         gpu,
         format,
-        read: stage.snapshot_reader(),
+        stage,
     });
 }
 
@@ -84,9 +84,7 @@ fn prepare_projects(rx: mpsc::Receiver<Project>) {
         if !current() {
             continue;
         }
-        let Ok(stage) = (project.read)() else {
-            continue;
-        };
+        let stage = project.stage;
         let mut native = Vec::<Prewarm>::new();
         let mut shaders = Vec::new();
         for path in stage.traverse() {
@@ -109,7 +107,7 @@ fn prepare_projects(rx: mpsc::Receiver<Project>) {
             };
             // (Drawn here where those plug-ins are installed.)
             match name {
-                Some("PEDG2") => add(crate::effects::deep_glow::prewarm),
+                Some("PEDG" | "PEDG2") => add(crate::effects::deep_glow::prewarm),
                 Some("PC_CratesLongShadow") => add(crate::effects::long_shadow::prewarm),
                 _ => {}
             }
@@ -124,6 +122,7 @@ fn prepare_projects(rx: mpsc::Receiver<Project>) {
                 shaders.push(shader.clone());
             }
         }
+        drop(stage);
         if !current() || native.is_empty() && shaders.is_empty() {
             continue;
         }

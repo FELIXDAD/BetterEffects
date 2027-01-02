@@ -7,7 +7,7 @@
   if (window.__adobe_cep__) {
     return;
   }
-  // (wry's window.ipc takes nothing from file: pages. In the order they were posted: BAE
+  // (Not wry's window.ipc, a name a page may want. In the order they were posted: BAE
   // takes them as they come in. What a page makes of XMLHttpRequest later changes nothing.)
   var Request = window.XMLHttpRequest;
   var open = Request.prototype.open;
@@ -20,6 +20,7 @@
   var callbacks = {};
   var nextCallback = 1;
   var listeners = Object.create(null);
+  var told = Object.create(null);
   var vulcanEvent = "bae.cep.vulcan";
   var environment = BAE.hostEnvironment;
   var title = BAE.title;
@@ -67,17 +68,29 @@
 
   // BAE calls these (WebView.evaluate_script).
   window.__bae_cep = {
-    reply: function (id, result) {
+    reply: function (id, result, trace) {
       var fn = callbacks[id];
       delete callbacks[id];
-      if (fn) {
-        fn(result);
+      if (!trace) {
+        if (fn) fn(result);
+        return;
+      }
+      var threw = !!fn;
+      try {
+        if (fn) fn(result);
+        threw = false;
+      } finally {
+        // Never send the result or exception, or mask an exception from the page.
+        try { post({ op: "callback", id: id, found: !!fn, threw: threw }); } catch (_) {}
       }
     },
     dispatch: function (event) {
       // Keep the complete suite message (including appVersion) across the
       // CEP event transport. Delivery is local to BAE's open panels.
-      deliver(event.type === vulcanEvent ? JSON.parse(event.data) : event);
+      if (event.type === vulcanEvent) return deliver(JSON.parse(event.data));
+      // Whatever reads as JSON arrives as what it says, other text as it is (AE 26.2).
+      try { event.data = JSON.parse(event.data); } catch (error) {}
+      deliver(event);
     },
     environment: function (json) {
       environment = json;
@@ -102,17 +115,68 @@
         contextCallback(id);
       }
     },
+    // The page called what BAE has not: once for each name.
+    missing: function (name) {
+      if (told[name]) {
+        return;
+      }
+      told[name] = true;
+      post({ op: "pageError", message: "BAE has no " + name + ", which the page called" });
+    },
   };
 
-  // Uncaught errors reach BAE's log (CEP's debugging console is not there).
+  // `value` in the log: an error with the place it is from, of another object what is in it
+  // ("[object Object]" tells nobody what went wrong).
+  function said(value) {
+    var text = String(value);
+    if (value && typeof value === "object" && typeof value.stack === "string") {
+      var place = /[^\s\/()@]+:\d+:\d+/.exec(value.stack);
+      return place && text.indexOf(place[0]) < 0 ? text + " (" + place[0] + ")" : text;
+    }
+    if (text !== "[object Object]") return text;
+    try {
+      text = JSON.stringify(value, function (key, part) {
+        return part && typeof part.stack === "string" ? String(part) : typeof part === "function" ? "function" : part;
+      });
+    } catch (error) {
+      text = "{" + Object.keys(value).join(", ") + "}";
+    }
+    return text.length > 300 ? text.slice(0, 300) + "…" : text;
+  }
+
+  // What goes wrong in a page reaches BAE's log (CEP's debugging console is not there): each
+  // thing once, and not without end.
+  var logged = {}, room = 60;
+  function log(message) {
+    if (logged[message] || room <= 0) return;
+    logged[message] = true;
+    post({ op: "pageError", message: --room ? message : message + " (no more of this page is logged)" });
+  }
   window.addEventListener("error", function (event) {
+    if (!event.message) return;
     var where = (event.filename || "").split("/").pop();
-    post({ op: "pageError", message: event.message + (where ? " (" + where + ":" + event.lineno + ")" : "") });
+    log(event.message + (where ? " (" + where + ":" + event.lineno + ")" : ""));
+  });
+  // (A file of the page that is not there tells only its element.)
+  window.addEventListener("error", function (event) {
+    var from = event.target, file = from && from !== window && (from.src || from.href);
+    if (typeof file === "string" && file) {
+      log("<" + String(from.tagName).toLowerCase() + "> could not load " + (/^data:/.test(file) ? "its data" : file.split("/").slice(-2).join("/").slice(0, 200)));
+    }
+  }, true);
+  // A panel that catches an error and goes on with an empty window says so in the console.
+  if (window.console) ["error", "warn"].forEach(function (kind) {
+    var own = console[kind];
+    if (typeof own !== "function") return;
+    console[kind] = function () {
+      try {
+        log("console." + kind + ": " + Array.prototype.map.call(arguments, said).join(" ").slice(0, 500));
+      } catch (error) {} // (What cannot be made a text is not worth an error.)
+      return own.apply(console, arguments);
+    };
   });
   window.addEventListener("unhandledrejection", function (event) {
-    var reason = event.reason;
-    var frame = reason && reason.stack ? " @" + String(reason.stack).split("\n")[0] : "";
-    post({ op: "pageError", message: "unhandled rejection: " + String(reason) + frame });
+    log("unhandled rejection: " + said(event.reason));
   });
 
   // Right-click: the menu the page set, else none (CEP shows no browser
@@ -288,7 +352,7 @@
       return extensionsMatching(ids);
     },
     getSystemPath: function (type) {
-      return BAE.systemPaths[type] || "";
+      return Object.prototype.hasOwnProperty.call(BAE.systemPaths, type) ? BAE.systemPaths[type] : "Invalid Input Params";
     },
     getCurrentApiVersion: function () {
       return BAE.apiVersion;
@@ -306,7 +370,7 @@
       scaleHandler = typeof handler === "function" ? handler : null;
     },
     getNetworkPreferences: function () {
-      return JSON.stringify({});
+      return JSON.stringify({ isAppOnline: true, isUserOnline: true, isAdminOnline: true });
     },
     getCurrentImsUserId: function () {
       return "";
@@ -389,6 +453,7 @@
           post({ op: "title", title: title });
           return "";
         default:
+          window.__bae_cep.missing("invokeSync(\"" + command + "\")");
           return "";
       }
     },
@@ -405,11 +470,28 @@
         post({ op: "contextMenu", menu: String(data), json: command === "setContextMenuByJSON" });
         return;
       }
+      window.__bae_cep.missing("invokeAsync(\"" + command + "\")");
       if (typeof callback === "function") {
         setTimeout(function () {
           callback("");
         }, 0);
       }
     },
+    // The system's own certificates decide, and the page is not asked.
+    registerInvalidCertificateCallback: function () {},
+    // AE's look follows its page by itself; BAE's pages hear of it in an event.
+    autoThemeColorChange: function () {},
+    analyticsLogging: function () {},
+    loadSnapshot: function () {},
   };
+  // Nobody is signed in to Adobe here: what asks for the account gets no answer.
+  [
+    "imsConnect", "imsDisconnect", "imsFetchAccessToken", "imsFetchAccounts", "imsSetProxyCredentials",
+    "nglImsFetchAccessToken", "nglImsFetchProfile", "showAAM",
+  ].forEach(function (name) {
+    window.__adobe_cep__[name] = function () {
+      window.__bae_cep.missing("__adobe_cep__." + name);
+      return "";
+    };
+  });
 })(BAE_CONSTANTS);

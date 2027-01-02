@@ -148,6 +148,25 @@ fn time_stretch_holds_the_chosen_point() {
         s(2.0),
         "still shows what 4 s showed"
     );
+    // A marker stays as long as it is in the comp: half as long at half the speed.
+    let marker = fx.run(
+        "marker.add",
+        json!({"owner": layer, "time": SEC, "duration": SEC}),
+    );
+    let marker = PrimPath::new(marker["path"].as_str().unwrap()).unwrap();
+    let long = |fx: &Fx| {
+        fx.stage
+            .prim(&marker)
+            .unwrap()
+            .value("duration")
+            .unwrap()
+            .as_time()
+    };
+    fx.run(
+        "layer.time_stretch",
+        json!({"layers": [layer], "stretch": -400.0, "hold": "in_point"}),
+    );
+    assert_eq!(long(&fx), Some(s(0.5)));
     // Needs exactly one of stretch / new_duration, and the time for current_frame.
     assert!(
         fx.try_run("layer.time_stretch", json!({"layers": [layer]}))
@@ -185,6 +204,26 @@ fn time_reverse_keeps_in_and_out() {
         Time::ZERO
     );
     assert_eq!(fx.source_at(&comp, &layer, s(2.5)), s(2.5));
+}
+
+/// A layer without a source that plays turns its keyframes around exactly (AE 26.2.1: start 0.4,
+/// in 0.8, out 2 gives start 2.4).
+#[test]
+fn time_reverse_turns_the_keyframes_of_a_solid_around() {
+    let (mut fx, comp, _) = Fx::new();
+    let out = fx.run(
+        "layer.create",
+        json!({"comp": comp, "kind": "solid", "name": "S"}),
+    );
+    let solid: PrimPath = serde_json::from_value(out["path"].clone()).unwrap();
+    fx.run(
+        "layer.trim",
+        json!({"layers": [solid], "in_point": SEC, "out_point": 3 * SEC}),
+    );
+    fx.run("layer.time_reverse", json!({"layers": [solid]}));
+    let t = query::layer_timing(&fx.stage, &solid);
+    assert_eq!((t.stretch, t.start_time), (-100.0, s(4.0)));
+    assert_eq!((t.in_point, t.out_point), (s(1.0), s(3.0)));
 }
 
 #[test]

@@ -12,13 +12,21 @@ use super::*;
 use bae_blocks::FOLDER;
 use bae_model::project::{
     Inode, ProjectDocs, SavingLock, TEAM_SUFFIX, WriteJob, clear_read_only, file_id, files_not_in,
-    find_project, folder_of, hide_folder, inode_of, team_folder,
+    find_project, folder_of, hide_folder, team_folder,
 };
 use bae_model::{BaezAsset, BlockName, OpenOptions as ProjectOpenOptions, Project, Stage};
 
 use crate::history::{HISTORY_FILE, History};
 use crate::lines::{BRANCHES_DIR, Lines};
 use crate::transport::FileNotes;
+
+#[cfg(not(windows))]
+use bae_model::project::inode_of;
+#[cfg(windows)]
+fn inode_of(path: &Path) -> Option<Inode> {
+    let file = File::open(path).ok()?;
+    bae_model::durable::file_identity(&file)
+}
 
 /// Names the project a team folder is of ([`file_id`]).
 const ID_FILE: &str = "project-id";
@@ -204,6 +212,17 @@ impl FileBase {
         };
         base.note_id()?;
         Ok(base)
+    }
+
+    // A reconnect still checks length and mtime in poll_file. A rename,
+    // a different project at this path, or a replacement must not inherit
+    // the versions from the last read.
+    pub(super) fn same_base(&self, old: &Self) -> bool {
+        self.path == old.path
+            && self.id.is_some()
+            && self.id == old.id
+            && self.inode.is_some()
+            && self.inode == old.inode
     }
 
     /// Notes in the team folder which project it is of.
@@ -399,7 +418,7 @@ pub enum Kept {
 
 /// [`fold_with`], however long it takes.
 pub fn fold(file: &Path) -> Result<Folded, SyncError> {
-    fold_with(file, WriteJob::default())
+    fold_inner(file, WriteJob::default(), true)
 }
 
 /// Puts the edits in the team folder of the project file `file` into the
@@ -414,7 +433,13 @@ pub fn fold(file: &Path) -> Result<Folded, SyncError> {
 /// Safe against somebody opening the project meanwhile: they read the file
 /// (complete before the folder goes) and make the folder again; edits that
 /// still get into the folder while it is put away are read once more after.
+///
+/// The desktop schedules optional history work after this durable step.
 pub fn fold_with(file: &Path, job: WriteJob<'_>) -> Result<Folded, SyncError> {
+    fold_inner(file, job, false)
+}
+
+fn fold_inner(file: &Path, job: WriteJob<'_>, cut: bool) -> Result<Folded, SyncError> {
     let place = place(file);
     let (root, file) = match &place.file {
         Some(file) => (place.root, file.as_path()),
@@ -453,9 +478,11 @@ pub fn fold_with(file: &Path, job: WriteJob<'_>) -> Result<Folded, SyncError> {
         return Ok(Folded::Open);
     };
     let mut written = first.written;
+    let mut compact = first.compact;
     if logs(&done) != read {
         let again = put_in_file(file, &done, job);
         written |= again.as_ref().is_ok_and(|again| again.written);
+        compact |= again.as_ref().is_ok_and(|again| again.compact);
         let kept = match again {
             Ok(again) if !again.unreadable => None,
             Ok(_) => Some(Ok(Folded::Kept(Kept::Unreadable))),
@@ -467,6 +494,19 @@ pub fn fold_with(file: &Path, job: WriteJob<'_>) -> Result<Folded, SyncError> {
         }
     }
     remove(&done);
+    if cut
+        && written
+        && compact
+        && let Ok(now) = SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+    {
+        // The entire log is safely in the file. Failure to compact never
+        // changes that fact or requires restoring the journal.
+        let _ = crate::history::compact_for_limit(
+            file,
+            now.as_secs() as i64,
+            crate::history::folder_baseline(),
+        );
+    }
     Ok(Folded::Done { written })
 }
 
@@ -689,6 +729,7 @@ fn versions_in(file: &Path) -> Result<BTreeMap<DocKey, VersionVector>, SyncError
 
 /// What [`put_in_file`] did.
 struct InFile {
+    compact: bool,
     /// The file lacked something.
     written: bool,
     /// Something in the folder cannot be read (what can is in the file).
@@ -705,6 +746,7 @@ fn put_in_file(file: &Path, root: &Path, job: WriteJob<'_>) -> Result<InFile, Sy
     if has_all {
         put_blocks_in_file(file, root, job)?;
         return Ok(InFile {
+            compact: false,
             written: false,
             unreadable: claims.unreadable,
         });
@@ -738,6 +780,7 @@ fn put_in_file(file: &Path, root: &Path, job: WriteJob<'_>) -> Result<InFile, Sy
     // folder brings nothing back.
     let unreadable = claims.unreadable || !read.skipped.is_empty() || !read.not_added.is_empty();
     Ok(InFile {
+        compact: history.retention().and_then(|r| r.seconds()).is_some(),
         written,
         unreadable,
     })

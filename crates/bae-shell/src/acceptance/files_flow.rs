@@ -129,7 +129,11 @@ fn save_as_bae_and_baez_round_trip_exactly() {
     no_surprises(&h);
     assert!(bae.is_file(), "{} not written", bae.display());
     assert_eq!(h.state().doc.location(), Some(bae.as_path()));
-    assert_eq!(title(&h), "BAE - 动画 工程 v1.2.bae", "mark not cleared");
+    assert_eq!(
+        title(&h),
+        format!("BAE {} - 动画 工程 v1.2.bae", bae_platform::VERSION),
+        "mark not cleared"
+    );
     assert_eq!(h.state().dialogs.suggested, ["Untitled Project.bae"]);
     assert_eq!(export_file(&bae), before, ".bae round trip differs");
 
@@ -839,7 +843,7 @@ fn reopen(h: &mut Ui, path: &Path) {
 #[test]
 fn reopening_restores_every_open_comp_its_time_and_the_active_one() {
     let tmp = tempfile::tempdir().unwrap();
-    for name in ["两个 合成.bae", "两个 合成.baez"] {
+    for name in ["两个 合成.bae", "两个 合成.baez", "两个 合成.aep"] {
         let path = tricky_dir(tmp.path()).join(name);
         let mut h = gui();
         let (first, second, t1, t2) = two_comps_saved(&mut h, &path);

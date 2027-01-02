@@ -3,6 +3,7 @@
 arbitrary data function	PF_Arbitrary	PF_Arbitrary_INTERP_FUNC	bae-anim curve.rs: AE's answers
 callback	PF_PreRenderExtra->cb	checkout_layer	20-aex-compat: the part asked for; a layer parameter at none
 callback	PF_SmartRenderExtra->cb	checkout_layer_pixels	20-aex-compat: the part asked for; a layer parameter at none
+callback	in_data->inter	abort	aex-compat 3.16: normal SMART_RENDER, no cancellation
 callback	in_data->inter	checkin_layer_audio	20-aex-compat: what a layer sounds like
 callback	in_data->inter	checkout_layer_audio	20-aex-compat: what a layer sounds like
 callback	in_data->inter	get_audio_data	20-aex-compat: what a layer sounds like
@@ -33,10 +34,27 @@ command	PF_Cmd	PF_Cmd_GET_FLATTENED_SEQUENCE_DATA	20-aex-compat: sequence data f
 command	PF_Cmd	PF_Cmd_SEQUENCE_FLATTEN	20-aex-compat: sequence data for rendering
 command	PF_Cmd	PF_Cmd_SEQUENCE_RESETUP	20-aex-compat: sequence data for rendering
 command	PF_Cmd	PF_Cmd_SEQUENCE_SETUP	20-aex-compat: sequence data for rendering
+field	PF_ChannelDesc	channel_type	aex-compat 3.16: solid and depth channel queries, channel_type
+field	PF_ChannelDesc	data_type	aex-compat 3.16: solid and depth channel queries, data_type
+field	PF_ChannelDesc	dimension	aex-compat 3.16: solid and depth channel queries, dimension
+field	PF_ChannelRef	opaque	aex-compat 3.16: solid and depth channel queries, opaque
 field	PF_CheckoutResult	max_result_rect	20-aex-compat: the part asked for
 field	PF_CheckoutResult	ref_height	20-aex-compat: the part asked for
 field	PF_CheckoutResult	ref_width	20-aex-compat: the part asked for
 field	PF_CheckoutResult	result_rect	20-aex-compat: the part asked for
+field	PF_FixedSliderDef	value_desc	aex-compat 3.16: slider fields and FPU
+field	PF_FixedSliderDef	value_str	aex-compat 3.16: slider fields and FPU
+field	PF_FloatSliderDef	exponent	aex-compat 3.16: slider fields and FPU
+field	PF_FloatSliderDef	useExponent	aex-compat 3.16: slider fields and FPU
+field	PF_FloatSliderDef	value_desc	aex-compat 3.16: slider fields and FPU
+field	PF_GPUDeviceInfo	command_queuePV	aex-compat 3.16: Metal device zero, handle presence only
+field	PF_GPUDeviceInfo	compatibleB	aex-compat 3.16: Metal device zero, handle presence only
+field	PF_GPUDeviceInfo	contextPV	aex-compat 3.16: Metal device zero, handle presence only
+field	PF_GPUDeviceInfo	devicePV	aex-compat 3.16: Metal device zero, handle presence only
+field	PF_GPUDeviceInfo	device_framework	aex-compat 3.16: Metal device zero, handle presence only
+field	PF_GPUDeviceInfo	offscreen_opengl_contextPV	aex-compat 3.16: Metal device zero, handle presence only
+field	PF_GPUDeviceInfo	offscreen_opengl_devicePV	aex-compat 3.16: Metal device zero, handle presence only
+field	PF_GPUDeviceInfo	platformPV	aex-compat 3.16: Metal device zero, handle presence only
 field	PF_InData	current_time	20-aex-compat: a frame's clock, resolution and rows
 field	PF_InData	downsample_x	20-aex-compat: a frame's clock, resolution and rows
 field	PF_InData	downsample_y	20-aex-compat: a frame's clock, resolution and rows
@@ -49,6 +67,7 @@ field	PF_InData	sequence_data	20-aex-compat: what the comp, its layers and saved
 field	PF_InData	time_scale	20-aex-compat: a frame's clock, resolution and rows
 field	PF_InData	time_step	20-aex-compat: a frame's clock, resolution and rows
 field	PF_InData	total_time	20-aex-compat: a frame's clock, resolution and rows
+field	PF_InData	what_fpu	aex-compat 3.16: slider fields and FPU
 field	PF_InData	width	20-aex-compat: a frame's clock, resolution and rows
 field	PF_LayerDef	data	20-aex-compat: a frame's clock, resolution and rows
 field	PF_LayerDef	extent_hint	20-aex-compat: a frame's clock, resolution and rows
@@ -64,8 +83,14 @@ field	PF_OutData	sequence_data	20-aex-compat: global data in out_data
 field	PF_ParamDef	uu	aex-compat 3.5: a repeated id
 field	PF_PreRenderInput	device_index	20-aex-compat: params and output in SMART_RENDER
 field	PF_PreRenderInput	output_request	20-aex-compat: how much is asked for (not in 3D, not with motion blur)
+field	PF_SliderDef	value_desc	aex-compat 3.16: slider fields and FPU
+field	PF_SliderDef	value_str	aex-compat 3.16: slider fields and FPU
 field	PF_SmartRenderInput	device_index	20-aex-compat: params and output in SMART_RENDER
 in_flags	PF_InFlag	PF_InFlag_PROJECT_IS_RENDER_ONLY	20-aex-compat: sequence data for rendering
+parameter flag	PF_ParamFlag	PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE	aex-compat 3.16: two parameters set to the same solid
+suite	AE Plugin Helper Suite	PF_GetCurrentTool	aex-compat 3.16: live tools
+suite	AE Plugin Helper Suite2	PF_GetCurrentExtendedTool	aex-compat 3.16: live tools
+suite	AE Plugin Helper Suite2	PF_SetCurrentExtendedTool	aex-compat 3.16: live tools
 suite	AEGP Camera Suite	AEGP_GetCameraFilmSize	20-aex-compat: which streams a layer has
 suite	AEGP Camera Suite	AEGP_GetCameraType	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Camera Suite	AEGP_GetDefaultCameraDistanceToImagePlane	20-aex-compat: what the comp, its layers and saved values answer
@@ -81,6 +106,8 @@ suite	AEGP Comp Suite	AEGP_GetCompShutterFrameRange	20-aex-compat: what the comp
 suite	AEGP Comp Suite	AEGP_GetCompSuggestedMotionBlurSamples	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Comp Suite	AEGP_GetCompWorkAreaStart	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Comp Suite	AEGP_GetItemFromComp	20-aex-compat: what the comp, its layers and saved values answer
+suite	AEGP Comp Suite	AEGP_SetShowBlendModes	tests/examiner/ae-26.2.1.tsv:987-994, 1 and 0 read back
+suite	AEGP Comp Suite	AEGP_SetShowLayerNameOrSourceName	tests/examiner/ae-26.2.1.tsv:987-994, 1 and 0 read back
 suite	AEGP Compute Cache	AEGP_CheckinComputeReceipt	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Compute Cache	AEGP_CheckoutCached	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Compute Cache	AEGP_ClassRegister	20-aex-compat: what the comp, its layers and saved values answer
@@ -96,6 +123,30 @@ suite	AEGP Effect Suite	AEGP_GetEffectMatchName	20-aex-compat: what plug-ins got
 suite	AEGP Effect Suite	AEGP_GetInstalledKeyFromLayerEffect	20-aex-compat: what plug-ins got no answer to
 suite	AEGP Effect Suite	AEGP_GetLayerEffectByIndex	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Effect Suite	AEGP_GetLayerNumEffects	20-aex-compat: what the comp, its layers and saved values answer
+suite	AEGP IO In Suite	AEGP_GetInSpecAlphaLabel	aex-compat 3.16: AEIO reader in InitInSpecFromFile, IO In v8
+suite	AEGP IO In Suite	AEGP_GetInSpecDepth	aex-compat 3.16: AEIO reader in InitInSpecFromFile, IO In v8
+suite	AEGP IO In Suite	AEGP_GetInSpecDimensions	aex-compat 3.16: AEIO reader in InitInSpecFromFile, IO In v8
+suite	AEGP IO In Suite	AEGP_GetInSpecDuration	aex-compat 3.16: AEIO reader in InitInSpecFromFile, IO In v8
+suite	AEGP IO In Suite	AEGP_GetInSpecFilePath	tests/aeio_open.rs: BAE Three v2, AE 26.2.1 / IO In v8 during InitInSpecFromFile
+suite	AEGP IO In Suite	AEGP_GetInSpecNativeFPS	aex-compat 3.16: AEIO reader in InitInSpecFromFile, IO In v8
+suite	AEGP IO In Suite	AEGP_GetInSpecOptionsHandle	tests/aeio_open.rs: BAE Three v3, AE 26.2.1 / IO In v8 during FlattenOptions and DrawSparseFrame
+suite	AEGP IO In Suite	AEGP_GetInSpecSize	aex-compat 3.16: AEIO reader in InitInSpecFromFile, IO In v8
+suite	AEGP IO In Suite	AEGP_GetInSpecSoundChannels	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 2
+suite	AEGP IO In Suite	AEGP_GetInSpecSoundEncoding	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 2
+suite	AEGP IO In Suite	AEGP_GetInSpecSoundRate	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 48000
+suite	AEGP IO In Suite	AEGP_GetInSpecSoundSampleSize	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 2
+suite	AEGP IO In Suite	AEGP_InSpecGetRationalDimensions	aex-compat 3.16: AEIO reader in InitInSpecFromFile, IO In v8
+suite	AEGP IO In Suite	AEGP_SetInSpecAlphaLabel	tests/aeio_open.rs: BAE Three v2, AE 26.2.1 / IO In v8 during InitInSpecFromFile
+suite	AEGP IO In Suite	AEGP_SetInSpecDepth	tests/aeio_open.rs: BAE Three v2, AE 26.2.1 / IO In v8 during InitInSpecFromFile
+suite	AEGP IO In Suite	AEGP_SetInSpecDimensions	tests/aeio_open.rs: BAE Three v2, AE 26.2.1 / IO In v8 during InitInSpecFromFile
+suite	AEGP IO In Suite	AEGP_SetInSpecDuration	tests/aeio_open.rs: BAE Three v2, AE 26.2.1 / IO In v8 during InitInSpecFromFile
+suite	AEGP IO In Suite	AEGP_SetInSpecNativeFPS	tests/aeio_open.rs: BAE Three v2, AE 26.2.1 / IO In v8 during InitInSpecFromFile
+suite	AEGP IO In Suite	AEGP_SetInSpecOptionsHandle	tests/aeio_open.rs: BAE Three v2, AE 26.2.1 / IO In v8 during InitInSpecFromFile
+suite	AEGP IO In Suite	AEGP_SetInSpecSize	aex-compat 3.16: AEIO reader in InitInSpecFromFile, IO In v8
+suite	AEGP IO In Suite	AEGP_SetInSpecSoundChannels	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 2
+suite	AEGP IO In Suite	AEGP_SetInSpecSoundEncoding	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 2
+suite	AEGP IO In Suite	AEGP_SetInSpecSoundRate	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 48000
+suite	AEGP IO In Suite	AEGP_SetInSpecSoundSampleSize	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 2
 suite	AEGP Item Suite	AEGP_GetItemComment	20-aex-compat: what plug-ins got no answer to
 suite	AEGP Item Suite	AEGP_GetItemDimensions	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Item Suite	AEGP_GetItemFlags	20-aex-compat: what the comp, its layers and saved values answer
@@ -143,6 +194,7 @@ suite	AEGP Layer Suite	AEGP_IsLayerUsedAsTrackMatte	20-aex-compat: what the comp
 suite	AEGP Layer Suite	AEGP_IsLayerVideoReallyOn	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Layer Suite	AEGP_IsVideoActive	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Mask Suite	PF_MaskWorldWithPath	aex-runner masking.rs: AE's answers
+suite	AEGP Memory Suite	AEGP_GetMemStats	aex-compat 3.16: default reporting, six reads
 suite	AEGP PF Interface Suite	AEGP_ConvertEffectToCompTime	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP PF Interface Suite	AEGP_GetEffectCamera	20-aex-compat: AE's default camera, and the layer the user is at
 suite	AEGP PF Interface Suite	AEGP_GetEffectCameraMatrix	20-aex-compat: AE's default camera, and the layer the user is at
@@ -165,7 +217,23 @@ suite	AEGP Proj Suite	AEGP_GetNumProjects	20-aex-compat: where the project is
 suite	AEGP Proj Suite	AEGP_GetProjectName	20-aex-compat: where the project is
 suite	AEGP Proj Suite	AEGP_GetProjectPath	20-aex-compat: where the project is
 suite	AEGP Proj Suite	AEGP_ProjectIsDirty	20-aex-compat: where the project is
+suite	AEGP Register Suite	AEGP_RegisterAboutHook	aex-compat 3.16: Register 6 in GeneralMain, error 20
+suite	AEGP Register Suite	AEGP_RegisterAboutStringHook	aex-compat 3.16: Register 6 in GeneralMain, error 20
+suite	AEGP Register Suite	AEGP_RegisterIO	tests/aeio.rs: v6 registration result only, not file dispatch
+suite	AEGP Register Suite	AEGP_RegisterPresetLocalizationString	aex-compat 3.16: Register 6 in GeneralMain, result 0 only
+suite	AEGP Register Suite	AEGP_RegisterVersionHook	aex-compat 3.16: Register 6 in GeneralMain, error 20
+suite	AEGP Render Options Suite	AEGP_GetFieldRender	aex-compat 3.16: Render Options 4, property readback only
+suite	AEGP Render Options Suite	AEGP_GetRenderGuideLayers	aex-compat 3.16: Render Options 4, property readback only
+suite	AEGP Render Options Suite	AEGP_GetRenderQuality	aex-compat 3.16: Render Options 4, property readback only
+suite	AEGP Render Options Suite	AEGP_SetFieldRender	aex-compat 3.16: progressive source
+suite	AEGP Render Options Suite	AEGP_SetRenderGuideLayers	aex-compat 3.16: Render Options 4, property readback only
+suite	AEGP Render Options Suite	AEGP_SetRenderQuality	aex-compat 3.16: Render Options 4, property readback only
+suite	AEGP Render Queue Suite	AEGP_GetRenderQueueState	aex-compat 3.16: requesting queue state from SmartFX
+suite	AEGP Render Suite	AEGP_CancelAsyncRequest	aex-compat 3.16: two outstanding frames
 suite	AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame	20-aex-compat: layers rendered for plug-ins
+suite	AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame_Async	aex-compat 3.16: two outstanding frames
+suite	AEGP RenderQueue Monitor Suite	AEGP_DeregisterListener	aex-compat 3.16: queue registration
+suite	AEGP RenderQueue Monitor Suite	AEGP_RegisterListener	aex-compat 3.16: queue registration
 suite	AEGP Stream Suite	AEGP_CanVaryOverTime	20-aex-compat: which streams a layer has
 suite	AEGP Stream Suite	AEGP_DisposeStream	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Stream Suite	AEGP_DisposeStreamValue	20-aex-compat: what the comp, its layers and saved values answer
@@ -176,15 +244,28 @@ suite	AEGP Stream Suite	AEGP_GetNewLayerStream	20-aex-compat: which streams a la
 suite	AEGP Stream Suite	AEGP_IsStreamLegal	20-aex-compat: which streams a layer has
 suite	AEGP Stream Suite	AEGP_IsStreamTimevarying	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Text Layer Suite	AEGP_GetNewTextOutlines	20-aex-compat: layers rendered for plug-ins
+suite	AEGP Utility Suite	AEGP_CharPalSetFillColor	tests/examiner/ae-26.2.1.tsv:951-959, no window, status only
+suite	AEGP Utility Suite	AEGP_CharPalSetStrokeColor	tests/examiner/ae-26.2.1.tsv:951-959, no window, status only
 suite	AEGP Utility Suite	AEGP_GetDriverImplementationVersion	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Utility Suite	AEGP_GetDriverPluginInitFuncVersion	20-aex-compat: what the comp, its layers and saved values answer
+suite	AEGP Utility Suite	AEGP_PaintPalSetBackColor	tests/examiner/ae-26.2.1.tsv:951-959, no window, status only
+suite	AEGP Utility Suite	AEGP_PaintPalSetForeColor	tests/examiner/ae-26.2.1.tsv:951-959, no window, status only
 suite	AEGP Utility Suite	AEGP_RegisterWithAEGP	20-aex-compat: what the comp, its layers and saved values answer
 suite	DRAWBOT Supplier Suite	GetDefaultFontSize	aex-runner drawbot.rs: AE's answers
 suite	DRAWBOT Supplier Suite	NewDefaultFont	aex-runner drawbot.rs: AE's answers
 suite	DRAWBOT Surface Suite	GetClipBounds	aex-runner drawbot.rs: AE's answers
 suite	DRAWBOT Surface Suite	GetTransformToScreenScale	aex-runner drawbot.rs: AE's answers
+suite	PF AE Adv App Suite	PF_ForceForeground	aex-compat 3.16: foreground restoration
+suite	PF AE Adv App Suite	PF_RestoreBackgroundState	aex-compat 3.16: foreground restoration
+suite	PF AE Adv App Suite	PF_SaveBackgroundState	aex-compat 3.16: foreground restoration
+suite	PF AE Adv Item Suite	PF_EffectIsActiveOrEnabled	aex-compat 3.16: two open panels
+suite	PF AE Adv Item Suite	PF_TouchActiveItem	aex-compat 3.16: SEQUENCE_SETUP, active item present
 suite	PF AE App Suite	PF_AppGetBgColor	aex-runner drawbot.rs: AE's answers
 suite	PF AE App Suite	PF_AppGetColor	aex-runner drawbot.rs: AE's answers
+suite	PF AE App Suite	PF_GetColorAtGlobalPoint	tests/examiner/ae-26.2.1.tsv:961-964, four sample sizes, status and alpha only
+suite	PF AE Channel Suite	PF_GetLayerChannelCount	aex-compat 3.16: solid layer, no channels
+suite	PF AE Channel Suite	PF_GetLayerChannelIndexedRefAndDesc	aex-compat 3.16: solid layer, index 0
+suite	PF AE Channel Suite	PF_GetLayerChannelTypedRefAndDesc	aex-compat 3.16: solid and depth channel queries, PF_GetLayerChannelTypedRefAndDesc
 suite	PF Color Settings Suite	AEGP_GetColorProfileApproximateGamma	aex-runner aegp.rs, param_utils.rs: AE's answers
 suite	PF Color Suite	*	aex-runner color.rs: AE's answers
 suite	PF Color16 Suite	*	aex-runner color.rs: AE's answers
@@ -201,6 +282,7 @@ suite	PF Iterate8 Suite	iterate_lut	20-aex-compat: samples and iterate origins
 suite	PF Iterate8 Suite	iterate_origin	20-aex-compat: samples and iterate origins
 suite	PF Iterate8 Suite	iterate_origin_non_clip_src	20-aex-compat: samples and iterate origins
 suite	PF Param Utils Suite	PF_GetCurrentState	20-aex-compat: what plug-ins got no answer to
+suite	PF Path Data Suite	PF_PathVertexInfo	20-aex-compat: layers rendered for plug-ins
 suite	PF Pixel Data Suite	get_pixel_data16	20-aex-compat: pixels of another depth
 suite	PF Pixel Data Suite	get_pixel_data8	20-aex-compat: pixels of another depth
 suite	PF Sampling16 Suite	area_sample16	20-aex-compat: samples and iterate origins
@@ -227,3 +309,6 @@ suite	PF iterate16 Suite	iterate_origin_non_clip_src	20-aex-compat: samples and 
 suite	PF iterateFloat Suite	iterate	20-aex-compat: samples and iterate origins
 suite	PF iterateFloat Suite	iterate_origin	20-aex-compat: samples and iterate origins
 suite	PF iterateFloat Suite	iterate_origin_non_clip_src	20-aex-compat: samples and iterate origins
+suite	Premiere Memory Manager Suite	AddBlock	aex-runner host/premiere.rs: AE declined without writing output
+suite	Premiere Memory Manager Suite	GetMemoryManagerSize	aex-runner host/premiere.rs: AE declined without writing output
+suite	Premiere Memory Manager Suite	ReserveMemory	aex-runner host/premiere.rs: AE declined without writing output

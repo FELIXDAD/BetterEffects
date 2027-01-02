@@ -163,7 +163,7 @@ impl ImportTimeline {
         if let Some(sequences) = &choice.sequences {
             params["indexes"] = json!(sequences);
         }
-        if let Some(dir) = super::ae_import::project_dir(cx) {
+        if let Some(dir) = super::ae_import::timeline_project_dir(cx) {
             params["project_dir"] = json!(dir);
         }
         cx.invoke_with("timeline.import", params);

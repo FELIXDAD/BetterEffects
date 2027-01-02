@@ -6,8 +6,9 @@
 //! of our own, one that offers a suite and one that asks for it.
 //!
 //! Each process has its own copy of a general plug-in, there for its suites only: its
-//! idle hooks do not run (there is a copy for each effect, and in AE one), its menu
-//! commands and panels are taken and shown nowhere.
+//! idle hooks do not run (there is a copy for each effect, and in AE one; that one is in a
+//! process of its own, [`crate::stay`]), its menu commands and panels are taken and shown
+//! nowhere.
 
 // Suites are boxed: plug-ins keep where they are.
 #![allow(clippy::vec_box)]
@@ -23,9 +24,22 @@ use bae_aex_host::general::{Answer, General, Question};
 use bae_aex_host::ipc::{Reply, Request};
 use bae_aex_host::pipl::PluginKind;
 use bae_aex_host::scan::{ARCH, ae_folders, scan};
-use bae_ipc::{read_message, write_message};
 
 use crate::host::{open_library, suites};
+
+/// Both the resident and the frame loop use this exact codec. Keeping the
+/// entry points in the library avoids a second copy of every request and
+/// reply visitor in the executable. Script scenes already use read_json.
+#[inline(never)]
+pub fn read_request(bytes: &[u8]) -> serde_json::Result<Request> {
+    bae_model::read_json(bytes)
+}
+
+/// Write one framed reply to the protocol output.
+#[inline(never)]
+pub fn write_reply(output: &mut File, reply: &Reply) -> std::io::Result<()> {
+    bae_ipc::write_message(output, reply)
+}
 
 /// AE's codes of these functions.
 const NOT_FOUND: ae::SPErr = i32::from_be_bytes(*b"S!Fd");
@@ -36,9 +50,12 @@ const OK: ae::SPErr = ae::kSPNoError as ae::SPErr;
 
 // ---------------------------------------------------------------- the line to BAE
 
-/// The pipes to BAE and from it, while a request is worked on.
+/// Waits for what BAE says next.
+type Next = Box<dyn FnMut() -> Option<Request> + Send>;
+
+/// The pipe to BAE and what comes from it, while a request is worked on.
 struct Line {
-    pipes: Option<(File, File)>,
+    pipes: Option<(File, Next)>,
     works: bool,
 }
 
@@ -46,6 +63,16 @@ static LINE: Mutex<Line> = Mutex::new(Line {
     pipes: None,
     works: false,
 });
+
+thread_local! {
+    static ASKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether this thread waits for an answer of BAE's, and is only here because one of its windows
+/// was sent something meanwhile: it cannot ask another thing.
+pub(crate) fn asks() -> bool {
+    ASKS.get()
+}
 
 /// Holds the pipes: whoever asks BAE something reads its answer before another does.
 pub struct Turn(MutexGuard<'static, Line>);
@@ -62,45 +89,115 @@ impl Turn {
         self.0.works = works;
     }
 
-    /// Questions go to BAE through `output`, answers come from `input`.
-    pub fn through(&mut self, output: File, input: File) {
-        self.0.pipes = Some((output, input));
+    /// Questions go to BAE through `output`, `input` waits for the answers.
+    pub fn through(
+        &mut self,
+        output: File,
+        input: impl FnMut() -> Option<Request> + Send + 'static,
+    ) {
+        self.0.pipes = Some((output, Box::new(input)));
+    }
+
+    /// Answers come from `input` from now on.
+    pub(crate) fn hears(&mut self, input: impl FnMut() -> Option<Request> + Send + 'static) {
+        if let Some((_, from)) = &mut self.0.pipes {
+            *from = Box::new(input);
+        }
+    }
+
+    /// Says `reply` to BAE. Whether BAE is there.
+    pub(crate) fn say(&mut self, reply: &Reply) -> bool {
+        let output = self.0.pipes.as_mut().map(|(output, _)| output);
+        output.is_some_and(|output| write_reply(output, reply).is_ok())
+    }
+
+    /// Says `reply` to BAE and waits for its answer.
+    pub(crate) fn ask(&mut self, reply: &Reply) -> Option<Request> {
+        if !self.say(reply) {
+            return None;
+        }
+        let (_, next) = self.0.pipes.as_mut()?;
+        ASKS.set(true);
+        let answer = next();
+        ASKS.set(false);
+        answer
     }
 }
 
 /// Asks BAE; a runner started by hand looks itself. No answer when BAE is not there for it
 /// (a thread of the plug-in's that goes on after its command).
 fn ask(question: Question) -> Option<Answer> {
+    if asks() {
+        return None;
+    }
     let mut turn = turn();
-    let Line { pipes, works } = &mut *turn.0;
-    let Some((output, input)) = pipes else {
+    if turn.0.pipes.is_none() {
         if cfg!(test) {
             return None;
         }
         static OWN: std::sync::OnceLock<General> = std::sync::OnceLock::new();
         let own = OWN.get_or_init(|| {
             let files = scan(&ae_folders()).general.into_iter();
-            General::new(files.map(|f| (f, None)).collect(), Box::new(Vec::new))
+            General::new(files.map(|f| (f, None)).collect(), Box::new(|_| Vec::new()))
         });
         drop(turn);
         return Some(own.answer(&question));
-    };
-    if !*works {
+    }
+    if !turn.0.works {
         return None;
     }
-    write_message(output, &Reply::Asks(question)).ok()?;
-    match serde_json::from_slice(&read_message(input).ok()?).ok()? {
+    match turn.ask(&Reply::Asks(question))? {
         Request::Answer(answer) => Some(answer),
         _ => None,
     }
 }
 
-/// Every effect BAE has: match name, name and category.
-pub(crate) fn effects() -> Vec<[String; 3]> {
-    match ask(Question::Effects) {
+fn render_ui() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("BAE_AEX_RENDER_UI").is_some())
+}
+
+pub(crate) fn request_refresh() -> bool {
+    render_ui() && matches!(ask(Question::Refresh), Some(Answer::Noted))
+}
+
+/// Older hosts do not know about panel updates. Do not send an
+/// unrecognized question or enter a nested host call.
+pub(crate) fn panel(update: bae_aex_host::windows::Panel) -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("BAE_AEX_PANELS").is_some())
+        && matches!(ask(Question::Panel(update)), Some(Answer::Noted))
+}
+
+/// Outside a custom control's event, go directly to the live toolbar.
+pub(crate) fn tool(id: Option<u8>) -> Option<u8> {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ENABLED.get_or_init(|| std::env::var_os("BAE_AEX_TOOLS").is_some()) {
+        return None;
+    }
+    match ask(Question::Tool(id))? {
+        Answer::Tool(current) => current,
+        _ => None,
+    }
+}
+
+/// Only a host that advertises progress understands this question.
+pub(crate) fn progress(op: bae_aex_host::windows::Progress) -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ENABLED.get_or_init(|| std::env::var_os("BAE_AEX_PROGRESS").is_some()) {
+        crate::gaps::not_yet("progress windows");
+        return false;
+    }
+    matches!(ask(Question::Progress(op)), Some(Answer::Cancelled))
+}
+
+/// Every effect BAE has: match name, name and category, and whether it is its own.
+pub(crate) fn effects() -> Vec<([String; 3], bool)> {
+    let chinese = crate::aegp::is_chinese();
+    match ask(Question::Effects { chinese }) {
         Some(Answer::Effects(all)) => all
             .into_iter()
-            .map(|e| [e.match_name, e.name, e.category])
+            .map(|e| ([e.match_name, e.name, e.category], e.own))
             .collect(),
         _ => Vec::new(),
     }
@@ -210,6 +307,7 @@ type Ref = *mut Suite;
 
 /// "SP Suites Suite" 2, as Adobe's plug-in architecture (PICA) documents it.
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub(crate) struct SuitesSuite {
     allocate_list: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut List) -> ae::SPErr,
     free_list: unsafe extern "C" fn(List) -> ae::SPErr,
@@ -523,6 +621,16 @@ fn of<T>(id: ae::AEGP_PluginID, read: impl FnOnce(&mut Numbered) -> T) -> Option
     numbered().get_mut(at).map(read)
 }
 
+/// A plug-in ID for registration tests, without loading a library.
+#[cfg(test)]
+pub(crate) fn test_general(guest: bool) -> ae::AEGP_PluginID {
+    number(Numbered {
+        library: Some("renderer.plugin".into()),
+        refcon: 0,
+        guest,
+    })
+}
+
 /// A number for an effect, with what its hooks are handed.
 pub(crate) fn number_effect(refcon: usize) -> ae::AEGP_PluginID {
     number(Numbered {
@@ -542,16 +650,61 @@ pub(crate) fn is_guest(id: ae::AEGP_PluginID) -> bool {
     of(id, |p| p.guest).unwrap_or(false)
 }
 
+/// A general plug-in started in its own right, not an effect or a guest.
+pub(crate) fn is_primary(id: ae::AEGP_PluginID) -> bool {
+    of(id, |p| !p.guest && p.library.is_some()).unwrap_or(false)
+}
+
 /// The code of general plug-in `id`.
 pub(crate) fn library_of(id: ae::AEGP_PluginID) -> Option<PathBuf> {
     of(id, |p| p.library.clone())?
 }
 
+/// The After Effects plug-ins are told this is: 26.2.
+const YEAR: u32 = 2026;
+
 /// The general plug-ins started here.
 static STARTED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
-/// Starts the general plug-ins of the file `plugin`, unless they are.
+/// Starts the general plug-ins of the file `plugin` as AE does: they are here to stay
+/// ([`crate::stay`]), their hooks run.
+pub(crate) fn stay(plugin: &Path) -> Result<(), String> {
+    STAYS.store(true, std::sync::atomic::Ordering::Relaxed);
+    started_as(plugin, false)
+}
+
+/// This copy owns commands and panels. Rendering remains in the original runner.
+pub(crate) fn stay_effect(plugin: &Path, effect: u32) -> Result<crate::host::Module, String> {
+    STAYS.store(true, std::sync::atomic::Ordering::Relaxed);
+    crate::host::Module::load(plugin, effect as usize).map_err(|e| e.to_string())
+}
+
+static STAYS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether this process is that of plug-ins that stay.
+pub(crate) fn stays() -> bool {
+    STAYS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Starts the general plug-ins of the file `plugin` for their suites, unless they are.
 fn start(plugin: &Path) -> Result<(), String> {
+    let outer = GUEST.replace(true);
+    let started = started_as(plugin, true);
+    GUEST.set(outer);
+    started
+}
+
+thread_local! {
+    static GUEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// InsertMenuCommand has no plug-in id. A borrowed suite must not add
+/// another copy of its menus to the effect that asked for it.
+pub(crate) fn starting_guest() -> bool {
+    GUEST.get()
+}
+
+pub(crate) fn started_as(plugin: &Path, guest: bool) -> Result<(), String> {
     {
         let mut started = STARTED.lock().unwrap_or_else(PoisonError::into_inner);
         if started.iter().any(|p| p == plugin) {
@@ -560,6 +713,7 @@ fn start(plugin: &Path) -> Result<(), String> {
         started.push(plugin.to_owned());
     }
     eprintln!("bae-aex-runner: starting {}", plugin.display());
+    let asked = crate::gaps::while_of(plugin);
     let file = binary::read_plugin(plugin)?;
     let _doing = crate::crash::doing("the start of a general plug-in");
     // SAFETY: loading a plug-in runs its initialisers; that is what this process is for.
@@ -582,10 +736,16 @@ fn start(plugin: &Path) -> Result<(), String> {
         // SAFETY: the PiPL names this symbol as a general plug-in's entry point.
         let entry =
             *unsafe { library.get::<Entry>(entry.symbol.as_bytes()) }.map_err(|e| e.to_string())?;
+        #[cfg(any(windows, target_os = "macos"))]
+        if !guest {
+            let aes = bae_aex_host::scan::ae_program(YEAR);
+            // SAFETY: the plug-in is never unloaded, and does nothing yet.
+            unsafe { crate::stay::program::says(&aes, entry as *const c_void) };
+        }
         let id = number(Numbered {
             library: Some(file.library.clone()),
             refcon: 0,
-            guest: true,
+            guest,
         });
         let mut refcon: ae::AEGP_GlobalRefcon = std::ptr::null_mut();
         // SAFETY: the SDK's signature; AE 26.2.1 says it is 126.2.
@@ -595,6 +755,7 @@ fn start(plugin: &Path) -> Result<(), String> {
             done = Err(format!("{} failed ({err})", about.name));
         }
     }
+    drop(asked);
     done
 }
 

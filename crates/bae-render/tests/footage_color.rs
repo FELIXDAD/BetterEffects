@@ -600,6 +600,18 @@ fn ocio_projects_are_after_effects() {
                 assert!(near, "{name}, colour {i}: {got}, AE {ae}");
             }
         }
+        // An output module that writes what the viewer shows, or a colour space (AE's numbers
+        // of 0.18, 0.5, 0.9), and one that does not say.
+        let to = |space| bae_render::export::output_color_in(scene.stage(), false, space);
+        for (space, ae) in [
+            ("ACES/Rec.709", [0.0, 0.683100, 0.813331]),
+            ("Output/Output - sRGB", [0.0, 0.665670, 0.803063]),
+        ] {
+            let got = to(space).unwrap().apply([0.18, 0.5, 0.9]);
+            let near = |(got, ae): (&f32, f32)| (got - ae).abs() < 0.0005;
+            assert!(got.iter().zip(ae).all(near), "{space}: {got:?}");
+        }
+        assert_eq!(to("Nowhere"), None);
         // Exports have the working space's own numbers.
         assert_eq!(bae_render::export::output_color(scene.stage(), true), None);
         assert_eq!(bae_render::export::output_color(scene.stage(), false), None);
@@ -850,4 +862,503 @@ fn depths_past_half_floats_stay_in_projects_of_32_bits() {
             assert!((got[0] - ae).abs() < 0.0015, "{name}, {depth}: {got:?}");
         }
     }
+}
+
+#[test]
+fn embedded_p3_stills_return_to_the_working_space_within_one_level() {
+    use bae_render::export::{ExportFormat, ExportJob, ExportSettings, export_frames};
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut renderer = Renderer::new(gpu);
+    let dir = tempfile::tempdir().unwrap();
+    let rate = FrameRate::FPS_24;
+    let mut scene = SceneBuilder::new();
+    let project = scene.prim("/project", "Project").unwrap();
+    scene
+        .set(&project, "working_space", Value::String(SRGB_NAME.into()))
+        .unwrap();
+    let size = [8, 8];
+    let duration = rate.frame_to_time(1);
+    let comp = scene.comp("original", 8, 8, rate, duration).unwrap();
+    scene
+        .solid_layer(&comp, "color", [0.75, 0.25, 0.5, 1.0], size, [0., 0.])
+        .unwrap();
+    let want = shown(&mut renderer, &scene, &comp, BitDepth::Bpc16)[0];
+    for format in [ExportFormat::Png, ExportFormat::Tiff, ExportFormat::Exr] {
+        let path = dir.path().join(format!("color.{}", format.extension()));
+        let mut settings = ExportSettings::new(format, &path);
+        settings.output_profile = "image P3".into();
+        settings.embed_profile = true;
+        settings.bits = Some(16);
+        export_frames(
+            &mut renderer,
+            &mut AnimEvaluator::new(None),
+            &ExportJob {
+                stage: scene.stage(),
+                comp: &comp,
+                times: &[(Some(0), bae_model::Time::ZERO)],
+                rate,
+                request: &RenderRequest {
+                    purpose: bae_render::RenderPurpose::Final,
+                    depth: BitDepth::Bpc16,
+                    ..Default::default()
+                },
+                settings: &settings,
+                encoders: None,
+                preview: None,
+            },
+            None,
+            &mut |_| {},
+        )
+        .unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let has = |text: &[u8]| bytes.windows(text.len()).any(|w| w == text);
+        if format == ExportFormat::Png {
+            assert!(has(b"iCCP") && has(b"cICP\x0c\x0d\x00\x01"));
+        } else if format == ExportFormat::Exr {
+            assert!(has(b"iccProfile\0iccProfile\0") && has(b"chromaticities\0chromaticities\0"));
+        }
+        let name = format.name();
+        let reimport = scene.comp(name, 8, 8, rate, duration).unwrap();
+        let asset = scene
+            .footage_asset(&format!("source_{name}"), &path, None, Some(size))
+            .unwrap();
+        scene
+            .layer(&reimport, "source", "footage", Some(&asset))
+            .unwrap();
+        let got = shown(&mut renderer, &scene, &reimport, BitDepth::Bpc16)[0];
+        for (a, b) in got.into_iter().zip(want) {
+            assert!((a - b).abs() <= 1.0 / 255.0, "{name}: {got:?} / {want:?}");
+        }
+    }
+}
+
+const OUTPUT_GRAYS: [f64; 3] = [0.18, 0.5, 0.9];
+
+fn gray_scene(rate: FrameRate) -> (SceneBuilder, PrimPath, PrimPath) {
+    let mut scene = SceneBuilder::new();
+    let project = scene.prim("/project", "Project").unwrap();
+    scene
+        .set(&project, "ae:workingGamma", Value::Float(2.4))
+        .unwrap();
+    let comp = scene
+        .comp("gray", 24, 8, rate, rate.frame_to_time(1))
+        .unwrap();
+    for (j, gray) in OUTPUT_GRAYS.into_iter().enumerate() {
+        scene
+            .solid_layer(
+                &comp,
+                &format!("gray{j}"),
+                [gray, gray, gray, 1.],
+                [8, 8],
+                [j as f64 * 8., 0.],
+            )
+            .unwrap();
+    }
+    (scene, project, comp)
+}
+
+/// AE 26.2.1, 32 bpc. Read the file itself before footage interpretation.
+#[test]
+fn measured_gray_in_the_output_modules_matches_ae() {
+    use bae_render::export::{ExportFormat, ExportJob, ExportSettings, export_frames};
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut renderer = Renderer::new(gpu);
+    let dir = tempfile::tempdir().unwrap();
+    let rate = FrameRate::FPS_24;
+    let (mut scene, project, comp) = gray_scene(rate);
+    for (i, (space, linearize, format, mode, target, want)) in [
+        (
+            SRGB_NAME,
+            false,
+            ExportFormat::Png,
+            Some(false),
+            "Rec.709 Gamma 2.4",
+            135.,
+        ),
+        (
+            SRGB_NAME,
+            false,
+            ExportFormat::Png,
+            Some(true),
+            "Rec.709 Gamma 2.4",
+            55.,
+        ),
+        (
+            SRGB_NAME,
+            false,
+            ExportFormat::Tiff,
+            None,
+            "Rec.709 Gamma 2.4",
+            0.21405,
+        ),
+        (SRGB_NAME, true, ExportFormat::Png, None, "", 188.),
+        ("", false, ExportFormat::Exr, None, "", 0.18946537),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        scene
+            .set(&project, "working_space", Value::String(space.into()))
+            .unwrap();
+        scene
+            .set(&project, "linearize", Value::Bool(linearize))
+            .unwrap();
+        let path = dir.path().join(format!("patch{i}.{}", format.extension()));
+        let mut settings = ExportSettings::new(format, &path);
+        let png = format == ExportFormat::Png;
+        settings.bits = Some(if png { 8 } else { 32 });
+        settings.linear_light = mode;
+        settings.output_profile = target.into();
+        export_frames(
+            &mut renderer,
+            &mut AnimEvaluator::new(None),
+            &ExportJob {
+                stage: scene.stage(),
+                comp: &comp,
+                times: &[(Some(0), bae_model::Time::ZERO)],
+                rate,
+                request: &RenderRequest {
+                    purpose: bae_render::RenderPurpose::Final,
+                    depth: BitDepth::Float32,
+                    ..Default::default()
+                },
+                settings: &settings,
+                encoders: None,
+                preview: None,
+            },
+            None,
+            &mut |_| {},
+        )
+        .unwrap();
+        let mut file = bae_media::MediaFormats::builtin()
+            .open(&path, &Default::default())
+            .unwrap();
+        let frame = file
+            .decode_cpu(&bae_media::FrameRequest {
+                full_floats: true,
+                ..bae_media::FrameRequest::new(0)
+            })
+            .unwrap();
+        let got = frame.pixel_f32(12, 4)[0] * if png { 255. } else { 1. };
+        eprintln!("gray case {i}: BAE {got}, AE {want}");
+        assert!((got - want).abs() <= if png { 1.0001 } else { 0.00005 });
+    }
+}
+
+/// AE 26.2.1 reimports its own float TIFF too bright when unmanaged.
+/// Keep output linear and check the whole trip through BAE instead.
+#[test]
+fn unmanaged_float_tiff_round_trips_three_gray_levels() {
+    use bae_render::export::{ExportFormat, ExportJob, ExportSettings, export_frames};
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut renderer = Renderer::new(gpu);
+    let dir = tempfile::tempdir().unwrap();
+    let rate = FrameRate::FPS_24;
+    let (mut scene, _, comp) = gray_scene(rate);
+    let path = dir.path().join("unmanaged.tif");
+    let mut settings = ExportSettings::new(ExportFormat::Tiff, &path);
+    settings.bits = Some(32);
+    export_frames(
+        &mut renderer,
+        &mut AnimEvaluator::new(None),
+        &ExportJob {
+            stage: scene.stage(),
+            comp: &comp,
+            times: &[(Some(0), bae_model::Time::ZERO)],
+            rate,
+            request: &RenderRequest {
+                purpose: bae_render::RenderPurpose::Final,
+                depth: BitDepth::Float32,
+                ..Default::default()
+            },
+            settings: &settings,
+            encoders: None,
+            preview: None,
+        },
+        None,
+        &mut |_| {},
+    )
+    .unwrap();
+    let reimport = scene
+        .comp("read", 24, 8, rate, rate.frame_to_time(1))
+        .unwrap();
+    let asset = scene
+        .footage_asset("float_tiff", &path, None, Some([24, 8]))
+        .unwrap();
+    scene
+        .layer(&reimport, "source", "footage", Some(&asset))
+        .unwrap();
+    let got = shown(&mut renderer, &scene, &reimport, BitDepth::Float32);
+    for (i, gray) in OUTPUT_GRAYS.into_iter().enumerate() {
+        let rgb = got[24 * 4 + 8 * i + 4];
+        eprintln!("TIFF 32: {gray} -> {rgb:?}");
+        assert!(
+            rgb.into_iter()
+                .all(|v| (f64::from(v) - gray).abs() <= 1. / 255.)
+        );
+    }
+}
+
+fn rgb_input_profile(space: &bae_color::ColorSpace) -> Vec<u8> {
+    use bae_color::{Adaptation, builtin, math, primaries::white};
+    let gamut = space.gamut().unwrap();
+    let xyz = math::mul(
+        &Adaptation::Bradford.matrix(gamut.white, white::D50),
+        &gamut.rgb_to_xyz(),
+    );
+    let columns = [0, 1, 2].map(|c| xyz.map(|row| row[c]));
+    if space == &builtin::ADOBE_RGB {
+        return bae_model::icc::rgb_profile("Camera", columns, &[563]);
+    }
+    if space == &builtin::SRGB {
+        let table: Vec<_> = (0..256)
+            .map(|i| {
+                (space.transfer().unwrap().decode(f64::from(i) / 255.) * 65535.).round() as u16
+            })
+            .collect();
+        return bae_model::icc::rgb_profile("Generic", columns, &table);
+    }
+    // A type 3 parametric curve shared by all three channels.
+    let mut profile = bae_model::icc::rgb_profile("Phone", columns, &[0; 10]);
+    let offset = u32::from_be_bytes(profile[208..212].try_into().unwrap()) as usize;
+    profile[offset..offset + 4].copy_from_slice(b"para");
+    profile[offset + 8..offset + 12].copy_from_slice(&[0, 3, 0, 0]);
+    for (i, p) in [2.4_f64, 1. / 1.055, 0.055 / 1.055, 1. / 12.92, 0.04045]
+        .iter()
+        .enumerate()
+    {
+        let at = offset + 12 + i * 4;
+        profile[at..at + 4].copy_from_slice(&((p * 65536.).round() as i32).to_be_bytes());
+    }
+    profile
+}
+
+#[test]
+fn third_party_rgb_profiles_only_change_managed_images() {
+    check_input_profiles(BitDepth::Bpc16);
+}
+
+#[test]
+fn float_rgb_profiles_match_measured_ae_samples() {
+    check_input_profiles(BitDepth::Float32);
+}
+
+// AE 26.2.1, sampleImage, 32 bpc. Rows are Adobe RGB, Display P3, sRGB.
+// The same out-of-gamut reds are zero in sRGB and negative in Rec.709.
+fn measured_input(target: &str, profile: usize) -> [[f32; 3]; 3] {
+    const ORIGINAL: [[f32; 3]; 3] = [
+        [0.501953; 3],
+        [0.752930, 0.250977, 0.501953],
+        [0.250977, 0.752930, 0.376465],
+    ];
+    match target {
+        "" => ORIGINAL,
+        SRGB_NAME => [
+            [
+                [0.505981; 3],
+                [0.870392, 0.242249, 0.513763],
+                [0.0, 0.758423, 0.346954],
+            ],
+            [
+                [0.501953; 3],
+                [0.817627, 0.194000, 0.509247],
+                [0.0, 0.765564, 0.324585],
+            ],
+            ORIGINAL,
+        ][profile],
+        "Rec.709 Gamma 2.4" => [
+            [
+                [0.531749, 0.531744, 0.531756],
+                [0.877158, 0.281746, 0.539122],
+                [-0.449235, 0.771015, 0.380995],
+            ],
+            [
+                [0.527924, 0.527919, 0.527930],
+                [0.827134, 0.235994, 0.534826],
+                [-0.300348, 0.777792, 0.359807],
+            ],
+            [
+                [0.527919, 0.527914, 0.527925],
+                [0.765814, 0.290019, 0.527924],
+                [0.290034, 0.765810, 0.408973],
+            ],
+        ][profile],
+        _ => unreachable!(),
+    }
+}
+
+fn check_input_profiles(depth: BitDepth) {
+    use bae_color::builtin;
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut renderer = Renderer::new(gpu);
+    let dir = tempfile::tempdir().unwrap();
+    let rate = FrameRate::FPS_24;
+    let data = [128, 128, 128, 255, 192, 64, 128, 255, 64, 192, 96, 255];
+    let frame = CpuFrame {
+        width: 3,
+        height: 1,
+        format: PixelFormat::Rgba8,
+        data: data.to_vec(),
+        alpha: AlphaMode::Straight,
+        color: ColorInfo::srgb(),
+        pixel_aspect: PixelAspect::SQUARE,
+    };
+    for (i, space) in [builtin::ADOBE_RGB, builtin::DISPLAY_P3, builtin::SRGB]
+        .iter()
+        .enumerate()
+    {
+        let path = dir.path().join(format!("patch{i}.png"));
+        let mut settings =
+            EncodeSettings::new(&path, VideoCodec::Png, 3, 1, rate).with_alpha(AlphaMode::Straight);
+        settings.color.icc_profile = Some(rgb_input_profile(space).into());
+        bae_media::export::write_image_file(&settings, &path, &frame).unwrap();
+        let mut scene = SceneBuilder::new();
+        let project = scene.prim("/project", "Project").unwrap();
+        let comp = scene
+            .comp("read", 3, 1, rate, rate.frame_to_time(1))
+            .unwrap();
+        let asset = scene
+            .footage_asset("image", &path, None, Some([3, 1]))
+            .unwrap();
+        scene
+            .layer(&comp, "image", "footage", Some(&asset))
+            .unwrap();
+        for target in ["", SRGB_NAME, "Rec.709 Gamma 2.4"] {
+            scene
+                .set(&project, "working_space", Value::String(target.into()))
+                .unwrap();
+            let transform = bae_color::ae_working_space(target)
+                .map(|dst| space.transform_to(&dst).unwrap())
+                .unwrap_or_default();
+            let pixels = shown(&mut renderer, &scene, &comp, depth);
+            assert_eq!(pixels.len(), 3);
+            eprintln!("{} -> {target}: {pixels:?}", space.name);
+            for (j, (rgb, p)) in pixels.iter().zip(data.as_chunks::<4>().0).enumerate() {
+                let expected = if depth == BitDepth::Float32 {
+                    measured_input(target, i)[j]
+                } else {
+                    transform
+                        .apply([p[0], p[1], p[2]].map(|x| f32::from(x) / 255.))
+                        .map(|v| v.clamp(0., 1.))
+                };
+                for (got, want) in rgb.iter().zip(expected) {
+                    assert!(
+                        (got - want).abs() <= 1. / 255.,
+                        "{} -> {target}: {rgb:?} vs {expected:?}",
+                        space.name
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn explicit_interpretation_takes_precedence_over_embedded_curves() {
+    use bae_color::{
+        Interpretation, LinearLight, SourceTags, WorkingSpace, builtin,
+        interpret::{Samples, image_transform},
+    };
+    let bytes = rgb_input_profile(&builtin::DISPLAY_P3).into();
+    let working = WorkingSpace::managed(builtin::SRGB);
+    let convert = |interp: Interpretation, profile| {
+        image_transform(
+            &SourceTags::srgb(),
+            Some(profile),
+            &interp,
+            &working,
+            Samples::Whole,
+        )
+        .unwrap()
+    };
+    assert!(convert(Interpretation::auto().preserving_rgb(), &bytes).is_identity());
+    assert!(convert(Interpretation::auto().with_override(SRGB_NAME), &bytes).is_identity());
+    let light = convert(
+        Interpretation::auto().with_linear_light(LinearLight::On),
+        &bytes,
+    );
+    assert!((light.apply([0.5; 3])[0] - 0.73536).abs() < 0.001);
+    let invalid = std::sync::Arc::from(&b"unreadable"[..]);
+    assert!(convert(Interpretation::auto(), &invalid).is_identity());
+}
+
+#[test]
+fn hp_style_srgb_input_is_pixel_identical_without_a_conversion_pass() {
+    use bae_color::{
+        Interpretation, SourceTags, WorkingSpace, builtin,
+        interpret::{Samples, image_transform},
+    };
+    // D50 colorants and a 1024-entry sampled sRGB curve, generated here.
+    let points: Vec<_> = (0..1024)
+        .map(|i| {
+            (bae_color::TransferFunction::Srgb.decode(f64::from(i) / 1023.) * 65535.).round() as u16
+        })
+        .collect();
+    let profile = bae_model::icc::rgb_profile(
+        "Sampled RGB",
+        [
+            [0.4360747, 0.2225045, 0.0139322],
+            [0.3850649, 0.7168786, 0.0971045],
+            [0.1430804, 0.0606169, 0.7141733],
+        ],
+        &points,
+    )
+    .into();
+    let transform = image_transform(
+        &SourceTags::srgb(),
+        Some(&profile),
+        &Interpretation::auto(),
+        &WorkingSpace::managed(builtin::SRGB),
+        Samples::Whole,
+    )
+    .unwrap();
+    assert!(transform.is_identity());
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut renderer = Renderer::new(gpu);
+    let dir = tempfile::tempdir().unwrap();
+    let rate = FrameRate::FPS_24;
+    let frame = CpuFrame {
+        width: 256,
+        height: 1,
+        format: PixelFormat::Rgba8,
+        data: (0..=255u8)
+            .flat_map(|x| [x, 255 - x, x.rotate_left(3), 255])
+            .collect(),
+        alpha: AlphaMode::Straight,
+        color: ColorInfo::srgb(),
+        pixel_aspect: PixelAspect::SQUARE,
+    };
+    let mut scene = SceneBuilder::new();
+    let project = scene.prim("/project", "Project").unwrap();
+    scene
+        .set(&project, "working_space", Value::String(SRGB_NAME.into()))
+        .unwrap();
+    let mut read = |name: &str, icc| {
+        let path = dir.path().join(format!("{name}.png"));
+        let mut settings = EncodeSettings::new(&path, VideoCodec::Png, 256, 1, rate)
+            .with_alpha(AlphaMode::Straight);
+        settings.color.icc_profile = icc;
+        bae_media::export::write_image_file(&settings, &path, &frame).unwrap();
+        let comp = scene
+            .comp(name, 256, 1, rate, rate.frame_to_time(1))
+            .unwrap();
+        let asset = scene
+            .footage_asset(&format!("image_{name}"), &path, None, Some([256, 1]))
+            .unwrap();
+        scene
+            .layer(&comp, "image", "footage", Some(&asset))
+            .unwrap();
+        shown(&mut renderer, &scene, &comp, BitDepth::Bpc16)
+    };
+    assert_eq!(read("with", Some(profile)), read("without", None));
 }

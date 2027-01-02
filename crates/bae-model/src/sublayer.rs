@@ -53,6 +53,7 @@ use crate::time::{Time, TimeRange};
 use crate::value::Value;
 
 mod editions;
+mod says;
 mod stored;
 
 const TREE: &str = "prims";
@@ -66,6 +67,35 @@ const K_EXPR: &str = "expr";
 const K_KEYS: &str = "keys";
 const META: &str = "meta";
 
+/// A sparse, copy-on-write index of the few nodes holding private JSON.
+/// Tree ids survive renames and reordering. Mirrors share it until a write.
+/// No counters are persisted: undo, imports and concurrent edits compose
+/// the amounts from the winning opinions, just like ordinary attributes.
+#[derive(Clone, Default)]
+struct ExtensionData(Option<Arc<FxHashSet<TreeID>>>);
+
+impl ExtensionData {
+    const PREFIX: &'static str = "extension:data:";
+
+    fn update(&mut self, id: TreeID, spec: &PrimSpec) {
+        if spec.attrs.with_prefix(Self::PREFIX).next().is_some() {
+            if self.0.as_ref().is_none_or(|set| !set.contains(&id)) {
+                Arc::make_mut(self.0.get_or_insert_with(Arc::default)).insert(id);
+            }
+        } else {
+            self.remove(id);
+        }
+    }
+
+    fn remove(&mut self, id: TreeID) {
+        if let Some(set) = &mut self.0
+            && set.contains(&id)
+        {
+            Arc::make_mut(set).remove(&id);
+        }
+    }
+}
+
 /// A sublayer's prim specs at one moment ([`Sublayer::mirror`]), for
 /// background readers: playback builds its stage from these instead of a
 /// copy of the document.
@@ -77,6 +107,7 @@ pub struct SublayerMirror {
     by_path: FxHashMap<PrimPath, TreeID>,
     kids: FxHashMap<TreeParentId, Vec<TreeID>>,
     may_refer: bool,
+    extension_data: ExtensionData,
 }
 
 impl SublayerMirror {
@@ -101,6 +132,36 @@ struct Node {
     spec: PrimSpec,
 }
 
+impl Node {
+    fn own_name(&self) -> Option<&str> {
+        let name = self.spec.attrs.get("name")?.value.as_ref()?.as_str();
+        name.filter(|n| !n.is_empty())
+    }
+
+    /// What people and expressions call it, unless that is a name made up for it
+    /// ([`child_path`]).
+    fn shown_name(&self, id: TreeID) -> Option<&str> {
+        let path = || Some(self.path.name()).filter(|n| !named_apart(n, id));
+        self.own_name().or_else(path)
+    }
+}
+
+/// What is called otherwise now, and what it was called.
+fn renamed(
+    old: &FxHashMap<TreeID, Arc<Node>>,
+    new: &FxHashMap<TreeID, Arc<Node>>,
+) -> Vec<(TreeID, String)> {
+    let both = old
+        .iter()
+        .filter_map(|(id, was)| Some((*id, was, new.get(id)?)));
+    both.filter(|(_, was, is)| !Arc::ptr_eq(was, is))
+        .filter_map(|(id, was, is)| {
+            let (was, is) = (was.shown_name(id)?, is.shown_name(id)?);
+            (was != is).then(|| (id, was.to_owned()))
+        })
+        .collect()
+}
+
 /// Result of applying one op.
 pub(crate) struct Applied {
     pub inverse: Op,
@@ -109,6 +170,7 @@ pub(crate) struct Applied {
 
 /// One sublayer: prim specs keyed by path, backed by a Loro document.
 pub struct Sublayer {
+    archive: Option<std::path::PathBuf>,
     id: SublayerId,
     doc: LoroDoc,
     tree: LoroTree,
@@ -127,6 +189,7 @@ pub struct Sublayer {
     /// A spec with references was in `nodes` since it was read as a whole.
     /// Without one, which is most projects, composing looks for none.
     may_refer: bool,
+    extension_data: ExtensionData,
     /// Prims this client deleted, so an import cannot bring them back by a
     /// side effect (see [`Sublayer::keep_own_deletes`]).
     own_deletes: OwnDeletes,
@@ -137,6 +200,9 @@ pub struct Sublayer {
     /// Parents this step took children from or reordered: a sibling left may
     /// have waited for the name ([`Sublayer::settle_names`]).
     loosened: FxHashSet<TreeParentId>,
+    /// What went by another name before the last import, and that name
+    /// ([`Stage::mend_crossed`](crate::Stage)).
+    renamed: Vec<(TreeID, String)>,
     reborn: Reborn,
     /// Set while the mirror shows a preview ([`Sublayer::begin_preview`]).
     preview: Option<Box<Preview>>,
@@ -274,6 +340,7 @@ impl Sublayer {
         doc.set_record_timestamp(true);
         let tree = doc.get_tree(TREE);
         Sublayer {
+            archive: None,
             id,
             doc,
             tree,
@@ -283,9 +350,11 @@ impl Sublayer {
             meta: BTreeMap::new(),
             orders: Orders::default(),
             may_refer: false,
+            extension_data: ExtensionData::default(),
             own_deletes: OwnDeletes::default(),
             twins: FxHashSet::default(),
             loosened: FxHashSet::default(),
+            renamed: Vec::new(),
             reborn: Reborn::default(),
             preview: None,
         }
@@ -310,9 +379,11 @@ impl Sublayer {
             };
             let doc = match aside && doc.state_frontiers() == version {
                 true => doc,
+                false if doc.is_shallow() => return Self::read_at(id, &doc, version),
                 false => doc.fork_at(&version)?,
             };
             let mut layer = Self {
+                archive: None,
                 tree: doc.get_tree(TREE),
                 doc,
                 id,
@@ -322,9 +393,11 @@ impl Sublayer {
                 meta: BTreeMap::new(),
                 orders: Orders::default(),
                 may_refer: false,
+                extension_data: ExtensionData::default(),
                 own_deletes: OwnDeletes::default(),
                 twins: FxHashSet::default(),
                 loosened: FxHashSet::default(),
+                renamed: Vec::new(),
                 reborn: Reborn::default(),
                 preview: None,
             };
@@ -345,7 +418,21 @@ impl Sublayer {
             by_path: self.by_path.clone(),
             kids: self.kids.clone(),
             may_refer: self.may_refer,
+            extension_data: self.extension_data.clone(),
         }
+    }
+
+    /// A checkpoint reader shares immutable nodes, never the live Loro
+    /// handle or an uncommitted dialog preview. As for playback mirrors,
+    /// its backing document is empty: never use this to make an editable fork.
+    pub fn checkpoint_mirror(&self) -> Self {
+        let (mirror, meta) = match &self.preview {
+            Some(p) => (p.mirror.clone(), p.meta.clone()),
+            None => (self.mirror(), self.meta.clone()),
+        };
+        let mut reader = Self::from_mirror(mirror);
+        reader.meta = meta;
+        reader
     }
 
     /// A read-only sublayer of `mirror` for a background reader: its specs
@@ -355,6 +442,7 @@ impl Sublayer {
     pub fn from_mirror(mirror: SublayerMirror) -> Self {
         let doc = LoroDoc::new();
         Self {
+            archive: None,
             tree: doc.get_tree(TREE),
             doc,
             id: mirror.id,
@@ -363,10 +451,12 @@ impl Sublayer {
             kids: mirror.kids,
             orders: mirror.orders,
             may_refer: mirror.may_refer,
+            extension_data: mirror.extension_data,
             meta: BTreeMap::new(),
             own_deletes: OwnDeletes::default(),
             twins: FxHashSet::default(),
             loosened: FxHashSet::default(),
+            renamed: Vec::new(),
             reborn: Reborn::default(),
             preview: None,
         }
@@ -427,10 +517,20 @@ impl Sublayer {
         changes.extend(self.orders.changes(&mirror.orders));
         self.orders = mirror.orders;
         self.may_refer = mirror.may_refer;
+        self.extension_data = mirror.extension_data;
         self.nodes = mirror.nodes;
         self.by_path = mirror.by_path;
         self.kids = mirror.kids;
         changes
+    }
+
+    /// Entries containing past states are read only when visiting a checkpoint.
+    pub fn checkpoint_archive(&self) -> Option<&std::path::Path> {
+        self.archive.as_deref()
+    }
+
+    pub fn use_checkpoint_archive(&mut self, path: &std::path::Path) {
+        self.archive = Some(path.to_owned());
     }
 
     /// Load from a Loro snapshot (or any update blob).
@@ -439,6 +539,33 @@ impl Sublayer {
         layer.doc.import(bytes)?;
         layer.rebuild();
         Ok(layer)
+    }
+
+    /// Hand the decoded entry to Loro instead of copying it on import.
+    pub(crate) fn from_owned_snapshot(id: SublayerId, bytes: Vec<u8>) -> Result<Self> {
+        let bytes = loro::bytes::Bytes::from(bytes);
+        let Ok(doc) = LoroDoc::from_snapshot_bytes(bytes.clone()) else {
+            // Some project writers put a full update stream here instead.
+            return Self::from_snapshot(id, &bytes);
+        };
+        drop(bytes);
+        Ok(Self::from_baseline(id, doc))
+    }
+
+    /// Materialize a read-only revision. Loro cannot fork a shallow log,
+    /// but can export its state at any retained frontier, preserving tree IDs.
+    pub fn read_at(id: SublayerId, doc: &LoroDoc, at: loro::Frontiers) -> Result<Self> {
+        let mode = if doc.is_shallow() {
+            ExportMode::state_only(Some(&at))
+        } else {
+            ExportMode::SnapshotAt {
+                version: std::borrow::Cow::Owned(at),
+            }
+        };
+        let bytes = doc
+            .export(mode)
+            .map_err(|e| ModelError::Storage(e.to_string()))?;
+        Self::from_snapshot(id, &bytes)
     }
 
     /// Encodes the document's new operations and containers for export on a
@@ -514,6 +641,18 @@ impl Sublayer {
         let says = says.filter(move |(_, node)| node.spec.attrs.contains_key(attr));
         let shown = says.filter(|(id, node)| self.by_path.get(&node.path) == Some(*id));
         shown.map(|(_, node)| &node.path)
+    }
+
+    /// Only nodes with extension data, even in a very large project.
+    pub fn extension_data(&self) -> impl Iterator<Item = (&PrimPath, &PrimSpec)> {
+        self.extension_data
+            .0
+            .iter()
+            .flat_map(|ids| ids.iter())
+            .filter_map(|id| {
+                let node = self.nodes.get(id)?;
+                (self.by_path.get(&node.path) == Some(id)).then_some((&node.path, &node.spec))
+            })
     }
 
     /// Whether a prim may have references; none has if not.
@@ -669,8 +808,124 @@ impl Sublayer {
         }
     }
 
+    /// Encode a checkpoint field exactly like a stored attribute. Share the
+    /// model's value encoder across all callers, including the archive.
+    #[inline(never)]
+    pub fn stored_value(value: &Value) -> String {
+        to_json(value)
+    }
+
+    /// Loro normally treats a snapshot imported into a nonempty document as
+    /// updates. Below its shallow floor those updates are missing dependencies.
+    /// Install a fresh, verified baseline only if it includes every local op.
+    pub fn incoming_baseline(doc: &LoroDoc, blob: &[u8]) -> Result<Option<LoroDoc>> {
+        if !loro_internal::encoding::is_shallow_snapshot(blob) {
+            return Ok(None);
+        }
+        let have = doc.oplog_vv();
+        if have.is_empty() {
+            return Ok(None);
+        }
+        let meta = LoroDoc::decode_import_blob_meta(blob, true)?;
+        if have.includes_vv(&meta.partial_start_vv) {
+            return Ok(None);
+        }
+        Self::check_replacement(doc, &have, &meta.partial_end_vv)?;
+        let base = LoroDoc::from_snapshot(blob)?;
+        if base.oplog_vv() != meta.partial_end_vv
+            || base.state_frontiers() != base.oplog_frontiers()
+        {
+            return Err(ModelError::OfflineHistory);
+        }
+        base.set_record_timestamp(true);
+        Ok(Some(base))
+    }
+
+    fn check_replacement(doc: &LoroDoc, have: &VersionVector, end: &VersionVector) -> Result<()> {
+        if !end.includes_vv(have) || doc.is_detached() {
+            return Err(ModelError::OfflineHistory);
+        }
+        // The empty detailed batch reads parked ranges without applying or
+        // committing anything. Like export_pending_updates, ignore ranges
+        // already covered by the log. No sorting or encoding of their data.
+        if let Some(pending) = doc.import_batch_detailed(&[])?.status.pending
+            && pending
+                .iter()
+                .any(|(peer, &(_, end))| end > have.get(peer).copied().unwrap_or(0))
+        {
+            return Err(ModelError::OfflineHistory);
+        }
+        Ok(())
+    }
+
+    /// Build the tree mirror on the link thread. The live document is
+    /// checked only by the owner, immediately before the swap.
+    pub fn from_baseline(id: SublayerId, doc: LoroDoc) -> Self {
+        let mut next = Self::new(id);
+        doc.set_record_timestamp(true);
+        next.tree = doc.get_tree(TREE);
+        next.doc = doc;
+        next.rebuild();
+        next
+    }
+
+    pub(crate) fn install(&mut self, next: Self) -> Result<Option<Vec<Change>>> {
+        let have = self.version();
+        if !have.is_empty() && have.includes_vv(&next.doc.shallow_since_vv().to_vv()) {
+            return Ok(None);
+        }
+        Self::check_replacement(&self.doc, &have, &next.version())?;
+        Ok(Some(self.adopt(next)))
+    }
+
+    fn adopt_baseline(&mut self, doc: LoroDoc) -> Vec<Change> {
+        self.adopt(Self::from_baseline(self.id.clone(), doc))
+    }
+
+    fn adopt(&mut self, mut next: Self) -> Vec<Change> {
+        // Keep a drag visible. Its saved mirror now points at the new
+        // baseline, so releasing/cancelling applies to the received state.
+        let changes = if let Some(mut preview) = self.preview.take() {
+            let visible = self.mirror();
+            self.set_mirror(preview.mirror);
+            preview.mirror = next.mirror();
+            preview.meta = std::mem::replace(&mut next.meta, std::mem::take(&mut self.meta));
+            let changes = self.set_mirror(next.mirror());
+            next.set_mirror(visible);
+            next.preview = Some(preview);
+            changes
+        } else {
+            self.set_mirror(next.mirror())
+        };
+        next.archive = self.archive.take();
+        next.own_deletes = std::mem::take(&mut self.own_deletes);
+        *self = next;
+        changes
+    }
+
+    pub(crate) fn replace_baseline<B: AsRef<[u8]>>(
+        &mut self,
+        blobs: &[B],
+    ) -> Result<Option<Vec<Change>>> {
+        for (index, blob) in blobs.iter().enumerate() {
+            if let Some(base) = Self::incoming_baseline(&self.doc, blob.as_ref())? {
+                // Logs can arrive out of order. Replay the rest on the copy
+                // before changing either the live layer or its mirror.
+                for (i, other) in blobs.iter().enumerate() {
+                    if i != index {
+                        base.import(other.as_ref())?;
+                    }
+                }
+                return Ok(Some(self.adopt_baseline(base)));
+            }
+        }
+        Ok(None)
+    }
     /// Import several update blobs, updating the mirror once.
     pub(crate) fn import_batch(&mut self, blobs: &[Vec<u8>]) -> Result<Vec<Change>> {
+        if let Some(changes) = self.replace_baseline(blobs)? {
+            return Ok(changes);
+        }
         // As one update, if they are updates: `LoroDoc::import_batch` checks the
         // document out, and goes through its whole history the first time (27 ms
         // with 3000 layers).
@@ -686,6 +941,9 @@ impl Sublayer {
     }
 
     pub(crate) fn import(&mut self, bytes: &[u8]) -> Result<Vec<Change>> {
+        if let Some(base) = Self::incoming_baseline(&self.doc, bytes)? {
+            return Ok(self.adopt_baseline(base));
+        }
         self.import_with(|doc| doc.import(bytes).map(drop))
     }
 
@@ -751,6 +1009,7 @@ impl Sublayer {
         imported?;
         let revived = std::mem::take(&mut *revived.lock().unwrap());
         self.keep_own_deletes(&revived);
+        self.renamed.clear();
         let orders = meta_changed
             .load(std::sync::atomic::Ordering::Relaxed)
             .then(|| self.orders.clone());
@@ -765,6 +1024,7 @@ impl Sublayer {
             _ => {
                 let old = std::mem::take(&mut self.nodes);
                 self.rebuild();
+                self.renamed = renamed(&old, &self.nodes);
                 diff(&old, &self.nodes)
             }
         };
@@ -781,7 +1041,7 @@ impl Sublayer {
     /// what they are about, or both changed one layer; or one accepted a
     /// proposed layer that the other changed. Whoever's now goes by another
     /// name ([`child_path`]), where nothing looks, moves what is in it into the
-    /// other and removes it.
+    /// other and leaves it empty ([`Self::leave_empty`]).
     fn join_twins(&mut self, changes: &mut Vec<Change>) {
         let me = self.doc.peer_id();
         let mine: Vec<TreeID> = self.twins.extract_if(|id| id.peer == me).collect();
@@ -791,7 +1051,16 @@ impl Sublayer {
     /// Some twins may be left whose makers did not join them: they closed the
     /// project before they saw the other's.
     pub(crate) fn has_twins(&self) -> bool {
-        !self.twins.is_empty()
+        self.twins.iter().any(|id| {
+            let path = self.node_path(*id);
+            path.is_some_and(|path| !self.is_spent(path))
+        })
+    }
+
+    /// There is nothing in it ([`Self::leave_empty`]), or only the like.
+    fn is_spent(&self, path: &PrimPath) -> bool {
+        self.spec(path).is_none_or(PrimSpec::says_nothing)
+            && self.children(path).iter().all(|c| self.is_spent(c))
     }
 
     /// [`Self::join_twins`] for anybody's.
@@ -809,7 +1078,7 @@ impl Sublayer {
             let Some(from) = self.node_path(id).cloned() else {
                 continue;
             };
-            if !named_apart(from.name(), id) {
+            if !named_apart(from.name(), id) || self.is_spent(&from) {
                 continue;
             }
             let name = from.name().strip_suffix(&apart(id));
@@ -821,6 +1090,15 @@ impl Sublayer {
                 continue;
             }
             self.pour(&from, &into, changes);
+            // It does not get the name when the other is deleted: a new folder
+            // could not be made there.
+            if self.is_spent(&from)
+                && let Ok(meta) = self.tree.get_meta(id)
+                && read_spec(&meta).0 != from.name()
+                && let Err(error) = meta.insert(K_NAME, from.name())
+            {
+                tracing::warn!("{from}: {error}");
+            }
             // Of the step that made the folder.
             let made = self.doc.get_change(id.id());
             if let Some(message) = made.and_then(|c| c.message) {
@@ -841,8 +1119,8 @@ impl Sublayer {
     }
 
     /// Moves what is in `from` into `into`, the same one ([`Self::is_the_same`]),
-    /// and what is in what both have likewise, and removes `from`. An attribute
-    /// both have stays as it is.
+    /// and what is in what both have likewise, and leaves `from` empty. An
+    /// attribute both have stays as it is.
     fn pour(&mut self, from: &PrimPath, into: &PrimPath, changes: &mut Vec<Change>) {
         if let (Some(is), Some(says)) = (self.spec(from), self.spec(into))
             && only_says(says)
@@ -884,6 +1162,9 @@ impl Sublayer {
             }
         }
         for child in self.children(from) {
+            if self.is_spent(&child) {
+                continue;
+            }
             let to = into.child_unchecked(child.name());
             if self.is_the_same(&child, &to) {
                 self.pour(&child, &to, changes);
@@ -898,10 +1179,51 @@ impl Sublayer {
                 changes.extend(applied.changes);
             }
         }
-        if self.children(from).is_empty()
-            && let Ok(applied) = self.apply(&Op::DeletePrim { path: from.clone() })
-        {
-            changes.extend(applied.changes);
+        if self.children(from).iter().all(|c| self.is_spent(c)) {
+            self.leave_empty(from, changes);
+        }
+    }
+
+    /// Takes away what `path`, whose content is elsewhere now, says itself. It
+    /// stays, as an `over` that says nothing and nobody sees: a program that
+    /// has not seen the other yet (`bae mcp` sees it when it saves, hours
+    /// later perhaps) may put more into it, and that would be gone with it.
+    /// As it is, whoever gets that moves it over, too ([`Self::join`]).
+    fn leave_empty(&mut self, path: &PrimPath, changes: &mut Vec<Change>) {
+        let Some(spec) = self.spec(path) else {
+            return;
+        };
+        let mut ops: Vec<Op> = spec
+            .attrs
+            .keys()
+            .map(|attr| Op::SetAttr {
+                path: path.clone(),
+                attr: attr.to_string(),
+                spec: None,
+            })
+            .collect();
+        if !spec.references.is_empty() {
+            ops.push(Op::SetReferences {
+                path: path.clone(),
+                references: Vec::new(),
+            });
+        }
+        if spec.prim_type.is_some() {
+            ops.push(Op::SetPrimType {
+                path: path.clone(),
+                prim_type: None,
+            });
+        }
+        if spec.specifier != Specifier::Over {
+            ops.push(Op::SetSpecifier {
+                path: path.clone(),
+                specifier: Specifier::Over,
+            });
+        }
+        for op in ops {
+            if let Ok(applied) = self.apply(&op) {
+                changes.extend(applied.changes);
+            }
         }
     }
 
@@ -1000,6 +1322,7 @@ impl Sublayer {
                     .unwrap_or_default(),
             );
             if let Some(node) = self.nodes.remove(&id) {
+                self.extension_data.remove(id);
                 old.insert(id, node);
             }
         }
@@ -1079,6 +1402,11 @@ impl Sublayer {
                 Some(ValueOrContainer::Container(loro::Container::Map(all))) => Some(all),
                 _ => None,
             };
+            let was_called = attrs
+                .iter()
+                .any(|a| a == "name")
+                .then(|| node.shown_name(id));
+            let was_called = was_called.flatten().map(str::to_owned);
             let node = Arc::make_mut(node);
             for name in attrs {
                 let now = all.as_ref().and_then(|all| all.get(&name));
@@ -1090,6 +1418,9 @@ impl Sublayer {
                     Some(now) => node.spec.attrs.insert(name.as_str().into(), now.clone()),
                     None => node.spec.attrs.remove(&name),
                 };
+                if name.starts_with(ExtensionData::PREFIX) {
+                    self.extension_data.update(id, &node.spec);
+                }
                 // (One that has another place is compared as a whole below.)
                 if was != now && !old.contains_key(&id) {
                     match was {
@@ -1099,6 +1430,12 @@ impl Sublayer {
                         None => changes.push(attr_changed(&node.path, &name, TimeRange::ALL)),
                     }
                 }
+            }
+            if let Some(was) = was_called
+                && !old.contains_key(&id)
+                && node.shown_name(id) != Some(&was)
+            {
+                self.renamed.push((id, was));
             }
         }
         for (id, node) in &old {
@@ -1111,9 +1448,11 @@ impl Sublayer {
             .filter_map(|id| Some((*id, self.nodes.get(id)?.clone())))
             .collect();
         for (id, node) in &now {
+            self.extension_data.update(*id, &node.spec);
             self.by_path.insert(node.path.clone(), *id);
         }
         changes.extend(diff(&old, &now));
+        self.renamed.extend(renamed(&old, &now));
         for (id, parent) in touched.reordered {
             if let Some(node) = self.nodes.get(&id)
                 && shuffled.contains(&parent)
@@ -1357,6 +1696,7 @@ impl Sublayer {
                 for id in ids {
                     self.kids.remove(&TreeParentId::Node(id));
                     if let Some(node) = self.nodes.remove(&id) {
+                        self.extension_data.remove(id);
                         self.by_path.remove(&node.path);
                     }
                 }
@@ -1726,6 +2066,7 @@ impl Sublayer {
         }
         self.by_path.insert(path.clone(), id);
         self.may_refer |= !spec.references.is_empty();
+        self.extension_data.update(id, spec);
         self.nodes.insert(
             id,
             Arc::new(Node {
@@ -1915,13 +2256,15 @@ impl Sublayer {
 
     /// Edit the mirrored attribute, dropping it again if it ends up empty.
     fn mirror_attr<R>(&mut self, id: TreeID, attr: &str, f: impl FnOnce(&mut AttrSpec) -> R) -> R {
-        let attrs = &mut Arc::make_mut(self.nodes.get_mut(&id).expect("mirror"))
-            .spec
-            .attrs;
+        let spec = &mut Arc::make_mut(self.nodes.get_mut(&id).expect("mirror")).spec;
+        let attrs = &mut spec.attrs;
         let a = attrs.entry(attr.into()).or_default();
         let r = f(a);
         if a.is_empty() {
             attrs.remove(attr);
+        }
+        if attr.starts_with(ExtensionData::PREFIX) {
+            self.extension_data.update(id, spec);
         }
         r
     }
@@ -1935,6 +2278,7 @@ impl Sublayer {
         self.kids.clear();
         self.twins.clear();
         self.may_refer = false;
+        self.extension_data = ExtensionData::default();
         let stored = stored::containers(&self.doc);
         self.read_meta();
         let mut specs = stored::read_specs(stored, || self.read_order());
@@ -1954,6 +2298,7 @@ impl Sublayer {
                     self.twins.insert(id);
                 }
                 self.may_refer |= !spec.references.is_empty();
+                self.extension_data.update(id, &spec);
                 self.by_path.insert(path.clone(), id);
                 self.nodes.insert(
                     id,
@@ -2089,6 +2434,14 @@ fn prepare_to_merge(doc: &LoroDoc) {
     /// operations on the tree.
     const BLOCKS: usize = 1;
     const OPS: usize = 256;
+    let store = {
+        let oplog = doc.inner().oplog().lock();
+        if oplog.is_shallow() {
+            return;
+        }
+        oplog.change_store().clone()
+    };
+    store.prefetch_merge_blocks();
     in_steps(|| doc.inner().prepare_to_merge_step(BLOCKS, OPS));
 }
 

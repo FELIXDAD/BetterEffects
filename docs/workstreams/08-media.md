@@ -44,6 +44,12 @@
 
 ## 进度
 
+- 未标总采样数的 FLAC 优先从文件末尾的完整音频块取时长，取不到时累计各块时长，按文件指纹缓存。短文件回到开头时同步重置读包器，文件尾部缺失时混音保留完整音频块。用生成的 16 位和 24 位、44.1 kHz 和 96 kHz、单声道、双声道和 5.1 音频核对关键帧、波形、预览与导出。
+
+- #3584 用完整采样混音，缺失的尾段静音。覆盖 WAV 和 AIFF 的短读、MP3 跳入缺口以及可选解码组件读取短 CAF 的情况。
+
+- 按立体声脉冲与扫频修正延迟、失真、变调与合声、参数均衡、低音和高音、调制器、高通与低通。调制器通过分块接口向前后取样。用不同块长检查连续性。混响的早期反射与压缩器的增益包络还需单独测量。
+
 - Windows 的 H.264 4:2:2 10 位可通过可选共享解码组件导入。启用硬解时先尝试 NVDEC，设备不支持时从相同帧软件解码。原生可解的文件仍由系统处理。
 - [x] 2026-12-22：预合成图层的声音是它那个合成的混音（`mix/nested.rs`），多层嵌套、起点、音量、音频开关和音频效果都算；合成套自己时那一层没有声音。时间重映射的图层声音跟着变速变调，停住的地方没有声音（`mix/remap.rs`）；时间伸缩原来就有。时间重映射上的表达式只作用在画面上。预览和导出用同一个混音。
 - [x] 视频方向：MOV / MP4 的旋转与镜像同时应用于素材尺寸、像素长宽比、CPU 解码和 GPU 预览，Windows 也读取系统方向标记。
@@ -160,7 +166,7 @@
 - [x] Windows 影片导出：渲染队列和 `bae render` 共用 Media Foundation Sink Writer，输出 8 位 RGB 的 H.264 / HEVC MP4。HEVC 需要系统提供硬件编码器。队列按本机编码器启用格式，ProRes 项提示需要 macOS。
 - [ ] 编码导出后续：渲染直接写进 IOSurface 支撑的 pixel buffer（省掉回读和拷贝）、时码轨、音频混入。
 - [x] 音频接口（`audio`）：`AudioSource`（按采样帧随机读取）、采样与 `Time` 精确换算、`MemoryAudio`、`Waveform`（min/max 峰值、降采样出缩放级别、按时间取可见区间）。
-- [x] 音频文件解码（`FileAudio`，symphonia）：WAV、AIFF、MP4 / QuickTime / M4A（AAC）、MP3、FLAC，按采样帧随机读取（顺读继续解码，跳转时精确 seek）；`audio::probe` 只读文件头列出音频流，影片的 `MediaInfo.audio` 由它填写。symphonia 的 MP4 读取不处理编码器延迟，AAC 会比画面晚约 44 ms（48 kHz 下 2112 个采样）；新增的小型 box 读取器从音频轨的编辑列表或 iTunes 无缝信息（`iTunSMPB`）里取延迟和有效长度并裁掉。测试用代码生成 WAV，macOS 上测试时用系统的 `afconvert` 生成 AAC / FLAC / AIFF；AAC 在 0.5 s 处放一个脉冲，解码后位置仍在 0.5 s。
+- [x] 音频文件解码（`FileAudio`，symphonia）：WAV、AIFF、MP4 / QuickTime / M4A（AAC）、MP3、FLAC，按采样帧随机读取（顺读继续解码，跳转时精确 seek）；`audio::probe` 从文件头列出音频流，无时长的 MP3、FLAC 还会统计包时长，影片的 `MediaInfo.audio` 由它填写。symphonia 的 MP4 读取不处理编码器延迟，AAC 会比画面晚约 44 ms（48 kHz 下 2112 个采样）；新增的小型 box 读取器从音频轨的编辑列表或 iTunes 无缝信息（`iTunSMPB`）里取延迟和有效长度并裁掉。测试用代码生成 WAV，macOS 上测试时用系统的 `afconvert` 生成 AAC / FLAC / AIFF；AAC 在 0.5 s 处放一个脉冲，解码后位置仍在 0.5 s。
 - [ ] cpal 播放、音画同步时钟；导出时混入音频
 - [x] `MediaLibrary`（给 04 / 14 / 缩略图 / Agent）：线程安全、全部 `&self`；每个文件（按打开选项区分）只打开一次，超出上限时关掉最久没用的；素材时间 → 帧号（超出两端时停在首帧 / 末帧，与 AE 时间重映射一致）；解码结果进共享 `FrameCache`；`content_hash` 给渲染缓存用（文件版本、打开选项、交付方式、帧号）；`invalidate(path)` 也能命中以该文件为一帧的序列，并换新的内容哈希。`MediaModule` 在 `finish` 里提供共享的 `Arc<MediaLibrary>` 资源。04 的素材 `LayerSource` 只需要薄薄包一层（`frame_at` → `GpuImage::from_texture`，零拷贝），示例写在 `library.rs` 的文档里。
 - [ ] 代理（`FrameRequest::downscale` 与格式注册表已预留）
@@ -256,7 +262,8 @@ Windows 5090，DXVA，release，3840×2160、30 fps、210 帧、GOP 60。每轮�
 | MOV | ProRes Proxy、LT、422、HQ、4444、4444 XQ、Animation、PNG | 内置 QuickTime 读入器 |
 | MOV | DNxHD、DNxHR、CineForm | 可选组件 |
 | MKV、WebM | AV1、VP9 | 可选组件 |
-| AVI、MXF、MTS、WMV、GIF | MJPEG、MPEG-2、H.264、WMV2、GIF 动画 | 可选组件 |
+| AVI、MXF、MTS、WMV | MJPEG、MPEG-2、H.264、WMV2 | 可选组件 |
+| GIF | 静止和动画 | 内置（`gif.rs`） |
 | WAV、AIFF、MP3、M4A、FLAC | PCM、MP3、AAC、FLAC | 内置音频读入器 |
 | AAC、OGG、WMA | AAC、Vorbis、WMA2 | 内置读入器无法解码时由组件读取 |
 | MPG、VOB、FLV、DV、OGV | MPEG-1、MPEG-2、Sorenson Spark、DV（PAL 和 NTSC）、Theora | 可选组件 |
@@ -268,3 +275,7 @@ Windows 5090，DXVA，release，3840×2160、30 fps、210 帧、GOP 60。每轮�
 新增格式用另一个空目录生成，脚本加 `--additional`。需要带 AMR-NB、AMR-WB 编码的 FFmpeg。可用 `--hap-encoder` 指定支持 Hap 编码的 FFmpeg，`--ape-encoder` 指定 Monkey’s Audio 命令行编码器。将 `BAE_DECODER_SAMPLES` 切到新目录，运行 `cargo test -p bae-media --test decoder_component component_decodes_additional_formats -- --ignored --nocapture`。
 
 用同一脚本加 `--throughput` 生成 4K 29.97 帧样片。指定 `BAE_BENCH_VIDEO` 为视频路径，`BAE_BENCH_STREAMS` 为并发路数。`decoder_throughput` 中的 `multistream` 测预热后 20 秒的独立解码、颜色转换和提交等待，`random_access` 测顺序读取 80 帧及跳转 50 次。设置 `BAE_BENCH_SOFTWARE=1` 可单独检查软解跳转。
+
+### 混响和压缩器
+
+- 混响按交错输入滤波，三路早期反射后分别计算左右两段回声。压缩器分开跟踪左右声道的电平，按线性幅度计算拐点，平滑增益后软限幅。用合成脉冲、单音和斜坡核对，测试数据不依赖外部工程。

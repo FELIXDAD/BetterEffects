@@ -59,7 +59,7 @@ pub const KEYS: &[Key] = &[
     k("CCompCmd", "CenterAnchorToBounds", "Ctrl+Alt+HOME", "motion.layer.center_anchor_point_in_layer_content", "", B, Done, 0),
     k("CCompCmd", "CenterLayerInView", "Ctrl+HOME", "motion.layer.center_in_view", "", B, Done, 0),
     k("CCompCmd", "Clear", "Delete|FwdDel", "motion.delete", "", B, Done, 0),
-    k("CCompCmd", "ClearMask", "Alt+Delete|Alt+FwdDel", "motion.layer.delete_mask_or_vertices", "", A, Later, 0),
+    k("CCompCmd", "ClearMask", "Alt+Delete|Alt+FwdDel", "motion.layer.delete_mask_or_vertices", "", A, Done, 0),
     k("CCompCmd", "FlipHorizontal", "", "motion.layer.flip_horizontal", "", B, Done, 0),
     k("CCompCmd", "FlipVertical", "", "motion.layer.flip_vertical", "", B, Done, 0),
     k("CCompCmd", "OpenSource", "Enter|Return", "motion.layer.open_source", "", B, Done, BOUND_ELSEWHERE),
@@ -273,7 +273,7 @@ pub const KEYS: &[Key] = &[
     k("CEggApp", "ShowConsole", "Ctrl+F12", "motion.window.console", "", B, Later, 0),
     k("CEggApp", "ShowDebugMonitor", "Ctrl+Shift+9", "motion.window.debug_monitor", "", B, Adobe, 0),
     k("CEggApp", "TestHostPlugin", "Ctrl+Shift+F12", "motion.help.test_host_plugin", "", B, Adobe, 0),
-    k("CEggApp", "ToggleTransmit", "PadSlash|macControl+Shift+/", "motion.view.mercury_transmit", "", B, Adobe, 0),
+    k("CEggApp", "ToggleTransmit", "PadSlash|macControl+Shift+/", "motion.view.mercury_transmit", "", B, Partial, 0),
     k("CEggApp", "WriteStringFile", "Ctrl+Alt+Shift+macControl+S", "motion.help.write_string_file", "", B, Adobe, 0),
     k("CEggAppTool", "GizmoModeLegacy", "Ctrl+Shift+1", "motion.tool.gizmo_legacy", "", A, Todo, BOUND_ELSEWHERE),
     k("CEggAppTool", "GizmoModePosition", "4", "motion.tool.gizmo_position", "", A, Todo, BOUND_ELSEWHERE),
@@ -368,7 +368,7 @@ pub const KEYS: &[Key] = &[
     k("CPanoProjItem", "ZoomOut", "Comma|Ctrl+Alt+-", "viewer.zoom_out", "", A, Done, 0),
     k("CPanoProjItem", "ZoomOutResize", "Alt+Comma|Ctrl+-", "motion.viewer.zoom_out_resize", "", A, Done, 0),
     k("CPanoProjLayer", "Clear", "Delete|FwdDel", "motion.delete", "", B, Done, 0),
-    k("CPanoProjLayer", "ClearMask", "Alt+Delete|Alt+FwdDel", "motion.layer.delete_mask_or_vertices", "", A, Later, 0),
+    k("CPanoProjLayer", "ClearMask", "Alt+Delete|Alt+FwdDel", "motion.layer.delete_mask_or_vertices", "", A, Done, 0),
     k("CPanoProjLayer", "OpenComp", "Backslash", "motion.panel.toggle_viewer_timeline", "", B, Done, 0),
     k("CPanoProjLayer", "TimeSetIn", "[", "motion.move_in", "", B, Done, 0),
     k("CPanoProjLayer", "TimeSetOut", "]", "motion.move_out", "", B, Done, 0),
@@ -513,7 +513,7 @@ pub const KEYS: &[Key] = &[
     k("CSwitchboard", "Quit", "Ctrl+Q", "app.quit", "", B, Done, 0),
     k("CSwitchboard", "RecentFavorite00", "Ctrl+Alt+Shift+F", "motion.anim.recent_animation_preset", "", E, Dynamic, 0),
     k("CSwitchboard", "RecentProject00", "Ctrl+Alt+Shift+P", "file.open_recent", "", B, Done, 0),
-    k("CSwitchboard", "RecentScript00", "Ctrl+Alt+Shift+D", "motion.file.recent_script", "", B, Dynamic, 0),
+    k("CSwitchboard", "RecentScript00", "Ctrl+Alt+Shift+D", "motion.file.recent_script", "", B, Done, 0),
     k("CSwitchboard", "Redo", "Ctrl+Shift+Z", "edit.redo", "", B, Done, 0),
     k("CSwitchboard", "ReplaceFootage", "Ctrl+H", "motion.file.replace_footage_file", "", E, Done, 0),
     k("CSwitchboard", "RotateAll", "Ctrl+Shift+R", "motion.layer.transform_dialog", r#"{"attr":"rotation"}"#, E, Done, 0),
@@ -721,6 +721,7 @@ pub const KEYS: &[Key] = &[
     k("CSwitchboard", "PasteReversedKeyframes", "", "motion.edit.paste_reversed_keyframes", "", C, Done, MAC_ONLY),
     k("TLOutlinePano", "CompTimeZoomWorkArea", "", "motion.timeline.zoom_to_work_area", "", C, Done, MAC_ONLY),
     // Shown in AE 26's Edit ▸ Purge menu but not in its shortcut file.
+    k("Menu", "QuickApply", "Ctrl+Return", "motion.edit.quick_apply", "", B, Done, 0),
     k("Menu", "PurgeAllCaches", "Alt+Z", "motion.edit.purge", r#"{"what":"all_caches"}"#, B, Done, 0),
 ];
 

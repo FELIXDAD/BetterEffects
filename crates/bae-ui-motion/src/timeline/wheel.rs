@@ -7,6 +7,7 @@ struct Target {
     layer: LayerId,
     rect: Rect,
     notches: f32,
+    scroll: bae_ui::wheel::ScrollGesture,
     pass: u64,
 }
 
@@ -31,7 +32,9 @@ impl egui::Plugin for ZoomWheel {
                     unit,
                     delta,
                     phase,
-                } if modifiers.alt && delta.y != 0.0 => {
+                } if modifiers.alt && delta.y != 0.
+                    || cfg!(target_os = "macos") && *unit == MouseWheelUnit::Point =>
+                {
                     let Some(pos) = pointer else { continue };
                     let Some(target) = self.targets.iter_mut().rev().find(|t| {
                         t.viewport == input.viewport_id
@@ -40,10 +43,14 @@ impl egui::Plugin for ZoomWheel {
                     }) else {
                         continue;
                     };
-                    target.notches += match unit {
-                        MouseWheelUnit::Point => delta.y / 50.0,
-                        MouseWheelUnit::Line | MouseWheelUnit::Page => delta.y,
-                    };
+                    let now = input
+                        .time
+                        .unwrap_or_else(|| ctx.input_for(input.viewport_id, |i| i.time));
+                    let steps = target.scroll.notches(*unit, delta.y, *phase, now);
+                    if !modifiers.alt || delta.y == 0. {
+                        continue;
+                    }
+                    target.notches += steps;
                     // Stop any previous plain-wheel momentum when switching to zoom.
                     // The next unmodified notch starts a fresh scroll immediately.
                     *delta = egui::Vec2::ZERO;
@@ -85,6 +92,7 @@ pub(super) fn zoom_notches(ui: &Ui, rect: Rect) -> f32 {
             rect,
             pass,
             notches: 0.0,
+            scroll: Default::default(),
         });
         0.0
     }

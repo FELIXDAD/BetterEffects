@@ -17,7 +17,7 @@
 
 use bae_model::{PrimPath, PrimType, Stage};
 use bae_motion::query;
-use bae_ui::presence::{Collaborator, Collaborators};
+use bae_ui::presence::{Collaborator, Collaborators, MemberMenu};
 use bae_ui::theme::{self, color};
 use bae_ui::{Invocation, Panel, PanelContext, tr};
 use egui::{Align2, Color32, Painter, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
@@ -351,6 +351,10 @@ impl Panel for CollaboratorsPanel {
         let session = crate::common::session(cx.resources);
         let people = collaborators.get();
         let following = collaborators.following();
+        let menu = match collaborators.member_menu() {
+            MemberMenu::Owner(_) if bae_ui::ProjectReadOnly::of(cx.resources) => MemberMenu::Hidden,
+            menu => menu,
+        };
         egui::Frame::NONE
             .inner_margin(egui::Margin::symmetric(8, 6))
             .show(ui, |ui| {
@@ -362,8 +366,20 @@ impl Panel for CollaboratorsPanel {
                 }
                 ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
                 for c in people.iter() {
-                    let (rect, resp) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
+                    let (_, rect) = ui.allocate_space(vec2(ui.available_width(), ROW_H));
+                    let resp = ui.interact(rect, ui.id().with(("person", &c.id)), Sense::click());
+                    let row_menu = if c.author.as_ref().is_some_and(|a| a.is_agent()) {
+                        MemberMenu::Hidden
+                    } else {
+                        menu
+                    };
+                    let right = rect.right()
+                        - if matches!(row_menu, MemberMenu::Hidden) {
+                            0.
+                        } else {
+                            24.
+                        };
+                    let content = rect.with_max_x((right - 90.).max(rect.left()));
                     let p = ui.painter();
                     if resp.hovered() {
                         p.rect_filled(rect, 0.0, color::HOVER);
@@ -371,28 +387,32 @@ impl Panel for CollaboratorsPanel {
                     p.circle_filled(pos2(rect.left() + 8.0, rect.top() + 12.0), 5.0, c.color);
                     let bold = theme::bold(ui.ctx(), theme::metrics::FONT_SIZE)
                         .unwrap_or_else(theme::body);
-                    p.text(
-                        pos2(rect.left() + 20.0, rect.top() + 12.0),
-                        Align2::LEFT_CENTER,
-                        &c.name,
-                        bold,
-                        color::TEXT_STRONG,
-                    );
                     let place = location(cx.stage, c);
-                    let follow_w = 84.0;
-                    p.with_clip_rect(rect.with_max_x(rect.right() - follow_w))
-                        .text(
-                            pos2(rect.left() + 20.0, rect.top() + 28.0),
-                            Align2::LEFT_CENTER,
+                    let width = content.width() - 20.;
+                    if width > 0. {
+                        let text = p.with_clip_rect(content);
+                        bae_ui::widgets::clipped_text(
+                            &text,
+                            pos2(rect.left() + 20., rect.top() + 12.),
+                            &c.name,
+                            bold,
+                            color::TEXT_STRONG,
+                            width,
+                        );
+                        bae_ui::widgets::clipped_text(
+                            &text,
+                            pos2(rect.left() + 20., rect.top() + 28.),
                             &place,
                             theme::small(),
                             color::TEXT,
+                            width,
                         );
+                    }
                     let text = format!("{} {place}", c.name);
                     let resp = bae_ui::Accessible::labeled(resp, egui::WidgetType::Button, &text);
                     let button = Rect::from_min_max(
-                        pos2(rect.right() - follow_w, rect.top() + 6.0),
-                        pos2(rect.right() - 4.0, rect.top() + 26.0),
+                        pos2(right - 84., rect.top() + 6.0),
+                        pos2(right - 4.0, rect.top() + 26.0),
                     );
                     let on = following.as_deref() == Some(c.id.as_str());
                     let pressed = follow_button(ui, button, c, on).clicked();
@@ -400,6 +420,9 @@ impl Panel for CollaboratorsPanel {
                     ui.ctx().data_mut(|d| {
                         d.insert_temp(egui::Id::new((FOLLOW_BUTTON_TEST, c.id.as_str())), button)
                     });
+                    if !matches!(row_menu, MemberMenu::Hidden) {
+                        member_menu(ui, &resp, c, row_menu, cx.resources);
+                    }
                     if pressed {
                         toggle_follow(cx, &session, &collaborators, c);
                     } else if resp.clicked() {
@@ -414,6 +437,42 @@ impl Panel for CollaboratorsPanel {
                 }
             });
     }
+}
+
+fn member_menu(
+    ui: &Ui,
+    row: &egui::Response,
+    person: &Collaborator,
+    menu: MemberMenu,
+    resources: &bae_app::Resources,
+) {
+    let area = Rect::from_center_size(row.rect.right_center() - vec2(12., 3.), vec2(24., 24.));
+    let more = ui.interact(area, row.id.with("more"), Sense::click());
+    let more = bae_ui::Accessible::labeled(more, egui::WidgetType::Button, tr("Member options"))
+        .on_hover_text(tr("Member options"));
+    ui.painter().text(
+        area.center(),
+        Align2::CENTER_CENTER,
+        "•••",
+        theme::small(),
+        color::TEXT,
+    );
+    let mut items = |ui: &mut Ui| match menu {
+        MemberMenu::Folder => {
+            ui.weak(tr(
+                "To remove this person, revoke their folder permissions.",
+            ));
+        }
+        MemberMenu::Owner(open) => {
+            if ui.button(tr("Remove...")).clicked() {
+                ui.close();
+                open(resources, &person.id);
+            }
+        }
+        MemberMenu::Hidden => {}
+    };
+    crate::common::context_menu(row, &mut items);
+    crate::common::popup_menu(&more, &mut items);
 }
 
 /// Where a row's Follow button is (tests read it from the context's data,
@@ -461,6 +520,11 @@ fn follow_button(ui: &Ui, rect: Rect, c: &Collaborator, on: bool) -> egui::Respo
 /// Chinese strings.
 pub(crate) const ZH: &[(&str, &str)] = &[
     ("Collaborators", "协作者"),
+    ("Member options", "成员选项"),
+    (
+        "To remove this person, revoke their folder permissions.",
+        "要去掉这个人，请在文件夹权限里取消。",
+    ),
     ("Follow", "跟随"),
     ("Following", "正在跟随"),
     (
@@ -509,7 +573,49 @@ fn on_row(rows: &[(PrimPath, String, Rect)], path: &PrimPath, attr: &str) -> Opt
 /// Turns a point of a panel into where it is ([`row_pointers`]).
 pub(crate) type Locate<'a> = &'a dyn Fn(Pos2) -> Option<bae_ui::pointers::PointerAt>;
 /// Puts a pointer at a place of a panel ([`row_pointers`]).
-pub(crate) type Place<'a> = &'a dyn Fn(&bae_ui::pointers::PointerAt) -> Option<Pos2>;
+pub(crate) struct Placement<'a> {
+    pub pointers: &'a [bae_ui::pointers::Pointer],
+    pub place: &'a dyn Fn(&bae_ui::pointers::Pointer) -> Option<Pos2>,
+    pub grip: &'a dyn Fn(&bae_ui::pointers::Pointer, Pos2) -> Option<Pos2>,
+    pub blocked: &'a dyn Fn(Rect) -> bool,
+    pub row_height: f32,
+}
+
+pub(crate) fn static_pointers(ui: &Ui, session: &SharedSession) -> bool {
+    // Background quality and the control animation policy also consider the
+    // performance level. A pointer only draws an arrow and an optional quad.
+    pointers_still(
+        ui.style().animation_time <= 0.,
+        session.lock().is_playing(),
+        bae_gpu::level::machine(),
+    ) || (!cfg!(test) && bae_platform::system::reduced_motion())
+}
+
+fn pointers_still(disabled: bool, playing: bool, machine: Option<bae_gpu::level::Machine>) -> bool {
+    disabled || playing || machine.is_some_and(|m| m.kind == bae_gpu::level::Kind::Software)
+}
+
+#[test]
+fn pointer_policy_only_stops_for_playback_disabled_motion_or_software() {
+    use bae_gpu::level::{Kind, Level, Machine};
+    let small = Machine {
+        kind: Kind::Unified,
+        ram: 7 << 30,
+    };
+    assert_eq!(Level::of(small), Level::Low);
+    assert!(!pointers_still(false, false, Some(small)));
+    assert!(!pointers_still(false, false, None));
+    assert!(pointers_still(true, false, Some(small)));
+    assert!(pointers_still(false, true, Some(small)));
+    assert!(pointers_still(
+        false,
+        false,
+        Some(Machine {
+            kind: Kind::Software,
+            ..small
+        })
+    ));
+}
 
 /// After a panel drew its rows ([`property_row`]): this user's pointer over
 /// one of them, for the others (`mine` turns a point into where it is; a
@@ -521,7 +627,7 @@ pub(crate) fn row_pointers(
     ui: &Ui,
     cx: &PanelContext<'_>,
     mine: Option<Locate<'_>>,
-    place: Option<Place<'_>>,
+    placement: Option<Placement<'_>>,
 ) -> Vec<(String, Pos2)> {
     use bae_ui::pointers::{PointerAt, Pointers, Trail};
     let rows = ui
@@ -555,7 +661,13 @@ pub(crate) fn row_pointers(
             }
         }
     }
-    let all = Pointers::of(cx.resources);
+    let panel_pointers;
+    let all = if let Some(view) = &placement {
+        view.pointers
+    } else {
+        panel_pointers = Pointers::of(cx.resources);
+        &panel_pointers
+    };
     let targets: Vec<(Pos2, &bae_ui::pointers::Pointer)> = all
         .iter()
         .filter_map(|p| {
@@ -563,17 +675,32 @@ pub(crate) fn row_pointers(
                 PointerAt::Property { path, attr } => on_row(&rows, path, attr),
                 _ => None,
             }
-            .or_else(|| place.and_then(|place| place(&p.at)))?;
+            .or_else(|| placement.as_ref().and_then(|view| (view.place)(p)))?;
             Some((at, p))
         })
         .collect();
     let id = egui::Id::new(("pointer_trail", cx.panel.0.as_str()));
     let mut trail: Trail = ui.ctx().data_mut(|d| d.remove_temp(id)).unwrap_or_default();
-    let (drawn, busy) = trail.update(std::time::Instant::now(), &targets);
+    let now = std::time::Instant::now();
+    let (drawn, busy) = if targets.is_empty() || !bae_ui::pointers::actors_active() {
+        trail.update(now, &targets)
+    } else {
+        trail.update_with(
+            now,
+            &targets,
+            ui.pixels_per_point(),
+            static_pointers(ui, &session),
+            |p, target| placement.as_ref().and_then(|view| (view.grip)(p, target)),
+        )
+    };
     ui.ctx().data_mut(|d| d.insert_temp(id, trail));
     let painter = ui.painter().with_clip_rect(clip);
     for d in &drawn {
-        bae_ui::pointers::paint(&painter, d);
+        if let Some(view) = &placement {
+            bae_ui::pointers::paint_in_row(&painter, d, view.row_height, view.blocked);
+        } else {
+            bae_ui::pointers::paint(&painter, d);
+        }
     }
     if busy {
         ui.ctx().request_repaint();

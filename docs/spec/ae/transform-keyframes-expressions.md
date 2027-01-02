@@ -1346,7 +1346,10 @@ Conventions used in this file (apply to every item unless an item says otherwise
   - Sources: mask path, shape-layer path, paint-stroke path, or a path copied from Illustrator/Photoshop; targets: Position, Anchor Point, effect point controls.
 - **Priority:** P2
 - **Owner:** bae-motion (+ bae-anim)
-- **Notes:** —
+- **BAE 0.2.18（#3721）** 复制单条蒙版路径或贝塞尔形状路径，选另一层未分离维度的「位置」后粘贴。从播放头起两秒，首尾固定，中间按弧长漂浮，不取整到帧或在图层出点截断。闭合路径回到首点，羽化控制点不生成键。旧键保留并参与漂浮时间计算，重合时沿用普通粘贴规则。
+- **AE 26.2.1 坐标实测** 蒙版顶点加合成与源尺寸差的一半，形状路径顶点加合成中心及组位移。源层锚点、位置、缩放、旋转，组缩放、旋转和目标父级均未改变结果。入出空间切线保留相对值，三维位置及切线的 Z 为零。
+- **反向操作** 复制同一「位置」属性的多个键，选蒙版路径粘贴。按时间顺序取原始 XY 和入出切线，首尾重合也保留两个端点，路径开放，原有羽化点清空。静态蒙版仍为静态。两个方向各一步撤销。
+- **依据** [Adobe 的运动路径说明](https://helpx.adobe.com/after-effects/desktop/animate-in-after-effects/assorted-animation-tools/assorted-animation-tools.html)给出默认时长和漂浮规则，[创建蒙版](https://helpx.adobe.com/after-effects/desktop/drawing-painting-and-paths/work-with-masks/create-masks.html)说明反贴操作。坐标和边界情况用 AE 26.2.1 的 13 组自制合成核对。
 
 ### AE-ANI-077 · Copy keyframes as tab-delimited text (以制表符分隔文本复制关键帧数据)
 
@@ -1807,7 +1810,8 @@ Conventions used in this file (apply to every item unless an item says otherwise
   | Adaptive Sample Limit (自适应采样限制) | int | 128 | 16 – 256 | maximum for 2D layer motion |
 
   - 2D AV layers: N adapts per layer per frame to the layer's motion: `N = clamp(floor(d / step) + 1, samplesPerFrame, adaptiveSampleLimit)` where `d` is the largest screen-space movement of the layer's corners over the whole shutter interval, `step = 1.3 px` when `d < 32 px` and `1.9 px` otherwise. Measured in AE 26.2.1 by 04 (30 solids translating 3–300 px with Samples Per Frame 2 and limit 256, each fitted exactly; independent of layer size and direction; the limit applies). UNVERIFIED: how rotation/scale travel is measured (corner arc length is consistent with a rotation case within 5/255).
-  - 3D layers (Classic 3D), shape layers, text layers? (UNVERIFIED) and effects that use the comp shutter: fixed N = Samples Per Frame.
+  - Text layers: their own motion as 2D AV layers. What their animators move: each character by itself, `N = min(nextPowerOfTwo(floor(d / step) + 1), adaptiveSampleLimit)`, `d` its fastest speed while the shutter is open times how long that is, `step` as above; Samples Per Frame do not count, not as a minimum either. Drawn once, placed at `t_open + dur·k/N` with bilinear interpolation. Measured in AE 26.2.1 (`crates/bae-render/tests/ae/moving_characters.jsx`: a dash 1 px high at 0–300 px, limits 16–256, eight uneven motions; every picture to 0.0002). BAE: Per-character 3D text still takes Samples Per Frame.
+  - 3D layers (Classic 3D), what moves in shape layers, animated masks (both AE 26.2.1: 16 copies) and effects that use the comp shutter: fixed N = Samples Per Frame.
   - When AE cannot determine an adaptive rate (non-affine motion), it uses Samples Per Frame.
 - **Priority:** P0
 - **Owner:** bae-anim (+ bae-render)
@@ -1819,7 +1823,7 @@ Conventions used in this file (apply to every item unless an item says otherwise
 - **Exact semantics:**
   - Per sample time t_k: evaluate the layer's world transform (own transform, auto-orient, all parents, expressions on them) and, for 3D layers, the camera view/projection; 2D layers ignore camera motion.
   - 2D AV layers: AE renders the layer's source + masks + effects once at the frame time and accumulates N copies transformed by the per-sample matrices (transform-only blur) (UNVERIFIED but consistent with "adaptive 2D layer motion" and with effects needing their own blur); animated masks blur per AE-ANI-107; effects that support motion blur (shutter-aware) blur their own animation.
-  - Shape layers: the whole layer (paths, shape transforms, Repeaters, Trim Paths) is re-evaluated and rendered at each sample. Text layers: animators evaluated per sample (UNVERIFIED).
+  - Shape layers: the whole layer (paths, shape transforms, Repeaters, Trim Paths) is re-evaluated and rendered at each sample. Text layers: the animators' position, scale, rotation … per sample; opacity (and so, it seems, colours) as when the shutter opens (AE 26.2.1).
   - Combination: equal-weight average (box filter) of the N premultiplied samples, in the working colour space (linear if the project linearizes) (UNVERIFIED weighting; no tent filter documented).
   - Opacity changes over the shutter are included only as far as the layer is re-rendered per sample (UNVERIFIED for 2D layers: opacity is taken at the frame time).
 - **Priority:** P0
@@ -2695,16 +2699,17 @@ Conventions used in this file (apply to every item unless an item says otherwise
   segment start s:
       loopOut:          m = (numKeyframes <= 0 || numKeyframes > n-1) ? n-1 : floor(numKeyframes)
                         s = K[n - m].time
-      loopOutDuration:  s = duration > 0 ? e - duration : layer.inPoint   // too-large duration clipped to the maximum (UNVERIFIED: clip to e - layer.inPoint)
+      loopOutDuration:  s = duration > 0 ? e - duration : layer.inPoint   // a larger one than the keyframes last is taken as it is; a negative one: no loop
   D = e - s; if D <= 0: return value(e)                                  // "too small -> constant loop"
   p = floor((t - s) / D); φ = (t - s) - p*D                              // φ in [0, D)
   cycle:    v(s + φ)
   pingpong: p odd ? v(e - φ) : v(s + φ)
   offset:   v(s + φ) + p * (v(e) - v(s))                                 // per component
-  continue: v(e) + vel_in(e) * (t - e)        // vel_in = incoming keyframe velocity at the last key; numKeyframes/duration ignored
+  continue: v(e) + vel_in(e) * (t - e)        // vel_in = incoming keyframe velocity at the last key; a second argument is an error
   v(x) = pre-expression keyframed value at comp time x
   ```
   - At t = e + p·D exactly, cycle returns v(s) (first value of the segment).
+  - On a layer with negative stretch the keyframes run the other way in the comp, and so do the loops (AE 26.2.1): `loopOut` loops at comp times **before** the last keyframe, as `loopIn` does on a layer that runs forwards, and `loopIn` after the first one. The number of keyframes counts from the same end as ever. The number of seconds is taken off the last keyframe's comp time in the wrong direction, so `loopOutDuration("cycle", 0.7)` does not loop there (a negative number does); without one the segment reaches the layer's in point.
   - Documented exceptions (properties not expressible as simple numbers in the Timeline): Source Text, path shape properties (mask/shape path) and the Levels effect Histogram. Documented clipping: keyframe counts/durations that are too large are clipped to the maximum; too small gives a constant loop. BAE decision: may additionally support `cycle`/`pingpong` on paths with equal vertex count (an extension, AE errors or does not loop).
   - With 0 keyframes returns `value`; with 1 keyframe returns the constant value.
   - Spatial properties loop along the spatial path (sampling `v` handles that); `offset` adds the vector delta.
@@ -2754,6 +2759,7 @@ Conventions used in this file (apply to every item unless an item says otherwise
   | `Key.time` | — | — | keyframe time, comp seconds |
   | `Key.index` | — | — | 1-based index |
 
+  - On a layer with negative stretch they count from the layer's start, so `key(1)` is the last of them in the comp; `nearestKey(t).index` too (AE 26.2.1).
   - `key(i)` with i < 1 or i > numKeys → error (UNVERIFIED message, e.g. "index out of range"); non-integer i: UNVERIFIED (BAE: floor).
   - Key does not expose interpolation type, ease or spatial tangents.
   - Separated dimensions: `position.numKeys` reflects the separated X/Y/Z properties' own counts (the unified Position has none, UNVERIFIED) — see ani-a, Separate dimensions.

@@ -21,6 +21,8 @@ struct H {
     author: AuthorId,
     resources: Resources,
     ctx: egui::Context,
+    cursor: egui::CursorIcon,
+    cursor_image: Option<egui::CustomCursorImage>,
     time: f64,
     width: f32,
     comp: PrimPath,
@@ -29,7 +31,12 @@ struct H {
     tessellate: bool,
     painted_text: Option<Vec<(String, Rect)>>,
     /// The lines painted down, if [`Self::painted_text`] is wanted.
+    painted_shapes: Vec<egui::epaint::ClippedShape>,
     painted_lines: Vec<(Rect, egui::Color32)>,
+    /// The filled rectangles, likewise.
+    painted_fills: Vec<(Rect, egui::Color32)>,
+    /// The meshes painted, and what each is clipped to, if wanted.
+    painted_meshes: Option<Vec<(Rect, egui::Mesh)>>,
 }
 
 impl H {
@@ -45,13 +52,18 @@ impl H {
             author: AuthorId::new("user:test").unwrap(),
             resources,
             ctx: bae_ui::testing::ctx_with_fonts(),
+            cursor: egui::CursorIcon::Default,
+            cursor_image: None,
             time: 0.0,
             width: 1280.0,
             comp: PrimPath::new("/x").unwrap(),
             layer: PrimPath::new("/x").unwrap(),
             tessellate: false,
             painted_text: None,
+            painted_shapes: Vec::new(),
             painted_lines: Vec::new(),
+            painted_fills: Vec::new(),
+            painted_meshes: None,
         };
         h.comp = path(
             &h.run(
@@ -101,20 +113,21 @@ impl H {
     }
 
     /// One frame of the timeline with `events` and modifiers held.
-    fn frame(
-        &mut self,
-        tl: &mut TimelinePanel,
-        events: Vec<Event>,
-        mods: Modifiers,
-    ) -> PanelRequests {
-        let mut requests = PanelRequests::default();
-        let id = PanelId::new("timeline");
+    fn frame(&mut self, tl: &mut dyn Panel, events: Vec<Event>, mods: Modifiers) -> PanelRequests {
         // Modifiers first, as egui-winit sends them.
         let mut all = vec![Event::ModifiersChanged(mods)];
         all.extend(events);
+        self.raw_frame(tl, all)
+    }
+
+    // An empty event list models a genuinely idle window. Even sending the
+    // same modifiers again causes egui to request a repaint for input.
+    fn raw_frame(&mut self, tl: &mut dyn Panel, events: Vec<Event>) -> PanelRequests {
+        let mut requests = PanelRequests::default();
+        let id = PanelId::new("timeline");
         let raw = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(self.width, 800.0))),
-            events: all,
+            events,
             time: Some(self.time),
             predicted_dt: 1.0 / 60.0,
             ..Default::default()
@@ -129,6 +142,8 @@ impl H {
             cx.focused = true;
             tl.ui(ui, &mut cx);
         });
+        self.cursor = out.platform_output.cursor_icon;
+        self.cursor_image = out.platform_output.cursor_image;
         if let Some(text) = &mut self.painted_text {
             fn collect(shape: &egui::Shape, text: &mut Vec<(String, Rect)>) {
                 match shape {
@@ -149,11 +164,24 @@ impl H {
                     _ => {}
                 }
             }
+            self.painted_shapes.clone_from(&out.shapes);
             self.painted_lines.clear();
             (out.shapes.iter()).for_each(|s| down(&s.shape, &mut self.painted_lines));
+            let fills = out.shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r) => Some((r.rect, r.fill)),
+                _ => None,
+            });
+            self.painted_fills = fills.collect();
             text.clear();
             for s in &out.shapes {
                 collect(&s.shape, text);
+            }
+        }
+        if let Some(meshes) = &mut self.painted_meshes {
+            for s in &out.shapes {
+                if let egui::Shape::Mesh(mesh) = &s.shape {
+                    meshes.push((s.clip_rect, (**mesh).clone()));
+                }
             }
         }
         out.textures_delta.clear();
@@ -200,6 +228,7 @@ impl H {
     }
 
     fn apply(&mut self, r: &PanelRequests) {
+        bae_ui::testing::assert_one_undo_step(&r.invocations);
         for inv in &r.invocations {
             let params = if inv.params.is_null() {
                 json!({})
@@ -224,7 +253,9 @@ impl H {
             &mut requests,
         );
         cx.focused = true;
-        assert!(tl.on_action(&inv, &mut cx), "{} not handled", inv.id);
+        // As the workbench does.
+        let done = cx.one_step_of(&inv, |cx| tl.on_action(&inv, cx));
+        assert!(done, "{} not handled", inv.id);
         requests
     }
 
@@ -234,7 +265,7 @@ impl H {
 
     /// Press at `a`, drag to `b` in steps and release; asserts that nothing is
     /// committed before the release and returns the release frame's requests.
-    fn drag(&mut self, tl: &mut TimelinePanel, a: Pos2, b: Pos2, mods: Modifiers) -> PanelRequests {
+    fn drag(&mut self, tl: &mut dyn Panel, a: Pos2, b: Pos2, mods: Modifiers) -> PanelRequests {
         self.frame(tl, vec![Event::PointerMoved(a)], mods);
         self.frame(tl, vec![button(a, true, mods)], mods);
         for i in 1..=6 {
@@ -249,7 +280,7 @@ impl H {
         self.frame(tl, vec![button(b, false, mods)], mods)
     }
 
-    fn click(&mut self, tl: &mut TimelinePanel, p: Pos2, mods: Modifiers) -> PanelRequests {
+    fn click(&mut self, tl: &mut dyn Panel, p: Pos2, mods: Modifiers) -> PanelRequests {
         self.frame(tl, vec![Event::PointerMoved(p)], mods);
         self.frame(tl, vec![button(p, true, mods)], mods);
         self.frame(tl, vec![button(p, false, mods)], mods)
@@ -258,6 +289,7 @@ impl H {
     /// The Graph Editor with the solid selected (its animated properties shown).
     fn graph(&mut self) -> TimelinePanel {
         let mut tl = TimelinePanel::default();
+        tl.graph_editor().settings.show_animated = true;
         {
             let s = self.session();
             let mut s = s.lock();
@@ -463,8 +495,12 @@ impl H {
     }
 }
 
+mod clear;
 mod columns;
+mod empty_places;
 mod expressions;
+mod frame_cells;
+mod glyphs;
 mod graph;
 mod input;
 mod keyframes;
@@ -474,9 +510,19 @@ mod markers;
 mod marquee;
 mod mask_row;
 mod multi_edit;
+mod nested_times;
+mod no_comp;
+mod numbers;
 mod outline;
 mod preview;
+mod reveal;
+mod reveal_keys;
 mod search;
+mod shape_contents;
+mod sound;
 mod switches;
 mod system_menus;
+mod toggle_keys;
 mod work_area;
+
+mod peer_motion;

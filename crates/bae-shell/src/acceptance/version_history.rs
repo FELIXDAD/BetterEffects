@@ -207,7 +207,7 @@ fn one_layer_is_restored_through_the_ui() {
     settle(&mut h);
     assert!(h.state().stage().prim(&bottom).is_none());
     select_version(&mut h, "Cut 1");
-    let button = restore_layer_button(&h, bottom.name()).expect("the deleted layer's button");
+    let button = restore_layer_button(&h, &bottom_was).expect("the deleted layer's button");
     click_at(&mut h, button.center());
     settle(&mut h);
     assert!(
@@ -238,6 +238,8 @@ fn the_offline_merge_summary_shows_and_closes() {
         merged: vec![bae_sync::PrimDiff {
             sublayer: bae_model::SublayerId::new("root").unwrap(),
             path: comp,
+            name: None,
+            match_name: None,
             change: bae_sync::PrimChange::Modified,
             attrs: vec!["name".into()],
             fields: Vec::new(),
@@ -298,6 +300,8 @@ fn others_show_by_the_name_they_go_by() {
         merged: vec![bae_sync::PrimDiff {
             sublayer: bae_model::SublayerId::new("root").unwrap(),
             path: comp,
+            name: None,
+            match_name: None,
             change: bae_sync::PrimChange::Modified,
             attrs: vec!["name".into()],
             fields: Vec::new(),
@@ -462,4 +466,124 @@ fn one_conflict_keeps_the_other_side_in_the_merge_dialog() {
     key(&mut h, Modifiers::NONE, Key::Enter);
     settle(&mut h);
     assert_eq!(name_of(&h, &comp), "Main cut");
+}
+
+#[test]
+fn teams_open_the_manual_connection_dialog() {
+    let mut h = gui();
+    assert!(h.state_mut().menu("shell.file.collaborate.teams"));
+    settle(&mut h);
+    assert!(find_text(&h, "Teams").is_some());
+    let button = find_text(&h, "Connect Manually...").expect("manual connection");
+    click_at(&mut h, button.center());
+    settle(&mut h);
+    for label in [
+        "Connect Manually",
+        "Address:",
+        "Project:",
+        "Token:",
+        "Shared Folder...",
+    ] {
+        assert!(find_text(&h, label).is_some(), "no {label}");
+    }
+    let first = find_text(&h, "Address:").unwrap().left();
+    for label in ["Project:", "Token:"] {
+        let left = find_text(&h, label).unwrap().left();
+        assert!(
+            (left - first).abs() <= 1.,
+            "{label} starts at {left}, expected {first}"
+        );
+    }
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    settle(&mut h);
+    assert!(find_text(&h, "Connect Manually").is_none());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_links_offer_the_shared_folder_without_a_network_attempt() {
+    for entry in [
+        Some("Paste Invitation..."),
+        Some("Share This Project"),
+        None,
+    ] {
+        let mut h = gui();
+        if let Some(label) = entry {
+            assert!(h.state_mut().menu("shell.file.collaborate.teams"));
+            settle(&mut h);
+            let button = find_text(&h, label).expect("team link action");
+            click_at(&mut h, button.center());
+        } else {
+            bae_ui_collab::present_invitation(h.state().app.resources(), None);
+        }
+        settle(&mut h);
+        assert!(
+            find_text(
+                &h,
+                "Link sharing is not available on Linux yet. Use a shared folder."
+            )
+            .is_some()
+        );
+        assert!(find_texts(&h, |s| s.contains("Tailscale")).is_empty());
+        assert!(h.state().doc.sharing().is_none());
+        let open = find_text(&h, "Open Shared Folder...").expect("folder button");
+        if entry.is_some() {
+            click_at(&mut h, open.center());
+        } else {
+            key(&mut h, Modifiers::NONE, Key::Escape);
+        }
+        settle(&mut h);
+        assert_eq!(
+            h.state()
+                .dispatched
+                .iter()
+                .filter(|inv| inv.id == "collab.join")
+                .count(),
+            usize::from(entry.is_some())
+        );
+        assert!(find_text(&h, "Open Shared Folder...").is_none());
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn team_invitation_review_requires_an_explicit_click() {
+    let mut h = gui();
+    assert!(h.state_mut().menu("shell.file.collaborate.teams"));
+    settle(&mut h);
+    let paste = find_text(&h, "Paste Invitation...").expect("paste button");
+    click_at(&mut h, paste.center());
+    settle(&mut h);
+    let field = find_text(&h, "Invitation link or six-digit code").expect("link entry");
+    let link = format!(
+        "https://rimlight.studio/join#v=1&project=film&fp={}&ticket={}&via=studio.test:443",
+        "a".repeat(64),
+        "b".repeat(64)
+    );
+    assert!(bae_platform::invitation::Invitation::parse(&link).is_some());
+    send(&mut h, Event::Paste(link));
+    settle(&mut h);
+    assert!(find_text(&h, "Invitation link or six-digit code").is_none());
+    // Target the dialog below the field, never the workspace switcher's Review button.
+    let review = find_texts(&h, |t| t == "View Invitation")
+        .into_iter()
+        .find(|r| r.top() >= field.bottom())
+        .expect("View Invitation button below the invitation field");
+    click_at(&mut h, review.center());
+    settle(&mut h);
+    assert!(find_text(&h, "studio.test:443").is_some());
+    assert!(find_text(&h, "film").is_some());
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    settle(&mut h);
+    let join = find_text(&h, "Join").unwrap();
+    let cancel = find_texts(&h, |t| t == "Cancel")
+        .into_iter()
+        .find(|r| (r.center().y - join.center().y).abs() <= 1.)
+        .expect("Cancel next to Join");
+    assert_eq!(join.left() > cancel.left(), cfg!(target_os = "macos"));
+    assert!(find_text(&h, "Connecting…").is_none());
+    assert!(h.state().doc.sharing().is_none());
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    settle(&mut h);
+    assert!(find_text(&h, "Join Project").is_none());
 }

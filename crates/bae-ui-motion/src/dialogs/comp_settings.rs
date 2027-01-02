@@ -674,11 +674,19 @@ impl CompSettings {
         };
         row_at(ui, 93.0, 26.0, |ui| {
             labeled(ui, "Preset:");
+            let entries = bae_ui::data::installed();
+            let installed = || {
+                entries
+                    .iter()
+                    .filter_map(|e| Some((e, e.payload.downcast_ref::<UserPreset>()?)))
+            };
             let user = self.presets.iter().position(|p| p.matches(v));
             let label = match (v.preset(), user) {
                 (Some(i), _) => preset_label(i),
                 (None, Some(u)) => self.presets[u].name.clone(),
-                (None, None) => tr("Custom").to_owned(),
+                (None, None) => installed()
+                    .find(|(_, p)| p.matches(v))
+                    .map_or_else(|| tr("Custom").to_owned(), |(e, _)| e.name.clone()),
             };
             // Custom, AE's presets (separators between groups), then the
             // saved ones.
@@ -689,8 +697,9 @@ impl CompSettings {
                     .enumerate()
                     .map(|(i, p)| p.map(|_| preset_label(i))),
             );
-            if !self.presets.is_empty() {
+            if !self.presets.is_empty() || installed().next().is_some() {
                 items.push(None);
+                items.extend(installed().map(|(e, _)| Some(e.name.clone())));
                 items.extend(self.presets.iter().map(|p| Some(p.name.clone())));
             }
             let first_user = PRESETS.len() + 2;
@@ -704,7 +713,12 @@ impl CompSettings {
                 } else {
                     picked
                         .checked_sub(first_user)
-                        .and_then(|u| self.presets.get(u))
+                        .and_then(|u| {
+                            installed()
+                                .map(|(_, p)| p)
+                                .chain(self.presets.iter())
+                                .nth(u)
+                        })
                         .map(|p| (p.width, p.height, p.pixel_aspect, p.fps))
                 };
                 if let Some((w, h, par, fps)) = size {
@@ -1336,7 +1350,7 @@ fn popup_items(
     width: f32,
 ) -> Option<usize> {
     let mut picked = None;
-    egui::Popup::menu(resp).id(id).width(width).show(|ui| {
+    bae_ui::native_menu::show_popup(egui::Popup::menu(resp).id(id).width(width), &mut |ui| {
         for (i, item) in items.iter().enumerate() {
             match item {
                 Some(text) => {

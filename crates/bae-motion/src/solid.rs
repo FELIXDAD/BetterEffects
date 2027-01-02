@@ -11,6 +11,83 @@ use serde::{Deserialize, Serialize};
 use crate::query::{self, SOLIDS_FOLDER};
 use crate::util::{child, create, ensure_folder, fail, set};
 
+const DESTINATION: &str = "ae:solidsFolder";
+const ORIGINAL_NAME: &str = "ae:solidsFolderName";
+
+/// Explicit choice only. A project's default folder is made lazily.
+pub fn chosen_folder(stage: &bae_model::Stage) -> Option<PrimPath> {
+    let project = stage.prim(&PrimPath::new(crate::project_settings::PROJECT).ok()?)?;
+    let path = project.value(DESTINATION)?.as_prim_ref()?;
+    stage
+        .prim(path)?
+        .is_a(&PrimType::FOLDER)
+        .then(|| path.clone())
+}
+
+/// The current destination without creating anything to display the dialog.
+pub fn folder(stage: &bae_model::Stage) -> PrimPath {
+    chosen_folder(stage).unwrap_or_else(|| PrimPath::new(SOLIDS_FOLDER).expect("valid"))
+}
+
+/// Deleting a designated folder keeps the name it had when designated.
+/// Rebuild at the root on first use, leaving other solids where they were.
+pub(crate) fn destination(tx: &mut Transaction<'_>) -> Result<PrimPath, CommandError> {
+    if let Some(folder) = chosen_folder(tx.stage()) {
+        return Ok(folder);
+    }
+    let project = PrimPath::new(crate::project_settings::PROJECT).expect("valid");
+    let name = tx
+        .stage()
+        .prim(&project)
+        .and_then(|v| query::static_value(&v, ORIGINAL_NAME));
+    if let Some(Value::String(name)) = name {
+        let path = crate::comp::create_project_folder(tx, &PrimPath::root(), name, None)?;
+        set(tx, &project, DESTINATION, Value::PrimRef(path.clone()))?;
+        return Ok(path);
+    }
+    Ok(PrimPath::new(SOLIDS_FOLDER).expect("valid"))
+}
+
+pub(crate) struct SetFolder;
+
+#[derive(Deserialize, JsonSchema)]
+pub(crate) struct FolderParams {
+    /// Omit for the project's default.
+    folder: Option<PrimPath>,
+}
+
+impl bae_model::Command for SetFolder {
+    type Params = FolderParams;
+    type Output = ();
+    const ID: &'static str = "project.solids_folder";
+    const TITLE: &'static str = "Solids Folder";
+    const DESCRIPTION: &'static str = "Choose a project folder for new solids, adjustment layers and nulls. Omit folder to restore the default.";
+
+    fn run(&self, tx: &mut Transaction<'_>, p: FolderParams) -> Result<(), CommandError> {
+        let project = PrimPath::new(crate::project_settings::PROJECT).expect("valid");
+        if let Some(folder) = p.folder {
+            if !tx
+                .stage()
+                .prim(&folder)
+                .is_some_and(|v| v.is_a(&PrimType::FOLDER))
+                || matches!(folder.as_str(), query::COMPS_FOLDER | query::ASSETS_FOLDER)
+            {
+                return Err(fail("choose a project folder"));
+            }
+            let name = query::display_name_of(tx.stage(), &folder);
+            if !tx.stage().has_prim(&project) {
+                create(tx, &project, PrimType::PROJECT, None)?;
+            }
+            set(tx, &project, DESTINATION, Value::PrimRef(folder))?;
+            set(tx, &project, ORIGINAL_NAME, Value::String(name))?;
+        } else if tx.stage().has_prim(&project) {
+            tx.clear_attr(&project, DESTINATION)?;
+            tx.clear_attr(&project, ORIGINAL_NAME)?;
+        }
+        Ok(())
+    }
+}
+
 /// A solid item's settings.
 #[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 pub struct SolidInfo {
@@ -47,12 +124,9 @@ pub fn solid_info(stage: &bae_model::Stage, item: &PrimPath) -> Option<SolidInfo
     })
 }
 
-/// The solid item a layer uses (solid and adjustment layers), if any.
+/// The solid item a layer uses (solid, adjustment and null layers), if any.
 pub fn layer_solid(stage: &bae_model::Stage, layer: &PrimPath) -> Option<PrimPath> {
-    // A null's own solid (AE makes one per null) is not a Solid layer's:
-    // no Solid Settings for it (AE greys Layer Settings).
-    if !query::is_layer(stage, layer) || query::layer_kind(stage, layer).as_deref() == Some("null")
-    {
+    if !query::is_layer(stage, layer) {
         return None;
     }
     let view = stage.prim(layer)?;
@@ -75,7 +149,7 @@ pub struct SetSolidSettings;
 
 #[derive(Deserialize, JsonSchema)]
 pub struct SolidSettingsParams {
-    /// A layer that uses a solid (solid or adjustment layer), or a solid item.
+    /// A layer that uses a solid (solid, adjustment or null layer), or a solid item.
     pub target: PrimPath,
     /// The solid's name; layers still showing the old name follow it.
     #[serde(default)]
@@ -109,12 +183,27 @@ pub struct SolidOutput {
 
 impl bae_model::Command for SetSolidSettings {
     type Params = SolidSettingsParams;
+    bae_model::read_command_params!(SolidSettingsParams {
+        target,
+        name = default,
+        width = default,
+        height = default,
+        pixel_aspect = default,
+        color = default,
+        affect_all = default,
+    });
     type Output = SolidOutput;
     const ID: &'static str = "solid.set_settings";
     const TITLE: &'static str = "Solid Settings";
-    const DESCRIPTION: &'static str = "Change a solid's name, size, pixel aspect ratio and color (AE Solid Settings, Cmd/Ctrl+Shift+Y). Target a solid or adjustment layer, or a solid item. For a layer whose solid other layers use too, affect_all=false gives the layer its own copy; true changes the shared solid. Anchor points scale with the size, so the solid stays in place.";
+    const DESCRIPTION: &'static str = "Change a solid's name, size, pixel aspect ratio and color (AE Solid Settings, Cmd/Ctrl+Shift+Y). Target a solid, adjustment or null layer, or a solid item. For a layer whose solid other layers use too, affect_all=false gives the layer its own copy; true changes the shared solid. Anchor points scale with the size, so the solid stays in place.";
 
     fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<SolidOutput, CommandError> {
+        let color = p.color.map(|color| {
+            color.map(|c| match c.is_finite() {
+                true => tx.within(&p.target, "color", c, [0.0, 1.0]),
+                false => c,
+            })
+        });
         let stage = tx.stage();
         let (item, layer) = if let Some(info) = solid_info(stage, &p.target) {
             (info.path, None)
@@ -141,17 +230,16 @@ impl bae_model::Command for SetSolidSettings {
         if !(pixel_aspect.is_finite() && (0.01..=100.0).contains(&pixel_aspect)) {
             return Err(fail("pixel aspect ratio must be between 0.01 and 100"));
         }
-        let color = p.color.unwrap_or(old.color);
+        let color = color.unwrap_or(old.color);
         if color.iter().any(|c| !c.is_finite()) {
             return Err(fail("color channels must be numbers"));
         }
-        let color = color.map(|c| c.clamp(0.0, 1.0));
 
         let users = solid_users(stage, &item);
         let fork = matches!(&layer, Some(l) if !p.affect_all && users.iter().any(|u| u != l));
         let (solid, affected) = if fork {
             let layer = layer.expect("fork needs a layer");
-            let solids = PrimPath::new(SOLIDS_FOLDER).expect("valid");
+            let solids = destination(tx)?;
             ensure_folder(tx, &solids)?;
             let copy = child(
                 &solids,
@@ -171,19 +259,27 @@ impl bae_model::Command for SetSolidSettings {
         } else {
             (item, users)
         };
-        set(tx, &solid, "name", Value::String(name.clone()))?;
+        if fork {
+            set(tx, &solid, "name", Value::String(name.clone()))?;
+        } else {
+            crate::rename::rename(tx, &solid, &name)?;
+        }
         set(tx, &solid, "width", Value::Int(i64::from(width)))?;
         set(tx, &solid, "height", Value::Int(i64::from(height)))?;
         set(tx, &solid, "pixel_aspect", Value::Float(pixel_aspect))?;
         set(tx, &solid, "solid_color", Value::Color(color))?;
 
-        // The layers follow: a name that was the solid's follows the new name,
-        // and what they keep relative to its size is scaled with it.
+        // The layers follow: a name that was the solid's follows the new name (unless the
+        // layer was given that very name, AE 26.2.1), and what they keep relative to its
+        // size is scaled with it.
         tx.allow_locked(|tx| -> Result<(), CommandError> {
             for l in &affected {
                 let layer_name = tx.stage().prim(l).map(|v| query::display_name(&v));
-                if name != old.name && layer_name.as_deref() == Some(old.name.as_str()) {
-                    set(tx, l, "name", Value::String(name.clone()))?;
+                if name != old.name
+                    && layer_name.as_deref() == Some(old.name.as_str())
+                    && !crate::replace_source::has_own_name(tx.stage(), l)
+                {
+                    crate::rename::rename(tx, l, &name)?;
                 }
             }
             Ok(())

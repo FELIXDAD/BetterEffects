@@ -2,6 +2,42 @@
 
 use super::*;
 
+/// An effect querying the active camera layer must see the same matrix as
+/// the viewer before the drag has committed any project change.
+#[test]
+fn a_camera_drag_reaches_effect_layer_queries_before_release() {
+    let mut h = H::new();
+    let path = h.layer("camera");
+    h.tools().lock().set(Tool::OrbitPoi);
+    h.frame(Vec::new(), Modifiers::NONE);
+    let revision = h.stage.revision();
+    h.drag_to((320.0, 180.0), (370.0, 200.0), Modifiers::NONE);
+    let preview = h.viewer.camera_drag.as_ref().unwrap().project_camera();
+    let comp = h.viewer.last_comp.as_ref().unwrap();
+    let mut eval = bae_render::AnimEvaluator::new(None);
+    let rc = eval.convert(&h.stage, comp, 0).unwrap();
+    let matrix = |rc: &bae_render::RenderComp| {
+        let layers =
+            bae_render::graph::scene_layers(rc, None, bae_render::effect::LayerDetail::Placement);
+        layers.iter().find(|l| l.path == path).unwrap().world
+    };
+    let before = matrix(&rc);
+    let panel = crate::live_preview::PreviewCamera::view(preview.as_ref().unwrap().camera);
+    let other = crate::live_preview::with_camera(rc.clone(), Some(&panel));
+    assert_eq!(matrix(&other), before);
+    let shown = crate::live_preview::with_camera(rc, preview.as_ref());
+    assert_ne!(shown.view_camera().world, before);
+    assert_eq!(matrix(&shown), shown.view_camera().world);
+    assert_eq!(h.stage.revision(), revision);
+    let release = h.release((370.0, 200.0), Modifiers::NONE);
+    assert_eq!(release.invocations.len(), 1);
+    assert_eq!(release.invocations[0].id, "attr.set_many");
+    assert_eq!(
+        h.viewer.last_view.as_ref().unwrap().camera.unwrap().0.world,
+        shown.view_camera().world
+    );
+}
+
 #[test]
 fn alt_camera_navigation_draws_the_chosen_pivot_indicator() {
     use bae_ui::theme::color;
@@ -182,8 +218,9 @@ fn three_d_axis_arrows_move_along_one_axis_and_rings_rotate() {
     h.frame(Vec::new(), Modifiers::NONE);
     // The arrows' length at the anchor (z = 0: 1:1).
     let r = gizmo_length(&h);
-    // The X arrow: only X changes, wherever the pointer goes.
-    let x = 320.0 + r / 2.0;
+    // The X arrow, past the arc that is on it (seen edge-on): only X changes, wherever the
+    // pointer goes.
+    let x = 320.0 + r * 0.85;
     let done = h.drag((x, 180.0), (x + 50.0, 210.0), Modifiers::NONE);
     h.apply(&done);
     let p = h.v3(&l, "transform:position");
@@ -198,7 +235,7 @@ fn three_d_axis_arrows_move_along_one_axis_and_rings_rotate() {
     h.frame(Vec::new(), Modifiers::NONE);
     let at = |deg: f64| {
         let a = deg.to_radians();
-        (370.0 + 0.672 * r * a.cos(), 180.0 + 0.672 * r * a.sin())
+        (370.0 + 0.65 * r * a.cos(), 180.0 + 0.65 * r * a.sin())
     };
     let done = h.drag(at(-45.0), at(-15.0), Modifiers::NONE);
     h.apply(&done);
@@ -287,10 +324,10 @@ fn three_d_universal_gizmo_moves_scales_and_turns() {
     );
     h.frame(Vec::new(), Modifiers::NONE);
     let r = gizmo_length(&h);
-    // The X square, at the arcs' radius: Scale X.
+    // The X square, just off the edge-on ring crossing its centre: Scale X.
     let done = h.drag(
-        (320.0 + 0.672 * r, 180.0),
-        (320.0 + 1.344 * r, 190.0),
+        (320.0 + 0.65 * r, 182.0),
+        (320.0 + 1.3 * r, 190.0),
         Modifiers::NONE,
     );
     h.apply(&done);
@@ -312,7 +349,7 @@ fn three_d_universal_gizmo_moves_scales_and_turns() {
     // turns Orientation Z.
     let at = |deg: f64| {
         let a = deg.to_radians();
-        (370.0 + 0.672 * r * a.cos(), 180.0 + 0.672 * r * a.sin())
+        (370.0 + 0.65 * r * a.cos(), 180.0 + 0.65 * r * a.sin())
     };
     h.drag_to(at(-45.0), at(-15.0), Modifiers::NONE);
     let magenta = egui::Color32::from_rgb(0xff, 0x40, 0xff);
@@ -330,7 +367,7 @@ fn three_d_universal_gizmo_moves_scales_and_turns() {
     h.frame(Vec::new(), Modifiers::NONE);
     let dot = |deg: f64| {
         let a = (deg + 30.0).to_radians();
-        (370.0 + 0.672 * r * a.cos(), 180.0 + 0.672 * r * a.sin())
+        (370.0 + 0.65 * r * a.cos(), 180.0 + 0.65 * r * a.sin())
     };
     let done = h.drag(dot(-45.0), dot(-23.0), Modifiers::SHIFT);
     h.apply(&done);
@@ -374,6 +411,10 @@ fn cameras_are_picked_and_dragged_in_3d_views() {
         h.session().lock().selected_layers,
         std::slice::from_ref(&camera)
     );
+    // The selected camera's end-on Y arrow covers its body in Top.
+    // Start on the body to test free movement in the view plane.
+    h.select(&[]);
+    h.frame(Vec::new(), Modifiers::NONE);
     let r = h.drag((at.x, at.y), (at.x + 50.0, at.y), Modifiers::NONE);
     h.apply(&r);
     let p = h.v3(&camera, "transform:position");
@@ -383,30 +424,118 @@ fn cameras_are_picked_and_dragged_in_3d_views() {
     );
 }
 
+/// The default camera of the comp of `h`: where it stands and what it looks at.
+fn default_camera(h: &H) -> Option<([f64; 3], [f64; 3])> {
+    let ev = bae_anim::evaluate_comp(&h.stage, &h.comp, bae_model::Time::ZERO).unwrap();
+    let c = ev.default_camera?;
+    let at = c.world_matrix.w_axis.truncate();
+    Some((at.to_array(), c.point_of_interest.to_array()))
+}
+
+/// Without a camera layer the camera tools move the comp's default camera, which what is
+/// rendered goes by: one undo step a drag. A camera layer that is on is not moved in Default,
+/// nor is the default camera by it. Reset puts it back (AE 26.2.1).
 #[test]
-fn camera_tools_move_the_default_view_or_the_camera_layer() {
-    use crate::viewer::view3d::{View3d, ViewCamera};
+fn the_default_camera_is_turned_in_the_project() {
+    use crate::viewer::view3d::{View3d, ids};
     let mut h = H::new();
-    let current = |h: &H| {
+    let view = |h: &H| {
         let s = h.session();
         let s = s.lock();
-        let v = s.views3d.get(&h.comp).cloned().unwrap_or_default();
-        (
-            v.current,
-            v.view_camera(v.current, bae_anim::glam::DVec2::new(640.0, 360.0), 1.0),
-        )
+        s.views3d.get(&h.comp).map_or(View3d::Active, |v| v.current)
     };
-    // No camera layer: Pan Under Cursor switches to Default and pans it (z = 0
-    // follows the pointer 1:1).
+    let zoom = 640.0 * 50.0 / 36.0;
+    let still = ([320.0, 180.0, -zoom], [320.0, 180.0, 0.0]);
+    h.tools().lock().set(Tool::OrbitPoi);
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert_eq!(default_camera(&h), None);
+    // Nothing to put back.
+    assert!(
+        tool_action(&h, ids::RESET, json!({}))
+            .invocations
+            .is_empty()
+    );
+    let mut turns = Vec::new();
+    for _ in 0..2 {
+        // (`drag` sees to it that nothing is written before the mouse is released.)
+        let done = h.drag((320.0, 180.0), (370.0, 200.0), Modifiers::NONE);
+        assert_eq!(done.invocations.len(), 1, "{:?}", done.invocations);
+        h.apply(&done);
+        assert_eq!(view(&h), View3d::Active);
+        turns.push(default_camera(&h).unwrap());
+    }
+    let (at, target) = turns[0];
+    assert!(at[0] != still.0[0] && at[1] != still.0[1] && close3(target, still.1));
+    assert_ne!(turns[0], turns[1]);
+    h.stage.undo(&h.author).unwrap();
+    assert_eq!(default_camera(&h), Some(turns[0]), "a step each");
+    h.stage.undo(&h.author).unwrap();
+    assert_eq!(default_camera(&h), None);
+    h.stage.redo(&h.author).unwrap();
+    // Reset, a step too.
+    let reset = tool_action(&h, ids::RESET, json!({}));
+    h.apply(&reset);
+    let (at, target) = default_camera(&h).unwrap();
+    assert!(close3(at, still.0) && close3(target, still.1), "{at:?}");
+    h.stage.undo(&h.author).unwrap();
+    assert_eq!(default_camera(&h), Some(turns[0]));
+    // Seen in Default while a camera layer is on, which stays where it is.
+    let camera = path(&h.run("layer.create", json!({"comp": h.comp, "kind": "camera"}))["path"]);
+    let was = h.v3(&camera, "transform:position");
+    tool_action(&h, ids::SWITCH, json!({"view": "default"}));
+    h.frame(Vec::new(), Modifiers::NONE);
+    let done = h.drag((320.0, 180.0), (370.0, 200.0), Modifiers::NONE);
+    h.apply(&done);
+    assert_eq!(view(&h), View3d::Default);
+    let ((at, _), (then, _)) = (default_camera(&h).unwrap(), turns[1]);
+    assert!(close3(at, then), "{at:?}, {then:?}");
+    assert_eq!(h.v3(&camera, "transform:position"), was);
+    // A project that may only be read is looked at from elsewhere without being changed.
+    let read_only = bae_ui::read_only::ProjectReadOnly::default();
+    read_only.set(true);
+    h.resources.insert(read_only);
+    let done = h.drag((320.0, 180.0), (370.0, 200.0), Modifiers::NONE);
+    assert!(done.invocations.is_empty(), "{:?}", done.invocations);
+    assert!(close3(default_camera(&h).unwrap().0, then));
+}
+
+/// Look at Selected and at All Layers move the default camera where there is no camera layer
+/// (AE 26.2.1).
+#[test]
+fn look_at_layers_moves_the_default_camera() {
+    use crate::viewer::look_at;
+    let mut h = H::new();
+    let solid = h.solid([100.0, 100.0], [500.0, 100.0]);
+    h.run(
+        "attr.set",
+        json!({"path": solid, "attr": "three_d", "value": {"type": "bool", "value": true}}),
+    );
+    h.select(&[&solid]);
+    h.frame(Vec::new(), Modifiers::NONE);
+    for id in [look_at::ids::SELECTED, look_at::ids::ALL] {
+        let done = tool_action(&h, id, json!({}));
+        assert_eq!(done.invocations.len(), 1, "{id}: {:?}", done.invocations);
+        h.apply(&done);
+        let (at, target) = default_camera(&h).unwrap();
+        assert!(close3(target, [500.0, 100.0, 0.0]), "{id}: {target:?}");
+        assert!((at[0] - 500.0).abs() < 0.01 && at[2] < 0.0, "{id}: {at:?}");
+        h.stage.undo(&h.author).unwrap();
+        assert_eq!(default_camera(&h), None);
+    }
+}
+
+#[test]
+fn camera_tools_move_the_default_camera_or_the_camera_layer() {
+    let mut h = H::new();
+    // No camera layer: Pan Under Cursor pans the default camera (z = 0 follows the pointer
+    // 1:1).
     h.tools().lock().set(Tool::PanCursor);
     h.frame(Vec::new(), Modifiers::NONE);
-    h.drag((300.0, 180.0), (350.0, 180.0), Modifiers::NONE);
-    let (view, cam) = current(&h);
-    assert_eq!(view, View3d::Default);
-    let ViewCamera::Perspective { position, .. } = cam else {
-        panic!("{cam:?}")
-    };
-    assert!((position.x - 270.0).abs() < 0.5, "{position:?}");
+    let r = h.drag((300.0, 180.0), (350.0, 180.0), Modifiers::NONE);
+    h.apply(&r);
+    let (position, target) = default_camera(&h).unwrap();
+    assert!((position[0] - 270.0).abs() < 0.5, "{position:?}");
+    assert!((target[0] - 270.0).abs() < 0.5, "{target:?}");
     // A two-node camera layer in Active Camera: Orbit Around Camera POI moves
     // Position around the point of interest, one attr.set_many.
     let camera = path(&h.run("layer.create", json!({"comp": h.comp, "kind": "camera"}))["path"]);
@@ -431,12 +560,6 @@ fn camera_tools_move_the_default_view_or_the_camera_layer() {
         "transform:point_of_interest",
         json!({"type": "vec3", "value": [320.0, 180.0, 0.0]}),
     );
-    h.session()
-        .lock()
-        .views3d
-        .get_mut(&h.comp)
-        .unwrap()
-        .switch(View3d::Active);
     h.tools().lock().set(Tool::OrbitPoi);
     h.frame(Vec::new(), Modifiers::NONE);
     let r = h.drag((320.0, 180.0), (420.0, 180.0), Modifiers::NONE);
@@ -693,8 +816,8 @@ fn three_d_gizmo_shift_moves_faster_and_scales_uniformly() {
     assert!((p[0] - 420.0).abs() < 0.5 && p[1] == 180.0, "{p:?}");
     h.frame(Vec::new(), Modifiers::NONE);
     let done = h.drag(
-        (420.0 + 0.672 * r, 180.0),
-        (420.0 + 1.344 * r, 180.0),
+        (420.0 + 0.65 * r, 182.0),
+        (420.0 + 1.3 * r, 180.0),
         Modifiers::SHIFT,
     );
     h.apply(&done);
@@ -802,6 +925,12 @@ fn three_d_gizmo_knob_moves_and_shift_press_draws_a_marquee() {
     );
     h.select(&[&l]);
     h.frame(Vec::new(), Modifiers::NONE);
+    // The Z tip covers the centre on a face-on layer.
+    h.run(
+        "attr.set",
+        json!({"path":l, "attr":"transform:rotation_y", "value":Value::Float(30.0)}),
+    );
+    h.frame(Vec::new(), Modifiers::NONE);
     let done = h.drag((320.0, 180.0), (330.0, 185.0), Modifiers::NONE);
     h.apply(&done);
     let p = h.v3(&l, "transform:position");
@@ -815,11 +944,15 @@ fn three_d_gizmo_knob_moves_and_shift_press_draws_a_marquee() {
     let p = h.v3(&l, "transform:position");
     assert!((p[0] - 430.0).abs() < 0.5, "{p:?}");
     // Shift down before the press on the X square.
+    h.run(
+        "attr.set",
+        json!({"path":l, "attr":"transform:rotation_y", "value":Value::Float(0.0)}),
+    );
     h.frame(Vec::new(), Modifiers::NONE);
     let r = gizmo_length(&h);
     let (a, b) = (
-        h.screen(430.0 + 0.672 * r, 185.0),
-        h.screen(430.0 + 1.344 * r, 185.0),
+        h.screen(430.0 + 0.65 * r, 187.0),
+        h.screen(430.0 + 1.3 * r, 185.0),
     );
     h.move_to(a, Modifiers::SHIFT, Vec::new());
     h.pointer_button(a, true, Modifiers::SHIFT);
@@ -883,4 +1016,301 @@ fn a_2d_layer_under_a_tilted_null_is_dragged_with_the_pointer() {
         (anchor.x - 390.0).abs() < 0.5 && (anchor.y - 210.0).abs() < 0.5,
         "{anchor}"
     );
+}
+
+#[test]
+fn three_d_edge_on_arc_turns_with_both_tools() {
+    for tool in [Tool::Selection, Tool::Rotation] {
+        let mut h = H::new();
+        let l = h.solid([180.0, 120.0], [320.0, 180.0]);
+        h.run(
+            "attr.set",
+            json!({"path": l, "attr": "three_d", "value": {"type": "bool", "value": true}}),
+        );
+        h.select(&[&l]);
+        h.tools().lock().set(tool);
+        h.frame(Vec::new(), Modifiers::NONE);
+        let r = gizmo_length(&h);
+        let done = h.drag(
+            (320.0, 180.0 - 0.3 * r),
+            (329.0, 187.0 - 0.3 * r),
+            Modifiers::NONE,
+        );
+        assert_eq!(done.invocations.len(), 1);
+        h.apply(&done);
+        let o = h.v3(&l, "transform:orientation");
+        let expected = 7.0 * 360.0 / 300.0 * 115.0 / r;
+        assert!(
+            (o[0] - expected).abs() < 0.1 && o[1].abs() < 0.01,
+            "{tool:?} {o:?}"
+        );
+        assert_eq!(h.v3(&l, "transform:position"), [320.0, 180.0, 0.0]);
+        h.stage.undo(&h.author).unwrap();
+        assert_eq!(h.v3(&l, "transform:orientation"), [0.0; 3]);
+    }
+}
+
+/// AE 26.2.1, 800 × 600, 100%, no camera layer, centred 360 × 240 card.
+fn measured_card(angles: [f64; 3]) -> (H, PrimPath) {
+    let mut h = H::new();
+    h.comp = path(&h.run("comp.create", json!({"width":800,"height":600}))["path"]);
+    h.session().lock().open_comp(&h.comp);
+    let l = h.solid([360.0, 240.0], [400.0, 300.0]);
+    h.run(
+        "attr.set",
+        json!({"path":l,"attr":"three_d","value":Value::Bool(true)}),
+    );
+    for (attr, value) in [
+        "transform:rotation_x",
+        "transform:rotation_y",
+        "transform:rotation",
+    ]
+    .into_iter()
+    .zip(angles)
+    {
+        h.run(
+            "attr.set",
+            json!({"path":l,"attr":attr,"value":Value::Float(value)}),
+        );
+    }
+    h.select(&[&l]);
+    h.frame(Vec::new(), Modifiers::NONE);
+    h.viewer.zoom = Some(1.0);
+    h.frame(Vec::new(), Modifiers::NONE);
+    (h, l)
+}
+
+#[test]
+fn three_d_tilted_arcs_compose_orientation_and_leave_rotations() {
+    let (mut h, l) = measured_card([20., 30., 15.]);
+    for (from, to, expected) in [
+        ((385., 268.), (403., 248.), [339.95701, 348.54433, 7.11511]),
+        ((419., 340.), (438., 337.), [2.95146, 344.52345, 352.36445]),
+        ((459., 275.), (468., 298.), [9.58736, 355.89620, 15.01780]),
+    ] {
+        let done = h.drag(from, to, Modifiers::NONE);
+        assert_eq!(done.invocations.len(), 1);
+        h.apply(&done);
+        let got = h.v3(&l, "transform:orientation");
+        assert!(close3(got, expected), "{from:?}: {got:?}");
+        for (attr, v) in [
+            ("transform:rotation_x", 20.),
+            ("transform:rotation_y", 30.),
+            ("transform:rotation", 15.),
+        ] {
+            assert_eq!(h.value(&l, attr), Some(Value::Float(v)));
+        }
+        h.stage.undo(&h.author).unwrap();
+        h.frame(Vec::new(), Modifiers::NONE);
+    }
+}
+
+#[test]
+fn three_d_tilted_scale_signed_ratios() {
+    let (mut h, l) = measured_card([20., 30., 15.]);
+    for (axis, from, dx, dy, expected) in [
+        (0, (465., 331.), 45., 22., [166.68308, 30.97559, -114.60838]),
+        (
+            1,
+            (418., 233.),
+            12.,
+            -49.,
+            [168.94565, 27.90965, -126.60688],
+        ),
+        (
+            2,
+            (360., 323.),
+            -43.,
+            26.,
+            [197.11201, -9.47557, -276.33936],
+        ),
+    ] {
+        for (n, value) in [1., -1., -3.].into_iter().zip(expected) {
+            let done = h.drag(from, (from.0 + dx * n, from.1 + dy * n), Modifiers::NONE);
+            h.apply(&done);
+            let got = h.v3(&l, "transform:scale");
+            let mut want = [100.; 3];
+            want[axis] = value;
+            assert!(close3(got, want), "{from:?} {n}: {got:?}");
+            h.stage.undo(&h.author).unwrap();
+            h.frame(Vec::new(), Modifiers::NONE);
+        }
+    }
+}
+
+#[test]
+fn three_d_end_on_tip_controls_depth() {
+    let (mut h, l) = measured_card([0.; 3]);
+    let done = h.drag((400., 300.), (460., 335.), Modifiers::NONE);
+    h.apply(&done);
+    assert!(close3(h.v3(&l, "transform:position"), [400., 300., 60.]));
+    h.stage.undo(&h.author).unwrap();
+    h.frame(Vec::new(), Modifiers::NONE);
+    let done = h.drag((476., 300.), (526., 300.), Modifiers::NONE);
+    h.apply(&done);
+    assert!(close3(h.v3(&l, "transform:orientation"), [0., 300., 0.]));
+}
+
+#[test]
+fn three_d_first_gizmo_moves_both_layers_with_shift_at_press() {
+    let (mut h, l) = measured_card([0.; 3]);
+    let other = h.solid([160., 80.], [270., 270.]);
+    h.run(
+        "attr.set",
+        json!({"path":other,"attr":"three_d","value":Value::Bool(true)}),
+    );
+    h.select(&[&l, &other]);
+    h.frame(Vec::new(), Modifiers::NONE);
+    let tips = h
+        .shapes
+        .iter()
+        .filter(|s| {
+            matches!(&s.shape, egui::Shape::Circle(c)
+                if c.fill == egui::Color32::from_rgb(0x7e, 0x7e, 0xfc) && (6.0..6.6).contains(&c.radius))
+        })
+        .count();
+    assert_eq!(tips, 1);
+    let a = h.screen(500., 300.);
+    let b = h.screen(550., 300.);
+    h.move_to(a, Modifiers::SHIFT, Vec::new());
+    h.pointer_button(a, true, Modifiers::SHIFT);
+    h.move_to(b, Modifiers::SHIFT, Vec::new());
+    let done = h.pointer_button(b, false, Modifiers::SHIFT);
+    assert_eq!(done.invocations.len(), 1);
+    h.apply(&done);
+    assert!(close3(h.v3(&l, "transform:position"), [450., 300., 0.]));
+    assert!(close3(h.v3(&other, "transform:position"), [320., 270., 0.]));
+}
+
+#[test]
+fn three_d_edge_midpoints_project_from_the_card() {
+    let (h, l) = measured_card([0., 30., 0.]);
+    let scene = h.viewer.last_comp.as_ref().unwrap();
+    let handles =
+        crate::viewer::transform::handles(scene.layer(&l).unwrap(), &h.viewer.last_view.unwrap())
+            .unwrap();
+    assert!(handles[1].distance(h.screen(400., 180.)) < 0.1);
+    assert!(handles[5].distance(h.screen(400., 420.)) < 0.1);
+}
+
+/// A reflection reverses rotation handedness. Check the motion on screen,
+/// both in a ring's plane (Z) and along its edge-on projection (Y).
+#[test]
+fn three_d_mirrored_parent_follows_z_and_y_drags() {
+    use bae_anim::glam::DVec3;
+
+    let (mut h, child) = measured_card([0.; 3]);
+    let parent = h.solid([100., 100.], [400., 300.]);
+    h.run(
+        "attr.set",
+        json!({"path":parent,"attr":"three_d","value":Value::Bool(true)}),
+    );
+    h.run(
+        "layer.set_parent",
+        json!({"layers":[child],"parent":parent}),
+    );
+    h.run(
+        "attr.set",
+        json!({"path":parent,"attr":"transform:scale","value":Value::Vec3([-100.,100.,100.])}),
+    );
+    h.select(&[&child]);
+    h.frame(Vec::new(), Modifiers::NONE);
+
+    // From the top-left dot clockwise towards the top.
+    let done = h.drag((347., 247.), (381., 228.), Modifiers::NONE);
+    h.apply(&done);
+    h.frame(Vec::new(), Modifiers::NONE);
+    let world = |h: &H| {
+        h.viewer
+            .last_comp
+            .as_ref()
+            .unwrap()
+            .layer(&child)
+            .unwrap()
+            .world_matrix
+    };
+    let dot = world(&h).transform_vector3(DVec3::new(53., -53., 0.));
+    assert!(dot.x > -53. && dot.y < -53., "{dot:?}");
+    h.stage.undo(&h.author).unwrap();
+    h.frame(Vec::new(), Modifiers::NONE);
+
+    // Dragging the green arc towards the right should move the front
+    // of the layer to the right too.
+    let done = h.drag((344., 300.), (374., 300.), Modifiers::NONE);
+    h.apply(&done);
+    h.frame(Vec::new(), Modifiers::NONE);
+    let front = world(&h).transform_vector3(DVec3::NEG_Z);
+    assert!(front.x > 0., "{front:?}");
+}
+
+#[test]
+fn three_d_cones_foreshorten_and_cover_the_rim() {
+    let (mut h, l) = measured_card([0., 30., 0.]);
+    let blue = egui::Color32::from_rgb(0x7e, 0x7e, 0xfc);
+    // At 30 degrees the Z cone shows both the curved base and the tip.
+    let tip = h.screen(337., 300.);
+    assert!(h.shapes.iter().any(|s| {
+        matches!(&s.shape, egui::Shape::Path(p)
+            if p.fill == blue && p.points.len() > 6 && p.points[0].distance(tip) < 1.)
+    }));
+    let red = egui::Color32::from_rgb(0xfe, 0x80, 0x80);
+    for angle in [80., 100.] {
+        h.run(
+            "attr.set",
+            json!({"path":l,"attr":"transform:rotation_y","value":Value::Float(angle)}),
+        );
+        h.frame(Vec::new(), Modifiers::NONE);
+        // The X tip is inside its own projected base on both sides of 90°.
+        let base = h.screen(if angle < 90. { 419. } else { 381. }, 300.);
+        assert!(h.shapes.iter().any(|s| {
+            matches!(&s.shape, egui::Shape::Circle(c)
+                if c.fill == red && c.center.distance(base) < 1. && (6.0..6.6).contains(&c.radius))
+        }));
+    }
+}
+
+#[test]
+fn three_d_universal_scale_blocks_are_solid_above_arcs() {
+    let (h, _) = measured_card([20., 30., 15.]);
+    let mut squares = 0;
+    for s in &h.shapes {
+        match &s.shape {
+            egui::Shape::Rect(r)
+                if r.rect.size() == vec2(9., 9.)
+                    && [
+                        egui::Color32::from_rgb(0xfe, 0x80, 0x80),
+                        egui::Color32::from_rgb(0xbd, 0xf9, 0x7c),
+                        egui::Color32::from_rgb(0x7e, 0x7e, 0xfc),
+                    ]
+                    .contains(&r.fill) =>
+            {
+                squares += 1
+            }
+            egui::Shape::Path(p) if !p.closed && p.points.len() == 17 => assert_eq!(squares, 0),
+            _ => {}
+        }
+    }
+    assert_eq!(squares, 3);
+}
+
+#[test]
+fn interrupted_gizmo_drag_discards_the_preview() {
+    let mut h = H::new();
+    let l = h.solid([100.0, 100.0], [320.0, 180.0]);
+    h.run(
+        "attr.set",
+        json!({"path":l,"attr":"three_d","value":{"type":"bool","value":true}}),
+    );
+    h.select(&[&l]);
+    let m = Modifiers::NONE;
+    h.frame(Vec::new(), m);
+    let at = 320. + 0.93 * gizmo_length(&h);
+    let to = (at + 45., 180.);
+    h.drag_to((at, 180.), to, m);
+    assert!(h.viewer.select.drag.is_some());
+    let r = h.frame(vec![Event::WindowFocused(false)], m);
+    assert!(r.invocations.is_empty());
+    assert!(h.viewer.select.drag.is_none());
+    h.frame(vec![Event::WindowFocused(true)], m);
+    assert!(h.release(to, m).invocations.is_empty());
 }

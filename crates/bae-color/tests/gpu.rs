@@ -8,9 +8,9 @@ use bae_color::{
     ColorOp, ColorSpace, ColorTransform, GpuSnippet, Interpolation, Lut1d, Lut3d, LutDimension,
     TransferFunction, builtin,
 };
+use bae_gpu::BufferInit as _;
 use bae_gpu::GpuContext;
 use bae_gpu::wgpu;
-use wgpu::util::DeviceExt;
 
 fn context() -> Option<Arc<GpuContext>> {
     bae_gpu::testing::shared_context()
@@ -131,12 +131,12 @@ fn run(ctx: &GpuContext, snippet: &GpuSnippet, input: &[[f32; 4]], premul: bool)
         .flat_map(|v| v.to_le_bytes())
         .collect();
     let size = bytes.len() as u64;
-    let params = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+    let params = dev.buffer_init(&wgpu::util::BufferInitDescriptor {
         label: None,
         contents: &snippet.params_bytes(),
         usage: wgpu::BufferUsages::UNIFORM,
     });
-    let inp = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+    let inp = dev.buffer_init(&wgpu::util::BufferInitDescriptor {
         label: None,
         contents: &bytes,
         usage: wgpu::BufferUsages::STORAGE,
@@ -495,6 +495,7 @@ fn snippets_match_cpu_reference() {
     let hlg = bae_color::LuminanceGammaOp {
         weights: [0.2627, 0.678, 0.0593],
         gamma: 1.2,
+        least: 0.0,
     };
     for (name, op) in [("system gamma", hlg), ("system gamma inv", hlg.inverse())] {
         let t = ColorTransform::from_ops([ColorOp::LuminanceGamma(op)]);
@@ -640,10 +641,6 @@ fn views_of_the_configurations_match_the_cpu() {
         let mut shown: Vec<(String, ColorTransform)> = Vec::new();
         for (display, view) in config.views() {
             let view = format!("{display}/{view}");
-            // (Output transforms of more than 100 nits are not in BAE yet.)
-            if !config.can_show(working, &view) {
-                continue;
-            }
             shown.push((
                 format!("{name}: {view}"),
                 config.seen(working, &view).unwrap(),
@@ -655,6 +652,10 @@ fn views_of_the_configurations_match_the_cpu() {
             let space = config.colorspaces.iter().find(is).unwrap();
             let to = config.processor(&space.name, working).unwrap();
             shown.push((format!("{name}: {file}"), to));
+        }
+        if let Some(look) = config.look_names().next() {
+            let to = config.look_transform(working, look, working).unwrap();
+            shown.push((format!("{name}: {look}"), to));
         }
         let mut input = samples(0.0, 1.0, 200);
         input.extend(samples(0.0, 16.0, 200));

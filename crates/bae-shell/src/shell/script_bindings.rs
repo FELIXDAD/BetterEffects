@@ -1,18 +1,36 @@
 //! Present installed script commands with the shell's existing menu and keymap registries.
 
 use bae_app::{AppBuilder, Owner, Registry};
-use bae_plugin::scripts::{ScriptBindings, ScriptEntry};
-use bae_ui::{Binding, Chord, KeymapBindings, MenuItemSpec};
+use bae_plugin::scripts::{ScriptBindings, ScriptEntry, SwitchedOff, TemplateEntry};
+use bae_ui::{Binding, Chord, Invocation, KeymapBindings, MenuItemSpec};
 use std::sync::Arc;
 
 #[derive(Debug)]
 struct Bindings {
+    frame: Arc<crate::cep::Frame>,
+    tools: bae_ui_motion::tools::SharedTools,
+    commands: Arc<Registry<dyn bae_model::DynCommand>>,
+    panels: Arc<Registry<bae_ui::PanelKind>>,
     menu: Arc<Registry<MenuItemSpec>>,
     keys: Arc<Registry<KeymapBindings>>,
 }
 
 pub(super) fn install(app: &mut AppBuilder) {
+    let frame = Arc::new(crate::cep::Frame::default());
+    app.insert_resource(frame.clone());
+    let tools = app
+        .resource::<bae_ui_motion::tools::SharedTools>()
+        .cloned()
+        .unwrap_or_else(|| {
+            let tools = bae_ui_motion::tools::SharedTools::default();
+            app.insert_resource(tools.clone());
+            tools
+        });
     let bindings = Bindings {
+        frame,
+        tools,
+        commands: app.registry(),
+        panels: app.registry(),
         menu: app.registry(),
         keys: app.registry(),
     };
@@ -20,17 +38,75 @@ pub(super) fn install(app: &mut AppBuilder) {
 }
 
 impl ScriptBindings for Bindings {
-    fn update(&self, id: &str, entries: &[ScriptEntry]) {
+    fn update(
+        &self,
+        id: &str,
+        entries: &[ScriptEntry],
+        templates: &[TemplateEntry],
+        plugin: Option<&bae_plugin::LoadedPlugin>,
+    ) {
         let owner = Owner::plugin(id);
+        let pages = self.frame.update_pages(id, plugin, &self.panels);
+        use bae_ui_motion::tools::extensions::{Guide, Replacement};
+        let package = plugin
+            .filter(|p| p.scope != bae_plugin::Scope::Project && p.package.root.is_some())
+            .map(|p| &p.package);
+        let pens = package.into_iter().flat_map(|p| {
+            let storage = p.manifest.permissions.storage;
+            p.manifest
+                .tools
+                .iter()
+                .zip(&p.tools)
+                .map(move |(t, code)| Replacement {
+                    name: t.name.clone(),
+                    command: Arc::new(bae_motion::tool_path::Pen::new(id, &t.id, storage)),
+                    code: code.clone(),
+                })
+        });
+        let guides = package.into_iter().flat_map(|p| {
+            p.manifest.viewer_guides.iter().map(|g| Guide {
+                name: g.name.clone(),
+                draw: g.draw.clone(),
+                enabled: false,
+            })
+        });
+        self.tools
+            .lock()
+            .install_extensions(id, pens, guides, &self.commands);
         self.menu.batch(|tx| {
             tx.unregister_owner(&owner);
+            for (key, title) in pages {
+                let menu = MenuItemSpec::new(
+                    &["Window", "Extensions"],
+                    &title,
+                    bae_ui::action::ids::OPEN_PANEL,
+                )
+                .literal()
+                .params(serde_json::json!({"id": key, "float":[636,453]}))
+                .workspace(bae_ui_motion::menus::WORKSPACE);
+                if let Err(error) = tx.register(owner.clone(), format!("menu.window.{key}"), menu) {
+                    tracing::warn!("{error}");
+                }
+            }
             for entry in entries {
                 let Some(path) = &entry.menu else { continue };
                 let action = &entry.info.id;
                 let parts: Vec<_> = path.split('/').collect();
-                let mut item = MenuItemSpec::new(&parts, &entry.info.title, action);
+                let mut item = MenuItemSpec::new(&parts, &entry.info.title, action).literal();
                 item.title_zh = entry.name_zh.clone();
                 if let Err(error) = tx.register(owner.clone(), action.as_str(), item) {
+                    tracing::warn!("{error}");
+                }
+            }
+            for template in templates {
+                let new = bae_ui::action::ids::NEW_PROJECT;
+                let path = ["File", "New", "From Template"];
+                let mut item = MenuItemSpec::new(&path, &template.name, new)
+                    .literal()
+                    .params(serde_json::json!({ "template": template.path }));
+                item.title_zh = template.name_zh.clone();
+                let key = format!("template.{id}.{}", template.id);
+                if let Err(error) = tx.register(owner.clone(), key, item) {
                     tracing::warn!("{error}");
                 }
             }
@@ -64,6 +140,33 @@ impl ScriptBindings for Bindings {
             }
         });
     }
+
+    /// In the menu it would be in, with why it is not: a click leads to where it can be wanted all
+    /// the same.
+    fn switched_off(&self, effects: &[SwitchedOff]) {
+        let owner = Owner::module("bae-plugin-switched-off");
+        self.menu.batch(|tx| {
+            tx.unregister_owner(&owner);
+            for effect in effects {
+                let Invocation { id, mut params } = Invocation::plugin_market();
+                params["search"] = effect.name.as_str().into();
+                let category = match effect.category.trim() {
+                    "" => "Uncategorized",
+                    category => category,
+                };
+                let title = format!("{} (too slow here, switched off)", effect.name);
+                let mut item = MenuItemSpec::new(&["Effect", category], &title, &id)
+                    .literal_in_group(bae_ui_motion::effects::standard_category(category))
+                    .params(params);
+                let zh = effect.name_zh.as_ref();
+                item.title_zh = zh.map(|zh| format!("{zh}（在这张显卡上太慢，已停用）"));
+                let key = format!("switched-off.{}", effect.effect);
+                if let Err(error) = tx.register(owner.clone(), key, item) {
+                    tracing::warn!("{error}");
+                }
+            }
+        });
+    }
 }
 
 #[cfg(test)]
@@ -71,6 +174,67 @@ mod tests {
     use super::*;
     use crate::document::Document;
     use bae_plugin::{DirSource, PluginModule, PluginRuntime, Scope};
+
+    #[test]
+    fn viewer_tool_install_replace_and_disable_follow_package_scope() {
+        let mut builder = AppBuilder::new();
+        install(&mut builder);
+        builder.add_module(PluginModule);
+        let app = builder.build();
+        let runtime = app.resource::<PluginRuntime>().unwrap();
+        let tools = app.resource::<bae_ui_motion::tools::SharedTools>().unwrap();
+        let commands = app.get_registry::<dyn bae_model::DynCommand>().unwrap();
+        let package = DirSource::new(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/examples/bspline"),
+        );
+        let id = runtime.load(&package, Scope::Project).unwrap();
+        assert!(tools.lock().pen_choices().is_empty());
+        runtime.unload(&id).unwrap();
+        runtime.load(&package, Scope::User).unwrap();
+        assert!(tools.lock().selected_pen().is_none());
+        let choices = tools.lock().pen_choices();
+        assert_eq!(choices.len(), 1);
+        let (key, _) = &choices[0];
+        let first = commands.get(key).unwrap();
+        tools.lock().choose_pen(Some(key));
+        runtime.load(&package, Scope::User).unwrap();
+        assert!(!Arc::ptr_eq(&first, &commands.get(key).unwrap()));
+        assert_eq!(tools.lock().selected_pen(), Some(key.as_str()));
+        runtime.unload(&id).unwrap();
+        assert!(commands.get(key).is_none());
+        assert!(tools.lock().selected_pen().is_none());
+    }
+
+    #[test]
+    fn panel_install_update_and_unload_revoke_old_pages() {
+        let mut builder = AppBuilder::new();
+        install(&mut builder);
+        builder.add_module(PluginModule);
+        let app = builder.build();
+        let runtime = app.resource::<PluginRuntime>().unwrap();
+        let pages = &app.resource::<Arc<crate::cep::Frame>>().unwrap().pages;
+        let menu = app.get_registry::<MenuItemSpec>().unwrap();
+        let kinds = app.get_registry::<bae_ui::PanelKind>().unwrap();
+        let package = DirSource::new(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/examples/stagger"),
+        );
+        let id = runtime.load(&package, Scope::User).unwrap();
+        let key = format!("extension.{}.stagger", crate::cep::key_of(&id));
+        let item = format!("menu.window.{key}");
+        assert_eq!(menu.get(&item).unwrap().path, ["Window", "Extensions"]);
+        assert!(kinds.get(&key).is_some());
+        let page = || pages.lock().unwrap()[&key].clone();
+        let old = page();
+        runtime.load(&package, Scope::User).unwrap();
+        let new = page();
+        use std::sync::atomic::Ordering::Acquire;
+        assert!(old.revoked.load(Acquire));
+        assert!(!new.revoked.load(Acquire));
+        runtime.unload(&id).unwrap();
+        assert!(new.revoked.load(Acquire));
+        assert!(menu.get(&item).is_none() && kinds.get(&key).is_none());
+        assert!(pages.lock().unwrap().is_empty());
+    }
 
     #[test]
     fn installed_grid_actions_follow_the_plugin_lifetime_in_an_open_document() {
@@ -89,9 +253,10 @@ mod tests {
         let command = "plugin.com.example.align-to-grid.align-to-grid";
         let automation = "script.com.example.align-to-grid.report-off-grid";
         let item = menu.get(command).unwrap();
-        assert_eq!(item.path, ["Layer", "Transform"]);
+        // (All in one place, whatever their manifests say.)
+        assert_eq!(item.path, ["Animation", "Script Tools"]);
         assert_eq!(item.title_zh.as_deref(), Some("将图层对齐到网格"));
-        assert_eq!(menu.get(automation).unwrap().path, ["File", "Scripts"]);
+        assert_eq!(menu.get(automation).unwrap().path, item.path);
         let key = format!("{command}.motion");
         assert_eq!(keys.get(&key).unwrap().bindings[0].action, command);
         assert!(

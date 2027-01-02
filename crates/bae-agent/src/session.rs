@@ -78,6 +78,8 @@ pub struct AgentSession {
     /// In the desktop app: write as the user (their author and edit target, steps
     /// labelled "<agent>: …" on their undo stack) instead of into a proposal.
     as_user: bool,
+    /// The effects there are, for the limits of their parameters.
+    effects: Option<crate::EffectLookup>,
 }
 
 impl AgentSession {
@@ -87,7 +89,13 @@ impl AgentSession {
             permission,
             edit_target: None,
             as_user: false,
+            effects: None,
         }
+    }
+
+    pub fn with_effects(mut self, effects: Option<crate::EffectLookup>) -> Self {
+        self.effects = effects;
+        self
     }
 
     /// Write as the user of the desktop app (see [`AgentSession::acts_as_user`]);
@@ -224,6 +232,7 @@ impl AgentSession {
             .map(|(step, cmd)| {
                 let mut params = step.params.clone();
                 if let (Some(loc), Json::Object(obj)) = (&location, &mut params)
+                    && cmd.agent_read_only().is_none()
                     && !obj.contains_key("project")
                     && crate::tools::takes_project(&cmd.info().params_schema)
                 {
@@ -271,7 +280,7 @@ impl AgentSession {
                 // Frame numbers / timecode -> flicks, against the stage as it is now
                 // (earlier commands of a batch may have created the comp).
                 let schema = &cmd.info().params_schema;
-                let params =
+                let mut params =
                     crate::timeargs::convert(tx.stage(), schema, params).map_err(|message| {
                         TxError {
                             step: i,
@@ -281,6 +290,14 @@ impl AgentSession {
                             },
                         }
                     })?;
+                let known = crate::unknown::check(schema, &params);
+                known.map_err(|message| TxError {
+                    step: i,
+                    error: CommandError::InvalidParams {
+                        command: cmd.info().id.clone(),
+                        message,
+                    },
+                })?;
                 crate::attrs::check(tx.stage(), &cmd.info().id, &params).map_err(|message| {
                     TxError {
                         step: i,
@@ -290,6 +307,18 @@ impl AgentSession {
                         },
                     }
                 })?;
+                // Whatever it says itself: the window is the user's. (After what it said was
+                // looked at: `by_agent` is not among what the tool says it takes.)
+                if cmd.info().id == "script.run"
+                    && let Json::Object(obj) = &mut params
+                {
+                    obj.insert("by_agent".into(), Json::Bool(true));
+                }
+                if let Some(effects) = &self.effects {
+                    for note in crate::limits::bring(tx.stage(), &mut params, effects) {
+                        tx.note(note);
+                    }
+                }
                 let out = cmd
                     .run_json(tx, params)
                     .map_err(|error| TxError { step: i, error })?;
@@ -443,6 +472,32 @@ mod tests {
 
     fn session(p: Permission) -> AgentSession {
         AgentSession::new(AgentIdentity::new("claude").unwrap(), p)
+    }
+
+    /// A script runs through a session, which says itself that an agent runs it; the agent
+    /// cannot say so, nor that it is the user.
+    #[test]
+    fn a_script_runs_and_only_the_session_says_who_runs_it() {
+        let mut ws = workspace();
+        ws.registry
+            .register(bae_script::RunScript::standalone(Default::default()))
+            .unwrap();
+        let mut s = session(Permission::OwnLayer);
+        let run = |params| [step("script.run", params)];
+        let done = s
+            .execute(&mut ws.view(), None, &run(json!({"source": "1 + 1"})))
+            .unwrap();
+        assert_eq!(done.outputs[0]["result"], json!(2), "{:?}", done.outputs);
+        for own in ["by_agent", "by_user"] {
+            let said = s
+                .execute(
+                    &mut ws.view(),
+                    None,
+                    &run(json!({"source": "1", own: false})),
+                )
+                .unwrap_err();
+            assert!(said.to_string().contains(own), "{said}");
+        }
     }
 
     /// A project an earlier version had agent `Claude` write: its layer is

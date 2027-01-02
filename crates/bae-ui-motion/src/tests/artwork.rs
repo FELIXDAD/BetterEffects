@@ -9,7 +9,11 @@ use crate::artwork::{Job, Paster, Source, Target};
 
 /// What another program copied: its number and, for artwork, the PDF or Illustrator's own data.
 #[derive(Default)]
-struct Fake(Mutex<(u64, Option<Vec<u8>>)>, std::sync::atomic::AtomicBool);
+struct Fake(
+    Mutex<(u64, Option<Vec<u8>>)>,
+    std::sync::atomic::AtomicBool,
+    Option<Vec<u8>>,
+);
 
 const OWN: &[u8] = b"%!PS-Adobe";
 
@@ -21,6 +25,14 @@ impl Fake {
 }
 
 impl Source for Fake {
+    fn has_picture(&self) -> bool {
+        self.2.is_some()
+    }
+    fn picture(&self, kind: bae_platform::clipboard::Picture, number: u64) -> Option<Vec<u8>> {
+        (kind == bae_platform::clipboard::Picture::Dib && Some(number) == self.sequence())
+            .then(|| self.2.clone())
+            .flatten()
+    }
     fn sequence(&self) -> Option<u64> {
         Some(self.0.lock().unwrap().0)
     }
@@ -385,4 +397,43 @@ fn paste_takes_what_was_copied_last() {
     assert_eq!(*said.lock().unwrap(), 4);
     assert!(placements.try_recv().is_err());
     assert_eq!(query::comp_layers(&h.stage, &comp).len(), 8);
+}
+
+#[test]
+fn paste_image_from_clipboard_inserts_a_layer_and_undo_removes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = Harness::new();
+    h.resources
+        .insert(bae_platform::AppDirs::under_root(dir.path()));
+    let (comp, _, _) = h.comp_with_layers();
+    let before = query::comp_layers(&h.stage, &comp);
+    let mut dib = vec![0; 40];
+    dib[0] = 40;
+    dib[4] = 2;
+    dib[8] = 2;
+    dib[12] = 1;
+    dib[14] = 32;
+    dib.extend([1, 2, 3, 128].repeat(4));
+    let clip = Fake(Default::default(), Default::default(), Some(dib));
+    clip.copy(None);
+    h.session().lock().artwork.source = Some(Arc::new(clip));
+    assert!(h.session().lock().artwork.external());
+    let mut tl = TimelinePanel::default();
+    let mut r = h.action(&mut tl, Invocation::new(ids::PASTE));
+    let deadline = hang_deadline();
+    while h.dialogs().is_open() {
+        assert!(Instant::now() < deadline);
+        assert!(matches!(
+            h.dialogs().lock().open,
+            Some(crate::dialogs::Dialog::ImportData(_))
+        ));
+        r.invocations.extend(h.dialog_frame(vec![]).invocations);
+        std::thread::yield_now();
+    }
+    assert_eq!(r.invocations.len(), 1);
+    assert_eq!(r.invocations[0].id, "item.import");
+    h.apply(r);
+    assert_eq!(query::comp_layers(&h.stage, &comp).len(), before.len() + 1);
+    h.stage.undo(&h.author).unwrap();
+    assert_eq!(query::comp_layers(&h.stage, &comp), before);
 }

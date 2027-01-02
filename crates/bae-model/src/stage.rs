@@ -2,12 +2,14 @@
 
 use std::any::{Any, TypeId};
 use std::collections::VecDeque;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use crate::attr::AttrSpec;
 use crate::compose::PrimView;
+use crate::crossed::{Crossed, Followed};
 use crate::error::{ModelError, Result};
 use crate::event::{Change, EditNote, EventOrigin, StageEvent};
 use crate::ids::{AuthorId, SublayerId};
@@ -53,15 +55,21 @@ pub struct SubscriptionId(u64);
 
 // `Sync` so that `&Stage` can be shared across threads for parallel evaluation
 // (bae-anim / bae-render); callbacks are only ever called through `&mut Stage`.
-type Subscriber = Box<dyn FnMut(&StageEvent) + Send + Sync>;
+type Subscriber = Box<dyn FnMut(&Stage, &StageEvent) + Send + Sync>;
 
+mod paint;
 #[derive(Debug)]
 struct UndoEntry {
+    stroke: Option<Box<paint::Stroke>>,
     label: String,
     /// Edits that revert the step, in the order they must be applied.
     edits: Vec<(SublayerId, Revert)>,
     /// The group of the transactions that made it ([`Transaction::join_undo_group`]).
     group: Option<UndoGroup>,
+    /// Expressions the step rewrote only because it renamed something.
+    followed: Followed,
+    /// How many renames there had been then ([`Crossed::renames`]).
+    renames: usize,
     /// It changed nothing in the project ([`Stage::push_own_step`]).
     own: Option<OwnStep>,
 }
@@ -111,7 +119,9 @@ const JOURNAL_CHANGES: usize = 4096;
 /// strongest sublayer with an opinion wins. A prim exists on the stage when at least
 /// one sublayer has a `def` spec for it and its parent exists.
 pub struct Stage {
+    instance_id: u64,
     revision: u64,
+    shared_reader: OnceLock<Arc<Self>>,
     changes: OnceLock<VecDeque<(u64, StageEvent)>>,
     pub(crate) sublayers: FxHashMap<SublayerId, Sublayer>,
     /// Strongest first.
@@ -128,6 +138,10 @@ pub struct Stage {
     /// What the step under way changed of that.
     pub(crate) step: Vec<Change>,
     pub(crate) kept: std::sync::Mutex<Kept>,
+    pub(crate) stabilization: OnceLock<std::sync::Arc<crate::effect::stabilizer::saved::Cache>>,
+    pub(crate) crossed: Crossed,
+    /// The revision at which nothing was left to complete ([`Stage::has_parts`]).
+    pub(crate) whole_at: AtomicU64,
     /// New layers get their numbers from a look at the whole project, to compare with.
     #[cfg(test)]
     pub(crate) looks_anew: bool,
@@ -166,6 +180,12 @@ impl Default for Stage {
 static NEXT_REVISION: AtomicU64 = AtomicU64::new(1);
 
 impl Stage {
+    /// Identifies this open stage across edits, including undo and redo.
+    /// Even a fresh copy at the same revision has its own identity.
+    pub fn instance_id(&self) -> u64 {
+        self.instance_id
+    }
+
     /// Identifies this exact composed document state, including after project replacement. Two
     /// stages have the same only when one is a copy of the other as it is ([`Self::reading_copy`]).
     pub fn revision(&self) -> u64 {
@@ -181,7 +201,20 @@ impl Stage {
     /// Notes that this stage, built from the mirrors of one that was at `revision` (and with the
     /// same projects attached), is what that one was.
     pub fn is_copy_of(&mut self, revision: u64) {
+        self.shared_reader.take();
         self.revision = revision;
+    }
+
+    /// Share a read-only mirror between consumers of the same revision.
+    /// Dropping or editing the source releases its reference. In-progress
+    /// transactions cannot be shared because they still have the old revision.
+    pub fn shared_reading_copy(&self) -> Arc<Self> {
+        if self.in_step {
+            return Arc::new(self.reading_copy());
+        }
+        self.shared_reader
+            .get_or_init(|| Arc::new(self.reading_copy()))
+            .clone()
     }
 
     /// Pin this composed stage, including linked projects. Call the returned
@@ -226,6 +259,18 @@ impl Stage {
     /// version outside the bounded journal requires rebuilding the consumer.
     /// Tracking starts on the first read, so unopened projects pay no event-copy cost.
     pub fn changes_since(&self, revision: u64) -> Option<impl Iterator<Item = &StageEvent>> {
+        Some(
+            self.changes_with_revisions_since(revision)?
+                .map(|(_, event)| event),
+        )
+    }
+
+    /// The same journal with each event's preceding revision. A host can
+    /// recognize a batch even when an agent writes on a person's undo stack.
+    pub fn changes_with_revisions_since(
+        &self,
+        revision: u64,
+    ) -> Option<impl Iterator<Item = (u64, &StageEvent)>> {
         let entries = self.changes.get_or_init(VecDeque::new);
         let from = if revision == self.revision {
             entries.len()
@@ -234,7 +279,12 @@ impl Stage {
                 .iter()
                 .position(|(previous, _)| *previous == revision)?
         };
-        Some(entries.iter().skip(from).map(|(_, event)| event))
+        Some(
+            entries
+                .iter()
+                .skip(from)
+                .map(|(prev, event)| (*prev, event)),
+        )
     }
 
     /// Whether what was worked out at `revision` still holds: no change since
@@ -258,6 +308,9 @@ impl Stage {
         let layers = self.sublayers().map(|l| Sublayer::from_mirror(l.mirror()));
         let mut copy = Self::from_sublayers(layers.collect()).expect("they are a stage's");
         let attached = self.externals.iter();
+        if let Some(cache) = self.stabilization.get() {
+            let _ = copy.stabilization.set(cache.clone());
+        }
         copy.externals = attached
             .map(|(key, stage)| (key.clone(), stage.reading_copy()))
             .collect();
@@ -283,9 +336,12 @@ impl Stage {
             }
             map.insert(id, s);
         }
+        let instance_id = NEXT_REVISION.fetch_add(1, Ordering::Relaxed);
         Ok(Stage {
+            shared_reader: OnceLock::new(),
             changes: OnceLock::new(),
-            revision: NEXT_REVISION.fetch_add(1, Ordering::Relaxed),
+            instance_id,
+            revision: instance_id,
             sublayers: map,
             stack,
             edit_target,
@@ -303,6 +359,9 @@ impl Stage {
             settled: 0,
             step: Vec::new(),
             kept: Default::default(),
+            stabilization: OnceLock::new(),
+            crossed: Crossed::default(),
+            whole_at: AtomicU64::new(0),
             #[cfg(test)]
             looks_anew: false,
         })
@@ -476,7 +535,16 @@ impl Stage {
     /// thread that changed the stage; keep them cheap (queue work elsewhere).
     pub fn subscribe(
         &mut self,
-        f: impl FnMut(&StageEvent) + Send + Sync + 'static,
+        mut f: impl FnMut(&StageEvent) + Send + Sync + 'static,
+    ) -> SubscriptionId {
+        self.subscribe_with_stage(move |_, event| f(event))
+    }
+
+    /// Also expose the composed result, for registries derived from current
+    /// project data. No snapshot or writable transaction escapes the callback.
+    pub fn subscribe_with_stage(
+        &mut self,
+        f: impl FnMut(&Stage, &StageEvent) + Send + Sync + 'static,
     ) -> SubscriptionId {
         let id = SubscriptionId(self.next_subscription);
         self.next_subscription += 1;
@@ -520,10 +588,13 @@ impl Stage {
                 }
             }
         }
+        self.shared_reader.take();
         self.revision = NEXT_REVISION.fetch_add(1, Ordering::Relaxed);
-        for (_, f) in &mut self.subscribers {
-            f(&event);
+        let mut subscribers = std::mem::take(&mut self.subscribers);
+        for (_, f) in &mut subscribers {
+            f(self, &event);
         }
+        self.subscribers = subscribers;
         event
     }
 
@@ -675,22 +746,22 @@ impl Stage {
         self.transact_inner(author, label, Some(allow), f)
     }
 
-    fn transact_inner<R, E>(
-        &mut self,
-        author: &AuthorId,
-        label: &str,
-        guard: Option<&dyn Fn(&SublayerId) -> bool>,
-        f: impl FnOnce(&mut Transaction<'_>) -> std::result::Result<R, E>,
-    ) -> std::result::Result<(R, StageEvent), E>
-    where
-        E: From<ModelError>,
-    {
+    /// Run a read-only command against the current view, including a live preview.
+    /// No copies, commits, events or undo steps. Every write target is denied.
+    pub fn query<R>(&mut self, f: impl FnOnce(&mut Transaction<'_>) -> R) -> R {
+        f(&mut self.transaction(false, Some(&|_| false)))
+    }
+
+    fn transaction<'s>(
+        &'s mut self,
+        takes_over: bool,
+        guard: Option<&'s dyn Fn(&SublayerId) -> bool>,
+    ) -> Transaction<'s> {
         let target = self.edit_target.clone();
-        self.in_step = true;
-        let mut tx = Transaction {
+        Transaction {
             stage: self,
             target,
-            takes_over: author.is_user(),
+            takes_over,
             claimed: FxHashSet::default(),
             notes: Vec::new(),
             inverse: Vec::new(),
@@ -708,7 +779,21 @@ impl Stage {
             existed: Vec::new(),
             next_ae_id: None,
             transfers: Default::default(),
-        };
+        }
+    }
+
+    fn transact_inner<R, E>(
+        &mut self,
+        author: &AuthorId,
+        label: &str,
+        guard: Option<&dyn Fn(&SublayerId) -> bool>,
+        f: impl FnOnce(&mut Transaction<'_>) -> std::result::Result<R, E>,
+    ) -> std::result::Result<(R, StageEvent), E>
+    where
+        E: From<ModelError>,
+    {
+        self.in_step = true;
+        let mut tx = self.transaction(author.is_user(), guard);
         let done = f(&mut tx).and_then(|r| {
             // The step's own work, also on a locked layer it made.
             tx.allow_locked(|tx| {
@@ -769,7 +854,7 @@ impl Stage {
                 }
                 self.ref_index = None;
                 if !self.previewing {
-                    self.commit_layers(&touched, author, &format!("rollback: {label}"), &[]);
+                    self.commit_layers(&touched, author, &format!("rollback: {label}"), None, &[]);
                 }
                 self.in_step = false;
                 Err(e)
@@ -806,10 +891,13 @@ impl Stage {
         let stack = self.undo.entry(author.clone()).or_default();
         let edits = edits.into_iter().map(|e| (e.sublayer, e.op.into()));
         stack.push(UndoEntry {
+            stroke: None,
             label: label.to_owned(),
             edits: edits.collect(),
             group: None,
             own: None,
+            followed: Followed::new(),
+            renames: self.crossed.renames(),
         });
         if stack.len() > self.undo_limit {
             stack.remove(0);
@@ -828,6 +916,9 @@ impl Stage {
             edits: Vec::new(),
             group: None,
             own: Some(step),
+            stroke: None,
+            followed: Followed::new(),
+            renames: self.crossed.renames(),
         });
         if stack.len() > self.undo_limit {
             stack.remove(0);
@@ -847,18 +938,27 @@ impl Stage {
         group: Option<(UndoGroup, bool)>,
         notes: Vec<EditNote>,
     ) -> StageEvent {
-        self.commit_layers(&touched, author, label, &changes);
+        let again = match origin {
+            EventOrigin::Undo => Some("undo"),
+            EventOrigin::Redo => Some("redo"),
+            _ => None,
+        };
+        self.commit_layers(&touched, author, label, again, &changes);
         for id in &touched {
             if let Some(layer) = self.sublayers.get_mut(id) {
                 changes.extend(layer.settle_names());
             }
         }
         if !inverse.is_empty() {
-            let mut entry = UndoEntry {
+            let followed = self.note_step(&inverse);
+            let entry = UndoEntry {
+                stroke: paint::remember(self, label, &inverse),
                 label: label.to_owned(),
                 edits: inverse.into_iter().rev().collect(),
                 group: group.map(|(g, _)| g),
                 own: None,
+                followed,
+                renames: self.crossed.renames(),
             };
             let (push, clear) = match origin {
                 EventOrigin::Undo => (&mut self.redo, None),
@@ -871,8 +971,10 @@ impl Stage {
                 // first, then the earlier ones. The step keeps its name unless
                 // this transaction named it.
                 Some(last) if entry.group.is_some() && last.group == entry.group => {
-                    entry.edits.append(&mut last.edits);
-                    last.edits = entry.edits;
+                    // (In place: one click can be a command for each of hundreds of layers.)
+                    last.edits.splice(0..0, entry.edits);
+                    last.stroke = None;
+                    last.followed.extend(entry.followed);
                     if group.is_some_and(|(_, named)| named) {
                         last.label = entry.label;
                     }
@@ -905,6 +1007,7 @@ impl Stage {
         touched: &[SublayerId],
         author: &AuthorId,
         label: &str,
+        again: Option<&str>,
         changes: &[Change],
     ) {
         if touched.is_empty() {
@@ -924,7 +1027,16 @@ impl Stage {
             }
             format!("{:x}", h.finish())
         };
-        let message = serde_json::json!({ "author": author, "label": label, "at": at }).to_string();
+        let mut message = serde_json::json!({ "author": author, "label": label, "at": at });
+        if paint::brush(label) {
+            message["paint"] = true.into();
+        }
+        // (Undo and Redo have the label of the step, which can be an agent's: this one is the
+        // user's own.)
+        if let Some(again) = again {
+            message["again"] = again.into();
+        }
+        let message = message.to_string();
         for id in touched {
             if let Some(layer) = self.sublayers.get(id) {
                 layer.commit(&message);
@@ -982,8 +1094,17 @@ impl Stage {
         let steps = self.undo.get_mut(author)?;
         let ours: Vec<UndoEntry> = steps.extract_if(.., |s| s.group == Some(group)).collect();
         let label = ours.first()?.label.clone();
-        let edits = ours.into_iter().rev().flat_map(|s| s.edits);
-        let (_, changes, touched) = self.revert(edits);
+        let mut changes = Vec::new();
+        let mut touched = Vec::new();
+        for entry in ours.iter().rev() {
+            let (_, changed, layers) = self.revert(entry);
+            changes.extend(changed);
+            for layer in layers {
+                if !touched.contains(&layer) {
+                    touched.push(layer);
+                }
+            }
+        }
         let (origin, none) = (EventOrigin::Undo, Vec::new());
         Some(self.finish(
             author,
@@ -995,6 +1116,24 @@ impl Stage {
             None,
             Vec::new(),
         ))
+    }
+
+    /// The group of the step [`Stage::undo`] would revert.
+    pub fn undo_group(&self, author: &AuthorId) -> Option<UndoGroup> {
+        self.undo.get(author)?.last()?.group
+    }
+
+    /// The step `author` just undid cannot be redone: it was one that was cancelled while it
+    /// was still going on (a dialog).
+    pub fn forget_undone(&mut self, author: &AuthorId) {
+        if let Some(redo) = self.redo.get_mut(author) {
+            redo.pop();
+        }
+    }
+
+    /// Whether more than one has made steps here: a person and an agent.
+    pub(crate) fn has_several_authors(&self) -> bool {
+        self.undo.len() > 1
     }
 
     pub fn can_undo(&self, author: &AuthorId) -> bool {
@@ -1041,7 +1180,7 @@ impl Stage {
             true => (&mut self.undo, &mut self.redo),
             false => (&mut self.redo, &mut self.undo),
         };
-        let entry = loop {
+        let mut entry = loop {
             let entry = from.get_mut(author)?.pop()?;
             let Some(step) = entry.own.clone() else {
                 break entry;
@@ -1057,7 +1196,10 @@ impl Stage {
                 }));
             }
         };
-        let (inverse, changes, touched) = self.revert(entry.edits);
+        if undo && let Some(edits) = entry.spare(self) {
+            entry.edits = edits;
+        }
+        let (inverse, changes, touched) = self.revert(&entry);
         Some(self.finish(
             author,
             &entry.label,
@@ -1074,18 +1216,42 @@ impl Stage {
     #[allow(clippy::type_complexity)]
     fn revert(
         &mut self,
-        edits: impl IntoIterator<Item = (SublayerId, Revert)>,
+        entry: &UndoEntry,
     ) -> (Vec<(SublayerId, Revert)>, Vec<Change>, Vec<SublayerId>) {
+        let names = self.names_given_back(&entry.edits);
         let mut inverse = Vec::new();
         let mut changes = Vec::new();
         let mut touched: Vec<SublayerId> = Vec::new();
         let mut emptied = FxHashMap::<SublayerId, FxHashSet<PrimPath>>::default();
-        for (sublayer, edit) in edits {
-            let Some(layer) = self.sublayers.get_mut(&sublayer) else {
+        for (sublayer, edit) in &entry.edits {
+            let theirs = self.theirs_with_old_names(sublayer, edit, &entry.followed, &names);
+            let Some(layer) = self.sublayers.get_mut(sublayer) else {
                 continue;
             };
             let emptied = (self.names_apart).then(|| emptied.entry(sublayer.clone()).or_default());
-            if let Ok((back, changed)) = layer.revert(&edit, emptied) {
+            let done = match theirs {
+                Some(op) => layer.apply_edit(&op),
+                None => layer.revert(edit, emptied),
+            };
+            if let Ok((back, changed)) = done {
+                changes.extend(changed);
+                if !touched.contains(sublayer) {
+                    touched.push(sublayer.clone());
+                }
+                inverse.push((sublayer.clone(), back));
+            }
+        }
+        // (Whether an expression works is asked of the project as it is by now.)
+        self.note_change(&changes);
+        if changes
+            .iter()
+            .any(|c| !matches!(c, Change::AttrChanged { .. }))
+        {
+            self.ref_index = None;
+        }
+        for (sublayer, op) in self.after_taking_back(&entry.edits, &names, entry.renames) {
+            let layer = self.sublayers.get_mut(&sublayer).expect("it says so");
+            if let Ok((back, changed)) = layer.apply_edit(&op) {
                 changes.extend(changed);
                 if !touched.contains(&sublayer) {
                     touched.push(sublayer.clone());
@@ -1102,24 +1268,30 @@ impl Stage {
     /// another name closed the project before they could join them (see
     /// [`Stage::join_left_twins`]).
     pub fn has_twins(&self) -> bool {
-        self.sublayers.values().any(Sublayer::has_twins)
+        self.sublayers.values().any(Sublayer::has_twins) || self.has_parts() || self.has_crossed()
     }
 
     /// Joins folders, and opinions on a prim, that there are twice in a
     /// sublayer: until then what is in one of them is in no comp and on no
     /// layer. Their makers' computers do that when they get the other's; this
     /// is for a while later, by anybody who may edit. Several may do it at once.
+    /// Likewise what an older version of BAE left half said ([`Stage::made_whole`]), and
+    /// expressions that somebody's rename crossed ([`crate::crossed`]).
     pub fn join_left_twins(&mut self) -> Option<StageEvent> {
         self.end_preview();
-        let (mut changes, mut sublayers) = (Vec::new(), Vec::new());
+        let mut sublayers = Vec::new();
+        let mut changes = self.mend_left(&mut sublayers);
         for id in self.layer_stack().to_vec() {
             let layer = self.sublayers.get_mut(&id).expect("in the stack");
             let joined = layer.join_left_twins();
             if !joined.is_empty() {
-                sublayers.push(id);
                 changes.extend(joined);
+                if !sublayers.contains(&id) {
+                    sublayers.push(id);
+                }
             }
         }
+        changes.extend(self.fill_parts(&mut sublayers));
         (!changes.is_empty()).then(|| {
             self.publish(StageEvent {
                 origin: EventOrigin::Remote,
@@ -1131,6 +1303,17 @@ impl Stage {
         })
     }
 
+    /// Install a decoded snapshot only if the live layer still needs its
+    /// baseline. Otherwise the caller imports the original normally.
+    pub fn import_baseline(&mut self, next: Sublayer) -> Result<Option<StageEvent>> {
+        let id = next.id().clone();
+        let Some(layer) = self.sublayers.get_mut(&id) else {
+            return Ok(None);
+        };
+        let changes = layer.install(next)?;
+        Ok(changes.map(|c| self.imported(&id, None, c)))
+    }
+
     /// Import updates (or a snapshot) for one sublayer from a collaborator.
     /// Import several update blobs for one sublayer in one go: the mirror is rebuilt
     /// once and one event is emitted (use this for bursts of small hub updates).
@@ -1139,19 +1322,21 @@ impl Stage {
         sublayer: &SublayerId,
         blobs: &[Vec<u8>],
     ) -> Result<StageEvent> {
+        if self.previewing
+            && let Some(layer) = self.sublayers.get_mut(sublayer)
+            && layer.preview_edition().is_some()
+            && let Some(changes) = layer.replace_baseline(blobs)?
+        {
+            return Ok(self.imported(sublayer, None, changes));
+        }
         self.end_preview();
+        let before = self.before_import(sublayer);
         let layer = self
             .sublayers
             .get_mut(sublayer)
             .ok_or_else(|| ModelError::UnknownSublayer(sublayer.clone()))?;
         let changes = layer.import_batch(blobs)?;
-        Ok(self.publish(StageEvent {
-            origin: EventOrigin::Remote,
-            author: None,
-            sublayers: vec![sublayer.clone()],
-            changes,
-            notes: Vec::new(),
-        }))
+        Ok(self.imported(sublayer, before, changes))
     }
 
     /// Moves a stage built from mirrors ([`crate::Sublayer::from_mirror`],
@@ -1175,19 +1360,44 @@ impl Stage {
     }
 
     pub fn import_updates(&mut self, sublayer: &SublayerId, bytes: &[u8]) -> Result<StageEvent> {
+        if self.previewing
+            && let Some(layer) = self.sublayers.get_mut(sublayer)
+            && layer.preview_edition().is_some()
+            && let Some(changes) = layer.replace_baseline(&[bytes])?
+        {
+            return Ok(self.imported(sublayer, None, changes));
+        }
         self.end_preview();
+        let before = self.before_import(sublayer);
         let layer = self
             .sublayers
             .get_mut(sublayer)
             .ok_or_else(|| ModelError::UnknownSublayer(sublayer.clone()))?;
         let changes = layer.import(bytes)?;
-        Ok(self.publish(StageEvent {
+        Ok(self.imported(sublayer, before, changes))
+    }
+
+    /// `changes` came into `sublayer`, which was at `before` ([`Stage::before_import`]).
+    fn imported(
+        &mut self,
+        sublayer: &SublayerId,
+        before: Option<loro::VersionVector>,
+        mut changes: Vec<Change>,
+    ) -> StageEvent {
+        if let Some(vv) = &before {
+            self.mend(sublayer, vv, &mut changes);
+        }
+        let mut event = self.publish(StageEvent {
             origin: EventOrigin::Remote,
             author: None,
             sublayers: vec![sublayer.clone()],
             changes,
             notes: Vec::new(),
-        }))
+        });
+        if let Some(before) = before {
+            self.mend_crossed(&before, &mut event);
+        }
+        event
     }
 }
 
@@ -1463,6 +1673,11 @@ impl Transaction<'_> {
         self.undo_group = Some(group);
     }
 
+    /// The group it is part of ([`Transaction::join_undo_group`]).
+    pub fn undo_group(&self) -> Option<UndoGroup> {
+        self.undo_group
+    }
+
     /// Name the undo step (instead of the label the transaction started
     /// with); in a group, the name of the whole step.
     pub fn set_undo_label(&mut self, label: impl Into<String>) {
@@ -1507,6 +1722,12 @@ impl Transaction<'_> {
             .expect("stored by its type")
     }
 
+    /// Whether the project had the prim already when this step made an entry for it: a
+    /// [`Change::PrimCreated`] of what was there, in another sublayer.
+    pub fn was_there(&self, path: &PrimPath) -> bool {
+        self.existed.contains(path)
+    }
+
     /// Sublayer that [`Transaction::apply`] writes to.
     pub fn target(&self) -> &SublayerId {
         &self.target
@@ -1531,6 +1752,7 @@ impl Transaction<'_> {
     /// `target` decide (and records fingerprints when `target` is one).
     pub fn apply_edit_to(&mut self, target: &SublayerId, op: Op) -> Result<()> {
         let target = target.clone();
+        let op = self.within_limits(&target, op);
         if let Some((path, attr)) = edited_attr(&op)
             && (self.takes_over || target.is_agent_proposal())
             && self.claimed.insert((path.clone(), attr.to_owned()))
@@ -1543,7 +1765,62 @@ impl Transaction<'_> {
                 self.record_cover(&target, &path, &attr)?;
             }
         }
-        self.apply_to(&target, op)
+        // (A whole attribute, given or taken back, needs nothing of what is below.)
+        let of = edited_attr(&op).filter(|_| !matches!(op, Op::SetAttr { .. }));
+        let Some((path, attr)) = of.map(|(p, a)| (p.clone(), a.to_owned())) else {
+            return self.apply_to(&target, op);
+        };
+        let new_value = matches!(op, Op::SetValue { .. });
+        if !self.begin_as_shown(&target, &path, &attr, new_value)? {
+            return self.apply_to(&target, op);
+        }
+        self.apply_to(&target, op)?;
+        if self.says(&target, &path, &attr).is_none() {
+            // The last of it was taken away: that there is nothing.
+            let spec = Some(AttrSpec::nothing());
+            self.apply_to(&target, Op::SetAttr { path, attr, spec })?;
+        }
+        Ok(())
+    }
+
+    /// What `sublayer` itself says about the attribute.
+    fn says(&self, sublayer: &SublayerId, path: &PrimPath, attr: &str) -> Option<&AttrSpec> {
+        self.stage.sublayers.get(sublayer)?.attr(path, attr)
+    }
+
+    /// An edit of a part of what a weaker sublayer says about the attribute (one
+    /// keyframe, the expression over a value) is an edit of all of it: what
+    /// `target` says takes its place as a whole. So it begins with that, less the value when
+    /// that is what is set (`new_value`): a long text or a mesh would be in the document's
+    /// history once more for nothing. Whether something is said below.
+    fn begin_as_shown(
+        &mut self,
+        target: &SublayerId,
+        path: &PrimPath,
+        attr: &str,
+        new_value: bool,
+    ) -> Result<bool> {
+        let stack = self.stage.layer_stack().iter();
+        let mut below = stack.skip_while(|id| *id != target).skip(1);
+        let below = below.find_map(|id| self.says(id, path, attr));
+        let begin = match self.says(target, path, attr) {
+            Some(own) if own.is_nothing() => Some(None),
+            Some(_) => self.stage.made_whole(target, path, attr).map(Some),
+            None => below.filter(|b| !b.is_nothing()).cloned().map(Some),
+        };
+        let below = below.is_some();
+        if let Some(mut spec) = begin {
+            self.ensure_spec_in(target, path)?;
+            if let Some(shown) = spec.as_mut().filter(|_| new_value) {
+                shown.value = None;
+            }
+            // (Of what has only a value, nothing is left to begin with.)
+            if spec.as_ref().is_none_or(|shown| !shown.is_empty()) {
+                let (path, attr) = (path.clone(), attr.to_owned());
+                self.apply_to(target, Op::SetAttr { path, attr, spec })?;
+            }
+        }
+        Ok(below)
     }
 
     /// When `proposal` has no opinion on `path`.`attr` yet: the fingerprint
@@ -1593,6 +1870,13 @@ impl Transaction<'_> {
         self.notes.push(note);
     }
 
+    /// [`Self::note`], if it was not said yet.
+    pub(crate) fn note_once(&mut self, note: EditNote) {
+        if !self.notes.contains(&note) {
+            self.notes.push(note);
+        }
+    }
+
     /// Before a person edits `attr` of `path` in `target`: when sublayers
     /// stronger than `target` decide it and all of them are agents'
     /// proposals, the strongest proposal's opinion (what the person sees)
@@ -1636,7 +1920,9 @@ impl Transaction<'_> {
             .get(&strongest)
             .and_then(|l| l.spec(path))
             .and_then(|spec| spec.attrs.get(attr))
+            .filter(|spec| !spec.is_nothing())
             .cloned();
+        let spec = self.stage.made_whole(&strongest, path, attr).or(spec);
         self.ensure_spec_in(target, path)?;
         self.apply_to(
             target,

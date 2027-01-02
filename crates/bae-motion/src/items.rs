@@ -45,15 +45,20 @@ fn is_folder(stage: &Stage, path: &PrimPath) -> bool {
 }
 
 /// `items` without those in a folder that is one of them, too: they go with it.
-fn outermost(items: &[PrimPath]) -> Vec<PrimPath> {
-    let with_its_folder = |i: &PrimPath| i.ancestors().any(|a| a != *i && items.contains(&a));
-    let mut out: Vec<PrimPath> = Vec::new();
-    for i in items {
-        if !with_its_folder(i) && !out.contains(i) {
-            out.push(i.clone());
-        }
-    }
-    out
+pub(crate) fn outermost(items: &[PrimPath]) -> Vec<PrimPath> {
+    let selected: HashSet<_> = items.iter().map(PrimPath::as_str).collect();
+    let mut seen = HashSet::new();
+    items
+        .iter()
+        .filter(|item| {
+            seen.insert(item.as_str())
+                && !item
+                    .self_and_ancestors()
+                    .skip(1)
+                    .any(|p| selected.contains(p))
+        })
+        .cloned()
+        .collect()
 }
 
 /// An item on the clipboard: where it was and everything it holds, composed.
@@ -193,6 +198,7 @@ pub struct ItemsOutput {
 
 impl Command for DuplicateItems {
     type Params = DuplicateItemsParams;
+    bae_model::read_command_params!(DuplicateItemsParams { items });
     type Output = ItemsOutput;
     const ID: &'static str = "item.duplicate";
     const TITLE: &'static str = "Duplicate";
@@ -232,6 +238,7 @@ pub struct PasteItemsParams {
 
 impl Command for PasteItems {
     type Params = PasteItemsParams;
+    bae_model::read_command_params!(PasteItemsParams { items, folder = default });
     type Output = ItemsOutput;
     const ID: &'static str = "item.paste";
     const TITLE: &'static str = "Paste";

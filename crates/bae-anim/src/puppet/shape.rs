@@ -169,8 +169,15 @@ impl Mask {
         Value::FloatList(f)
     }
 
-    /// The cells inside `outline`, of a layer that spans `min .. max`.
-    fn from_outline(outline: &[DVec2], [min, max]: [DVec2; 2]) -> Mask {
+    /// AE stores the outline in layer pixels. Rasterizing against the
+    /// destination layer would clip a pasted shape or change its resolution.
+    fn from_outline(outline: &[DVec2]) -> Mask {
+        let (mut min, mut max) = (DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY));
+        for &p in outline {
+            min = min.min(p);
+            max = max.max(p);
+        }
+        let (min, max) = (min.floor(), max.ceil());
         let size = (max - min).max(DVec2::ONE);
         let step = (size.max_element() / TRACE_CELLS).max(1.0);
         let (cols, rows) = (
@@ -232,17 +239,25 @@ impl Mask {
 
     /// The mask grown by `grow` pixels, to whole cells, with the room it takes.
     pub fn grown(&self, grow: f64) -> Mask {
-        let by = (grow / self.step).ceil();
-        if by.is_nan() || by <= 0.0 {
+        if !grow.is_finite() || grow == 0.0 {
             return self.clone();
         }
-        let room = by as usize + 1;
-        let (cols, rows) = (self.cols + 2 * room, self.rows + 2 * room);
-        // The squares of how far the closest cell inside is: in each cell's
-        // row, then over all rows.
-        let mut away = vec![(cols * cols + rows * rows) as f64; cols * rows];
+        // Keep the padding within trace resolution even at AE's maximum
+        // on a tiny source. Combine occupied cells instead of dropping thin parts.
+        let shrink = grow < 0.;
+        let stride = (grow / (0.5 * TRACE_CELLS) / self.step).ceil().max(1.) as usize;
+        let step = self.step * stride as f64;
+        let by = (grow.abs() / step).ceil();
+        let room = if shrink { 1 } else { by as usize + 1 };
+        let cols = self.cols.div_ceil(stride) + 2 * room;
+        let rows = self.rows.div_ceil(stride) + 2 * room;
+        // Distance to the nearest occupied cell, or for erosion to the
+        // nearest empty cell, including the space just outside the image.
+        let far = (cols * cols + rows * rows) as f64;
+        let mut away = vec![if shrink { 0. } else { far }; cols * rows];
         for i in (0..self.on.len()).filter(|i| self.on[*i]) {
-            away[(i / self.cols + room) * cols + i % self.cols + room] = 0.0;
+            let at = (i / self.cols / stride + room) * cols + i % self.cols / stride + room;
+            away[at] = if shrink { far } else { 0. };
         }
         away.chunks_exact_mut(cols).for_each(nearest);
         let mut column = vec![0.0; rows];
@@ -256,11 +271,11 @@ impl Mask {
             }
         }
         Mask {
-            origin: self.origin - room as f64 * self.step,
-            step: self.step,
+            origin: self.origin - room as f64 * step,
+            step,
             cols,
             rows,
-            on: away.into_iter().map(|d| d <= by * by).collect(),
+            on: away.into_iter().map(|d| (d <= by * by) != shrink).collect(),
         }
     }
 }
@@ -296,7 +311,53 @@ fn nearest(f: &mut [f64]) {
 
 /// How far (layer pixels) a mesh reaches past the outline, by its Expansion.
 pub fn reach(expansion: f64, legacy: bool) -> f64 {
-    expansion.max(0.0) * if legacy { 1.0 } else { 1.5 }
+    expansion.clamp(-2000., 2000.) * if legacy { 1.0 } else { 1.5 }
+}
+
+/// The two engine controls are independent. Older BAE documents used
+/// 35 triangles per unit, including a fractional density for Legacy.
+#[derive(Clone, Copy, Debug)]
+pub struct MeshSize {
+    target: f64,
+    original: bool,
+}
+
+impl MeshSize {
+    pub fn new(legacy: bool, density: f64, triangles: Option<f64>) -> Self {
+        // Pre-0.2.16 BAE projects have no independent triangle count.
+        // Their pin animation depends on the exact original tessellation.
+        let Some(count) = triangles else {
+            return Self::original(density);
+        };
+        if legacy {
+            return Self {
+                target: count.clamp(2., 1500.),
+                original: false,
+            };
+        }
+        // AE 26.2.1, 200-by-200 opaque square, expansion 3. Interpolate
+        // between measurements. The first three measured meshes are identical.
+        const COUNTS: [f64; 13] = [
+            9., 9., 9., 9., 9., 10., 11., 14., 18., 61., 208., 362., 2027.,
+        ];
+        let d = density.clamp(0., 12.);
+        let i = (d as usize).min(11);
+        Self {
+            target: COUNTS[i] + (COUNTS[i + 1] - COUNTS[i]) * (d - i as f64),
+            original: false,
+        }
+    }
+
+    fn original(density: f64) -> Self {
+        Self {
+            target: BY_DENSITY * density.clamp(0.1, MOST_TRIANGLES / BY_DENSITY),
+            original: true,
+        }
+    }
+
+    fn cell(self, area: f64) -> f64 {
+        (2.0 * area.max(1.0) / self.target).sqrt().max(2.0)
+    }
 }
 
 /// The Puppet mesh of a layer whose content spans `bounds` (layer pixels):
@@ -304,11 +365,22 @@ pub fn reach(expansion: f64, legacy: bool) -> f64 {
 /// is one, else a grid over the bounds, either grown by `grow` pixels
 /// ([`reach`]).
 pub fn mesh_of(outlines: Option<&Value>, bounds: [DVec2; 2], grow: f64, density: f64) -> Mesh {
+    mesh_for(outlines, bounds, grow, MeshSize::original(density))
+}
+
+/// Build the same mesh for display, deformation and export.
+pub fn mesh_for(
+    outlines: Option<&Value>,
+    bounds: [DVec2; 2],
+    grow: f64,
+    mut size: MeshSize,
+) -> Mesh {
     let mut parts = match outlines {
         // From AE, as it keeps them.
         Some(Value::Bytes(b)) => outlines_of_ae(b)
             .iter()
-            .map(|o| Mask::from_outline(o, bounds))
+            .filter(|o| o.len() >= 3 && o.iter().all(|p| p.is_finite()))
+            .map(|o| Mask::from_outline(o))
             .filter(|m| m.area() > 0.0)
             .collect(),
         Some(v) => match Mask::from_value(v) {
@@ -321,13 +393,19 @@ pub fn mesh_of(outlines: Option<&Value>, bounds: [DVec2; 2], grow: f64, density:
         None => vec![],
     };
     if parts.is_empty() {
-        return grid(bounds[0] - grow, bounds[1] + grow, density);
+        return grid_at(bounds[0] - grow, bounds[1] + grow, size);
     }
     // Each has its triangles, as in AE, as long as there are not too many.
-    let density = density.min(MOST_TRIANGLES / BY_DENSITY / parts.len() as f64);
+    let limit = if size.original {
+        // Preserve the order of the old density cap and multiplication.
+        BY_DENSITY * (MOST_TRIANGLES / BY_DENSITY / parts.len() as f64).max(0.1)
+    } else {
+        MOST_TRIANGLES / parts.len() as f64
+    };
+    size.target = size.target.min(limit);
     let mut out = Mesh::default();
     for part in &mut parts {
-        let mesh = traced(density, &part.grown(grow));
+        let mesh = traced_at(size, &part.grown(grow));
         let from = out.rest.len() as u32;
         out.rest.extend(mesh.rest);
         let tris = mesh.tris.iter().map(|t| t.map(|v| v + from));
@@ -338,22 +416,39 @@ pub fn mesh_of(outlines: Option<&Value>, bounds: [DVec2; 2], grow: f64, density:
 
 /// A grid of about `35 × density` triangles over `min .. max`.
 pub fn grid(min: DVec2, max: DVec2, density: f64) -> Mesh {
+    grid_at(min, max, MeshSize::original(density))
+}
+
+fn grid_at(min: DVec2, max: DVec2, budget: MeshSize) -> Mesh {
+    if min.x >= max.x || min.y >= max.y {
+        return Mesh::default();
+    }
     let size = (max - min).max(DVec2::ONE);
-    build(min, max, cell_for(size.x * size.y, density), |_| true)
+    build(
+        min,
+        max,
+        budget.cell(size.x * size.y),
+        budget.original,
+        |_| true,
+    )
 }
 
 /// The mesh over the shape `mask` traces: about `35 × density` triangles over
 /// its area, triangles kept where the shape is.
 pub fn traced(density: f64, mask: &Mask) -> Mesh {
+    traced_at(MeshSize::original(density), mask)
+}
+
+fn traced_at(budget: MeshSize, mask: &Mask) -> Mesh {
     let Some([min, max]) = mask.extent() else {
         return Mesh::default();
     };
-    let cell = cell_for(mask.area(), density);
-    let mut mesh = build(min, max, cell, |t| met(mask, t));
+    let cell = budget.cell(mask.area());
+    let mut mesh = build(min, max, cell, budget.original, |t| met(mask, t));
     hug(&mut mesh, mask);
     // What is thinner than the triangles slips between them.
     if mask.sticks_out(&mesh) {
-        mesh = build(min, max, cell, |t| {
+        mesh = build(min, max, cell, budget.original, |t| {
             met(mask, t) || mask.cells_in(t).any(|i| mask.on[i])
         });
     }
@@ -416,10 +511,17 @@ fn hug(mesh: &mut Mesh, mask: &Mask) {
 
 /// Grid triangles of side `cell` over `min .. max` that `keep` accepts,
 /// with only the vertices they use.
-fn build(min: DVec2, max: DVec2, cell: f64, keep: impl Fn([DVec2; 3]) -> bool) -> Mesh {
+fn build(
+    min: DVec2,
+    max: DVec2,
+    cell: f64,
+    original: bool,
+    keep: impl Fn([DVec2; 3]) -> bool,
+) -> Mesh {
     let size = (max - min).max(DVec2::ONE);
-    let cols = ((size.x / cell).ceil() as usize).clamp(1, 200);
-    let rows = ((size.y / cell).ceil() as usize).clamp(1, 200);
+    let count = |n: f64| (if original { n.ceil() } else { n.round() } as usize).clamp(1, 200);
+    let cols = count(size.x / cell);
+    let rows = count(size.y / cell);
     let step = size / DVec2::new(cols as f64, rows as f64);
     let grid: Vec<DVec2> = (0..=rows)
         .flat_map(|j| (0..=cols).map(move |i| (i, j)))
@@ -452,13 +554,19 @@ fn build(min: DVec2, max: DVec2, cell: f64, keep: impl Fn([DVec2; 3]) -> bool) -
             }
         }
     }
+    // Quantization is most visible on a coarse grid. Split a face in
+    // three to get intermediate counts without cracks on shared edges.
+    if !original && cols * rows <= 16 {
+        let target = (size.x * size.y / (cell * cell) + 1e-8).floor() as usize;
+        for i in 0..target.saturating_sub(cols * rows).min(tris.len()) {
+            let [a, b, c] = tris[i];
+            let v = rest.len() as u32;
+            rest.push((rest[a as usize] + rest[b as usize] + rest[c as usize]) / 3.0);
+            tris[i] = [a, b, v];
+            tris.extend([[b, c, v], [c, a, v]]);
+        }
+    }
     Mesh { rest, tris }
-}
-
-/// The cell side giving about `35 × density` triangles over `area`.
-fn cell_for(area: f64, density: f64) -> f64 {
-    let triangles = BY_DENSITY * density.clamp(0.1, MOST_TRIANGLES / BY_DENSITY);
-    (2.0 * area.max(1.0) / triangles).sqrt().max(2.0)
 }
 
 #[cfg(test)]
@@ -478,6 +586,28 @@ mod tests {
                 .flat_map(|r| r.bytes())
                 .map(|b| b == b'#')
                 .collect(),
+        }
+    }
+
+    #[test]
+    fn puppet_expansion_covers_ae_limits_and_erodes_at_negative_values() {
+        let square = mask(&["#####"; 5]);
+        assert_eq!(square.grown(-1.).area(), 9.);
+        assert_eq!(square.grown(-2.).area(), 1.);
+        assert_eq!(square.grown(-2000.).area(), 0.);
+        assert!(
+            mesh_of(None, [DVec2::ZERO, DVec2::splat(5.)], -3., 10.)
+                .tris
+                .is_empty()
+        );
+        for legacy in [true, false] {
+            let limit = if legacy { 2000. } else { 3000. };
+            assert_eq!(reach(-2001., legacy), -limit);
+            assert_eq!(reach(2000., legacy), limit);
+            let wide = square.grown(limit);
+            assert!(wide.cols <= 520 && wide.rows <= 520);
+            assert!(wide.at(DVec2::new(-limit + wide.step, 1.)));
+            assert!(!wide.at(DVec2::splat(-limit)));
         }
     }
 
@@ -620,7 +750,11 @@ mod tests {
             }
         }
         let bounds = [DVec2::ZERO, DVec2::new(100.0, 60.0)];
-        let mesh = mesh_of(Some(&Value::Bytes(data)), bounds, 0.0, 10.0);
+        let outlines = Value::Bytes(data.into());
+        let mesh = mesh_of(Some(&outlines), bounds, 0.0, 10.0);
+        let copied = mesh_of(Some(&outlines), [DVec2::ZERO, DVec2::splat(18.)], 0.0, 10.0);
+        assert_eq!(copied.rest, mesh.rest);
+        assert_eq!(copied.tris, mesh.tris);
         let in_one = |p: &DVec2, left: f64| {
             p.x > left - 2.0 && p.x < left + 32.0 && (p.x - left) / 30.0 + p.y / 60.0 < 1.1
         };

@@ -11,7 +11,7 @@ type Stamp = Option<(SystemTime, u64)>;
 type Code = Arc<Result<Vec<u8>, String>>;
 
 pub struct PanelProgram {
-    path: PathBuf,
+    pub(crate) path: PathBuf,
     code: Mutex<Option<(Stamp, Code)>>,
     compiling: AtomicBool,
 }
@@ -74,7 +74,7 @@ impl PanelProgram {
     /// The panel file's path and text (the native engine reads it each
     /// time a panel opens; JSXBIN stays JSXBIN).
     pub(crate) fn source(&self) -> Result<(String, String), String> {
-        let source = std::fs::read_to_string(&self.path).map_err(|e| e.to_string())?;
+        let source = crate::read_file(&self.path).map_err(|e| e.to_string())?;
         Ok((self.path.to_string_lossy().into_owned(), source))
     }
 
@@ -84,7 +84,7 @@ impl PanelProgram {
             // when the panel opens.
             return Ok(Vec::new());
         }
-        let source = std::fs::read_to_string(&self.path).map_err(|e| e.to_string())?;
+        let source = crate::read_file(&self.path).map_err(|e| e.to_string())?;
         let mut source = super::engine::panel_source(&source)?;
         source.push('\0');
         let rt = Runtime::new().map_err(|e| e.to_string())?;

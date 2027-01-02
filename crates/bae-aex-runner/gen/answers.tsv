@@ -1,0 +1,154 @@
+# What reading the code says of an answer that is there but not whole: owner (or group), name (`*`: all of the owner's), kind, what it is.
+# pretends: says that it is done, and is not. nothing: the same, and nothing is lost by it. part: some of it. other: not what AE says. none: not there.
+AEGP Register Suite	AEGP_RegisterCommandHook	part	通用插件和已选命令的效果插件均通过各自进程执行回调，未启动的效果菜单用登记时状态
+AEGP Register Suite	AEGP_RegisterUpdateMenuHook	part	通用插件和已选命令的效果插件均通过各自进程执行回调，未启动的效果菜单用登记时状态
+AEGP Register Suite	AEGP_RegisterArtisan	none	正常登记返回 515。只为提供套件启动的副本跳过重复登记，返回 0 并记日志
+AEGP Register Suite	AEGP_RegisterInteractiveArtisan	none	正常登记返回 515。只为提供套件启动的副本跳过重复登记，返回 0 并记日志
+AEGP Register Suite	AEGP_RegisterIO	part	第 6 版保存通用插件登记的格式和回调，同签名按次序区分，独立进程可核验文件。仅报扩展名的考官在 AE 中未被调用，BAE 仍收。第 7、8 版和无效计数只返回成功并记日志，不发布格式。
+AEGP File Import Manager Suite	AEGP_RegisterImportFlavor	none	尚不支持这种导入登记，清零输出编号，返回 515 并记录函数名
+AEGP File Import Manager Suite	AEGP_RegisterImportFlavorFileTypes	none	未接入这种登记，返回 515 并记录函数名
+AEGP File Import Manager Suite	AEGP_RegisterImportFlavorImportCallbacks	none	未接入这种登记，返回 515 并记录函数名
+AEGP Register Suite	AEGP_RegisterTracker	none	未接入这种登记，返回 515 并记录函数名
+AEGP Register Suite	AEGP_RegisterVersionHook	none	AE 26.2.1 第 6 版返回 20，未调用钩子。BAE 同样返回 20 并记录函数名
+AEGP Register Suite	AEGP_RegisterAboutStringHook	none	AE 26.2.1 第 6 版返回 20，未调用钩子。BAE 正常启动同样返回 20。只为提供套件启动的副本跳过重复登记，返回 0 并记日志
+AEGP Register Suite	AEGP_RegisterAboutHook	none	AE 26.2.1 第 6 版返回 20，未调用钩子。BAE 同样返回 20 并记录函数名
+AEGP Register Suite	AEGP_RegisterPresetLocalizationString	none	未接入这种登记，返回 515 并记录函数名
+AEGP Register Suite	AEGP_RegisterIdleHook	part	效果自己登记的、常驻的通用插件登记的都会跑；只为借接口而启动的通用插件不跑
+AEGP Command Suite	AEGP_InsertMenuCommand	part	效果和通用插件均按指定菜单和位置插入，效果首次选择命令再启动常驻进程
+AEGP Workspace Panel Suite	AEGP_RegisterCreatePanelHook	part	通用插件的面板是浮在 BAE 上面的窗口，不能停靠；效果自己登记的不显示（日志说一次）
+AEGP Utility Suite	AEGP_StartQuietErrors	nothing	插件进程本来就不弹错误框
+AEGP Utility Suite	AEGP_EndQuietErrors	nothing	插件进程本来就不弹错误框
+AEGP Utility Suite	AEGP_PaintPalSetForeColor	part	非渲染命令把颜色传给绘画与字符面板。文字走现有样式命令，插件内立即读回。多进程读回待核
+AEGP Utility Suite	AEGP_PaintPalSetBackColor	part	非渲染命令把颜色传给绘画与字符面板。文字走现有样式命令，插件内立即读回。多进程读回待核
+AEGP Utility Suite	AEGP_CharPalSetFillColor	part	非渲染命令把颜色传给绘画与字符面板。文字走现有样式命令，插件内立即读回。多进程读回待核
+AEGP Utility Suite	AEGP_CharPalSetStrokeColor	part	非渲染命令把颜色传给绘画与字符面板。文字走现有样式命令，插件内立即读回。多进程读回待核
+AEGP Utility Suite	AEGP_ShowHideAllFloaters	none	没有统一切换浮动调色板的入口，返回 515 并记录函数名，不改变工作区面板
+AEGP Utility Suite	AEGP_UpdateFontList	nothing	BAE 自己会看到新装的字体
+AEGP Memory Suite	AEGP_SetMemReportingOn	part	开关助手进程退出时的泄漏报告，在结束钩子之后才统计。AE 的报错时机待测
+AEGP Memory Suite	AEGP_GetMemStats	part	默认读取为 0 块、0 字节。打开报告后按插件和当前大小统计存活句柄，开启时的 AE 返回未测
+PF AE Adv App Suite	PF_InfoDrawText	part	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对
+PF AE Adv App Suite	PF_InfoDrawColor	part	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对
+PF AE Adv App Suite	PF_InfoDrawText3	part	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对
+PF AE Adv App Suite	PF_InfoDrawText3Plus	part	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对
+PF AE Adv App Suite	PF_AppendInfoText	part	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对
+PF AE Adv App Suite	PF_SetProjectDirty	part	工程变化随命令保存；插件仅调用此项时未单独标脏
+PF AE Adv App Suite	PF_RefreshAllWindows	part	面板事件返回时合并刷新，绘制控件时不重复请求。其他命令通过渲染窗口通道通知，未连接界面时不刷新
+PF AE Adv App Suite	PF_SaveBackgroundState	part	按线程配对保存嵌套窗口，隐藏窗口也单独占位。没有可见宿主时保留兼容答复并记名
+PF AE Adv App Suite	PF_ForceForeground	part	请求系统激活 BAE。系统拒绝或没有可见宿主时保留兼容答复并记名
+PF AE Adv App Suite	PF_RestoreBackgroundState	part	只在本次请求激活的宿主仍在前台时交还焦点，用户已切换或窗口已关闭时不动
+PF AE Adv App Suite	PF_SaveProject	part	交互与空闲命令通过现有工程保存服务写当前工程，渲染期拒绝。未命名工程的行为待实测
+PF AE Adv Item Suite	PF_TouchActiveItem	part	编辑时请求刷新面板。序列设置时有活动图层且宿主确认刷新才答成功，缺少上下文时返回 515
+PF AE Adv Item Suite	PF_EffectIsActiveOrEnabled	part	按存活的自绘上下文返回开关，空上下文取当前对话框，陌生句柄仍答启用。非交互时待核
+PF AE App Suite	PF_CreateNewAppProgressDialog	part	在状态栏显示最近创建的进度及取消按钮。单独运行辅助进程时仍能创建和释放句柄
+PF AE App Suite	PF_AppProgressDialogUpdate	part	状态栏显示百分比或不定长进度，用户取消后在更新时通知插件。无界面时不取消
+AE Plugin Helper Suite	PF_GetCurrentTool	part	自绘按事件取当前工具，其他命令查询工具条。AE 已测七组映射，统一摄像机无对应工具
+AE Plugin Helper Suite2	PF_GetCurrentExtendedTool	part	自绘按事件取当前工具，其他命令查询工具条。AE 已测七组映射，统一摄像机无对应工具
+AE Plugin Helper Suite2	PF_SetCurrentExtendedTool	part	同次回读并通知工具条。NONE 保持答 0 至下一次选择，界面仍保留最近一次工具
+AE Plugin Helper Suite2	PF_ParseClipboard	none	助手没有立即解析系统剪贴板的入口，返回 515 并记录函数名
+PF Batch Sampling Suite	get_batch_func	none	批采样函数的公开调用约定未知，清空输出并拒绝。已有考官只确认 AE 能给套件
+PF Batch Sampling Suite	get_batch_func16	none	批采样函数的公开调用约定未知，清空输出并拒绝。已有考官只确认 AE 能给套件
+PF AE Channel Suite	PF_GetLayerChannelCount	part	纯色层返回 0 个通道。EXR、RLA、RPF 或拿不到来源时清零并返回 9985
+PF AE Channel Suite	PF_GetLayerChannelIndexedRefAndDesc	part	纯色层按索引读取返回 9985，found 为 0。EXR、RLA、RPF 的附加通道尚未接入
+PF AE Channel Suite	PF_GetLayerChannelTypedRefAndDesc	part	纯色层按类型查询答未找到，清空引用和描述。无法读取附加通道时返回 9985，found 为 0
+PF GPU Device Suite	PurgeDeviceMemory	nothing	没有要清、要锁的
+PF GPU Device Suite	PurgeHostMemory	nothing	没有要清、要锁的
+PF GPU Device Suite	AcquireExclusiveDeviceAccess	nothing	没有要清、要锁的
+PF GPU Device Suite	ReleaseExclusiveDeviceAccess	nothing	没有要清、要锁的
+AEGP Layer Suite	AEGP_SetLayerFlag	part	22 个开关里能改 20 个；不能把图层变成空对象，“每个子图层分开渲染”BAE 没有
+command	PF_Cmd_TRANSLATE_PARAMS_TO_PREFS	nothing	手册写明停用
+command	PF_Cmd_ARBITRARY_CALLBACK	part	新建、复制、释放、压平、还原、插值和比较。没有转文字、读文字
+command	PF_Cmd_COMPLETELY_GENERAL	part	同一个图层上的 AE 插件之间能互相叫；别的图层、常驻插件不行
+command	PF_Cmd_SMART_RENDER_GPU	part	Metal、CUDA、DirectX 12 可用，DirectX 需插件声明。设备未接受或本帧不支持时用处理器，不提供 OpenCL
+event	PF_Event_KEYDOWN_OBSOLETE	nothing	手册写明停用
+out_flags	PF_OutFlag_WORKS_IN_PLACE	nothing	不看也对：BAE 总是按“要压平”处理
+out_flags	PF_OutFlag_SEQUENCE_DATA_NEEDS_FLATTENING	nothing	不看也对：BAE 总是按“要压平”处理
+out_flags	PF_OutFlag_PiPL_OVERRIDES_OUTDATA_OUTFLAGS	nothing	不看也对：BAE 总是按“要压平”处理
+out_flags2	PF_OutFlag2_DOESNT_NEED_EMPTY_PIXELS	nothing	读了没用上，只影响快慢
+out_flags2	PF_OutFlag2_PRESERVES_FULLY_OPAQUE_PIXELS	nothing	读了没用上，只影响快慢
+out_flags2	PF_OutFlag2_I_AM_THREADSAFE	nothing	停用的，或者只给 Premiere
+out_flags2	PF_OutFlag2_AE13_5_THREADSAFE	nothing	停用的，或者只给 Premiere
+out_flags2	PF_OutFlag2_CAN_COMBINE_WITH_DESTINATION	nothing	停用的，或者只给 Premiere
+out_flags2	PF_OutFlag2_I_USE_COLORSPACE_ENUMERATION	nothing	停用的，或者只给 Premiere
+out_flags2	PF_OutFlag2_PPRO_DO_NOT_CLONE_SEQUENCE_DATA_FOR_RENDER	nothing	停用的，或者只给 Premiere
+arbitrary data function	PF_Arbitrary_COMPARE_FUNC	part	编辑无动画的值时调用。插件说相同且保存字节也相同才略过，不能比较仍保留编辑
+arbitrary data function	PF_Arbitrary_COPY_FUNC	part	取流值和编辑默认值时让插件复制，不支持时压平再还原。工程内复制保留原始字节
+arbitrary data function	PF_Arbitrary_NEW_FUNC	part	缺少默认句柄时询问插件新建，已有非空数据沿用原来的还原路径
+arbitrary data function	PF_Arbitrary_PRINT_SIZE_FUNC	none	不问：复制成文字时没有这个参数
+arbitrary data function	PF_Arbitrary_PRINT_FUNC	none	不问：复制成文字时没有这个参数
+arbitrary data function	PF_Arbitrary_SCAN_FUNC	none	不问：复制成文字时没有这个参数
+parameter flag	PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE	unused	PF_ParamDef 文档明确仅适用 Premiere，AE 忽略。保留原始位，按普通图层取样
+parameter flag	PF_ParamFlag_unused1	nothing	
+parameter type	PF_Param_CUSTOM	none	停用的
+parameter UI flag	PF_PUI_RADIO_BUTTON	unused	PF_ParamDef 文档明确仅适用 Premiere，AE 忽略。照常显示下拉菜单
+change flag	PF_ChangeFlag_SET_TO_VARY	nothing	手册写明没做
+change flag	PF_ChangeFlag_SET_TO_CONSTANT	nothing	手册写明没做
+get_callback_addr	PF_Callback_OBSOLETE0	nothing	
+get_platform_data	PF_PlatData_RES_REFNUM	none	报“没有”；老 Mac 才用
+get_platform_data	PF_PlatData_SP_PLUG_REF	none	报“没有”；老 Mac 才用
+callback	abort	part	渲染只查本帧的取消信号，命令只查询本线程当前进度条。无可取消操作时继续
+callback	progress	nothing	BAE 没有单帧的进度条
+callback	app	none	报错并写日志
+callback	get_batch_func_is_deprecated	nothing	手册写明停用
+callback	info_draw_color	part	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对
+callback	info_draw_text	part	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对
+callback	begin_sampling	part	空参数也成功，透明边缘同步返回，待核对旧采样表
+callback	end_sampling	part	空参数也成功，透明边缘同步返回，待核对旧采样表
+callback	checkin_layer_pixels	nothing	
+AEGP Comp Suite	AEGP_SetShowLayerNameOrSourceName	part	按合成 ID 打开时间轴并切换相应列，保留其余列及标签页的设置。空闲时读取手动切换，渲染时沿用插件最近一次设置
+AEGP Comp Suite	AEGP_SetShowBlendModes	part	按合成 ID 打开时间轴并切换相应列，保留其余列及标签页的设置。空闲时读取手动切换，渲染时沿用插件最近一次设置
+AEGP Effect Suite	AEGP_AddEffectMask	part	按顺序追加同层蒙版并交回可读写的引用流。删除后失效的旧流拒绝读写，仍可释放
+AEGP Effect Suite	AEGP_SetEffectMask	part	按索引替换同层蒙版并交回可读写的引用流。删除后失效的旧流拒绝读写，仍可释放
+AEGP Render Options Suite	AEGP_SetFieldRender	part	保存场选择。逐行素材原尺寸、半尺寸裁切时三种选择都保留每行。隔行素材的采样时刻待测
+AEGP Render Options Suite	AEGP_GetFieldRender	part	读回场选择 0、1、2，逐行素材的三种场出图已对照
+AEGP Render Options Suite	AEGP_SetRenderGuideLayers	part	按设置读回，取帧时传给宿主。AE 第 4 版已核对读回，未比画面
+AEGP Render Options Suite	AEGP_GetRenderGuideLayers	part	按设置读回，取帧时传给宿主。AE 第 4 版已核对读回，未比画面
+AEGP Render Options Suite	AEGP_SetRenderQuality	part	按设置读回，取帧时传给宿主。AE 第 4 版已核对读回，未比画面
+AEGP Render Options Suite	AEGP_GetRenderQuality	part	按设置读回，取帧时传给宿主。AE 第 4 版已核对读回，未比画面
+AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame	part	画帧可按独立横纵步长取本合成或嵌套合成的图层，使用目标合成时间。更高分辨率的原始细节待接
+event	PF_Event_KEYDOWN	part	只选一个效果时，画面面板把未绑定的按键交给它。点过自绘控件或手柄后先给它，再执行未处理的快捷键。Ctrl、Cmd 由 BAE 处理
+event	PF_Event_IDLE	part	一秒 20 次，连着 8 次没反应改成两次，再 6 次没反应就停，动一下它又开始；AE 一直一秒 30 次
+event out_flags	PF_EO_ALWAYS_UPDATE	nothing	拖的时候 BAE 每次都重画
+event out_flags	PF_EO_HANDLED_EVENT	part	按键及合成控点按处理标志分派。请求拖动、开窗口或已编辑的不重复交给选择工具
+out_flags	PF_OutFlag_REFRESH_UI	part	交互命令随结果刷新，画帧时通过宿主合并刷新效果控件和画面手柄
+out_flags	PF_OutFlag_AUDIO_FLOAT_ONLY	nothing	一律给 32 位浮点立体声，AE 也这样
+out_flags	PF_OutFlag_AUDIO_IIR	nothing	和别的声音效果一样给，AE 也这样
+AEGP Camera Suite	AEGP_SetCameraFilmSize	part	插件自己记得住，BAE 的摄像机没有这一项（日志说一次）
+AEGP Camera Suite	AEGP_GetCamera	nothing	只有三维渲染器问得着，别人问 AE 也拒绝
+PF Color Settings Suite	AEGP_GetBlendingTables	nothing	只有三维渲染器问得着，别人问 AE 也拒绝
+PF Color Settings Suite	AEGP_XformWorkingToViewColorSpace	part	BAE 的合成面板照工作空间显示，照抄一份
+AEGP Item View Suite	AEGP_GetItemViewPlaybackTime	part	空闲和交互时查询指定预览的播放状态和当前画面时间；渲染回调报告所渲染帧
+AEGP Render Suite	AEGP_RenderNewItemSoundData	part	画帧时不给
+AEGP Item Suite	AEGP_RenderNewItemSoundData	part	画帧时不给
+AEGP Render Suite	AEGP_CheckinRenderedFrame	nothing	我们试的那样 AE 也拒绝
+AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame_Async	part	常驻插件按工程快照启动后台取图，回到发起线程交还。取消时返回 517 与仍需归还的回执
+AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	part	首次取图返回空指针，重绘后交回回执，工程版本或时间改变后重取。独立图在回调期间后台启动，当前输入取自编辑器
+AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	part	首次取图返回空指针，重绘后交回回执，工程版本或时间改变后重取。独立图在回调期间后台启动，当前输入取自编辑器
+field	my_version	nothing	插件自报版本参与同名效果选择和磁盘帧缓存键，旧缓存未保存自报版本时沿用文件版本
+PF AE App Suite	PF_GetColorAtGlobalPoint	part	自绘事件在所在 BAE 窗口单次读回并按物理像素方形取样；跨窗口、窗口外或无结果返回 515
+field	offscreen_opengl_contextPV	part	Metal 设备 0 借出独立的离屏 CGL 上下文，查询不改变当前上下文。其他后端待测
+field	offscreen_opengl_devicePV	part	Metal 设备 0 为空。其他后端待测
+field	platformPV	part	Metal 设备 0 为空。其他后端待测
+field	samp_behave	part	公开模式 ZERO 按图外透明采样，未公开值待实测
+field	allow_asynch	part	允许异步时也在调用内算完，参数保持原值，待实测
+field	preview_ui_width	part	按窗口保留登记尺寸。未给端口时用登记值，已布局时用实测视口。独立预览窗口待 AE 核对
+field	preview_ui_height	part	按窗口保留登记尺寸。未给端口时用登记值，已布局时用实测视口。独立预览窗口待 AE 核对
+field	comp_ui_width	part	按窗口保留登记尺寸。未给端口时用登记值，已布局时用实测视口。独立预览窗口待 AE 核对
+field	comp_ui_height	part	按窗口保留登记尺寸。未给端口时用登记值，已布局时用实测视口。独立预览窗口待 AE 核对
+field	layer_ui_width	part	按窗口保留登记尺寸。未给端口时用登记值，已布局时用实测视口。独立预览窗口待 AE 核对
+field	layer_ui_height	part	按窗口保留登记尺寸。未给端口时用登记值，已布局时用实测视口。独立预览窗口待 AE 核对
+field	evt_in_flags	part	窗口正常可见时为零，控件滚出窗口后的待处理输入带禁止绘制标志，待核对 AE
+field	horiz_offset	part	新建上下文为零，布局后给出控件相对标题区左侧的偏移，待核对 AE
+out_flags2	PF_OutFlag2_CUSTOM_UI_ASYNC_MANAGER	part	自绘首次请求独立帧时启动后台绘制，回调结束后取图、重绘并缓存，当前编辑器输入不递归画
+Premiere Memory Manager Suite	ReserveMemory		AE 也返回未实现，不预留内存
+Premiere Memory Manager Suite	GetMemoryManagerSize		AE 也返回未实现，不写输出
+Premiere Memory Manager Suite	AddBlock		AE 也返回未实现，不登记回调，不写输出
+Premiere Memory Manager Suite	TouchBlock	none	没有登记的缓存块，返回未实现
+Premiere Memory Manager Suite	RemoveBlock	none	没有登记的缓存块，返回未实现
+Premiere Memory Manager Suite	AdjustReservedMemorySize	none	没有预留的内存，返回未实现
+AEGP RenderQueue Monitor Suite	AEGP_RegisterListener	part	按通用插件和用户数据登记、注销。脚本渲染和手动渲染均未观察到 AE 触发监听回调，尚无会话查询依据
+AEGP RenderQueue Monitor Suite	AEGP_DeregisterListener	part	按通用插件和用户数据登记、注销。脚本渲染和手动渲染均未观察到 AE 触发监听回调，尚无会话查询依据
+PF_ChannelDesc	name	part	未找到时清空描述，尚不能提供 EXR 等素材有效通道的字段
+PF_ChannelDesc	channel_type	part	未找到时清空描述，尚不能提供 EXR 等素材有效通道的字段
+PF_ChannelDesc	data_type	part	未找到时清空描述，尚不能提供 EXR 等素材有效通道的字段
+PF_ChannelDesc	dimension	part	未找到时清空描述，尚不能提供 EXR 等素材有效通道的字段
+PF_ChannelRef	opaque	part	未找到时清空引用，尚不能借出有效通道的引用

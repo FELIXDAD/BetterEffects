@@ -1,7 +1,11 @@
 //! A layer-space compute pass for effects with auxiliary images. Each parameter
 //! occupies its AE disk-ID slot. This keeps the CPU and WGSL layouts identical.
 pub(crate) mod lights;
-use super::{cc_map, image_grid, layer_input};
+use super::{
+    cc_map,
+    image_grid::{self, Extent},
+    layer_input,
+};
 use crate::{
     EffectTarget, TargetEffect, drawn,
     gpu::{self, Resource, UniformWriter},
@@ -97,6 +101,10 @@ impl Shader {
         } else {
             image_grid::layer_rect(v.p)
         };
+        let whole = match v.p.layer_bounds.is_empty() {
+            true => layer,
+            false => image_grid::extent(v.p, goes_by(v.def)),
+        };
         let out = drawn::output(target, &kernel, image_grid::pixel_rect(roi, grid), grid)?;
         let mut u = UniformWriter::with_size(BYTES as usize);
         let mut presence = 0;
@@ -111,7 +119,7 @@ impl Shader {
             }
         });
         u.i32s(160, &image_grid::rect4(roi))
-            .i32s(176, &image_grid::rect4(layer))
+            .i32s(176, &image_grid::rect4(whole))
             .u32(192, presence)
             .u32(196, stage[0])
             .u32(200, stage[1])
@@ -161,6 +169,15 @@ impl Shader {
     }
 }
 
+/// What the sizes and maps of the effect `def` go by (AE 26.2.1); its points are the layer's.
+pub(crate) fn goes_by(def: &EffectDef) -> Extent {
+    match def.match_name.as_str() {
+        "CC Cylinder" => Extent::Grown,
+        "CC Sphere" | "CC RepeTile" => Extent::Drawn,
+        _ => Extent::Layer,
+    }
+}
+
 pub(crate) type Region = fn(Params<'_>, IRect) -> IRect;
 
 pub(crate) fn unchanged(_: Params<'_>, roi: IRect) -> IRect {
@@ -199,6 +216,7 @@ impl Effect for Sampled {
         }
     }
     fn output_bounds(&self, p: &EffectParams<'_>, input: IRect) -> IRect {
+        let input = image_grid::drawn_over(p, goes_by(&self.def), input);
         (self.bounds)(Params::new(&self.def, p), input)
     }
     fn layer_dependencies(&self, p: &EffectParams<'_>) -> Vec<LayerDependency> {
@@ -318,6 +336,17 @@ impl TargetEffect for Viewed {
 pub(crate) struct Bumped(pub Sampled, pub bool);
 
 impl Effect for Bumped {
+    fn straight_map(&self, instance: &RenderEffect) -> Option<LayerDependency> {
+        let p = &EffectParams::new(instance);
+        let (id, own) = self.0.inputs[0];
+        let map = layer_input::dependency(p, id, own)?;
+        // A self map shares its decode with the displayed picture. Hidden
+        // RGB changes the slope at a transparent edge in Glass and the cutout
+        // in Blobbylize. Keep the original premultiplied input for both.
+        (matches!(self.0.def.match_name.as_str(), "CC Glass" | "CC Blobbylize")
+            && layer_input::own_layer(p).as_ref() != Some(&map.layer))
+        .then_some(map)
+    }
     fn def(&self) -> &EffectDef {
         self.0.def()
     }

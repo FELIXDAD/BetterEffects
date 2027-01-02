@@ -8,7 +8,7 @@
 //   __h.layerInfo(c, l) -> object                    path, name, inPoint, ... (__layerInfo)
 //   __h.compInfo(c) -> object                        name, width, height, ... (__compInfo)
 //   __h.compByName(name) -> number                   comp id or -1
-//   __h.effect(c, l, nameOrIndex) -> object|null     effect path, active and layerControl
+//   __h.effect(c, l, nameOrIndex) -> object|null     effect path, active and layers (its parameters that are one)
 //   __h.param(c, l, effectPath, nameOrIndex) -> string|null   param attr name
 //   __h.puppet(c, l, effectPath) -> object|null      a Puppet effect's engine (legacy) and pins
 //                                                    (path, name, kind, mesh), top first
@@ -602,6 +602,54 @@ function __call(fn, c, l, prim, attr, t, seed, v) {
     __offset = saveOffset; __timeless = saveTl;
   }
 }
+function __callSelector(fn, c, l, prim, attr, t, baseSeed, v, total, sv, from, end, out) {
+  var saveNow = __now, saveC = __env_c, saveRng = __rng, saveGauss = __gauss, saveBase = __rngBase,
+    saveOffset = __offset, saveTl = __timeless;
+  var vArr = Array.isArray(v);
+  globalThis.textTotal = total;
+  try {
+    for (var i = from; i < end; i++) {
+      globalThis.textIndex = i + 1;
+      var b = i * 3;
+      globalThis.selectorValue = sv ? [sv[b], sv[b + 1], sv[b + 2]] : [100, 100, 100];
+      __now = t;
+      __env_c = c;
+      __resetRandom(__hash(baseSeed, i));
+      var r;
+      try {
+        r = __deepVal(fn(c, l, prim, attr, t, vArr ? v.slice() : v));
+      } catch (_e) {
+        return i;
+      }
+      if (typeof r === "number") {
+        if (!isFinite(r)) return i;
+        out[b] = r; out[b + 1] = r; out[b + 2] = r;
+      } else if (typeof r === "boolean") {
+        var n = r ? 1 : 0;
+        out[b] = n; out[b + 1] = n; out[b + 2] = n;
+      } else if (Array.isArray(r) && r.length > 0) {
+        var len = r.length;
+        for (var k = 0; k < len; k++) {
+          var x = r[k];
+          if (typeof x !== "number" || !isFinite(x)) return i;
+        }
+        var last = r[len - 1];
+        out[b] = r[0];
+        out[b + 1] = len > 1 ? r[1] : last;
+        out[b + 2] = len > 2 ? r[2] : last;
+      } else {
+        return i;
+      }
+    }
+    return end;
+  } finally {
+    delete globalThis.textIndex;
+    delete globalThis.textTotal;
+    delete globalThis.selectorValue;
+    __now = saveNow; __env_c = saveC; __rng = saveRng; __gauss = saveGauss; __rngBase = saveBase;
+    __offset = saveOffset; __timeless = saveTl;
+  }
+}
 
 // ---- object model ----
 // A keyframe (AE's Key) stands for its value in arithmetic and String(key).
@@ -609,6 +657,8 @@ function __key(k, index) {
   k.index = index;
   Object.defineProperty(k, "toString", { value: function () { return String(this.value); } });
   Object.defineProperty(k, "__isKey", { value: true });
+  // `key(1)[0]` is of its value, as the property's own (AE).
+  for (var i = 0; i < 4; i++) Object.defineProperty(k, i, { get: __component(i) });
   return k;
 }
 // A property that does not animate: its value at every time.
@@ -617,6 +667,8 @@ function __fixed(v) {
   Object.defineProperty(p, "value", { value: v });
   p.valueAtTime = function () { return v; };
   p.__keys = function () { return []; };
+  p.__count = function () { return 0; };
+  p.__nearest = function () { return -1; };
   return p;
 }
 function Property(c, l, p, a) { this.__c = c; this.__l = l; this.__p = p; this.__a = a; }
@@ -637,27 +689,28 @@ Property.prototype = {
   },
   valueOf: function () { return this.value; },
   get velocity() { return this.velocityAtTime(__now); },
-  speedAtTime: function (t) { return length(this.velocityAtTime(t)); },
+  // (Of one number AE gives the velocity itself, below 0 while it falls: 26.2.1.)
+  speedAtTime: function (t) { var v = this.velocityAtTime(t); return __isNum(v) ? v : length(v); },
   get speed() { return this.speedAtTime(__now); },
-  get numKeys() { return this.__keys().length; },
+  get numKeys() { return this.__count(); },
+  __count: function () { return __h.keyCount(this.__c, this.__l, this.__p, this.__a); },
+  __nearest: function (t) { return __h.nearestKey(this.__c, this.__l, this.__p, this.__a, t); },
+  __one: function (i) { return __key(__h.oneKey(this.__c, this.__l, this.__p, this.__a, i), i + 1); },
+  // All of them, for what goes through them.
   __keys: function () {
     return __h.keys(this.__c, this.__l, this.__p, this.__a);
   },
   key: function (i) {
     i = __val(i);
     if (typeof i !== "number") throw new Error("couldn\u2019t turn result into numeric value");
-    var ks = this.__keys();
-    if (!Number.isInteger(i) || i < 1 || i > ks.length) throw new Error("This property has no keyframe number " + i);
-    return __key(ks[i - 1], i);
+    if (!Number.isInteger(i) || i < 1 || i > this.__count()) throw new Error("This property has no keyframe number " + i);
+    return this.__one(i - 1);
   },
   nearestKey: function (t) {
-    var ks = this.__keys(), best = -1, bd = Infinity;
-    for (var i = 0; i < ks.length; i++) {
-      var d = Math.abs(ks[i].time - t);
-      if (d < bd) { bd = d; best = i; }
-    }
-    if (best < 0) throw new Error("This property has no keyframes");
-    return __key(ks[best], best + 1);
+    // (A property, `effect("A")("Slider")`, counts as its number.)
+    var i = this.__nearest(t - 0);
+    if (i < 0) throw new Error("This property has no keyframes");
+    return this.__one(i);
   },
   wiggle: function (freq, amp, octaves, ampMult, t) {
     if (octaves === undefined) octaves = 1;
@@ -688,7 +741,7 @@ Property.prototype = {
     }
     return $bm_div(acc, samples);
   },
-  __loop: function (out, type, numKeyframes, duration, fn) {
+  __loop: function (out, type, numKeyframes, duration, fn, byDuration) {
     if (type === undefined) type = "cycle";
     // The type is case-insensitive; no keyframes at all is an error (AE).
     var given = type;
@@ -696,19 +749,30 @@ Property.prototype = {
     if (["cycle", "pingpong", "offset", "continue"].indexOf(type) < 0) {
       throw new Error(given + " is not a legal value for argument 1 to " + fn);
     }
+    if (type === "continue" && (numKeyframes !== undefined || duration !== undefined)) {
+      throw new Error(fn + " does not allow a second argument when argument 1 is \"CONTINUE\"");
+    }
     var ks = this.__keys(), t = __now;
     if (ks.length === 0) throw new Error("This property has no keyframes");
     if (ks.length < 2) return this.__pre(t);
+    if (byDuration) duration = duration || 0;
+    // The last keyframe of a layer that runs backwards is the comp's first: after it is before
+    // that, and a number of seconds back from it is ahead of it (AE 26.2.1).
+    if (ks[0].time > ks[ks.length - 1].time) {
+      ks = ks.slice().reverse();
+      out = !out;
+      if (byDuration) duration = -duration;
+    }
     var first, last;
-    var bounds = duration === 0 ? __layerInfo(this.__c, this.__l) : null;
+    var bounds = byDuration && !duration ? __layerInfo(this.__c, this.__l) : null;
     if (out) {
       last = ks[ks.length - 1].time;
-      first = bounds ? Math.min(bounds.inPoint, bounds.outPoint) : duration > 0 ? last - duration
+      first = bounds ? Math.min(bounds.inPoint, bounds.outPoint) : byDuration ? last - duration
         : ks[numKeyframes > 0 && numKeyframes < ks.length ? ks.length - 1 - numKeyframes : 0].time;
       if (t <= last) return this.__pre(t);
     } else {
       first = ks[0].time;
-      last = bounds ? Math.max(bounds.inPoint, bounds.outPoint) : duration > 0 ? first + duration
+      last = bounds ? Math.max(bounds.inPoint, bounds.outPoint) : byDuration ? first + duration
         : ks[numKeyframes > 0 && numKeyframes < ks.length ? numKeyframes : ks.length - 1].time;
       if (t >= first) return this.__pre(t);
     }
@@ -739,10 +803,10 @@ Property.prototype = {
   __preVel: function (t) {
     return __unwrap(__h.vel(this.__c, this.__l, this.__p, this.__a, t, true));
   },
-  loopOut: function (type, numKeyframes) { return this.__loop(true, type, numKeyframes || 0, undefined, "loopOut"); },
-  loopIn: function (type, numKeyframes) { return this.__loop(false, type, numKeyframes || 0, undefined, "loopIn"); },
-  loopOutDuration: function (type, duration) { return this.__loop(true, type, 0, duration || 0, "loopOutDuration"); },
-  loopInDuration: function (type, duration) { return this.__loop(false, type, 0, duration || 0, "loopInDuration"); },
+  loopOut: function (type, numKeyframes) { return this.__loop(true, type, numKeyframes, undefined, "loopOut", false); },
+  loopIn: function (type, numKeyframes) { return this.__loop(false, type, numKeyframes, undefined, "loopIn", false); },
+  loopOutDuration: function (type, duration) { return this.__loop(true, type, undefined, duration, "loopOutDuration", true); },
+  loopInDuration: function (type, duration) { return this.__loop(false, type, undefined, duration, "loopInDuration", true); },
   get propertyIndex() { return this.__chain().index; },
 };
 // ---- property names and groups (AE: thisProperty.name, propertyGroup(n)) ----
@@ -1160,15 +1224,24 @@ function __namedGroup(name, table, get) {
   return g;
 }
 function __TextAnimator(c, l, info) {
-  this.__c = c; this.__l = l; this.__p = info.path; this.__attrs = info.attrs;
+  this.__c = c; this.__l = l; this.__p = info.path; this.__attrs = info.attrs; this.__axes = info.axes;
   this.name = info.name; this.propertyIndex = info.index;
 }
 __TextAnimator.prototype = {
   toString: function () { return this.name; },
   get property() {
-    var a = this;
-    return __namedGroup("Properties", __ANIMATOR_PROPS, function (k) {
-      var attr = __ANIMATOR_PROPS[k][0];
+    var a = this, table = __ANIMATOR_PROPS;
+    // Its font axes, by After Effects' names (`Font Axis Weight`, in either language, or as its file says).
+    if (a.__axes.length) {
+      table = Object.assign({}, table);
+      a.__axes.forEach(function (x, i) {
+        ["Font Axis " + x[2], "\u5b57\u4f53\u8f74 " + x[2], x[3]].forEach(function (name, k) {
+          table["__axis" + i + "_" + k] = [x[0], name, "ADBE Text VF Axis " + x[1]];
+        });
+      });
+    }
+    return __namedGroup("Properties", table, function (k) {
+      var attr = table[k][0];
       return a.__attrs.indexOf(attr) >= 0 ? __prop(a.__c, a.__l, a.__p, attr) : undefined;
     });
   },
@@ -1274,12 +1347,17 @@ TextStyle.prototype = {
 });
 
 // `transform.position[0]` and `.length` read the value, as in AE: getters on
-// the prototype (a Proxy would trap every method and field access).
+// the prototype (a Proxy would trap every method and field access). A number has one
+// component: `transform.rotation[0]`, `effect("Speed")("Slider")[0]` (AE 26.2.1).
+function __component(i) {
+  return function () {
+    var v = this.value;
+    if (__isArr(v) || typeof v === "string") return v[i];
+    return i === 0 && (typeof v === "number" || typeof v === "boolean") ? v : undefined;
+  };
+}
 (function () {
-  function index(i) {
-    return function () { var v = this.value; return __isArr(v) || typeof v === "string" ? v[i] : undefined; };
-  }
-  for (var i = 0; i < 16; i++) Object.defineProperty(Property.prototype, String(i), { get: index(i) });
+  for (var i = 0; i < 16; i++) Object.defineProperty(Property.prototype, String(i), { get: __component(i) });
   Object.defineProperty(Property.prototype, "length", {
     get: function () { var v = this.value; return __isArr(v) || typeof v === "string" ? v.length : 1; },
   });
@@ -1477,7 +1555,7 @@ function __puppetGroup(c, l, effect, info) {
     return __aeGroup(m.name, index, [
       ["", "Mesh", "\u7f51\u683c", "ADBE FreePin3 Mesh", function () { return __aeGroup("Mesh", 1, []); }],
       ["triangles", "Triangles", "\u4e09\u89d2\u5f62", "ADBE FreePin3 Mesh Tri Count",
-        info.legacy && function () { return __fixed(Math.round(35 * number("param:0005")().value)); }],
+        info.legacy && (info.hasCount ? number("param:0008") : function () { return __fixed(Math.round(35 * number("param:0005")().value)); })],
       ["density", "Density", "\u5bc6\u5ea6", "ADBE FreePin3 Mesh Tri Density", !info.legacy && number("param:0005")],
       ["expansion", "Expansion", "\u6269\u5c55", "ADBE FreePin3 Mesh Expansion", number("param:0004")],
       ["deform", "Deform", "\u53d8\u5f62", "ADBE FreePin3 PosPins", pins("Deform", "deform")],
@@ -1627,13 +1705,20 @@ Layer.prototype = {
     }
     var c = this.__c, l = this.__l, p = effect.path;
     function arap() { return __puppetGroup(c, l, p, __h.puppet(c, l, p)); }
+    // Compositing Options, of which BAE has the one with a value here (AE 26.2.1).
+    function options(name) {
+      if (["Effect Opacity", "效果不透明度", "ADBE Effect Mask Opacity"].indexOf(name) < 0) throw __noMember(name, "Group");
+      return __prop(c, l, p, "ae:ADBE_Effect_Built_In_Params:ADBE_Effect_Mask_Opacity");
+    }
     var fx = function (param) {
+      if (param === "Compositing Options" || param === "合成选项" || param === "ADBE Effect Built In Params") return options;
       if (effect.puppet && (param === 4 || param === "arap" || param === "ADBE FreePin3 ARAP Group")) return arap();
       var a = __h.param(c, l, p, param);
       if (a == null) throw __noMember(param, "Group");
-      if (effect.layerControl) {
+      // One that is a layer is that layer; None is undefined (AE 26.2.1).
+      if (effect.layers && effect.layers.indexOf(a) >= 0) {
         var index = __h.effectLayer(c, l, p, a, __now);
-        return index < 0 ? null : Layer(c, index);
+        return index < 0 ? undefined : Layer(c, index);
       }
       return __prop(c, l, p, a);
     };

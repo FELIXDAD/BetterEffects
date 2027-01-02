@@ -86,6 +86,8 @@ pub(crate) struct OpInfo<'a> {
     pub timestamp: i64,
     /// From the commit message (`{"author", "label"}`, written by `Stage::transact`).
     pub author: Option<&'a AuthorId>,
+    /// The agent that made it for `author` ([`agent_of`]).
+    pub agent: Option<&'a str>,
     /// Part of the automatic rollback of a failed transaction.
     pub rollback: bool,
     /// The map the op wrote, and its key (map ops only).
@@ -127,10 +129,16 @@ impl<'d> Walker<'d> {
         }
     }
 
+    /// Share the walker for diagnostics (size report and oversized edit).
+    #[inline(never)]
+    pub fn walk_report(&mut self, span: IdSpan, f: &mut dyn FnMut(&OpInfo<'_>)) {
+        self.walk(span, f);
+    }
+
     /// Call `f` for every op in `span` that belongs to a prim, in order.
     pub fn walk(&mut self, span: IdSpan, mut f: impl FnMut(&OpInfo<'_>)) {
         for change in self.doc.export_json_in_id_span(span) {
-            let (author, label) = parse_message(change.msg.as_deref());
+            let (author, label, agent) = parse_message(change.msg.as_deref());
             let rollback = label.as_deref().is_some_and(|l| l.starts_with(ROLLBACK));
             for op in &change.ops {
                 self.ops += 1;
@@ -215,6 +223,7 @@ impl<'d> Walker<'d> {
                     lamport,
                     timestamp: change.timestamp,
                     author: author.as_ref(),
+                    agent: agent.as_deref(),
                     rollback,
                     key,
                     target,
@@ -294,17 +303,32 @@ fn place_from_path(doc: &LoroDoc, container: &ContainerID) -> Option<Place> {
     Some(place_of(node, &keys))
 }
 
-/// `(author, label)` of a commit message written by `Stage::transact`.
-fn parse_message(msg: Option<&str>) -> (Option<AuthorId>, Option<String>) {
-    let Some(v) = msg.and_then(|m| serde_json::from_str::<serde_json::Value>(m).ok()) else {
-        return (None, None);
+/// The agent that made the step of this commit message in a user's name: agents connected to
+/// the window write as the user, who can undo it, and put their name before the label
+/// ("claude-code: Create Layer"). `None` where the user undid or redid it: the label is the same.
+pub(crate) fn agent_of(message: &serde_json::Value) -> Option<&str> {
+    if message.get("again").is_some() || message.get("author")?.as_str()?.starts_with("agent:") {
+        return None;
+    }
+    let (name, _) = message.get("label")?.as_str()?.split_once(": ")?;
+    let is_name = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_');
+    (!name.is_empty() && name.chars().all(is_name) && name != "rollback").then_some(name)
+}
+
+/// `(author, label, agent)` of a commit message written by `Stage::transact`.
+pub(crate) fn parse_message(
+    msg: Option<&str>,
+) -> (Option<AuthorId>, Option<String>, Option<String>) {
+    let Some(v) = msg.and_then(|m| bae_model::parse_json_value(m).ok()) else {
+        return (None, None, None);
     };
+    let agent = agent_of(&v).map(str::to_owned);
     let author = v
         .get("author")
         .and_then(|a| a.as_str())
         .and_then(|s| AuthorId::new(s).ok());
     let label = v.get("label").and_then(|l| l.as_str()).map(str::to_owned);
-    (author, label)
+    (author, label, agent)
 }
 
 /// Author and Unix time (seconds) of the commit that holds op `id`.

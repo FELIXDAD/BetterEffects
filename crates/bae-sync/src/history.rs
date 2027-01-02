@@ -10,20 +10,21 @@
 //! same document, thinned out by a [`Retention`] policy.
 
 use bae_model::ColdSort as _;
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use bae_model::commands::{renamed, shown_name};
 use bae_model::loro::{
     ContainerID, ContainerTrait, ExportMode, Frontiers, ID, LoroDoc, LoroMap, LoroMapValue,
     LoroValue, TreeID, ValueOrContainer, VersionVector,
 };
 use bae_model::{
-    AE_ID, AttrName, AttrSpec, AuthorId, Edit, ModelError, Op, PrimPath, PrimSpec, PrimTree,
-    PrimType, Reference, Specifier, Stage, StageEvent, Sublayer, SublayerId, Transaction,
+    AE_ID, AttrName, AttrSpec, AuthorId, ColdCollect, CommandError, Edit, ModelError, Op, PrimPath,
+    PrimSpec, PrimTree, PrimType, Reference, Specifier, Stage, StageEvent, Sublayer, SublayerId,
+    Transaction,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -35,7 +36,15 @@ use crate::lines::Lines;
 use crate::ops::Walker;
 use crate::protocol::DocKey;
 
+mod archive;
 mod auto;
+mod compact;
+pub use compact::{
+    Cleanup, CompactResult, HUB_BASELINE, compact_file, compact_for_limit, compact_on_save,
+    folder_baseline,
+};
+mod retention;
+pub use retention::HistoryRetention;
 
 pub use auto::{AutoSnapshotStats, AutoSnapshots, Retention, RetentionTier, auto_snapshot_name};
 
@@ -95,8 +104,18 @@ impl ProjectVersion {
             sublayers: stage
                 .sublayers()
                 .map(|s| (s.id().clone(), s.version()))
-                .collect(),
+                .cold_map(),
         }
+    }
+
+    /// Defer the whole receipt if even one layer is busy encoding.
+    pub fn try_current(stage: &Stage) -> Option<Self> {
+        let mut version = Self::default();
+        for layer in stage.sublayers() {
+            let vv = layer.doc().inner().oplog().try_version()?;
+            version.sublayers.insert(layer.id().clone(), vv);
+        }
+        Some(version)
     }
 
     /// Version of one sublayer (empty if not listed).
@@ -113,10 +132,10 @@ impl ProjectVersion {
                 let peers = vv
                     .iter()
                     .map(|(peer, counter)| (peer.to_string(), *counter))
-                    .collect();
+                    .cold_map();
                 (id.to_string(), peers)
             })
-            .collect()
+            .cold_map()
     }
 
     /// Whether every op of `other` is in this version too (sublayers `other`
@@ -386,7 +405,7 @@ impl History {
                 }
                 _ => None,
             })
-            .collect()
+            .cold_map()
     }
 
     /// The name `author` goes by ([`names`](Self::names)).
@@ -432,7 +451,7 @@ impl History {
                 };
                 Some((SublayerId::new(id).ok()?, Placement::parse(json)?))
             })
-            .collect()
+            .cold_map()
     }
 
     /// Record where `id`, a sublayer made here, is in our stack: right under
@@ -1123,12 +1142,16 @@ fn parse_entry(line: &Line, id: &str, v: &LoroValue) -> Option<(Checkpoint, Opti
 /// The project at some version. Read-only: only `&Stage` is handed out.
 #[derive(Debug)]
 pub struct VersionView {
+    /// Release this view when the history panel closes.
+    pub large: bool,
     stage: Stage,
     version: ProjectVersion,
     missing: Vec<SublayerId>,
 }
 
 impl VersionView {
+    /// Read-only composition. Shared mirrors have no operation log;
+    /// use [`Self::version`] for the checkpoint's version vectors.
     pub fn stage(&self) -> &Stage {
         &self.stage
     }
@@ -1144,6 +1167,70 @@ impl VersionView {
     }
 }
 
+/// Above this project size, prepare versions only on demand.
+pub const PREPARE_LIMIT: u64 = 64_000_000;
+
+// The host supplies the OS memory query and localized refusal, including
+// for headless MCP. The sync core has neither platform nor UI dependencies.
+type MemoryCheck = fn(u64) -> Result<(), String>;
+static MEMORY_CHECK: std::sync::OnceLock<MemoryCheck> = std::sync::OnceLock::new();
+
+pub fn install_memory_check(check: MemoryCheck) {
+    let _ = MEMORY_CHECK.set(check);
+}
+
+pub(crate) fn check_memory(bytes: u64) -> Result<(), SyncError> {
+    if bytes != 0
+        && let Some(check) = MEMORY_CHECK.get()
+    {
+        check(bytes).map_err(SyncError::HistoryMemory)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn history_bytes(doc: &LoroDoc) -> u64 {
+    let store = doc.inner().oplog().lock().change_store().clone();
+    let (stored, pending) = store.history_bytes();
+    let mut bytes = doc.inner().shallow_root_bytes().saturating_add(stored) as u64;
+    // 277 MB stored vs 351 MB unpacked on the 335 MiB mask project.
+    // Allow a third for compression without decoding cold blocks. Do not
+    // inflate small projects or unflushed edits already counted at full size.
+    if bytes > PREPARE_LIMIT {
+        bytes = bytes.saturating_add(bytes / 3);
+    }
+    bytes.saturating_add(pending as u64)
+}
+
+/// Pin only handles on the UI thread. Check memory on the worker, before
+/// the first copy of the active or inactive branch, or reconnect summary.
+pub fn checked_reader(stage: &Stage) -> Box<dyn FnOnce() -> Result<Stage, SyncError> + Send> {
+    let read = stage.snapshot_reader();
+    let docs: Vec<_> = stage.sublayers().map(|l| l.doc().clone()).collect();
+    Box::new(move || {
+        check_memory(docs.iter().map(history_bytes).fold(0, u64::saturating_add))?;
+        Ok(read()?)
+    })
+}
+
+/// Estimated encoded bytes in the project and in the layers a view must
+/// reconstruct. Count a shallow base once, plus its remaining change blocks.
+/// Called on a new checkpoint list or selection, never on every redraw.
+pub fn view_sizes(stage: &Stage, version: Option<&ProjectVersion>) -> (u64, u64) {
+    let (mut total, mut replay) = (0u64, 0u64);
+    for layer in stage.sublayers() {
+        let doc = layer.doc();
+        let bytes = history_bytes(doc);
+        total = total.saturating_add(bytes);
+        if let Some(want) = version.and_then(|v| v.sublayers.get(layer.id()))
+            && !want.is_empty()
+            && *want != doc.oplog_vv()
+        {
+            replay = replay.saturating_add(bytes);
+        }
+    }
+    (total, replay)
+}
+
 /// Build a read-only stage at `version`. `layer_stack` (strongest first) defaults
 /// to the current stack. Cross-project references are not attached.
 pub fn view_at(
@@ -1151,12 +1238,18 @@ pub fn view_at(
     version: &ProjectVersion,
     layer_stack: Option<&[SublayerId]>,
 ) -> Result<VersionView, SyncError> {
+    let (total, replay) = view_sizes(stage, Some(version));
+    check_memory(replay)?;
     let stack = layer_stack.unwrap_or(stage.layer_stack());
     let mut layers = Vec::new();
     let mut missing = Vec::new();
     for id in stack {
         match stage.sublayer(id) {
-            Some(live) => layers.push(layer_at(live, &version.get(id))?.into_owned()?),
+            Some(live) => layers.push(match layer_at(live, &version.get(id))? {
+                LayerAt::Live(s) => s.checkpoint_mirror(),
+                LayerAt::Prepared(s) => s.checkpoint_mirror(),
+                LayerAt::Past(s) => *s,
+            }),
             None => missing.push(id.clone()),
         }
     }
@@ -1166,6 +1259,7 @@ pub fn view_at(
         ));
     }
     Ok(VersionView {
+        large: total > PREPARE_LIMIT,
         stage: Stage::from_sublayers(layers)?,
         version: version.clone(),
         missing,
@@ -1224,19 +1318,44 @@ pub(crate) fn layer_at<'a>(
     if let Some(past) = prepared(live.id(), vv) {
         return Ok(LayerAt::Prepared(past));
     }
+    // Also covers one-edit undo, branch conflict planning and each
+    // additional past layer held by the automatic merge summary.
+    check_memory(history_bytes(doc))?;
     REPLAYED.with(|n| n.set(n.get() + 1));
-    Ok(LayerAt::Past(Box::new(past_layer(live.id(), doc, vv)?)))
+    Ok(LayerAt::Past(Box::new(past_layer(
+        live.id(),
+        doc,
+        vv,
+        live.checkpoint_archive(),
+    )?)))
 }
 
 /// `doc`, the sublayer `id`, as it was at `vv` (which it includes): its
 /// history replayed back to there, which takes seconds on a project shared
 /// for a while.
-fn past_layer(id: &SublayerId, doc: &LoroDoc, vv: &VersionVector) -> Result<Sublayer, SyncError> {
-    let frontiers = doc.vv_to_frontiers(vv);
-    let bytes = doc.export(ExportMode::SnapshotAt {
-        version: Cow::Owned(frontiers),
-    })?;
-    Ok(Sublayer::from_snapshot(id.clone(), &bytes)?)
+fn past_layer(
+    id: &SublayerId,
+    doc: &LoroDoc,
+    vv: &VersionVector,
+    archive: Option<&std::path::Path>,
+) -> Result<Sublayer, SyncError> {
+    if doc.is_shallow() {
+        let root = doc
+            .try_frontiers_to_vv(&doc.shallow_since_frontiers())?
+            .ok_or_else(|| SyncError::VersionNotAvailable(id.clone()))?;
+        if !vv.includes_vv(&root) {
+            return archive::read(
+                archive.ok_or_else(|| SyncError::VersionNotAvailable(id.clone()))?,
+                id,
+                vv,
+            );
+        }
+    }
+    let at = doc.try_vv_to_frontiers(vv)?;
+    if doc.try_frontiers_to_vv(&at)?.as_ref() != Some(vv) {
+        return Err(SyncError::VersionNotAvailable(id.clone()));
+    }
+    Ok(Sublayer::read_at(id.clone(), doc, at)?)
 }
 
 // ---- past layers made ahead ----
@@ -1292,7 +1411,12 @@ fn prepared(layer: &SublayerId, version: &VersionVector) -> Option<Arc<Sublayer>
 
 /// One sublayer to make: its live document (a handle: copied on the worker)
 /// and the version.
-type Job = (SublayerId, LoroDoc, VersionVector);
+type Job = (
+    SublayerId,
+    LoroDoc,
+    VersionVector,
+    Option<std::path::PathBuf>,
+);
 
 /// Registers `(layer, version)` in `list`; returns whether it has to be made.
 fn want(
@@ -1328,7 +1452,7 @@ fn make(jobs: Vec<Job>, done: impl FnOnce() + Send + 'static) {
     let spawned = std::thread::Builder::new()
         .name("bae-sync-past-layers".into())
         .spawn(move || {
-            for (id, doc, vv) in jobs {
+            for (id, doc, vv, archive) in jobs {
                 let wanted = prepared_list()
                     .iter()
                     .any(|p| p.layer == id && p.version == vv && p.past.is_none());
@@ -1336,8 +1460,8 @@ fn make(jobs: Vec<Job>, done: impl FnOnce() + Send + 'static) {
                     continue;
                 }
                 let copy = bae_model::copy_in_steps(&doc);
-                let made =
-                    (copy.map_err(SyncError::from)).and_then(|doc| past_layer(&id, &doc, &vv));
+                let made = (copy.map_err(SyncError::from))
+                    .and_then(|doc| past_layer(&id, &doc, &vv, archive.as_deref()));
                 let mut list = prepared_list();
                 let slot = list.iter().position(|p| p.layer == id && p.version == vv);
                 match (made, slot) {
@@ -1361,14 +1485,20 @@ fn make(jobs: Vec<Job>, done: impl FnOnce() + Send + 'static) {
 /// has now whose version then is not nothing (a sublayer added since goes
 /// back to empty, made without replaying). Also those at their version now:
 /// the user may edit them before the rollback is applied.
-fn jobs_for(stage: &Stage, version: &ProjectVersion) -> Vec<(SublayerId, LoroDoc, VersionVector)> {
+fn jobs_for(stage: &Stage, version: &ProjectVersion) -> Vec<Job> {
     version
         .sublayers
         .iter()
         .filter_map(|(id, vv)| {
             let live = stage.sublayer(id)?;
-            (!vv.is_empty() && live.doc().oplog_vv().includes_vv(vv))
-                .then(|| (id.clone(), live.doc().clone(), vv.clone()))
+            (!vv.is_empty() && live.doc().oplog_vv().includes_vv(vv)).then(|| {
+                (
+                    id.clone(),
+                    live.doc().clone(),
+                    vv.clone(),
+                    live.checkpoint_archive().map(std::path::Path::to_owned),
+                )
+            })
         })
         .collect()
 }
@@ -1380,6 +1510,12 @@ fn jobs_for(stage: &Stage, version: &ProjectVersion) -> Vec<(SublayerId, LoroDoc
 /// more, and that no [`PreparedRevert`] holds, is dropped (the memory of a
 /// whole project per version). Returns at once.
 pub fn prepare_past_layers(stage: &Stage, versions: &[ProjectVersion]) {
+    // Still release entries cached for a smaller project.
+    let versions = if !versions.is_empty() && view_sizes(stage, None).0 > PREPARE_LIMIT {
+        &[][..]
+    } else {
+        versions
+    };
     let mut jobs = Vec::new();
     {
         let mut list = prepared_list();
@@ -1387,9 +1523,9 @@ pub fn prepare_past_layers(stage: &Stage, versions: &[ProjectVersion]) {
             p.ahead = false;
         }
         for version in versions {
-            for (id, doc, vv) in jobs_for(stage, version) {
+            for (id, doc, vv, archive) in jobs_for(stage, version) {
                 if want(&mut list, &id, &vv, true, false) {
-                    jobs.push((id, doc, vv));
+                    jobs.push((id, doc, vv, archive));
                 }
             }
         }
@@ -1439,7 +1575,7 @@ impl RevertState {
 /// Restore Layer, going back to before a step of the activity log):
 ///
 /// ```ignore
-/// let pending = bae_sync::history::prepare_revert(&stage, &to);
+/// let pending = bae_sync::history::prepare_revert(&stage, &to)?;
 /// pending.on_ready(move || wake_the_ui());   // or poll `is_ready()`
 /// // later, on the UI thread, once `pending.is_ready()`:
 /// let event = bae_sync::history::revert(&mut stage, &author, label, pending.version(), &scope)?;
@@ -1449,16 +1585,21 @@ impl RevertState {
 /// Keep `pending` alive until the rollback is applied: it holds what was
 /// made. A version whose operations have not all arrived here yet is not
 /// made ([`revert`] then fails with `VersionNotAvailable`, as before).
-pub fn prepare_revert(stage: &Stage, version: &ProjectVersion) -> PreparedRevert {
+pub fn prepare_revert(
+    stage: &Stage,
+    version: &ProjectVersion,
+) -> Result<PreparedRevert, SyncError> {
+    // jobs_for also prepares unchanged layers while edits may still arrive.
+    check_memory(view_sizes(stage, None).0)?;
     let state = Arc::new(RevertState::default());
     let mut keys = Vec::new();
     let mut jobs = Vec::new();
     {
         let mut list = prepared_list();
-        for (id, doc, vv) in jobs_for(stage, version) {
+        for (id, doc, vv, archive) in jobs_for(stage, version) {
             keys.push((id.clone(), vv.clone()));
             if want(&mut list, &id, &vv, false, true) {
-                jobs.push((id, doc, vv));
+                jobs.push((id, doc, vv, archive));
             }
         }
     }
@@ -1489,7 +1630,7 @@ pub fn prepare_revert(stage: &Stage, version: &ProjectVersion) -> PreparedRevert
             watcher.finish();
         });
     }
-    pending
+    Ok(pending)
 }
 
 impl PreparedRevert {
@@ -1592,6 +1733,10 @@ pub struct PrimDiff {
     pub sublayer: SublayerId,
     /// Path at the newer version (the older one for `Removed`).
     pub path: PrimPath,
+    /// Its `name` value there, if it has one: what people know it by.
+    pub name: Option<String>,
+    /// Which effect it is, for one.
+    pub match_name: Option<String>,
     pub change: PrimChange,
     /// Attributes whose opinion (value, keyframes or expression) differs.
     pub attrs: Vec<String>,
@@ -1668,6 +1813,8 @@ fn diff_layers(
         out.push(PrimDiff {
             sublayer: id.clone(),
             path: n.path.clone(),
+            name: title(n.spec),
+            match_name: said(n.spec, "match_name"),
             change,
             attrs,
             fields,
@@ -1683,6 +1830,8 @@ fn diff_layers(
         out.push(PrimDiff {
             sublayer: id.clone(),
             path: was.path.clone(),
+            name: title(was.spec),
+            match_name: said(was.spec, "match_name"),
             change: PrimChange::Removed,
             attrs: listed(was.spec.attrs.keys()),
             fields: Vec::new(),
@@ -1694,6 +1843,15 @@ fn diff_layers(
     let removed = |d: &PrimDiff| d.change == PrimChange::Removed;
     out.cold_sort_by(|x, y| x.path.cmp(&y.path).then(removed(x).cmp(&removed(y))));
     out
+}
+
+/// A prim's `name` value in one sublayer.
+fn title(spec: &PrimSpec) -> Option<String> {
+    said(spec, "name").filter(|name| !name.is_empty())
+}
+
+fn said(spec: &PrimSpec, attr: &str) -> Option<String> {
+    Some(spec.attrs.get(attr)?.value.as_ref()?.as_str()?.to_owned())
 }
 
 /// Attribute names a diff reports: the layer's AE id is bookkeeping the model
@@ -1747,9 +1905,11 @@ fn node_authors(doc: &LoroDoc, a: &VersionVector, b: &VersionVector) -> FxHashMa
     for span in spans {
         walker.walk(span, |op| {
             let t = out.entry(op.target.node()).or_default();
-            if let Some(a) = op.author {
-                t.authors.insert(a.clone());
-            }
+            // (An agent that works in the user's window writes as the user.)
+            let agent = op
+                .agent
+                .and_then(|a| AuthorId::new(&format!("agent:{a}")).ok());
+            t.authors.extend(agent.or_else(|| op.author.cloned()));
             t.last = t.last.max(op.timestamp);
         });
     }
@@ -1808,8 +1968,12 @@ pub fn revert(
     let plan = revert_edits(stage, to, scope)?;
     // Like undo, a rollback restores locked layers too.
     let (_, event) = stage.transact(author, label, |tx| {
-        tx.allow_locked(|tx| plan.apply(tx))?;
-        Ok::<_, SyncError>(())
+        plan.apply_and_rename(tx, scope)
+            .map_err(|e| match e {
+                CommandError::Model(e) => SyncError::Model(e),
+                e => SyncError::Renamed(e.to_string()),
+            })
+            .map(|_| ())
     })?;
     Ok(event)
 }
@@ -1850,6 +2014,35 @@ pub(crate) fn revert_edits(
 pub(crate) struct RevertPlan(Vec<(SublayerId, Step)>);
 
 impl RevertPlan {
+    /// [`RevertPlan::apply`], on locked layers too, as a rollback of `scope`. What is called as
+    /// it was then takes along what named it outside of the scope, as with any rename: the
+    /// expressions of the other layers. (With the whole project these go back themselves.)
+    pub(crate) fn apply_and_rename(
+        self,
+        tx: &mut Transaction<'_>,
+        scope: &RevertScope,
+    ) -> Result<Vec<Edit>, CommandError> {
+        let mut named = Vec::new();
+        if *scope != RevertScope::Project {
+            for (layer, step) in &self.0 {
+                if let Step::Set(node, Field::Attr(attr, _)) = step
+                    && attr == "name"
+                    && let Some(path) = node_path(tx.stage(), layer, *node)
+                {
+                    named.push((layer.clone(), *node, shown_name(tx, &path)));
+                }
+            }
+        }
+        let applied = tx.allow_locked(|tx| self.apply(tx))?;
+        for (layer, node, was) in named {
+            if let Some(path) = node_path(tx.stage(), &layer, node) {
+                let now = shown_name(tx, &path);
+                renamed(tx, &path, &was, &now)?;
+            }
+        }
+        Ok(applied)
+    }
+
     /// Apply every edit; returns the ops applied, in order.
     pub(crate) fn apply(self, tx: &mut Transaction<'_>) -> Result<Vec<Edit>, ModelError> {
         tx.restoring(|tx| {
@@ -1867,6 +2060,10 @@ impl RevertPlan {
             Ok(applied)
         })
     }
+}
+
+fn node_path(stage: &Stage, layer: &SublayerId, node: TreeID) -> Option<PrimPath> {
+    stage.sublayer(layer)?.node_path(node).cloned()
 }
 
 enum Step {
@@ -2200,7 +2397,7 @@ impl Placement {
     }
 
     fn parse(json: &str) -> Option<Placement> {
-        let v: serde_json::Value = serde_json::from_str(json).ok()?;
+        let v = bae_model::parse_json_value(json).ok()?;
         let id = |k: &str| v.get(k)?.as_str().and_then(|s| SublayerId::new(s).ok());
         Some(Placement {
             above: id("above"),
@@ -2212,6 +2409,31 @@ impl Placement {
 
 // ---- syncing the history document ----
 
+/// The active stage's vectors during a desktop session. Stage revisions cover
+/// local changes. Imports also invalidate on a conflict with no visible effect.
+#[derive(Debug, Default)]
+pub struct SessionVersions {
+    stage: Option<(u64, u64)>,
+    layers: ProjectVersion,
+}
+
+impl SessionVersions {
+    fn at(&mut self, stage: &Stage, id: &SublayerId) -> Option<VersionVector> {
+        let key = Some((stage.instance_id(), stage.revision()));
+        if self.stage != key {
+            self.layers.sublayers.clear();
+            self.stage = key;
+        }
+        let layer = stage.sublayer(id)?;
+        if let Some(version) = self.layers.sublayers.get(id) {
+            return Some(version.clone());
+        }
+        let version = layer.version();
+        self.layers.sublayers.insert(id.clone(), version.clone());
+        Some(version)
+    }
+}
+
 /// The stage's sublayers plus the history document, as one [`DocSet`] for a
 /// [`crate::SyncSession`]; with [`ProjectDocs::with_lines`], every branch too.
 #[derive(Debug)]
@@ -2220,6 +2442,9 @@ pub struct ProjectDocs<'a> {
     pub history: &'a mut History,
     /// The line in `stage` and the idle ones.
     lines: Option<(&'a Line, &'a mut Lines)>,
+    cached: Option<std::cell::RefCell<&'a mut SessionVersions>>,
+    // Sample only on a history import. The first explicit All differs from no choice.
+    before_import: Option<Option<HistoryRetention>>,
 }
 
 /// Where a document is.
@@ -2237,8 +2462,10 @@ impl<'a> ProjectDocs<'a> {
     pub fn new(stage: &'a mut Stage, history: &'a mut History) -> Self {
         ProjectDocs {
             stage,
+            cached: None,
             history,
             lines: None,
+            before_import: None,
         }
     }
 
@@ -2251,8 +2478,32 @@ impl<'a> ProjectDocs<'a> {
     ) -> Self {
         ProjectDocs {
             stage,
+            cached: None,
             history,
             lines: Some((line, lines)),
+            before_import: None,
+        }
+    }
+
+    /// Reuse active-layer clocks across pumps of this session only.
+    pub fn cache_versions(&mut self, versions: &'a mut SessionVersions) {
+        self.cached = Some(std::cell::RefCell::new(versions));
+    }
+
+    /// Did the shared retention choice change during this pump?
+    pub fn retention_changed(&self) -> bool {
+        self.before_import
+            .is_some_and(|before| before != self.history.retention())
+    }
+
+    fn invalidate(&mut self, doc: &DocKey) {
+        if *doc == DocKey::History {
+            self.before_import
+                .get_or_insert_with(|| self.history.retention());
+        } else if let Route::Stage(id) = self.route(doc)
+            && let Some(cache) = &mut self.cached
+        {
+            cache.get_mut().layers.sublayers.remove(id);
         }
     }
 
@@ -2288,6 +2539,34 @@ impl<'a> ProjectDocs<'a> {
 }
 
 impl DocSet for ProjectDocs<'_> {
+    fn import_baseline(
+        &mut self,
+        doc: &DocKey,
+        next: bae_model::Sublayer,
+    ) -> Result<Option<Imported>, SyncError> {
+        self.invalidate(doc);
+        if !matches!(self.route(doc), Route::Stage(id) if id == next.id()) {
+            return Ok(None);
+        }
+        Ok(self
+            .stage
+            .import_baseline(next)?
+            .map(|e| Imported::Done(Some(e))))
+    }
+
+    fn offline_fork(&self, client: &crate::ClientId) -> bool {
+        let Some(at) = self.history.released_at(client.as_str()) else {
+            return false;
+        };
+        let here = ProjectVersion::current(
+            self.lines
+                .as_ref()
+                .and_then(|(_, l)| l.stage(&Line::Main))
+                .unwrap_or(self.stage),
+        );
+        !here.includes(&at) && !at.includes(&here)
+    }
+
     fn retired(&self, doc: &DocKey) -> bool {
         matches!(doc.line_sublayer(), Some((Line::Branch(id), _)) if self.history.is_deleted_branch(&id))
     }
@@ -2310,7 +2589,10 @@ impl DocSet for ProjectDocs<'_> {
     fn version(&self, doc: &DocKey) -> Option<VersionVector> {
         match self.route(doc) {
             Route::History => Some(self.history.version()),
-            Route::Stage(id) => Some(self.stage.sublayer(id)?.version()),
+            Route::Stage(id) => match &self.cached {
+                Some(cache) => cache.borrow_mut().at(self.stage, id),
+                None => Some(self.stage.sublayer(id)?.version()),
+            },
             Route::Idle(line, id) => self.lines().version(&line, id),
             Route::Elsewhere => None,
         }
@@ -2344,6 +2626,7 @@ impl DocSet for ProjectDocs<'_> {
     }
 
     fn import(&mut self, doc: &DocKey, data: &[u8]) -> Result<Imported, SyncError> {
+        self.invalidate(doc);
         match self.route(doc) {
             Route::History => {
                 self.history.import(data)?;
@@ -2362,6 +2645,7 @@ impl DocSet for ProjectDocs<'_> {
         doc: &DocKey,
         batch: &[(VersionVector, Vec<u8>)],
     ) -> Result<Imported, SyncError> {
+        self.invalidate(doc);
         let blobs: Vec<Vec<u8>> = batch.iter().map(|(_, d)| d.clone()).collect();
         match self.route(doc) {
             Route::History => {
@@ -2410,6 +2694,37 @@ mod prepared_tests {
         }
     }
 
+    #[test]
+    fn busy_log_defers_receipts_but_cached_pumps_see_edits_and_imports() {
+        let id = SublayerId::root();
+        let key = DocKey::sublayer(&id);
+        let mut stage = Stage::from_sublayers(vec![Sublayer::new(id.clone())]).unwrap();
+        edit(&mut stage, layer("/local"));
+        let doc = stage.sublayer(&id).unwrap().doc().clone();
+        let mut history = History::new();
+        let mut cache = SessionVersions::default();
+        let mut docs = ProjectDocs::new(&mut stage, &mut history);
+        docs.cache_versions(&mut cache);
+        let first = docs.version(&key).unwrap();
+        let lock = doc.inner().oplog().lock();
+        assert!(ProjectVersion::try_current(docs.stage).is_none());
+        assert_eq!(docs.version(&key).unwrap(), first);
+        drop(lock);
+        assert_eq!(
+            ProjectVersion::try_current(docs.stage).unwrap().get(&id),
+            first
+        );
+        edit(docs.stage, layer("/next"));
+        let second = docs.version(&key).unwrap();
+        assert_ne!(second, first);
+        let remote = doc.fork();
+        remote.get_map("outside").insert("x", 1).unwrap();
+        let bytes = remote.export(ExportMode::updates(&second)).unwrap();
+        docs.import(&key, &bytes).unwrap();
+        assert_ne!(docs.version(&key).unwrap(), second);
+        assert_eq!(docs.version(&key).unwrap(), doc.oplog_vv());
+    }
+
     /// A rollback prepared on another thread (`prepare_revert`): applied
     /// once ready with nothing replayed on the caller's thread, to the
     /// project as it is then; dropping the handle cancels it.
@@ -2434,7 +2749,7 @@ mod prepared_tests {
                 opacity(&format!("/comps/main/layers/l{i}"), 90.0),
             );
         }
-        let pending = prepare_revert(&stage, &version);
+        let pending = prepare_revert(&stage, &version).unwrap();
         // Edited while it is being made.
         edit(&mut stage, layer("/comps/main/layers/new"));
         assert!(pending.wait(std::time::Duration::from_secs(30)));

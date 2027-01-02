@@ -2,6 +2,8 @@
 //! `ends_at_start.rs`, `asks_for_suites.rs`), found, described and run as those of others.
 //! And effects that call each other (`talks.rs`).
 
+mod install;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -11,79 +13,11 @@ use bae_aex_host::ipc::{
     BesideEffect, CompLayer, Depth, Frame, FrameContext, FrameTime, LayerDetail, LayerInfo,
     LayerKind, Rect, Runner, RunnerError, StreamGroup, StreamNode,
 };
+use bae_aex_host::layers::CompList;
 use bae_aex_host::params::ParamValue;
-use bae_aex_host::testing::{pascal_bytes, pipl_props, pipl_props_windows, rsrc};
 use bae_model::{EffectDef, EffectParamDef, ParamKind, Value};
 use bae_plugin::{AppEffectRegistries, Notices};
-
-const RUNNER: &str = env!("CARGO_BIN_EXE_bae-aex-runner");
-
-/// Puts the test plug-in `example` into `folder`; a general one says so in its PiPL.
-fn install(folder: &Path, example: &str, general: bool) -> PathBuf {
-    let library = Path::new(RUNNER)
-        .with_file_name("examples")
-        .join(libloading::library_filename(example));
-    let plugin = folder.join(example).with_extension(match cfg!(windows) {
-        true => "aex",
-        false => "plugin",
-    });
-    let code = match cfg!(windows) {
-        true => plugin.clone(),
-        false => plugin.join("Contents/MacOS").join(example),
-    };
-    std::fs::create_dir_all(code.parent().unwrap()).unwrap();
-    std::fs::copy(&library, &code).unwrap_or_else(|e| {
-        let build = "`cargo test -p bae-aex-runner` builds it, `--test` does not";
-        panic!("{}: {e} ({build})", library.display())
-    });
-    if general {
-        let entry = pascal_bytes("GeneralMain");
-        let props = [
-            (b"kind", b"AEgx".to_vec()),
-            (b"name", pascal_bytes(example)),
-            (b"catg", pascal_bytes("General Plugin")),
-            (b"ma64", entry.clone()),
-            (b"mi64", entry),
-        ];
-        if cfg!(windows) {
-            let kind = (b"kind", b"xgEA".to_vec());
-            let code = (b"8664", b"GeneralMain\0".to_vec());
-            let [_, name, category, ..] = props;
-            say(&plugin, &pipl_props_windows(&[kind, name, category, code]));
-        } else {
-            let resources = plugin.join("Contents/Resources");
-            std::fs::create_dir_all(&resources).unwrap();
-            std::fs::write(resources.join("it.rsrc"), rsrc(&pipl_props(&props))).unwrap();
-        }
-    }
-    plugin
-}
-
-/// Puts `pipl` into the resources of the library `file`.
-#[cfg(windows)]
-fn say(file: &Path, pipl: &[u8]) {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::System::LibraryLoader::{
-        BeginUpdateResourceW, EndUpdateResourceW, UpdateResourceW,
-    };
-    let name: Vec<u16> = file.as_os_str().encode_wide().chain(Some(0)).collect();
-    // SAFETY: NUL-terminated names, and `pipl` for as long as the calls take.
-    unsafe {
-        let update = BeginUpdateResourceW(name.as_ptr(), 0);
-        assert!(!update.is_null());
-        let kind = windows_sys::core::w!("PIPL");
-        let id = 16000 as *const u16;
-        let len = pipl.len() as u32;
-        assert_ne!(
-            UpdateResourceW(update, kind, id, 1033, pipl.as_ptr().cast(), len),
-            0
-        );
-        assert_ne!(EndUpdateResourceW(update, 0), 0);
-    }
-}
-
-#[cfg(not(windows))]
-fn say(_: &Path, _: &[u8]) {}
+use install::{RUNNER, install};
 
 /// A start of BAE with the plug-ins in `folder`: what it registered.
 fn start(folder: &Path) -> (AppEffectRegistries, Registered) {
@@ -109,6 +43,101 @@ fn draw(runner: &mut Runner, input: &[u8]) -> Result<Vec<u8>, RunnerError> {
     draw_in(runner, input, &values, &[], &FrameContext::default())
 }
 
+fn window_plugin(folder: &Path) -> PathBuf {
+    install::install_as(folder, "window_answers", "Windows", "BAE Window Answers");
+    folder.join(if cfg!(windows) {
+        "Windows.aex"
+    } else {
+        "Windows.plugin"
+    })
+}
+
+#[test]
+fn optional_windows_keep_working_without_a_desktop_host() {
+    let folder = tempfile::tempdir().unwrap();
+    let plugin = window_plugin(folder.path());
+    let output = std::process::Command::new(install::RUNNER)
+        .arg("try")
+        .arg(plugin)
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&output.stderr);
+    let frames = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{frames}\n{log}");
+    for name in [
+        "AEGP_ShowHideAllFloaters",
+        "PF_ParseClipboard",
+        "PF_TouchActiveItem",
+    ] {
+        let reply = format!("answer {name} 515");
+        assert_eq!(log.matches(&reply).count(), 2, "{name}\n{log}");
+        let warning = format!("error 515: {name}");
+        assert_eq!(log.matches(&warning).count(), 1, "{name}\n{log}");
+    }
+    for name in [
+        "PF_SaveBackgroundState",
+        "PF_ForceForeground",
+        "PF_RestoreBackgroundState",
+        "PF_CreateNewAppProgressDialog",
+        "PF_AppProgressDialogUpdate",
+        "PF_DisposeAppProgressDialog",
+    ] {
+        let reply = format!("answer {name} 0");
+        assert_eq!(log.matches(&reply).count(), 2, "{name}\n{log}");
+        // A matched restore just pops the hidden editor's save slot.
+        if name == "PF_RestoreBackgroundState" {
+            assert!(
+                !log.contains("PF_RestoreBackgroundState: no visible host"),
+                "{log}"
+            );
+        } else if !name.contains("ProgressDialog") {
+            let warning = format!("{name}: no visible host");
+            assert_eq!(log.matches(&warning).count(), 1, "{name}\n{log}");
+        }
+    }
+    assert_eq!(log.matches("empty handle false").count(), 2, "{log}");
+}
+
+#[test]
+fn cancelling_an_analysis_leaves_no_window_and_the_next_frame_works() {
+    use bae_aex_host::windows;
+    use std::time::{Duration, Instant};
+    let folder = tempfile::tempdir().unwrap();
+    let plugin = window_plugin(folder.path());
+    let mut runner = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();
+    runner.load(&plugin, 0).unwrap();
+    let pid = runner.pid();
+    let input: Vec<u8> = (0..=255).collect();
+    let draw = |runner: &mut Runner| draw_in(runner, &input, &[], &[], &FrameContext::default());
+    // Updates at the same percentage keep a long-running analysis alive.
+    runner.set_patience(bae_aex_host::ipc::Patience {
+        min: Duration::from_millis(50),
+        every: Duration::from_millis(50),
+        limit: Duration::from_secs(1),
+        ..bae_aex_host::ipc::Patience::FRAME
+    });
+    let click = std::thread::spawn(|| {
+        let start = Instant::now();
+        loop {
+            if let Some(task) = windows::work()
+                && task.title == "Analysis"
+                && task.percent == Some(50)
+            {
+                std::thread::sleep(Duration::from_millis(1250));
+                windows::cancel(task.id);
+                return;
+            }
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    });
+    assert_eq!(draw(&mut runner).unwrap(), input);
+    click.join().unwrap();
+    assert!(windows::work().is_none());
+    assert_eq!(draw(&mut runner).unwrap(), input);
+    assert_eq!(runner.pid(), pid);
+}
+
 /// [`draw`] with `values`, in a comp of `layers`.
 fn draw_in(
     runner: &mut Runner,
@@ -117,7 +146,50 @@ fn draw_in(
     layers: &[CompLayer],
     context: &FrameContext,
 ) -> Result<Vec<u8>, RunnerError> {
-    let (width, height) = (16, 4);
+    let layers = CompList::new(layers.to_vec(), 0.0);
+    draw_list(runner, input, values, &layers, context)
+}
+
+/// [`draw_in`] with a list of layers that others may have, too.
+fn draw_list(
+    runner: &mut Runner,
+    input: &[u8],
+    values: &[ParamValue],
+    layers: &CompList,
+    context: &FrameContext,
+) -> Result<Vec<u8>, RunnerError> {
+    draw_size(runner, input, values, layers, context, [16, 4])
+}
+
+#[test]
+fn touching_the_active_item_in_sequence_setup_reaches_the_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = window_plugin(dir.path());
+    let mut runner = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();
+    runner.load(&plugin, 0).unwrap();
+    let input = [255, 0, 0, 255].repeat(48 * 32);
+    let frame = draw_size(
+        &mut runner,
+        &input,
+        &[],
+        &CompList::new(vec![], 0.),
+        &FrameContext::default(),
+        [48, 32],
+    )
+    .unwrap();
+    assert_eq!(frame, input);
+    assert!(bae_aex_host::windows::take_refresh());
+    assert!(!bae_aex_host::windows::take_refresh());
+}
+
+fn draw_size(
+    runner: &mut Runner,
+    input: &[u8],
+    values: &[ParamValue],
+    layers: &CompList,
+    context: &FrameContext,
+    [width, height]: [u32; 2],
+) -> Result<Vec<u8>, RunnerError> {
     let frame = Frame {
         width,
         height,
@@ -137,7 +209,7 @@ fn draw_in(
             adjustment: false,
             three_d: false,
             solid: true,
-            bounds: [0.0, 0.0, 16.0, 4.0],
+            bounds: [0.0, 0.0, f64::from(width), f64::from(height)],
             comp_background: [0.0; 3],
             to_world: None,
             kind: LayerKind::Av,
@@ -152,6 +224,37 @@ fn draw_in(
     };
     let drawn = runner.render(1, at, values, frame, input, &[], layers, context)?;
     Ok(drawn.to_vec())
+}
+
+/// A plug-in polling abort can stop a stale preview without losing its process.
+/// The next frame reuses the same mapping with a fresh cancellation state.
+#[test]
+fn a_cancelled_effect_can_release_its_handle_and_draw_the_next_frame() {
+    let folder = tempfile::tempdir().unwrap();
+    install::install_as(folder.path(), "polls_abort", "Poll", "BAE Poll");
+    let file = if cfg!(windows) {
+        "Poll.aex"
+    } else {
+        "Poll.plugin"
+    };
+    let plugin = folder.path().join(file);
+    let mut runner = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();
+    runner.load(&plugin, 0).unwrap();
+    let pid = runner.pid();
+    let input: Vec<u8> = (0..=255).collect();
+    let draw = |runner: &mut Runner| draw_in(runner, &input, &[], &[], &FrameContext::default());
+    runner.set_wanted(Some(Arc::new(|| false)));
+    let cancelled = draw(&mut runner);
+    assert_eq!(
+        cancelled.unwrap_err().to_string(),
+        "the preview has moved on"
+    );
+    assert!(runner.alive());
+    runner.set_wanted(Some(Arc::new(|| true)));
+    assert_eq!(draw(&mut runner).unwrap(), input);
+    runner.set_wanted(None);
+    assert_eq!(draw(&mut runner).unwrap(), input);
+    assert_eq!(runner.pid(), pid);
 }
 
 /// An effect that needs the suite of a general plug-in starts once that is installed, with
@@ -217,21 +320,9 @@ fn a_plugin_gets_the_suite_another_offers() {
     let _ = std::fs::remove_dir_all(&folder);
 }
 
-/// An effect finds its place among its layer's effects and calls the others, as Stardust's
-/// asks its nodes: in AE all plug-ins are in one process. BAE sends what they are set to once
-/// one is called, and the plug-in that is called runs in the caller's process.
-#[test]
-fn a_plugin_calls_the_other_effects_on_its_layer() {
-    let folder = std::env::temp_dir().join(format!("bae-aex-talks-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&folder);
-    let talks = install(&folder, "talks", false);
-    // (The file's effects: 0 asks, 1 tells.)
-    let stack = [
-        ("BAE Tells", 1, 30),
-        ("BAE Asks", 0, 0),
-        ("BAE Tells", 1, 12),
-    ];
-    let definitions = ["BAE Asks", "BAE Tells"].map(|name| {
+/// What `talks.rs` has, 0 and 1 of the file.
+fn asks_and_tells() -> [Definition; 2] {
+    ["BAE Asks", "BAE Tells"].map(|name| {
         Definition::of(Arc::new(EffectDef {
             match_name: name.into(),
             name: name.into(),
@@ -256,7 +347,24 @@ fn a_plugin_calls_the_other_effects_on_its_layer() {
             thread_safe: false,
             gpu: false,
         }))
-    });
+    })
+}
+
+/// An effect finds its place among its layer's effects and calls the others, as Stardust's
+/// asks its nodes: in AE all plug-ins are in one process. BAE sends what they are set to once
+/// one is called, and the plug-in that is called runs in the caller's process.
+#[test]
+fn a_plugin_calls_the_other_effects_on_its_layer() {
+    let folder = std::env::temp_dir().join(format!("bae-aex-talks-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    let talks = install(&folder, "talks", false);
+    // (The file's effects: 0 asks, 1 tells.)
+    let stack = [
+        ("BAE Tells", 1, 30),
+        ("BAE Asks", 0, 0),
+        ("BAE Tells", 1, 12),
+    ];
+    let definitions = asks_and_tells();
     let group = |name: &str, group, children| StreamNode {
         match_name: name.into(),
         group,
@@ -323,6 +431,132 @@ fn a_plugin_calls_the_other_effects_on_its_layer() {
     let _ = std::fs::remove_dir_all(&folder);
 }
 
+/// A frame's list of layers goes to a plug-in's process once, and its number after that. What
+/// plug-ins draw is what they draw of lists that are sent with every frame: with two of them in
+/// turn, lists of other layers, effects, orders and times, one process ended in between, and
+/// one that has not what BAE thinks.
+#[test]
+fn layers_told_once_are_the_ones_told_whole() {
+    let folder = std::env::temp_dir().join(format!("bae-aex-lists-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    let plugins = ["one", "two"].map(|name| install(&folder.join(name), "talks", false));
+    let definitions = asks_and_tells();
+    let group = |name: &str, group, children| StreamNode {
+        match_name: name.into(),
+        group,
+        children,
+        ..StreamNode::default()
+    };
+    // The effects of the layer, 0 the one that asks, the others with what they tell.
+    let stacks: [&[i32]; 4] = [&[30, 0, 12], &[0, 5], &[1, 2, 3, 0], &[0]];
+    let scene = |stack: &[i32], above: usize| {
+        let name = |told: &i32| ["BAE Asks", "BAE Tells"][usize::from(*told != 0)];
+        let effects = stack.iter().map(|told| StreamNode {
+            definition: Some(definitions[usize::from(*told != 0)].id),
+            ..group(name(told), StreamGroup::Named, Vec::new())
+        });
+        let parade = group(
+            "ADBE Effect Parade",
+            StreamGroup::Indexed,
+            effects.collect(),
+        );
+        let tree = Arc::new(group("", StreamGroup::Named, vec![parade]));
+        let layer = |id: u32, own: bool| CompLayer {
+            id,
+            start: 0.0,
+            in_point: 0.0,
+            out_point: 1.0,
+            stretch: 1.0,
+            adjustment: false,
+            three_d: false,
+            kind: LayerKind::Av,
+            to_world: None,
+            effects: match own {
+                true => stack.iter().map(|told| name(told).into()).collect(),
+                false => Vec::new(),
+            },
+            streams: Vec::new(),
+            facts: None,
+            tree: Some(match own {
+                true => tree.clone(),
+                false => Arc::new(group("", StreamGroup::Named, Vec::new())),
+            }),
+            definitions: definitions.to_vec(),
+            text_outlines: Vec::new(),
+            nested: None,
+            keys: None,
+        };
+        // (The effect's layer is number 1, wherever it is.)
+        let mut layers = vec![layer(2, false), layer(3, false)];
+        layers.insert(above, layer(1, true));
+        layers
+    };
+    let start = |plugin: &Path| {
+        let mut runner = Runner::start_for(Path::new(RUNNER), plugin).unwrap();
+        runner.load(plugin, 0).unwrap();
+        runner
+    };
+    let mut told = plugins.each_ref().map(|plugin| start(plugin));
+    let mut whole = plugins.each_ref().map(|plugin| start(plugin));
+    let draw = |runner: &mut Runner, stack: &[i32], list: &CompList| {
+        let beside = std::iter::zip(100.., stack).map(|(instance, told)| BesideEffect {
+            plugin: Some((plugins[0].clone(), u32::from(*told != 0))),
+            instance,
+            values: vec![ParamValue::Int(*told)],
+            ..BesideEffect::default()
+        });
+        let context = FrameContext {
+            place: stack.iter().position(|told| *told == 0).map(|at| at as u32),
+            beside: beside.collect(),
+            ..FrameContext::default()
+        };
+        draw_list(runner, &[0; 256], &[ParamValue::Int(0)], list, &context)
+    };
+    let mut seen = std::collections::HashSet::new();
+    for step in 0..120usize {
+        let (stack, above) = (stacks[step * 7 % 4], step / 5 % 3);
+        let turn = step % 2;
+        let layers = scene(stack, above);
+        if step == 41 || step == 90 {
+            // It is stopped from outside: that frame fails, and the next process is told of
+            // everything.
+            end_process(told[turn].pid());
+            let list = CompList::new(layers.clone(), 0.0);
+            assert!(draw(&mut told[turn], stack, &list).is_err());
+            told[turn] = start(&plugins[turn]);
+        }
+        // Now and then another time: that is another list, too.
+        let once = CompList::new(layers.clone(), (step / 30) as f64);
+        if step % 37 == 36 {
+            // It has not what BAE counts on: it says so, and gets it.
+            told[turn] = start(&plugins[turn]);
+            told[turn].assume_told(&once);
+        }
+        let drawn = draw(&mut told[turn], stack, &once).unwrap();
+        let always = CompList::new(layers, 1000.0 + step as f64);
+        let want = draw(&mut whole[turn], stack, &always).unwrap();
+        assert_eq!(drawn, want, "step {step}: {stack:?} below {above}");
+        // (ARGB: what they say together, and its place among them.)
+        assert_eq!(i32::from(want[1]), stack.iter().sum::<i32>(), "step {step}");
+        seen.insert(want[1..3].to_vec());
+    }
+    assert_eq!(seen.len(), stacks.len());
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+fn end_process(pid: u32) {
+    let pid = pid.to_string();
+    let mut end = match cfg!(windows) {
+        true => std::process::Command::new("taskkill"),
+        false => std::process::Command::new("kill"),
+    };
+    match cfg!(windows) {
+        true => end.args(["/F", "/PID", &pid]),
+        false => end.args(["-9", &pid]),
+    };
+    assert!(end.output().unwrap().status.success());
+}
+
 /// What suites nobody has cost when BAE starts: eight plug-ins at once ask for fifteen each,
 /// with the general plug-ins of the After Effects installed here. (`--ignored --nocapture`;
 /// `bae-aex-host` built with optimizations.)
@@ -358,7 +592,7 @@ fn what_suites_nobody_has_cost() {
         began.elapsed()
     };
     let new = |files: Vec<(PathBuf, Option<Vec<String>>)>| {
-        Arc::new(General::new(files, Box::new(Vec::new)))
+        Arc::new(General::new(files, Box::new(|_| Vec::new())))
     };
     let none = new(Vec::new());
     time(false, &none);

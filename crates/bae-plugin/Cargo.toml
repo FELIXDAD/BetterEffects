@@ -23,10 +23,13 @@ doc = false
 anyhow.workspace = true
 bae-app.workspace = true
 bae-gpu.workspace = true
+bae-i18n.workspace = true
 bae-ipc.workspace = true
 bae-model.workspace = true
 bae-platform.workspace = true
+bae-plugin-manifest.workspace = true
 bae-plugin-sdk.workspace = true
+bae-prefs = { workspace = true, features = ["skin"] }
 bae-render.workspace = true
 bae-script.workspace = true
 clap.workspace = true
@@ -54,6 +57,7 @@ uuid.workspace = true
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_Console", "Win32_System_Memory"] }
 
 [dev-dependencies]
+bae-interop-ae.workspace = true
 bae-motion.workspace = true
 # Builds the C example and test plugins in tests/native.rs (already in the lockfile).
 cc.workspace = true

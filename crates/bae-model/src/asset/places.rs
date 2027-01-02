@@ -17,7 +17,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::{Read as _, Seek as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock, Weak};
 use std::time::{Duration, Instant};
 
 use super::{AssetFile, is_absolute, name_of, to_slash};
@@ -32,6 +32,25 @@ const NEAR: usize = 4;
 const MOST: usize = 40_000;
 
 static PLACES: RwLock<Option<Places>> = RwLock::new(None);
+
+/// Temporary, exact file matches on this computer. The open document owns
+/// the only strong reference. A stale background search must not install
+/// matches in another document, nor add private paths to the project.
+#[derive(Default)]
+pub struct LocalMedia(RwLock<HashMap<String, String>>);
+static MEDIA: RwLock<Weak<LocalMedia>> = RwLock::new(Weak::new());
+
+impl LocalMedia {
+    pub fn begin() -> Arc<Self> {
+        let media = Arc::new(Self::default());
+        *MEDIA.write().unwrap() = Arc::downgrade(&media);
+        media
+    }
+
+    pub fn replace(&self, matches: HashMap<String, String>) {
+        *self.0.write().unwrap() = matches;
+    }
+}
 
 /// The list: a line for each file, `<key>\t<path>`. Every BAE of this user
 /// adds to the same one, so it is read again for a key it does not have.
@@ -109,6 +128,17 @@ pub fn project_is_at(place: Option<Place>) {
 /// The path that `original`, as a project has it, stands for on this
 /// computer. As it is where it does not stand for one here.
 pub fn known(original: &str) -> Cow<'_, str> {
+    if let Some(media) = MEDIA.read().unwrap().upgrade()
+        && let Some(local) = media.0.read().unwrap().get(original)
+    {
+        return Cow::Owned(local.clone());
+    }
+    recorded(original)
+}
+
+/// Resolve a locally imported file without consulting this session's
+/// temporary matches. Never follows an incoming path on its own.
+pub fn recorded(original: &str) -> Cow<'_, str> {
     let Some((key, _)) = local(original) else {
         return Cow::Borrowed(original);
     };
@@ -413,5 +443,33 @@ mod tests {
         ] {
             assert_eq!(bae(base, path), None, "{base} {path}");
         }
+    }
+}
+
+#[cfg(test)]
+mod session_media_tests {
+    use super::*;
+    #[test]
+    fn temporary_matches_end_with_the_document_and_ignore_stale_searches() {
+        let original = "local:shared-asset-for-review/shot01.mov";
+        let first = LocalMedia::begin();
+        first.replace(HashMap::from([(
+            original.to_owned(),
+            "root/shot01.mov".into(),
+        )]));
+        assert_eq!(known(original), "root/shot01.mov");
+        let next = LocalMedia::begin();
+        first.replace(HashMap::from([(
+            original.to_owned(),
+            "wrong/shot01.mov".into(),
+        )]));
+        assert_eq!(known(original), original);
+        next.replace(HashMap::from([(
+            original.to_owned(),
+            "new/shot01.mov".into(),
+        )]));
+        assert_eq!(known(original), "new/shot01.mov");
+        drop(next);
+        assert_eq!(known(original), original);
     }
 }

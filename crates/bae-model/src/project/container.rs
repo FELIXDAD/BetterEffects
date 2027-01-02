@@ -4,16 +4,16 @@
 //! file server makes itself, where there is one) and writes only its end.
 
 use std::fs;
-use std::io::{self, Read, Seek, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
-use super::tail::{self, AtEnd, ProjectZip, SavingLock};
+use super::tail::{self, AtEnd, ProjectZip, SavingLock, Tail};
 use super::{
-    BaezAsset, Blobs, MANIFEST, ProjectError, ProjectManifest, io_err, parse_manifest,
-    sublayer_file,
+    BaezAsset, MANIFEST, ProjectError, ProjectManifest, Sublayer, SublayerId, io_err,
+    parse_manifest, read_layers, sublayer_file,
 };
 
 /// The folders of a package that hold copied files: footage (`assets/`) and
@@ -69,6 +69,18 @@ pub fn project_zip(file: &fs::File, path: &Path) -> Result<ProjectZip, ProjectEr
     Ok(open_zip(file, path, true)?.zip)
 }
 
+/// Read the exact entry inspected by the project size report. Keep ZIP
+/// decoding next to the regular project reader so the CLI can share it.
+#[inline(never)]
+pub fn project_entry(zip: &mut ProjectZip, index: usize) -> Result<Vec<u8>, ProjectError> {
+    let mut entry = tail::zip_entry(zip, index)?;
+    let mut bytes = Vec::with_capacity(entry.size().min(MOST_RESERVED) as usize);
+    entry
+        .read_to_end(&mut bytes)
+        .map_err(zip::result::ZipError::Io)?;
+    Ok(bytes)
+}
+
 /// Length and modification time of a file, to tell whether someone wrote it
 /// since.
 pub(super) type Stamp = Option<(u64, Option<std::time::SystemTime>)>;
@@ -116,8 +128,8 @@ pub(super) fn new_id() -> String {
 /// What is read of a project's file when it is opened.
 pub(super) struct Contents {
     pub manifest: ProjectManifest,
-    /// The sublayer snapshots the manifest lists.
-    pub blobs: Blobs,
+    pub sublayers: Vec<Sublayer>,
+    pub skipped: Vec<SublayerId>,
     pub id: Option<String>,
     /// There are footage or fonts in it.
     pub holds_files: bool,
@@ -149,17 +161,15 @@ fn read_once(path: &Path) -> Result<Contents, ProjectError> {
         &read_entry(&mut zip, MANIFEST)?
             .ok_or_else(|| ProjectError::NotAProject(path.to_owned()))?,
     )?;
-    let mut blobs = Blobs::new();
-    for id in &manifest.layer_stack {
-        if let Some(bytes) = read_entry(&mut zip, &sublayer_file(id))? {
-            blobs.insert(id.clone(), bytes);
-        }
-    }
+    let (sublayers, skipped) = read_layers(path, &manifest, |id| {
+        read_entry(&mut zip, &sublayer_file(id))
+    })?;
     let id = id_of(&zip);
     let holds_files = holds_files(&zip);
     Ok(Contents {
         manifest,
-        blobs,
+        sublayers,
+        skipped,
         id,
         holds_files,
         unfinished,
@@ -247,6 +257,25 @@ impl ProjectDocs {
         matches!(&self.0, Place::File(_, Some(package)) if holds_files(package))
     }
 
+    /// Avoid importing a potentially multi-gigabyte document just to reject
+    /// its baseline. Count both current and shallow-root state conservatively.
+    pub fn state_over_limit(&mut self, name: &str, limit: usize) -> Result<bool, ProjectError> {
+        let Place::File(_, Some(package)) = &mut self.0 else {
+            return Ok(false);
+        };
+        let mut f = package.by_name(name)?;
+        if f.size() <= limit as u64 {
+            return Ok(false);
+        }
+        let mut prefix = [0; loro_internal::encoding::UPDATE_BLOCKS_START + 4];
+        f.read_exact(&mut prefix)
+            .map_err(zip::result::ZipError::Io)?;
+        Ok(
+            loro_internal::encoding::snapshot_state_size(&prefix, f.size())
+                .is_none_or(|bytes| bytes > limit as u64),
+        )
+    }
+
     /// A document's snapshot; `None` if there is none of that name.
     pub fn read(&mut self, name: &str) -> Result<Option<Vec<u8>>, ProjectError> {
         match &mut self.0 {
@@ -323,15 +352,18 @@ pub(super) struct Entries<'a> {
 pub(super) fn write(
     tmp: &Path,
     entries: Entries<'_>,
-    data: impl FnOnce(Put<'_>) -> Result<(), ProjectError>,
+    mut data: impl FnMut(Put<'_>) -> Result<(), ProjectError>,
 ) -> Result<(), ProjectError> {
-    write_entries(tmp, entries, data).map_err(|e| e.of(tmp))
+    write_entries(tmp, entries, &mut data).map_err(|e| e.of(tmp))
 }
 
+// Invoke the callback once per package. A checkpoint rewrite, a normal save
+// and a side-document save can all use one copy of the complete ZIP writer.
+#[inline(never)]
 fn write_entries(
     tmp: &Path,
     entries: Entries<'_>,
-    data: impl FnOnce(Put<'_>) -> Result<(), ProjectError>,
+    data: &mut dyn FnMut(Put<'_>) -> Result<(), ProjectError>,
 ) -> Result<(), ProjectError> {
     let Entries {
         source,
@@ -343,8 +375,10 @@ fn write_entries(
     } = entries;
     let goes = |name: &[u8]| drop(name) || assets.iter().any(|a| a.name.as_bytes() == name);
     let stopped = || cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire));
-    let create =
-        || Ok::<_, ProjectError>(ZipWriter::new(fs::File::create(tmp).map_err(io_err(tmp))?));
+    let create = || {
+        let file = fs::File::create(tmp).map_err(io_err(tmp))?;
+        Ok::<_, ProjectError>(ZipWriter::new(Out::New(file)))
+    };
     let mut zip = match source {
         Some((path, package))
             if kept_size(&package, &goes)? >= COPY_WHOLE && !mostly_waste(&package, &goes)? =>
@@ -369,10 +403,54 @@ fn write_entries(
     zip.set_raw_comment(format!("{ID_MARK}{id}").into_bytes().into_boxed_slice())?;
     copy_in(&mut zip, assets, progress, cancel)?;
     write_data(&mut zip, tmp, data)?;
-    let file = zip.finish()?;
+    let Out::New(file) = zip.finish()? else {
+        unreachable!("it was begun as a new file");
+    };
     // On disk before the rename makes it the project: after a power cut the
     // package is the old one or the new one, never a truncated one.
     crate::durable::sync_file(&file).map_err(io_err(tmp))
+}
+
+/// Where a project's zip is written: into a new file, or at the end of the one there is. One
+/// type for both, for one copy of the writer (80 KB) in the program.
+pub(super) enum Out<'a> {
+    New(fs::File),
+    End(Tail<'a>),
+}
+
+impl Read for Out<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Out::New(file) => file.read(buf),
+            // (Only a copy that is gone on with is read, for its directory.)
+            Out::End(_) => Err(io::ErrorKind::Unsupported.into()),
+        }
+    }
+}
+
+impl Write for Out<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self {
+            Out::New(file) => file.write(buf),
+            Out::End(tail) => tail.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Out::New(file) => file.flush(),
+            Out::End(tail) => tail.flush(),
+        }
+    }
+}
+
+impl Seek for Out<'_> {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        match self {
+            Out::New(file) => file.seek(to),
+            Out::End(tail) => tail.seek(to),
+        }
+    }
 }
 
 /// [`write`] at the end of the project's file itself, which `at_end` holds.
@@ -401,8 +479,8 @@ pub(super) fn write_at_end(
 }
 
 /// The documents and the manifest.
-fn write_data<W: Write + Seek>(
-    zip: &mut ZipWriter<W>,
+fn write_data(
+    zip: &mut ZipWriter<Out<'_>>,
     path: &Path,
     data: impl FnOnce(Put<'_>) -> Result<(), ProjectError>,
 ) -> Result<(), ProjectError> {
@@ -528,7 +606,7 @@ fn append_to_copy(
     goes: &dyn Fn(&[u8]) -> bool,
     progress: Option<CopyProgress<'_>>,
     cancel: Option<&std::sync::atomic::AtomicBool>,
-) -> Result<ZipWriter<fs::File>, ProjectError> {
+) -> Result<ZipWriter<Out<'static>>, ProjectError> {
     // By place in the file: how many entries at its end go, and where they start.
     let mut entries = Vec::with_capacity(package.len());
     for i in 0..package.len() {
@@ -559,7 +637,7 @@ fn append_to_copy(
     if package.torn {
         end.set_len(package.end).map_err(io_err(tmp))?;
     }
-    let mut zip = ZipWriter::new_append(file)?;
+    let mut zip = ZipWriter::new_append(Out::New(file))?;
     for _ in 0..tail_len {
         zip.abort_file()?;
     }
@@ -636,8 +714,8 @@ fn writable(path: &Path) -> Result<(), ProjectError> {
 }
 
 /// Copies `assets` into `zip`, uncompressed (decoders read them in place).
-fn copy_in<W: Write + Seek>(
-    zip: &mut ZipWriter<W>,
+fn copy_in(
+    zip: &mut ZipWriter<Out<'_>>,
     assets: &[BaezAsset],
     progress: Option<CopyProgress<'_>>,
     cancel: Option<&std::sync::atomic::AtomicBool>,

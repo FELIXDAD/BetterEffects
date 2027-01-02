@@ -4,9 +4,14 @@
 
 | 目录 | 形态 | 演示内容 | 规范章节 |
 |---|---|---|---|
+| [panel-align/](panel-align/) | 网页面板 | 以选中的第一层为基准，按各层的关键帧时间对齐横坐标或纵坐标，整批一次撤销 | [面板 API 1.2](../../docs/plugins/panel-api.md) |
+| [node-graph/](node-graph/) | 网页面板 | 在输入、增益、输出之间切换预览，拖动增益、切换反相、读取中心像素，在工程中保留连线和着色器效果 | [面板 API 1.2](../../docs/plugins/panel-api.md) |
 | `posterize/` | 声明式 WGSL，像素式 | 最小的完整效果：整数、复选框参数；`identity_when`；快速开始文档 `docs/plugins/quickstart.md` 用的就是它 | §5.3、§11.4 |
 | `vignette/` | 声明式 WGSL，像素式（pixel style） | 浮点、点、弹出菜单、颜色参数；`identity_when`；线性光混合；可以与相邻像素式效果融合成一个内核 | §5.3.6、§11.3、§11.4、§10.9 |
 | `box-blur/` | 声明式 WGSL，计算式（compute style） | 两个 pass + 中间纹理；ROI（`read`、`grows`）；随降采样缩放半径 | §11.5、§11.6、§11.7 |
+| `bspline/` | 替代钢笔 | 三次 B 样条转换成普通贝塞尔路径，控制点随路径撤销 | [API 1.2](../../docs/plugins/viewer-tools.md) |
+| `framing/` | 查看器辅助 | 三分线与黄金比例线 | [API 1.2](../../docs/plugins/viewer-tools.md) |
+| `portrait-safe/` | 查看器辅助 | 竖屏安全框 | [API 1.2](../../docs/plugins/viewer-tools.md) |
 | `composition-report/` | 脚本插件 | 只读菜单与 MCP 自动化，返回合成摘要 | §17 |
 | `fade-selected/` | 脚本插件 | 以播放头为起点给选中图层添加淡入关键帧，支持一次撤销 | §17 |
 | `align-to-grid/` | 脚本插件（JavaScript） | 命令（菜单、快捷键、MCP 工具）+ 自动化脚本（`[[automation]]`）；参数 JSON Schema；权限；一次调用 = 一个撤销步骤 | §5.3.8、§17 |

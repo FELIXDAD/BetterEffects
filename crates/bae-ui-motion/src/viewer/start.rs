@@ -32,6 +32,7 @@ pub(super) fn ui(ui: &Ui, cx: &mut PanelContext<'_>, session: &SharedSession) {
     let full = ui.available_rect_before_wrap();
     let body = Rect::from_min_max(full.min, pos2(full.right(), full.bottom() - BAR));
     show(ui, body, cx, session);
+    crate::project::ItemDrag::drop_to_new_comp(ui, cx, session, body);
 }
 
 /// The buttons and the tip centred in `body`: AE 26 shows them in the empty

@@ -2,7 +2,7 @@
 //! of its options (docs/spec/ae AE-PRJ-401/402):
 //!
 //! - **Move all attributes** into the new composition: the selected layers
-//!   move into a new comp of the original comp's size, frame rate and
+//!   move into a new comp of the original comp's size and
 //!   duration (or their time span with `adjust_duration`), and one pre-comp
 //!   layer takes the topmost one's place.
 //! - **Leave all attributes** in the comp (one layer with a source: solid,
@@ -183,6 +183,7 @@ pub struct ReplaceWithPrecompParams {
 
 impl Command for ReplaceWithPrecomp {
     type Params = ReplaceWithPrecompParams;
+    bae_model::read_command_params!(ReplaceWithPrecompParams { item });
     type Output = PrecomposeOutput;
     const ID: &'static str = "item.replace_with_precomp";
     const TITLE: &'static str = "Replace with Precomp";
@@ -220,7 +221,7 @@ impl Command for ReplaceWithPrecomp {
         let new_name = query::display_name_of(tx.stage(), &result.comp);
         for layer in others {
             if query::display_name_of(tx.stage(), layer) == name {
-                set(tx, layer, "name", Value::String(new_name.clone()))?;
+                crate::rename::rename(tx, layer, &new_name)?;
             }
             set(tx, layer, "source", Value::PrimRef(result.comp.clone()))?;
             if query::layer_kind(tx.stage(), layer).as_deref() != Some("adjustment") {
@@ -231,9 +232,10 @@ impl Command for ReplaceWithPrecomp {
     }
 }
 
-/// What a pre-comp has of the comp it was made in, besides its frame rate and
+/// What a pre-comp has of the comp it was made in, besides its
 /// pixel aspect ratio (AE 26.2.1; its start timecode is 0). Move All Attributes
-/// keeps the renderer, too, and the work area where the length is the same.
+/// keeps the renderer and the default camera, too, and the work area where the
+/// length is the same.
 const KEPT: &[&str] = &[
     "motion_blur",
     "frame_blending",
@@ -267,6 +269,13 @@ fn keep_settings(
 
 impl Command for Precompose {
     type Params = PrecomposeParams;
+    bae_model::read_command_params!(PrecomposeParams {
+        layers,
+        name = default,
+        mode = default,
+        adjust_duration = default,
+        time = default,
+    });
     type Output = PrecomposeOutput;
     const ID: &'static str = "layer.precompose";
     const TITLE: &'static str = "Pre-compose";
@@ -310,9 +319,26 @@ impl Command for Precompose {
             Some(n) => n.to_owned(),
             None => default_precomp_name(stage, &p.layers),
         };
+        // AE 26.2.1: both modes inherit a single timed source's rate.
+        // Keep its rational value, including rates finer than a millihertz.
+        let rate = if let [(_, layer)] = layers.as_slice()
+            && matches!(
+                query::layer_kind(stage, layer).as_deref(),
+                Some("footage" | "pre_comp")
+            )
+            && let Some(source) = source_of(stage, layer)
+            && let Some(view) = stage.prim(&source)
+            && !bae_model::asset::is_still(&view)
+            && let Some(Value::FrameRate(rate)) = view.value("frame_rate")
+            && crate::comp::FRAME_RATE_RANGE.contains(&rate.as_f64())
+        {
+            *rate
+        } else {
+            info.frame_rate
+        };
         let folder = comp.parent();
         let new_comp = |tx: &mut Transaction<'_>, width, height, duration| {
-            CreateComp.run(
+            let created = CreateComp.run(
                 tx,
                 CreateCompParams {
                     name: Some(name.clone()),
@@ -320,7 +346,7 @@ impl Command for Precompose {
                     folder: None,
                     width,
                     height,
-                    fps: info.frame_rate.as_f64(),
+                    fps: rate.as_f64(),
                     duration: Some(duration),
                     bg_color: None,
                     pixel_aspect: Some(info.pixel_aspect),
@@ -336,7 +362,11 @@ impl Command for Precompose {
                     renderer: None,
                     label: None,
                 },
-            )
+            )?;
+            if bae_model::FrameRate::from_fps(rate.as_f64()) != rate {
+                set(tx, &created.path, "frame_rate", Value::FrameRate(rate))?;
+            }
+            Ok::<_, CommandError>(created)
         };
 
         if p.mode == PrecomposeMode::Leave {
@@ -384,7 +414,7 @@ impl Command for Precompose {
             // becomes the new comp's.
             let layer_name = query::display_name_of(tx.stage(), layer);
             if layer_name == query::display_name_of(tx.stage(), &source) {
-                set(tx, layer, "name", Value::String(name.clone()))?;
+                crate::rename::rename(tx, layer, &name)?;
             }
             set(tx, layer, "source", Value::PrimRef(created.path.clone()))?;
             if query::layer_kind(tx.stage(), layer).as_deref() != Some("adjustment") {
@@ -403,8 +433,14 @@ impl Command for Precompose {
             .fold((Time(i64::MAX), Time(i64::MIN)), |(s, e), (a, b)| {
                 (s.min(a), e.max(b))
             });
+        // A different source clock needs a whole number of frames. AE
+        // rounds the parent's length to the nearest frame (e.g. 5.005 s
+        // becomes 240 frames at 48 fps). Keep an explicit trim untouched.
         let duration = if p.adjust_duration && e > s {
             e - s
+        } else if rate != info.frame_rate {
+            let count = (info.duration.as_seconds() * rate.as_f64()).round() as i64;
+            rate.frame_to_time(count.max(1))
         } else {
             info.duration
         };
@@ -459,9 +495,23 @@ impl Command for Precompose {
         let created = new_comp(tx, info.width, info.height, duration)?;
         keep_settings(tx, &comp, &created.path, KEPT)?;
         keep_settings(tx, &comp, &created.path, &["renderer"])?;
+        // The view 3D layers are seen in without a camera, which the user may have turned:
+        // they look the same in there, whether a camera is on in this comp or not (AE 26.2.1).
+        let view = tx.stage().prim(&comp);
+        let names = view.map(|v| v.attr_names()).unwrap_or_default();
+        let turned: Vec<String> = (names.into_iter())
+            .filter(|name| name.starts_with(bae_model::schema::DEFAULT_CAMERA))
+            .map(str::to_owned)
+            .collect();
+        let turned: Vec<&str> = turned.iter().map(String::as_str).collect();
+        keep_settings(tx, &comp, &created.path, &turned)?;
         if !p.adjust_duration {
             let work_area = &["work_area_start", "work_area_duration"];
             keep_settings(tx, &comp, &created.path, work_area)?;
+            if duration != info.duration && info.work_area.end == info.duration {
+                let length = (duration - info.work_area.start).max(Time::ZERO);
+                set(tx, &created.path, "work_area_duration", Value::Time(length))?;
+            }
         }
         let top = layers[0].0;
         let mut moved = BTreeMap::new();
@@ -471,6 +521,29 @@ impl Command for Precompose {
                 .child(layer.name())
                 .map_err(|e| fail(e.to_string()))?;
             move_everywhere(tx, layer, &to, Some(i))?;
+            // An untrimmed AE movie can end at frame n / 29.97 in a
+            // 30 fps parent. In its own NTSC comp that same frame is at
+            // n * 1001 / 30000. Never rescale arbitrary subframe edits.
+            if rate != info.frame_rate
+                && rate.den == 1001
+                && rate.num.is_multiple_of(1000)
+                && let Some(src) = source_of(tx.stage(), &to)
+                && let Some(asset) = tx.stage().prim(&src)
+                && asset.value("duration") == Some(&Value::Time(e))
+                && !query::is_remapped(tx.stage(), &to)
+            {
+                let t = query::stored_timing(tx.stage(), &to);
+                // Decimal NTSC / exact NTSC = (999 / 1000) * (1001 / 1000).
+                let end = Time::from_seconds(e.as_seconds() * 0.999_999);
+                if t.start_time == Time::ZERO
+                    && t.stretch == 100.
+                    && t.out_point == e
+                    && rate.snap(end) == end
+                    && end > t.in_point
+                {
+                    set(tx, &to, "out_point", Value::Time(end))?;
+                }
+            }
             moved.insert(layer.clone(), to);
         }
         crate::essential::follow_moved(tx, &comp, &created.path, &moved)?;
@@ -507,6 +580,10 @@ impl Command for Precompose {
         // (The soloed one may be among those inside, where it stays soloed.)
         if solo {
             set(tx, &out.path, "solo", Value::Bool(true))?;
+        }
+        // AE 26.2.1: the comp's markers are in the new comp, too (not on its layer).
+        if !p.adjust_duration {
+            crate::markers::copy_source_markers(tx, &created.path, &comp)?;
         }
         // It lies like the comp: they stay where they are.
         for l in &children {

@@ -1,0 +1,38 @@
+schema_version = 1
+
+[plugin]
+id = "org.bae.framing"
+version = "1.0.0"
+api = "1.2"
+host = ">=0.2.18"
+name = "Framing Lines"
+description = "Choose thirds or the golden ratio in the viewer."
+authors = ["BAE"]
+license = "Apache-2.0"
+
+[market]
+kind = "viewer-guide"
+category = "composition"
+about = "Choose thirds or the golden ratio in the viewer."
+changes = "First version."
+repository = "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/examples/framing"
+
+[[viewer_guide]]
+id = "thirds"
+name = "Rule of Thirds"
+draw = [
+    { kind = "line", points = [[0.333333333333, 0.0], [0.333333333333, 1.0]] },
+    { kind = "line", points = [[0.0, 0.333333333333], [1.0, 0.333333333333]] },
+    { kind = "line", points = [[0.666666666667, 0.0], [0.666666666667, 1.0]] },
+    { kind = "line", points = [[0.0, 0.666666666667], [1.0, 0.666666666667]] },
+]
+
+[[viewer_guide]]
+id = "golden"
+name = "Golden Ratio"
+draw = [
+    { kind = "line", points = [[0.38196601125, 0.0], [0.38196601125, 1.0]] },
+    { kind = "line", points = [[0.0, 0.38196601125], [1.0, 0.38196601125]] },
+    { kind = "line", points = [[0.61803398875, 0.0], [0.61803398875, 1.0]] },
+    { kind = "line", points = [[0.0, 0.61803398875], [1.0, 0.61803398875]] },
+]

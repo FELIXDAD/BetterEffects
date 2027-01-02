@@ -284,12 +284,12 @@ impl PathDrag {
             set_vertices(cx, session, info, &self.path.prim, &self.now);
             return;
         }
-        let group = bae_model::UndoGroup::new();
-        for (prim, path) in self.previews() {
-            let mut params = vertices_params(cx, session, info, &prim, &path);
-            params[bae_model::UNDO_GROUP] = json!(group);
-            cx.invoke_with("path.set_vertices", params);
-        }
+        cx.one_step(|cx| {
+            for (prim, path) in self.previews() {
+                let params = vertices_params(cx, session, info, &prim, &path);
+                cx.invoke_with("path.set_vertices", params);
+            }
+        });
     }
 
     /// Every path being moved and its value now.
@@ -433,7 +433,13 @@ pub(super) fn paint_dots(painter: &Painter, view: &View, paths: &[EditablePath])
 
 /// Mask paths of the selected layers with their vertices (selected ones filled)
 /// and the handles of the selected vertices.
-pub(super) fn paint(painter: &Painter, view: &View, paths: &[EditablePath], sel: &VertexSelection) {
+pub(super) fn paint(
+    painter: &Painter,
+    view: &View,
+    paths: &[EditablePath],
+    sel: &VertexSelection,
+    filled: Option<&PrimPath>,
+) {
     // AE 26 with Path Point Size 5: hollow 7 pt squares, selected ones filled
     // 9 pt, the first vertex ringed by an 11 pt square.
     let square = |c: egui::Pos2, side: f32| {
@@ -445,8 +451,8 @@ pub(super) fn paint(painter: &Painter, view: &View, paths: &[EditablePath], sel:
     for p in paths {
         for i in 0..p.path.vertices.len() {
             let vs = p.screen(view, i);
-            if sel.has(&p.prim, i) {
-                painter.rect_filled(square(vs, view.point + 4.0), 0.0, p.color);
+            if sel.has(&p.prim, i) || filled == Some(&p.prim) {
+                overlay::handle_square(painter, square(vs, view.point + 4.0), p.color);
                 let v = p.path.vertices[i];
                 for t in [p.path.in_tangents[i], p.path.out_tangents[i]] {
                     if t[0].hypot(t[1]) < 1e-9 {
@@ -454,11 +460,13 @@ pub(super) fn paint(painter: &Painter, view: &View, paths: &[EditablePath], sel:
                     }
                     let h = overlay::to_screen(view, &p.to_comp, [v[0] + t[0], v[1] + t[1]]);
                     painter.line_segment([vs, h], Stroke::new(1.0, p.color));
-                    painter.circle_filled(h, view.point / 2.0 + 0.5, p.color);
+                    overlay::handle_dot(painter, h, view.point / 2.0 + 0.5, p.color);
                 }
             } else {
+                let rect = square(vs, view.point + 2.0);
+                overlay::handle_square(painter, rect, egui::Color32::TRANSPARENT);
                 painter.rect_stroke(
-                    square(vs, view.point + 2.0),
+                    rect,
                     0.0,
                     Stroke::new(1.0, p.color),
                     egui::StrokeKind::Inside,

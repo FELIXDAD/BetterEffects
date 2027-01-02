@@ -1,0 +1,23 @@
+Time Remap|1|ADBE Time Remapping|6212|6417|true|2|[1,2]|[1,2]|[0,2]|[0,2]|[true,true,true]|[[1,16.67]]|true|true|[[0,40]]|0.27
+Position|1|ADBE Position|6212|6413|true|2|[1,2]|[1,2]|[0,2]|[[0,0,0],[60,80,0]]|[true,true,true]|[[50,16.67]]|true|true|[[0,40]]|[8.12,10.82,0]
+Position X|1|ADBE Position_0|6212|6417|true|2|[1,2]|[1,2]|[0,2]|[0,60]|[true,true,true]|[[30,16.67]]|true|true|[[0,40]]|8.12
+Position Y|1|ADBE Position_1|6212|6417|true|2|[1,2]|[1,2]|[0,2]|[0,80]|[true,true,true]|[[40,16.67]]|true|true|[[0,40]]|10.82
+Scale|1|ADBE Scale|6212|6414|true|2|[1,2]|[1,2]|[0,2]|[[100,100,100],[150,80,100]]|[true,true,true]|[[25,16.67],[-10,16.67],[0,16.67]]|true|true|[[0,40],[0,40],[0,40]]|[106.77,97.29,100]
+Rotation|1|ADBE Rotate Z|6212|6417|true|2|[1,2]|[1,2]|[0,2]|[0,90]|[true,true,true]|[[45,16.67]]|true|true|[[0,40]]|12.18
+Opacity|1|ADBE Opacity|6212|6417|true|2|[1,2]|[1,2]|[0,2]|[0,80]|[true,true,true]|[[40,16.67]]|true|true|[[0,40]]|10.82
+Orientation|1|ADBE Orientation|6212|6413|true|2|[1,2]|[1,2]|[0,2]|[[0,0,0],[0,0,90]]|[true,true,true]|[[1,16.67]]|true|true|[[0,40]]|[0,0,12.18]
+Fill color|1|ADBE Vector Group,ADBE Vector Fill Color|6212|6418|true|2|[1,2]|[1,2]|[0,2]|[[1,0,0,1],[0,1,0,1]]|[true,true,true]|[[180.31,16.67]]|true|true|[[0,40]]|[0.86,0.14,0,1]
+Mask path|1|ADBE Mask Atom,ADBE Mask Shape|6212|6423|true|2|[1,2]|[1,2]|[0,2]|[[[0,0],[30,0],[0,30]],[[0,0],[60,0],[0,60]]]|[true,true,true]|[[1,16.67]]|true|true|[[0,40]]|[[0,0],[34.06,0],[0,34.06]]
+Mask feather|1|ADBE Mask Atom,ADBE Mask Feather|6212|6416|true|2|[1,2]|[1,2]|[0,2]|[[0,0],[12,16]]|[true,true,true]|[[6,16.67],[8,16.67]]|true|true|[[0,40],[0,40]]|[1.62,2.16]
+Rectangle roundness|1|ADBE Vector Group,ADBE Vector Rect Roundness|6212|6417|true|2|[1,2]|[1,2]|[0,2]|[0,40]|[true,true,true]|[[20,16.67]]|true|true|[[0,40]]|5.41
+Effect Slider|1|ADBE Slider Control,ADBE Slider Control-0001|6212|6417|true|2|[1,2]|[1,2]|[0,2]|[0,40]|[true,true,true]|[[20,16.67]]|true|true|[[0,40]]|5.41
+Effect Point|1|ADBE Point Control,ADBE Point Control-0001|6212|6415|true|2|[1,2]|[1,2]|[0,2]|[[0,0],[60,80]]|[true,true,true]|[[50,16.67]]|true|true|[[0,40]]|[8.12,10.82]
+Effect Point3D|1|ADBE Point3D Control,ADBE Point3D Control-0001|6212|6413|true|2|[1,2]|[1,2]|[0,2]|[[0,0,0],[60,80,10]]|[true,true,true]|[[50.25,16.67]]|true|true|[[0,40]]|[8.12,10.82,1.35]
+Effect Angle|1|ADBE Angle Control,ADBE Angle Control-0001|6212|6417|true|2|[1,2]|[1,2]|[0,2]|[0,90]|[true,true,true]|[[45,16.67]]|true|true|[[0,40]]|12.18
+Effect Color|1|ADBE Color Control,ADBE Color Control-0001|6212|6418|true|2|[1,2]|[1,2]|[0,2]|[[1,0,0,1],[0,1,0,1]]|[true,true,true]|[[180.31,16.67]]|true|true|[[0,40]]|[0.86,0.14,0,1]
+Effect Dropdown|1|Pseudo/@@0UN5hKBcSl+QO+7I5tQEew,Pseudo/@@0UN5hKBcSl+QO+7I5tQEew-0001|6212|6417|true|2|[1,2]|[1,2]|[0,2]|[1,2]|[false,false,true]|[[0,16.67]]|refused|refused|[[0,16.67]]|1
+Effect Checkbox|1|ADBE Checkbox Control,ADBE Checkbox Control-0001|6212|6417|true|2|[1,2]|[1,2]|[0,2]|[0,1]|[false,false,true]|[[0,16.67]]|refused|refused|[[0,16.67]]|0
+Source text|1|ADBE Text Document|6212|6424|true|2|[1,2]|[1,2]|[0,2]|[A,B]|[false,false,true]|[[0,0]]|refused|refused|[[0,0]]|A
+Animator opacity|1|ADBE Text Opacity|6212|6417|true|2|[1,2]|[1,2]|[0,2]|[0,80]|[true,true,true]|[[40,16.67]]|true|true|[[0,40]]|10.82
+Marker|1|ADBE Marker|6212|6420|true|2|[1,2]|[1,2]|[0,2]|[[object Object],[object Object]]|[false,false,true]|[[0,0]]|refused|refused|[[0,0]]|[object Object]
+Drop shadow opacity|1|dropShadow/opacity|6212|6417|true|2|[1,2]|[1,2]|[0,2]|[0,80]|[true,true,true]|[[40,16.67]]|true|true|[[0,40]]|10.82

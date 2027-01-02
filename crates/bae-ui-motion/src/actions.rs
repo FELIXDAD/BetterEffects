@@ -11,6 +11,7 @@ use bae_motion::{CopiedKey, KeyRef};
 use bae_ui::{Binding, CommandVariant, Invocation, KeymapBindings, PanelContext};
 use serde_json::json;
 
+use crate::args;
 use crate::common;
 use crate::session::{CopiedProp, KeyClipboard, Pending, Reveal, SharedSession};
 use crate::why;
@@ -47,7 +48,8 @@ pub mod ids {
     /// (params `{"path": "<prim>", "attr": "<attr>"}`, `attr` optional) the
     /// property revealed (Window ▸ Activity Log).
     pub const GO_TO: &str = "motion.go_to";
-    /// Params `{"attr": "<attr>"}`.
+    /// Params `{"attr": "<attr>"}`, what [`REVEAL`] calls `what`. (AE's "Add and
+    /// Reveal a New … Keyframe", `"only": true`, does the same.)
     pub const TOGGLE_KEY: &str = "motion.toggle_key";
     /// Composition > New Composition (Cmd/Ctrl+N): opens Composition Settings.
     pub const NEW_COMP: &str = "motion.new_comp";
@@ -78,11 +80,13 @@ pub mod ids {
     pub const LAYER_SETTINGS: &str = "motion.layer.layer_settings";
     /// Layer > Pre-compose (Cmd/Ctrl+Shift+C): the selected layers.
     pub const PRE_COMPOSE: &str = "motion.layer.pre_compose";
+    pub const UNPRECOMPOSE: &str = "motion.layer.unprecompose";
     pub const INTERPRET_FOOTAGE: &str = "motion.file.interpret_footage_main";
     /// File > Interpret Footage > Proxy...: the dialog for the selected items' proxies.
     pub const INTERPRET_FOOTAGE_PROXY: &str = "motion.file.interpret_footage_proxy";
     pub const MANAGE_EFFECTS: &str = "motion.effect.manage_effects";
     pub const BROWSE_PRESETS: &str = "motion.anim.browse_presets";
+    pub const ADD_PRESET_FOLDER: &str = "motion.anim.add_preset_folder";
     pub const SAVE_PRESET: &str = "motion.anim.save_animation_preset";
     pub const APPLY_PRESET: &str = "motion.anim.apply_animation_preset";
     pub const TIME_STRETCH: &str = "motion.layer.time_stretch";
@@ -651,7 +655,7 @@ pub(crate) fn set_comp_switch(cx: &mut PanelContext<'_>, comp: &PrimPath, switch
         crate::prefs::current(cx.resources).bool("composition.switches_affect_nested_comps");
     cx.invoke_with(
         "comp.set_switch",
-        json!({"comp": comp, "switch": switch, "on": on, "nested": nested}),
+        args!({"comp": comp, "switch": switch, "on": on, "nested": nested}),
     );
 }
 
@@ -672,7 +676,7 @@ pub(crate) fn set_layer_switches(
     value: bae_model::Value,
     sampling: Option<&str>,
 ) {
-    let mut params = json!({"layers": layers, "attr": attr, "value": value});
+    let mut params = args!({"layers": layers, "attr": attr, "value": value});
     if let Some(sampling) = sampling {
         params["sampling"] = json!(sampling);
     }
@@ -693,6 +697,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     (ids::INTERPRET_FOOTAGE_PROXY, "Interpret Footage: Proxy..."),
     (ids::MANAGE_EFFECTS, "Manage Effects..."),
     (ids::BROWSE_PRESETS, "Browse Presets..."),
+    (ids::ADD_PRESET_FOLDER, crate::presets::ADD_FOLDER),
     (ids::SAVE_PRESET, "Save Animation Preset..."),
     (ids::APPLY_PRESET, "Apply Animation Preset..."),
     (ids::TIME_STRETCH, "Time Stretch..."),
@@ -902,6 +907,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     (ids::DUPLICATE, "Duplicate"),
     (ids::SPLIT, "Split Layer"),
     (ids::DELETE, "Delete"),
+    (crate::masks::ids::CLEAR_MASK, "Delete Mask or Vertices"),
     (ids::EASE, "Easy Ease"),
     (ids::TOGGLE_HOLD, "Toggle Hold Keyframe"),
     (ids::REVERSE_KEYS, "Time-Reverse Keyframes"),
@@ -911,7 +917,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
         "motion.anim.convert_audio_to_keyframes",
         "Convert Audio to Keyframes",
     ),
-    (ids::REVEAL, "Reveal Animated Properties"),
+    (ids::REVEAL, "Reveal Properties with Keyframes"),
     (ids::GO_TO, "Show in Timeline"),
     (ids::TOGGLE_KEY, "Add or Remove Keyframe at Current Time"),
     (ids::NEW_COMP, "New Composition"),
@@ -930,6 +936,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     (ids::TEXT_ORIENTATION, "Text Orientation"),
     (ids::LAYER_SETTINGS, "Layer Settings"),
     (ids::PRE_COMPOSE, "Pre-compose"),
+    (ids::UNPRECOMPOSE, crate::unprecompose::TITLE),
     (ids::IMPORT_FILE, "Import File"),
     (ids::IMPORT_SOLID, "Solid..."),
     (ids::IMPORT_PLACEHOLDER, "Placeholder..."),
@@ -1266,7 +1273,7 @@ const VARIANTS: &[(&str, &str, &str)] = &[
     (
         ids::REVEAL,
         r#"{"what":"animated","add":false}"#,
-        "Reveal Animated Properties",
+        "Reveal Properties with Keyframes",
     ),
     (
         ids::REVEAL,
@@ -1281,7 +1288,7 @@ const VARIANTS: &[(&str, &str, &str)] = &[
     (
         ids::REVEAL,
         r#"{"what":"animated","add":true}"#,
-        "Add Animated Properties to Revealed Properties",
+        "Add Properties with Keyframes to Revealed Properties",
     ),
     (
         ids::TWIRL,
@@ -1560,18 +1567,18 @@ pub fn variants() -> Vec<(String, CommandVariant)> {
     for n in 1..10 {
         add(
             ids::SELECT_LAYER_N,
-            json!({ "index": n }),
+            args!({ "index": n }),
             format!("Select Layer by Number: {n}"),
         );
         add(
             ids::SELECT_LAYER_N,
-            json!({ "index": n, "toggle": true }),
+            args!({ "index": n, "toggle": true }),
             format!("Toggle Layer Selection by Number: {n}"),
         );
     }
     // Numbered comp markers (Shift+0–9, 0–9): one row per number.
     for n in 0..10 {
-        let params = json!({ "number": n });
+        let params = args!({ "number": n });
         add(
             ids::SET_COMP_MARKER,
             params.clone(),
@@ -1590,12 +1597,12 @@ pub fn variants() -> Vec<(String, CommandVariant)> {
     for (attr, name) in SWITCHES {
         add(
             ids::LAYER_SWITCH,
-            json!({ "switch": attr }),
+            args!({ "switch": attr }),
             (*name).to_owned(),
         );
         add(
             "layer.set_attr",
-            json!({ "attr": attr }),
+            args!({ "attr": attr }),
             (*name).to_owned(),
         );
     }
@@ -1610,7 +1617,7 @@ pub fn variants() -> Vec<(String, CommandVariant)> {
     ] {
         add(
             ids::TRANSFORM_DIALOG,
-            json!({ "attr": attr }),
+            args!({ "attr": attr }),
             name.to_owned(),
         );
     }
@@ -1619,7 +1626,7 @@ pub fn variants() -> Vec<(String, CommandVariant)> {
         ("draft", "Draft Quality"),
         ("wireframe", "Wireframe Quality"),
     ] {
-        add(ids::QUALITY, json!({ "quality": quality }), name.to_owned());
+        add(ids::QUALITY, args!({ "quality": quality }), name.to_owned());
     }
     // AE's names of the recursing quality shortcuts.
     for (quality, name) in [
@@ -1638,7 +1645,7 @@ pub fn variants() -> Vec<(String, CommandVariant)> {
     ] {
         add(
             ids::QUALITY,
-            json!({ "quality": quality, "nested": true }),
+            args!({ "quality": quality, "nested": true }),
             name.to_owned(),
         );
     }
@@ -1649,18 +1656,18 @@ pub fn variants() -> Vec<(String, CommandVariant)> {
     ] {
         add(
             ids::SAMPLING,
-            json!({ "sampling": sampling }),
+            args!({ "sampling": sampling }),
             name.to_owned(),
         );
     }
     add(
         "layer.set_attr",
-        json!({ "attr": "quality" }),
+        args!({ "attr": "quality" }),
         "Quality".to_owned(),
     );
     add(
         "layer.set_attr",
-        json!({ "attr": "label" }),
+        args!({ "attr": "label" }),
         "Label".to_owned(),
     );
     for (_, attr, name) in TRANSFORM_PROPERTIES {
@@ -1672,25 +1679,25 @@ pub fn variants() -> Vec<(String, CommandVariant)> {
             };
             add(
                 ids::REVEAL,
-                json!({ "what": attr, "add": add_to_shown }),
+                args!({ "what": attr, "add": add_to_shown }),
                 title,
             );
         }
         add(
             ids::TOGGLE_KEY,
-            json!({ "attr": attr }),
+            args!({ "attr": attr }),
             format!("{name}: Add or Remove Keyframe"),
         );
     }
     // E, Shift+E.
     add(
         ids::REVEAL,
-        json!({ "what": "effects", "add": false }),
+        args!({ "what": "effects", "add": false }),
         "Show Effects".to_owned(),
     );
     add(
         ids::REVEAL,
-        json!({ "what": "effects", "add": true }),
+        args!({ "what": "effects", "add": true }),
         "Add Effects to Shown Properties".to_owned(),
     );
     v
@@ -1804,13 +1811,24 @@ pub(crate) fn text_font_axes(
     stage: &bae_model::Stage,
     layer: &PrimPath,
 ) -> Vec<bae_text::FontAxis> {
-    let Some(doc) = bae_motion::text_paste::document_at(stage, layer, Time::ZERO) else {
-        return Vec::new();
-    };
-    let mut fonts: Vec<&str> = vec![doc.style.font.as_str()];
-    for run in &doc.runs {
-        if !fonts.contains(&run.style.font.as_str()) {
-            fonts.push(&run.style.font);
+    selected_font_axes(stage, std::slice::from_ref(layer))
+}
+
+/// Preserve selection and run order, but look up each font only once.
+pub(crate) fn selected_font_axes(
+    stage: &bae_model::Stage,
+    layers: &[PrimPath],
+) -> Vec<bae_text::FontAxis> {
+    let mut fonts = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for layer in layers {
+        let Some(doc) = bae_motion::text_paste::document_ref_at(stage, layer, Time::ZERO) else {
+            continue;
+        };
+        for style in std::iter::once(&doc.style).chain(doc.runs.iter().map(|run| &run.style)) {
+            if seen.insert(style.font.as_str()) {
+                fonts.push(style.font.as_str());
+            }
         }
     }
     let mut axes: Vec<bae_text::FontAxis> = Vec::new();
@@ -1826,7 +1844,7 @@ pub(crate) fn text_font_axes(
 
 /// What Layer Settings edits: the solid item selected in the Project panel
 /// when that panel has focus, otherwise the one selected layer when it has
-/// settings (solid and adjustment layers, cameras, lights).
+/// settings (solid, adjustment and null layers, cameras, lights).
 pub(crate) fn layer_settings_target(
     stage: &bae_model::Stage,
     session: &SharedSession,
@@ -1874,17 +1892,17 @@ pub(crate) fn set_keyframe_targets(
         })
         .cloned()
         .collect();
-    let has_key = |(p, a): &(PrimPath, String)| {
-        query::attr_spec(stage, p, a)
-            .is_some_and(|s| s.keyframes.contains_key(&query::to_key_time(stage, p, now)))
-    };
+    let has_key = |(p, a): &(PrimPath, String)| common::key_here(stage, p, a, now).is_some();
     if !props.is_empty() && props.iter().all(has_key) {
         return (true, props);
     }
     (false, props.into_iter().filter(|p| !has_key(p)).collect())
 }
 
-fn target_layers(stage: &bae_model::Stage, s: &crate::session::Session) -> Vec<PrimPath> {
+pub(crate) fn target_layers(
+    stage: &bae_model::Stage,
+    s: &crate::session::Session,
+) -> Vec<PrimPath> {
     let mut out: Vec<PrimPath> = if !s.selected_layers.is_empty() {
         s.selected_layers.clone()
     } else {
@@ -1900,6 +1918,25 @@ fn target_layers(stage: &bae_model::Stage, s: &crate::session::Session) -> Vec<P
     };
     out.retain(|l| !query::is_locked(stage, l));
     out
+}
+
+pub(crate) fn selected_key_labels(
+    stage: &bae_model::Stage,
+    s: &crate::session::Session,
+) -> Vec<u8> {
+    let mut labels: Vec<u8> = s
+        .selected_keys
+        .iter()
+        .filter_map(|k| {
+            query::attr_spec(stage, &k.path, &k.attr)
+                .and_then(|a| a.keyframes.get(&k.time))
+                .map(|kf| kf.label)
+        })
+        .filter(|l| *l != 0)
+        .collect();
+    labels.sort_unstable();
+    labels.dedup();
+    labels
 }
 
 /// Numbered comp marker `n` of `comp` (the comp marker whose comment is the number,
@@ -1969,7 +2006,8 @@ pub(crate) fn jump_to_key_with(
     let now = s.time(&info.path);
     let mut times: Vec<Time> = Vec::new();
     for l in &layers {
-        times.extend(layer_key_times(stage, l));
+        let keys = layer_key_times(stage, l).into_iter();
+        times.extend(keys.map(|t| info.nearest_frame(t)));
         let timing = query::layer_timing(stage, l);
         times.push(timing.in_point);
         times.push(timing.out_point - info.frame_duration());
@@ -2017,6 +2055,29 @@ fn content_middle(layer: &bae_anim::EvaluatedLayer) -> Option<bae_anim::glam::DV
     Some((from.max(lo) + to.min(hi)) / 2.0)
 }
 
+/// Transform defaults which depend on the comp or the layer. Position is a
+/// number in the parent's space even when the parent has moved.
+pub(crate) fn reset_position(info: &CompInfo) -> bae_anim::glam::DVec3 {
+    bae_anim::glam::DVec3::new(f64::from(info.width) / 2., f64::from(info.height) / 2., 0.)
+}
+
+pub(crate) fn reset_anchor(layer: &bae_anim::EvaluatedLayer) -> bae_anim::glam::DVec3 {
+    match layer.kind {
+        LayerKind::Null | LayerKind::Shape | LayerKind::Text => bae_anim::glam::DVec3::ZERO,
+        _ => crate::render::layer_bounds(layer).map_or(layer.transform.anchor_point, |(a, b)| {
+            ((a + b) / 2.0).extend(0.0)
+        }),
+    }
+}
+
+pub(crate) fn reset_opacity(kind: &str) -> f64 {
+    if kind == LayerKind::Null.as_str() {
+        0.0
+    } else {
+        100.0
+    }
+}
+
 /// Layer ▸ Transform commands on `layers` at comp time `now`, as `attr.set_many`
 /// edits (a keyframe where the property is animated, like AE). Center In View
 /// and the Fit commands put a layer with a parent where they say, too (AE
@@ -2034,7 +2095,7 @@ fn transform_edits(
         return Vec::new();
     };
     let size = bae_anim::glam::DVec2::new(info.width.into(), info.height.into());
-    let center = (size / 2.0).extend(0.0);
+    let center = reset_position(info);
     // A 3D layer in the middle of the view: as far away as the camera's zoom.
     let camera = crate::viewer::view3d::active_camera(&comp, size);
     let in_view = camera.position() + camera.direction() * camera.zoom;
@@ -2051,25 +2112,24 @@ fn transform_edits(
                 t.position = parent.inverse().transform_point3(to);
             }
             ids::CENTER_ANCHOR => {
-                // The new anchor goes where the content's middle is now.
-                let z = t.anchor_point.z;
-                let c = content_middle(l).map_or(t.anchor_point, |c| c.extend(z));
-                t.position = t.matrix(three_d).transform_point3(c);
-                t.anchor_point = c;
+                if let Some(middle) = content_middle(l) {
+                    // AE 26.2.1, command 10312: only in 3D is the world-space
+                    // offset added directly to Position, even under a parent.
+                    let c = middle.extend(0.0);
+                    if three_d {
+                        t.position += l.world_matrix.transform_vector3(c - t.anchor_point);
+                    } else {
+                        t.position = t.matrix(false).transform_point3(c);
+                    }
+                    t.anchor_point = c;
+                }
             }
             ids::RESET_TRANSFORM => {
-                // What a new layer has: Position in numbers, whatever the
-                // parent.
-                use bae_model::LayerKind::{Null, Shape, Text};
-                t.anchor_point = match l.kind {
-                    Null | Shape | Text => DVec3::ZERO,
-                    _ => crate::render::layer_bounds(l)
-                        .map_or(t.anchor_point, |(a, b)| ((a + b) / 2.0).extend(0.0)),
-                };
+                t.anchor_point = reset_anchor(l);
                 t.scale = DVec3::splat(100.0);
                 t.rotation = DVec3::ZERO;
                 t.orientation = DVec3::ZERO;
-                t.opacity = if l.kind == Null { 0.0 } else { 100.0 };
+                t.opacity = reset_opacity(l.kind.as_str());
                 t.position = center;
             }
             _ => {
@@ -2098,7 +2158,7 @@ fn transform_edits(
         }
         let time = query::to_key_time(stage, &l.path, now);
         let mut push = |attr: &str, v: Value| {
-            out.push(json!({"path": l.path, "attr": attr, "time": time, "value": v}));
+            out.push(args!({"path": l.path, "attr": attr, "time": time, "value": v}));
         };
         if t.scale != l.transform.scale {
             let v = t.scale;
@@ -2150,7 +2210,6 @@ fn transform_edits(
     out
 }
 
-/// Handle a motion action. Returns `false` for ids it does not know.
 /// Help ▸ System Compatibility Report…: AE's report (no known conflicts) and
 /// the system components BAE runs on.
 fn system_report(cx: &PanelContext<'_>) {
@@ -2211,7 +2270,7 @@ fn clean_up(cx: &mut PanelContext<'_>, session: &SharedSession, id: &str) {
             }
             let n = cleanup::unused_by(stage, &keep).len();
             if n > 0 {
-                cx.invoke_with("item.reduce", json!({ "items": keep }));
+                cx.invoke_with("item.reduce", args!({ "items": keep }));
             }
             let message = match n {
                 0 => tr("All project items are used directly or indirectly by the selected items. No items were removed.").to_owned(),
@@ -2264,7 +2323,7 @@ fn add_footage_to_comp(cx: &mut PanelContext<'_>, session: &SharedSession) {
         .cloned()
         .collect();
     for item in items.into_iter().rev() {
-        ItemDrag(vec![item]).add_as_layer(cx, session, DropPlacement::Viewer(None));
+        ItemDrag(vec![item]).add_as_layer(cx, session, DropPlacement::Selected);
     }
 }
 
@@ -2290,6 +2349,89 @@ fn camera_settings_target(stage: &bae_model::Stage, session: &SharedSession) -> 
     query::comp_layers(stage, &comp).into_iter().find(is_camera)
 }
 
+/// Position's row of `layers` becomes those of its dimensions, or they become Position's:
+/// what was selected of it still is (AE).
+fn separate_selected(
+    stage: &bae_model::Stage,
+    s: &mut crate::session::Session,
+    layers: &[PrimPath],
+    separated: bool,
+) {
+    const POSITION: &str = "transform:position";
+    const PARTS: [&str; 3] = [
+        "transform:position_x",
+        "transform:position_y",
+        "transform:position_z",
+    ];
+    let mut now: Vec<(PrimPath, String)> = Vec::new();
+    for (path, attr) in std::mem::take(&mut s.selected_props) {
+        let position = attr == POSITION || PARTS.contains(&attr.as_str());
+        let rows: &[&str] = match layers.contains(&path) && position {
+            false => &[&attr],
+            true if !separated => &[POSITION],
+            true if switch_on(stage, &path, "three_d") => &PARTS,
+            true => &PARTS[..2],
+        };
+        for row in rows {
+            let row = (path.clone(), (*row).to_owned());
+            if !now.contains(&row) {
+                now.push(row);
+            }
+        }
+    }
+    s.selected_props = now;
+}
+
+/// The animator of text `layer` in which something is selected: Animate Text and Add Text
+/// Selector add to it (AE).
+fn selected_animator(
+    stage: &bae_model::Stage,
+    s: &crate::session::Session,
+    layer: &PrimPath,
+) -> Option<PrimPath> {
+    let groups = s.selected_groups.iter();
+    let groups = groups.filter_map(|g| crate::session::group_prim(g));
+    let chosen: Vec<PrimPath> = groups
+        .chain(s.selected_props.iter().map(|(p, _)| p.clone()))
+        .chain(s.selected_keys.iter().map(|k| k.path.clone()))
+        .collect();
+    let mut animators = bae_motion::text_animators::animators_of(stage, layer).into_iter();
+    animators.find(|a| {
+        let mut parts = chosen.iter().flat_map(|p| p.ancestors());
+        chosen.contains(a) || parts.any(|p| p == *a)
+    })
+}
+
+/// What `masks` leave of a layer's box, for Crop Comp to Selected Layer(s) Bounds (AE 26.2.1):
+/// what the paths cover, feather and expansion do not count. `None`: all of the box, also with a
+/// mask that is inverted or takes away first.
+fn masked_box(
+    masks: &[bae_anim::EvaluatedMask],
+) -> Option<(bae_anim::glam::DVec2, bae_anim::glam::DVec2)> {
+    use bae_anim::glam::DVec2;
+    let used: Vec<_> = masks.iter().filter(|m| m.mode != "none").collect();
+    let whole = used.iter().any(|m| m.inverted) || used.first()?.mode == "subtract";
+    if whole {
+        return None;
+    }
+    let mut all: Option<(DVec2, DVec2)> = None;
+    for path in used
+        .iter()
+        .filter(|m| m.mode != "subtract")
+        .map(|m| &m.shape)
+    {
+        let tangents = path.in_tangents.iter().zip(&path.out_tangents);
+        for (v, (into, out)) in path.vertices.iter().zip(tangents) {
+            let v = DVec2::from(*v);
+            for p in [v, v + DVec2::from(*into), v + DVec2::from(*out)] {
+                let (low, high) = all.get_or_insert((p, p));
+                (*low, *high) = (low.min(p), high.max(p));
+            }
+        }
+    }
+    all
+}
+
 /// The comp-space box around `layers`' content at `now` ([left, top, right,
 /// bottom]; Crop Comp to Selected Layer(s) Bounds).
 fn layers_bounds(
@@ -2304,9 +2446,12 @@ fn layers_bounds(
         .ok()?;
     let mut rect: Option<[f64; 4]> = None;
     for l in evaluated.layers.iter().filter(|l| layers.contains(&l.path)) {
-        let Some((a, b)) = crate::render::layer_bounds(l) else {
+        let Some((mut a, mut b)) = crate::render::layer_bounds(l) else {
             continue;
         };
+        if let Some((low, high)) = masked_box(&l.masks) {
+            (a, b) = (a.max(low), b.min(high));
+        }
         for (x, y) in [(a.x, a.y), (b.x, a.y), (a.x, b.y), (b.x, b.y)] {
             let p = l.world_matrix.transform_point3(DVec3::new(x, y, 0.0));
             let r = rect.get_or_insert([p.x, p.y, p.x, p.y]);
@@ -2404,19 +2549,39 @@ fn toggle_casts_shadows(cx: &mut PanelContext<'_>, session: &SharedSession) {
         .iter()
         .map(|l| {
             let time = now.map_or(Time::ZERO, |t| query::to_key_time(stage, l, t));
-            json!({"path": l, "attr": ATTR, "time": time, "value": bae_model::Value::Int(value)})
+            args!({"path": l, "attr": ATTR, "time": time, "value": bae_model::Value::Int(value)})
         })
         .collect();
-    cx.invoke_with("attr.set_many", json!({ "edits": edits }));
+    cx.invoke_with("attr.set_many", args!({ "edits": edits }));
 }
 
-/// Layer ▸ Create ▸ Create 3D Layer Instance: AE's script alerts, else an
-/// instance solid on top for each selected 3D layer.
-/// Where Help ▸ Provide Feedback… goes: a new issue on the project's tracker.
-pub(crate) const FEEDBACK_URL: &str = "https://github.com/FELIXDAD/betterAfterEffects/issues/new";
+/// Help ▸ Report a Problem… and Provide Feedback…, and the button in Preferences ▸ About: a
+/// new issue on the web that begins with BAE's version, the system and the graphics card, and
+/// asks for the rest. Nothing else of the computer or the project is in it.
+pub fn problem_report(resources: &bae_app::Resources) -> String {
+    let gpu = resources.get::<std::sync::Arc<bae_gpu::GpuContext>>();
+    let gpu = gpu.map_or("—", |gpu| gpu.adapter_info().name.as_str());
+    let text = bae_ui::tr(PROBLEM_REPORT)
+        .replace("{version}", &bae_platform::version_details())
+        .replace("{system}", &bae_platform::system::name())
+        .replace("{gpu}", gpu);
+    bae_platform::links::new_issue(&text)
+}
 
-/// Help menu docs on GitHub (`blob/dev/docs/…`), same pattern as Provide Feedback…
-pub(crate) const DOCS_URL: &str = "https://github.com/FELIXDAD/betterAfterEffects/blob/dev/docs/";
+const PROBLEM_REPORT: &str = "**BAE**: {version}
+**System**: {system}
+**Graphics card**: {gpu}
+
+**What to do for it to happen**
+
+
+**What should happen**
+
+
+**Drop the log and screenshots here**
+(Preferences ▸ About ▸ Open Log Folder: the newest file. A log has paths of folders in it; have a look first if you mind.)
+
+";
 
 /// Help ▸ … items that open a `docs/` page in the system browser.
 pub(crate) const HELP_DOC_PAGES: &[(&str, &str)] = &[
@@ -2430,7 +2595,7 @@ pub(crate) const HELP_DOC_PAGES: &[(&str, &str)] = &[
 ];
 
 fn open_docs_page(path: &str) {
-    let url = format!("{DOCS_URL}{path}");
+    let url = bae_platform::links::docs(path);
     bae_platform::open(std::path::Path::new(&url));
 }
 
@@ -2448,13 +2613,15 @@ pub(crate) fn replace_layer_sources(
     if let Some(source) = source.filter(|_| !layers.is_empty()) {
         cx.invoke_with(
             "layer.replace_source",
-            json!({ "layers": layers, "source": source }),
+            args!({ "layers": layers, "source": source }),
         );
     } else {
         why::say(cx, ids::REPLACE_SOURCE, why::NOT_REPLACED);
     }
 }
 
+/// Layer ▸ Create ▸ Create 3D Layer Instance: AE's script alerts, else an
+/// instance solid on top for each selected 3D layer.
 fn layer_instance(cx: &mut PanelContext<'_>, session: &SharedSession) {
     use bae_ui::tr;
     let (comp, selected) = {
@@ -2471,7 +2638,7 @@ fn layer_instance(cx: &mut PanelContext<'_>, session: &SharedSession) {
         crate::dialogs::alert(cx, title, tr(e.message()).to_owned());
         return;
     }
-    cx.invoke_with("layer.create_3d_instance", json!({ "layers": selected }));
+    cx.invoke_with("layer.create_3d_instance", args!({ "layers": selected }));
     session.lock().expect(Pending::NewLayers {
         before: query::comp_layers(cx.stage, &comp),
         comp,
@@ -2502,7 +2669,7 @@ fn environment_background(cx: &mut PanelContext<'_>, session: &SharedSession) {
     }
     cx.invoke_with(
         "light.create_environment_background",
-        json!({ "light": light }),
+        args!({ "light": light }),
     );
     session.lock().expect(Pending::NewLayers {
         before: query::comp_layers(cx.stage, &comp),
@@ -2529,7 +2696,7 @@ pub(crate) fn new_mesh(cx: &mut PanelContext<'_>, session: &SharedSession, shape
             .unwrap_or(0);
         (comp, index)
     };
-    let mut params = json!({"comp": comp, "shape": shape, "index": index});
+    let mut params = args!({"comp": comp, "shape": shape, "index": index});
     if let Some(info) = query::comp_info(stage, &comp) {
         crate::prefs::apply_layer_defaults(
             cx.resources,
@@ -2643,7 +2810,7 @@ fn model_rig(cx: &mut PanelContext<'_>, session: &SharedSession, cameras: bool) 
         if cameras {
             for c in &model.cameras {
                 let (at, poi) = place(&c.world);
-                let mut params = json!({
+                let mut params = args!({
                     "comp": comp, "kind": "camera", "name": c.name, "index": 0,
                     "position_3d": at.to_array(), "point_of_interest": poi.to_array(),
                 });
@@ -2651,7 +2818,7 @@ fn model_rig(cx: &mut PanelContext<'_>, session: &SharedSession, cameras: bool) 
                     let across = f64::from(yfov) * f64::from(c.aspect.unwrap_or(1.0));
                     let zoom = f64::from(info.width) / 2.0 / (across / 2.0).tan();
                     if zoom.is_finite() && zoom > 0.0 {
-                        params["camera"] = json!({ "zoom": zoom });
+                        params["camera"] = args!({ "zoom": zoom });
                     }
                 }
                 layers.push(params);
@@ -2690,7 +2857,7 @@ fn model_rig(cx: &mut PanelContext<'_>, session: &SharedSession, cameras: bool) 
     if layers.is_empty() {
         return;
     }
-    cx.invoke_with("layer.create_many", json!({ "layers": layers }));
+    cx.invoke_with("layer.create_many", args!({ "layers": layers }));
     session.lock().expect(Pending::NewLayers {
         before: query::comp_layers(stage, &comp),
         comp,
@@ -2751,11 +2918,11 @@ fn camera_focus(cx: &mut PanelContext<'_>, session: &SharedSession, id: &str) {
         let items: Vec<_> = cameras
             .iter()
             .map(
-                |c| json!({"path": c, "attr": ATTR, "source": "length(position, pointOfInterest)"}),
+                |c| args!({"path": c, "attr": ATTR, "source": "length(position, pointOfInterest)"}),
             )
             .collect();
         if !items.is_empty() {
-            cx.invoke_with("attr.set_expressions", json!({ "items": items }));
+            cx.invoke_with("attr.set_expressions", args!({ "items": items }));
         } else {
             why::say(cx, id, why::SELECT_CAMERA);
         }
@@ -2804,16 +2971,31 @@ fn camera_focus(cx: &mut PanelContext<'_>, session: &SharedSession, id: &str) {
     }
 }
 
-/// File ▸ New ▸ New Folder: an “Untitled N” folder in the folder selected in
-/// the Project panel, else at the top level (AE).
+/// File ▸ New ▸ New Folder: an “Untitled N” folder in the single folder selected in
+/// the Project panel, else at the top level, selected and its name ready to be typed (AE).
 pub(crate) fn new_folder(cx: &mut PanelContext<'_>, session: &SharedSession) {
+    new_folder_in(cx, session, None);
+}
+
+pub(crate) fn new_folder_in(
+    cx: &mut PanelContext<'_>,
+    session: &SharedSession,
+    current: Option<PrimPath>,
+) {
     use crate::project::{ItemKind, item_kind};
-    let parent = session
-        .lock()
-        .selected_items
-        .first()
-        .cloned()
-        .filter(|p| item_kind(cx.stage, p) == Some(ItemKind::Folder));
+    let parent = match session.lock().selected_items.as_slice() {
+        [one] if item_kind(cx.stage, one) == Some(ItemKind::Folder) => Some(one.clone()),
+        _ => current,
+    };
+    create_folder(cx, session, parent, &[]);
+}
+
+pub(crate) fn create_folder(
+    cx: &mut PanelContext<'_>,
+    session: &SharedSession,
+    parent: Option<PrimPath>,
+    items: &[PrimPath],
+) {
     let root = PrimPath::root();
     let name = common::numbered(
         cx.stage,
@@ -2822,10 +3004,17 @@ pub(crate) fn new_folder(cx: &mut PanelContext<'_>, session: &SharedSession) {
         "Untitled",
     );
     let prefs = crate::prefs::current(cx.resources);
-    let mut params = json!({ "name": name, "label": prefs.int("labels.label_default_folder") });
+    let mut params = args!({ "name": name, "label": prefs.int("labels.label_default_folder") });
     if let Some(folder) = &parent {
         params["parent"] = json!(folder);
     }
+    if !items.is_empty() {
+        params["items"] = json!(items);
+    }
+    session.lock().expect(crate::session::Pending::NewItems {
+        before: bae_motion::items::items(cx.stage),
+        rename: true,
+    });
     cx.invoke_with("folder.create", params);
     cx.open_panel("project");
 }
@@ -2860,7 +3049,7 @@ fn open_layer(cx: &mut PanelContext<'_>, session: &SharedSession, layer: &PrimPa
             }
             Some(ItemKind::Footage) => {
                 session.lock().footage_view = Some(src);
-                cx.invoke_with(bae_ui::action::ids::OPEN_PANEL, json!({"id": "footage"}));
+                cx.invoke_with(bae_ui::action::ids::OPEN_PANEL, args!({"id": "footage"}));
                 return;
             }
             _ => {}
@@ -2887,7 +3076,7 @@ fn save_current_preview(cx: &mut PanelContext<'_>, session: &SharedSession, shif
             s.preview_options()
         };
         (
-            options.range.bounds(&info, s.time(&info.path)),
+            options.range_of(&info, s.time(&info.path)),
             options.resolution,
         )
     };
@@ -2952,6 +3141,17 @@ fn go_to(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedSession) {
         let mut s = session.lock();
         s.open_comp(&comp);
         if let Some(layer) = query::owning_layer(stage, &path) {
+            if inv.params["reveal_usage"] == true {
+                s.deselect_all();
+                let t = query::layer_timing(stage, &layer);
+                let span = t.in_point.min(t.out_point)..t.in_point.max(t.out_point);
+                if !span.contains(&s.time(&comp))
+                    && let Some(info) = query::comp_info(stage, &comp)
+                {
+                    s.set_time(&info, span.start);
+                }
+                cx.open_panel("composition");
+            }
             s.hidden_rows.remove(&layer);
             s.selected_layers = vec![layer.clone()];
             if let Some(attr) = attr {
@@ -2963,12 +3163,24 @@ fn go_to(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedSession) {
     cx.open_panel("timeline");
 }
 
+/// Handle a motion action. Returns `false` for ids it does not know.
 pub(crate) fn handle(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedSession) -> bool {
     let id = inv.id.as_str();
+    if matches!(id, "viewer.zoom_in" | "viewer.zoom_out")
+        && matches!(cx.panel.kind(), "timeline" | "effect_controls")
+    {
+        crate::tools::shared(cx.resources).lock().view_request =
+            Some(crate::tools::ViewRequest::Step(id == "viewer.zoom_in"));
+        return true;
+    }
+    if matches!(id, ids::DELETE | ids::SPLIT) && !session.lock().resolve_copies(cx.stage) {
+        return true;
+    }
     if id == ids::PASTE {
         if crate::artwork::paste(cx, session) {
             return true;
         }
+        crate::layer_styles::clipboard::receive(&mut session.lock());
         if !session.lock().has_copied() {
             crate::artwork::paste_nothing(cx);
             return true;
@@ -2990,16 +3202,21 @@ pub(crate) fn handle(inv: &Invocation, cx: &mut PanelContext<'_>, session: &Shar
             ids::COPY | ids::COPY_WITH_LINKS | ids::COPY_WITH_RELATIVE_LINKS
         )
     {
-        {
-            let mut s = session.lock();
-            s.artwork.copied_here();
-            s.item_clipboard.clear();
-        }
+        copied(session, id);
         if id == ids::COPY {
             crate::artwork::copied(cx, session);
         }
     }
     done
+}
+
+fn copied(session: &SharedSession, id: &str) {
+    let mut s = session.lock();
+    if id == ids::COPY {
+        crate::layer_styles::clipboard::publish(&s);
+    }
+    s.artwork.copied_here();
+    s.item_clipboard.clear();
 }
 
 pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedSession) -> bool {
@@ -3085,11 +3302,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
         return true;
     }
     if id == ids::CLOSE_ALL {
-        let comps = session.lock().open_comps.clone();
-        let mut s = session.lock();
-        for c in &comps {
-            s.close_comp(c);
-        }
+        session.lock().close_shown_comp(true);
         return true;
     }
     if id == ids::TRACK_MASK {
@@ -3110,8 +3323,13 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
         return true;
     }
     if id == ids::CUT {
-        // AE: Cut = Copy + Clear (one undo step: the Clear).
-        if handle(&Invocation::new(ids::COPY), cx, session) {
+        // A refused Copy is handled, but must never cut the previous clipboard.
+        let copy = Invocation::new(ids::COPY);
+        if !why::can_begin(cx, session, &copy) || !act(&copy, cx, session) {
+            return true;
+        }
+        copied(session, ids::COPY);
+        if !crate::layer_styles::clipboard::cut(cx, &mut session.lock()) {
             handle(&Invocation::new(ids::DELETE), cx, session);
         }
         return true;
@@ -3139,7 +3357,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             return true;
         }
         ids::EDIT_LABEL_COLORS => {
-            cx.invoke_with(bae_ui::settings::ACTION, json!({"page": "labels"}));
+            cx.invoke_with(bae_ui::settings::ACTION, args!({"page": "labels"}));
             return true;
         }
         ids::SEPARATE_DIMENSIONS => {
@@ -3148,8 +3366,9 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 let separated = !all_separated(stage, &layers);
                 cx.invoke_with(
                     "transform.separate_dimensions",
-                    json!({"layers": layers, "separated": separated}),
+                    args!({"layers": layers, "separated": separated}),
                 );
+                separate_selected(stage, &mut session.lock(), &layers, separated);
             }
             return true;
         }
@@ -3282,7 +3501,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             let roi = session.lock().roi.clone();
             let active = session.lock().active_comp.clone();
             if let Some((comp, rect)) = roi.filter(|(c, _)| Some(c) == active.as_ref()) {
-                cx.invoke_with("comp.crop", json!({"comp": comp, "rect": rect}));
+                cx.invoke_with("comp.crop", args!({"comp": comp, "rect": rect}));
                 session.lock().roi_cropped = true;
             } else {
                 why::say(cx, id, why::NO_ROI);
@@ -3298,7 +3517,9 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 (comp.clone(), s.time(&comp), s.selected_layers.clone())
             };
             if let Some(rect) = layers_bounds(stage, &comp, now, &layers) {
-                cx.invoke_with("comp.crop", json!({"comp": comp, "rect": rect}));
+                cx.invoke_with("comp.crop", args!({"comp": comp, "rect": rect}));
+                // (AE leaves nothing selected.)
+                session.lock().deselect_all();
             } else {
                 why::say(cx, id, why::NOTHING_SHOWN);
             }
@@ -3375,7 +3596,8 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             return true;
         }
         ids::FEEDBACK => {
-            bae_platform::open(std::path::Path::new(FEEDBACK_URL));
+            let report = problem_report(cx.resources);
+            bae_platform::open(std::path::Path::new(&report));
             return true;
         }
         ids::IN_APP_TUTORIALS
@@ -3435,7 +3657,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
         }
         ids::STEREO_RIG => {
             if let Some(camera) = stereo_rig_camera(cx.stage, session) {
-                cx.invoke_with("camera.create_stereo_rig", json!({ "camera": camera }));
+                cx.invoke_with("camera.create_stereo_rig", args!({ "camera": camera }));
             } else {
                 why::say(cx, id, why::SELECT_CAMERA);
             }
@@ -3453,7 +3675,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             };
             if let Some(item) = given("item") {
                 session.lock().footage_view = Some(item);
-                cx.invoke_with(bae_ui::action::ids::OPEN_PANEL, json!({"id": "footage"}));
+                cx.invoke_with(bae_ui::action::ids::OPEN_PANEL, args!({"id": "footage"}));
                 return true;
             }
             let layer = given("layer");
@@ -3520,7 +3742,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             };
             if let Some(path) = SharedFilePicker::open(cx.resources, &request).first() {
                 match bae_effects::embed_color_file(path,cdl){
-                    Ok(bytes)=>cx.invoke_with("attr.set_at",json!({"path":inv.params["path"],"attr":bae_model::effect::param_attr(if cdl{6}else{5}),"time":inv.params["time"],"value":bae_model::Value::Bytes(bytes)})),
+                    Ok(bytes)=>cx.invoke_with("attr.set_at",json!({"path":inv.params["path"],"attr":bae_model::effect::param_attr(if cdl{6}else{5}),"time":inv.params["time"],"value":bae_model::Value::Bytes(bytes.into())})),
                     Err(error)=>crate::dialogs::alert(cx,"OCIO",error.to_string()),
                 }
             }
@@ -3552,7 +3774,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 match settings {
                     Some(s) => cx.invoke_with(
                         "attr.set_at",
-                        json!({"path": inv.params["path"], "attr": inv.params["attr"], "time": inv.params["time"], "value": s.to_value()}),
+                        args!({"path": inv.params["path"], "attr": inv.params["attr"], "time": inv.params["time"], "value": s.to_value()}),
                     ),
                     None => crate::dialogs::alert(
                         cx,
@@ -3592,7 +3814,9 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             return true;
         }
         ids::IMPORT_FILE => {
-            if let Some(paths) = inv.params.get("paths") {
+            if let Some(path) = inv.params.get("recent").and_then(|v| v.as_str()) {
+                crate::import::import_recent(cx, session, std::path::Path::new(path));
+            } else if let Some(paths) = inv.params.get("paths") {
                 if let Ok(paths) = serde_json::from_value::<Vec<std::path::PathBuf>>(paths.clone())
                 {
                     crate::import::import_paths(cx, &paths, None);
@@ -3645,7 +3869,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
         ids::SET_PROXY_NONE => {
             let items = crate::import::proxy_targets(cx, session);
             if !items.is_empty() {
-                cx.invoke_with("item.set_proxy", json!({ "items": items }));
+                cx.invoke_with("item.set_proxy", args!({ "items": items }));
             } else {
                 why::say(cx, id, why::NO_FOOTAGE);
             }
@@ -3728,15 +3952,17 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 .filter(|(p, a)| remove || !has(p, a))
                 .map(|(p, a)| {
                     let source = (!remove).then(|| crate::expr::default_expression(stage, p, a));
-                    json!({"path": p, "attr": a, "source": source})
+                    args!({"path": p, "attr": a, "source": source})
                 })
                 .collect();
             if !items.is_empty() {
-                if !remove && let Some((p, a)) = props.iter().find(|(p, a)| !has(p, a)) {
-                    session.lock().focus_expression =
-                        Some((p.clone(), a.clone(), std::time::Instant::now()));
+                // (Several at once: AE opens none of them.)
+                if let [(p, a)] = &props[..]
+                    && !remove
+                {
+                    crate::reveal::edit_expression(stage, &mut session.lock(), p, a);
                 }
-                cx.invoke_with("attr.set_expressions", json!({"items": items}));
+                cx.invoke_with("attr.set_expressions", args!({"items": items}));
             } else {
                 why::say(cx, id, why::NOT_ANIMATED);
             }
@@ -3787,16 +4013,25 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             session.lock().timeline_toggles.push(id);
             return true;
         }
+        ids::ADD_PRESET_FOLDER => {
+            crate::presets::add_folder(cx);
+            return true;
+        }
         ids::SAVE_PRESET => {
             crate::presets::save(cx, session);
             return true;
         }
         ids::APPLY_PRESET => {
-            crate::presets::apply(cx, session);
+            // (The market says which one.)
+            match inv.params.get("path").and_then(|path| path.as_str()) {
+                Some(path) => crate::presets::apply_file(cx, session, std::path::Path::new(path)),
+                None => crate::presets::apply(cx, session),
+            }
             return true;
         }
         ids::TIME_STRETCH => {
-            crate::dialogs::time_stretch(cx, session);
+            let layers = session.lock().selected_layers.clone();
+            crate::dialogs::time_stretch(cx, session, &layers, false);
             return true;
         }
         ids::AUTO_ORIENT => {
@@ -3809,6 +4044,10 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
         }
         ids::PROJECT_SETTINGS => {
             crate::dialogs::project_settings(cx);
+            return true;
+        }
+        ids::UNPRECOMPOSE => {
+            crate::unprecompose::run(cx, session);
             return true;
         }
         ids::PRE_COMPOSE => {
@@ -3837,7 +4076,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             if !layers.is_empty() {
                 cx.invoke_with(
                     "text.convert_orientation",
-                    json!({"layers":layers,"orientation":inv.params["orientation"]}),
+                    args!({"layers":layers,"orientation":inv.params["orientation"]}),
                 );
             } else {
                 why::say(cx, id, why::NO_TEXT);
@@ -3886,7 +4125,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
     let layers = target_layers(stage, &s);
     let keys = s.selected_keys.clone();
     // Selected layer contents (shape groups, masks, effects, text animators).
-    let content: Vec<PrimPath> = s
+    let mut content: Vec<PrimPath> = s
         .selected_groups
         .iter()
         .filter_map(|g| crate::session::group_prim(g))
@@ -3899,12 +4138,57 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                     .any(|l| p.as_str().starts_with(&format!("{l}/")))
         })
         .collect();
+    if id == ids::DELETE && keys.is_empty() {
+        content.extend(s.selected_groups.iter().filter_map(|row| {
+            let path = crate::tracker::tracker_row(stage, row)?;
+            let layer = query::owning_layer(stage, &path)?;
+            layers.contains(&layer).then_some(path)
+        }));
+        // Clear on a container removes its children. The container itself
+        // need not have a prim, and can be selected alongside a child.
+        for layer in &layers {
+            for row in &s.selected_groups {
+                let Some((owner, group)) = row.split_once('#') else {
+                    continue;
+                };
+                if owner != layer.as_str() {
+                    continue;
+                }
+                match group {
+                    "masks" => content.extend(
+                        crate::masks::masks_of(stage, layer)
+                            .into_iter()
+                            .filter(|m| !crate::masks::locked(stage, m)),
+                    ),
+                    "effects" if s.selected_effects.is_empty() => {
+                        content.extend(bae_motion::effect::effects_of(stage, layer))
+                    }
+                    "contents" => {
+                        if let Ok(folder) = layer.child(query::CONTENTS) {
+                            content.extend(stage.children(&folder));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        content.cold_sort();
+        content.dedup();
+    }
     // AE: Duplicate on a top-level group (Effects, like Contents, Masks and
     // Transform) duplicates the layer.
     let effects_group = s.selected_groups.iter().any(|g| g.ends_with("#effects"));
+    let styles = s.selected_groups.iter().any(|g| g.contains("#styles"));
     match id {
-        ids::COPY if keys.is_empty() && !content.is_empty() => {
-            s.content_clipboard = bae_motion::copy_content(stage, &content);
+        ids::COPY if keys.is_empty() && (!content.is_empty() || styles) => {
+            let mut copied = bae_motion::copy_content(stage, &content);
+            if styles {
+                copied.extend(crate::layer_styles::clipboard::copy(stage, &s, &layers));
+            }
+            if copied.is_empty() {
+                return false;
+            }
+            s.content_clipboard = copied;
             s.layer_clipboard.clear();
             s.clipboard = None;
             s.expression_clipboard.clear();
@@ -3983,7 +4267,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                     .is_none_or(|p| p.current().bool(bae_prefs::keys::SPLIT_LAYERS_ABOVE));
                 cx.invoke_with(
                     "comp.lift_work_area",
-                    json!({"comp": info.path, "layers": targets, "extract": extract, "above": above}),
+                    args!({"comp": info.path, "layers": targets, "extract": extract, "above": above}),
                 );
                 s.selected_keys.clear();
                 if !s.selected_layers.is_empty() {
@@ -4004,20 +4288,26 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             if remove {
                 let keys: Vec<KeyRef> = targets
                     .iter()
-                    .map(|(p, a)| KeyRef::new(p.clone(), a, query::to_key_time(stage, p, now)))
+                    .filter_map(|(p, a)| {
+                        let time = common::key_here(stage, p, a, now)?;
+                        Some(KeyRef::new(p.clone(), a, time))
+                    })
                     .collect();
-                cx.invoke_with("key.delete", json!({ "keys": keys }));
+                cx.invoke_with("key.delete", args!({ "keys": keys }));
             } else {
+                let mut keys = Vec::new();
                 let edits: Vec<_> = targets
                     .iter()
                     .filter_map(|(p, a)| {
                         let kt = query::to_key_time(stage, p, now);
                         let value = query::sample_attr(stage, p, a, kt)?;
-                        Some(json!({"path": p, "attr": a, "time": kt, "value": value}))
+                        keys.push(KeyRef::new(p.clone(), a, kt));
+                        Some(args!({"path": p, "attr": a, "time": kt, "value": value}))
                     })
                     .collect();
                 if !edits.is_empty() {
-                    cx.invoke_with("attr.set_many", json!({"auto_key": true, "edits": edits}));
+                    cx.invoke_with("attr.set_many", args!({"auto_key": true, "edits": edits}));
+                    s.select_new_keys(keys);
                 }
             }
         }
@@ -4029,13 +4319,20 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 .iter()
                 .flat_map(|l| bae_motion::effect::effects_of(stage, l))
                 .collect();
-            cx.invoke_with("effect.duplicate", json!({ "effects": content }));
+            cx.invoke_with("effect.duplicate", args!({ "effects": content }));
             s.expect(crate::session::Pending::NewEffects { layers, before });
         }
         ids::DELETE if keys.is_empty() && !content.is_empty() && all_effects(&content) => {
-            cx.invoke_with("effect.remove", json!({ "effects": content }));
+            cx.invoke_with("effect.remove", args!({ "effects": content }));
             s.selected_groups.clear();
             s.selected_effects.clear();
+        }
+        ids::PASTE
+            if s.content_clipboard
+                .iter()
+                .any(crate::layer_styles::clipboard::is_style) =>
+        {
+            crate::layer_styles::clipboard::paste(cx, &s, &layers);
         }
         // Copied effects onto every selected layer that takes effects: at the
         // bottom, a selected effect of the same kind replaced (effect.paste),
@@ -4060,6 +4357,9 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 .cloned()
                 .collect();
             if !targets.is_empty() {
+                for item in &mut s.content_clipboard {
+                    bae_motion::puppet::finish_copy(stage, item);
+                }
                 let effects: Vec<_> = s.content_clipboard.iter().map(|c| c.tree.clone()).collect();
                 let before = targets
                     .iter()
@@ -4067,7 +4367,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                     .collect();
                 cx.invoke_with(
                     "effect.paste",
-                    json!({"layers": targets, "effects": effects, "selected": s.selected_effects}),
+                    args!({"layers": targets, "effects": effects, "selected": s.selected_effects}),
                 );
                 s.expect(crate::session::Pending::NewEffects {
                     layers: targets,
@@ -4078,11 +4378,16 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             }
         }
         ids::DUPLICATE if !effects_group && !content.is_empty() => {
-            cx.invoke_with("content.duplicate", json!({ "prims": content }));
+            cx.invoke_with("content.duplicate", args!({ "prims": content }));
+            let parents = content.iter().filter_map(PrimPath::parent).collect();
+            crate::masks::select_added(stage, &mut s, parents);
         }
         ids::DELETE if keys.is_empty() && !content.is_empty() => {
-            cx.invoke_with("content.delete", json!({ "prims": content }));
-            s.selected_groups.clear();
+            cx.invoke_with("content.delete", args!({ "prims": content }));
+            // Keep the hidden tracker row selected for Undo. A second Delete
+            // must not remove its layer while the row is absent.
+            s.selected_groups
+                .retain(|row| content.iter().any(|p| p.as_str() == row));
         }
         ids::PASTE if !s.content_clipboard.is_empty() => {
             // After the selected group, else into each selected layer's
@@ -4104,10 +4409,12 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             if targets.is_empty() {
                 why::say(cx, id, why::not_taken(stage, &s, id));
             }
+            let parents = targets.iter().map(|(parent, _)| parent.clone()).collect();
+            crate::masks::select_added(stage, &mut s, parents);
             for (parent, at) in targets {
                 cx.invoke_with(
                     "content.paste",
-                    json!({"parent": parent, "items": items, "at": at}),
+                    args!({"parent": parent, "items": items, "at": at}),
                 );
             }
         }
@@ -4159,7 +4466,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
         ids::SET_POSTER_TIME => {
             cx.invoke_with(
                 "comp.set_poster_time",
-                json!({"comp": info.path, "time": now}),
+                args!({"comp": info.path, "time": now}),
             );
         }
         ids::MINI_FLOW => {
@@ -4228,17 +4535,17 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
         ids::WORK_AREA_START => {
             cx.invoke_with(
                 "comp.set_work_area",
-                json!({"comp": info.path, "start": now}),
+                args!({"comp": info.path, "start": now}),
             );
         }
         ids::WORK_AREA_END => {
             cx.invoke_with(
                 "comp.set_work_area",
-                json!({"comp": info.path, "end": now + frame}),
+                args!({"comp": info.path, "end": now + frame}),
             );
         }
         ids::TRIM_COMP => {
-            cx.invoke_with("comp.trim_to_work_area", json!({"comp": info.path}));
+            cx.invoke_with("comp.trim_to_work_area", args!({"comp": info.path}));
         }
         ids::ADD_TO_RENDER_QUEUE | ids::SAVE_FRAME_AS => {
             let frame = (id == ids::SAVE_FRAME_AS).then(|| info.frame_rate.time_to_frame(now));
@@ -4296,11 +4603,11 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 if !layers.is_empty() {
                     cx.invoke_with(
                         "layer.shift_time",
-                        json!({"layers": layers, "delta": delta}),
+                        args!({"layers": layers, "delta": delta}),
                     );
                 }
             } else if !keys.is_empty() {
-                cx.invoke_with("key.move", json!({"keys": keys, "delta": delta}));
+                cx.invoke_with("key.move", args!({"keys": keys, "delta": delta}));
                 // The selection names where the keys land.
                 let moved: Vec<KeyRef> = keys
                     .iter()
@@ -4343,10 +4650,10 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                     }
                     other => other,
                 };
-                edits.push(json!({"path": l, "attr": attr, "time": kt, "value": value}));
+                edits.push(args!({"path": l, "attr": attr, "time": kt, "value": value}));
             }
             if !edits.is_empty() {
-                cx.invoke_with("attr.set_many", json!({ "edits": edits }));
+                cx.invoke_with("attr.set_many", args!({ "edits": edits }));
             }
         }
         // Relative to the selection (Shift / Alt+Shift+[ ]): the earliest in
@@ -4375,7 +4682,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 if id == ids::MOVE_IN || id == ids::MOVE_OUT {
                     cx.invoke_with(
                         "layer.shift_time",
-                        json!({"layers": layers, "delta": delta}),
+                        args!({"layers": layers, "delta": delta}),
                     );
                 } else {
                     for (l, a, b) in spans {
@@ -4393,7 +4700,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
         ids::WORK_AREA_TO_SELECTION if layers.is_empty() => {
             cx.invoke_with(
                 "comp.set_work_area",
-                json!({"comp": info.path, "start": Time::ZERO, "end": info.duration}),
+                args!({"comp": info.path, "start": Time::ZERO, "end": info.duration}),
             );
         }
         ids::WORK_AREA_TO_SELECTION => {
@@ -4407,7 +4714,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             if end > start {
                 cx.invoke_with(
                     "comp.set_work_area",
-                    json!({"comp": info.path, "start": start, "end": end}),
+                    args!({"comp": info.path, "start": start, "end": end}),
                 );
             }
         }
@@ -4452,19 +4759,19 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             }
         }
         ids::TRIM_IN if !layers.is_empty() => {
-            cx.invoke_with("layer.trim", json!({"layers": layers, "in_point": now}));
+            cx.invoke_with("layer.trim", args!({"layers": layers, "in_point": now}));
         }
         ids::TRIM_OUT if !layers.is_empty() => {
             cx.invoke_with(
                 "layer.trim",
-                json!({"layers": layers, "out_point": now + frame}),
+                args!({"layers": layers, "out_point": now + frame}),
             );
         }
         // AE selects the new layers, so the next edit (or the next split
         // further on) applies to them.
         ids::DUPLICATE if !layers.is_empty() => {
-            cx.invoke_with("layer.duplicate", json!({"layers": layers}));
-            s.expect(Pending::NewLayers {
+            cx.invoke_with("layer.duplicate", args!({"layers": layers}));
+            s.expect(Pending::Copies {
                 comp: info.path.clone(),
                 before: query::comp_layers(stage, &info.path),
             });
@@ -4478,32 +4785,85 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 .is_none_or(|p| p.current().bool(bae_prefs::keys::SPLIT_LAYERS_ABOVE));
             cx.invoke_with(
                 "layer.split",
-                json!({"layers": layers, "time": now, "above": above}),
+                args!({"layers": layers, "time": now, "above": above}),
             );
-            s.expect(Pending::NewLayers {
+            s.expect(Pending::Copies {
                 comp: info.path.clone(),
                 before: query::comp_layers(stage, &info.path),
             });
         }
-        ids::DELETE => {
-            if !keys.is_empty() {
-                cx.invoke_with("key.delete", json!({"keys": keys}));
+        ids::DELETE => cx.one_step(|cx| {
+            // Clearing Time Remap, including its last key, switches it off.
+            // A partial key selection still goes through key.delete.
+            let mut keys = keys;
+            let mut picks = std::collections::BTreeMap::new();
+            for key in &keys {
+                if key.attr == "time_remap" {
+                    *picks.entry(&key.path).or_insert(0) += 1;
+                }
+            }
+            if keys.is_empty() {
+                for (p, a) in &s.selected_props {
+                    if a == "time_remap" {
+                        picks.insert(p, 0);
+                    }
+                }
+            }
+            let remapped: Vec<_> = picks
+                .into_iter()
+                .filter_map(|(layer, count)| {
+                    let whole = count == 0
+                        || query::attr_spec(stage, layer, "time_remap")
+                            .is_some_and(|a| a.keyframes.len() == count);
+                    (whole && layers.contains(layer) && query::is_remapped(stage, layer))
+                        .then(|| layer.clone())
+                })
+                .collect();
+            if !remapped.is_empty() {
+                cx.invoke_with(
+                    "layer.time_remap",
+                    args!({"layers": remapped, "enabled": false}),
+                );
+                s.selected_props
+                    .retain(|(p, a)| a != "time_remap" || !remapped.contains(p));
+                keys.retain(|k| k.attr != "time_remap" || !remapped.contains(&k.path));
                 s.selected_keys.clear();
+                if keys.is_empty() {
+                    return;
+                }
+            }
+            if !keys.is_empty() {
+                // AE: a property that keeps some of its keyframes is not selected any more.
+                s.selected_props.retain(|(path, attr)| {
+                    let its = |k: &&KeyRef| k.path == *path && k.attr == *attr;
+                    let gone = keys.iter().filter(its).count();
+                    let had = query::attr_spec(stage, path, attr).map_or(0, |a| a.keyframes.len());
+                    gone == 0 || gone >= had
+                });
+                cx.invoke_with("key.delete", args!({"keys": keys}));
+                s.selected_keys.clear();
+            } else if !s.selected_groups.is_empty()
+                || !s.selected_props.is_empty()
+                || !s.selected_effects.is_empty()
+            {
+                // A row's owner is also selected. Clear must never fall through
+                // to that layer, even for an unknown, stale or read-only row.
+                crate::layer_styles::clear_selected(cx, &mut s, &layers);
             } else if !s.selected_layers.is_empty() {
                 cx.invoke_with(
                     "layer.delete",
-                    json!({"layers": s.selected_layers, "time": now}),
+                    args!({"layers": s.selected_layers, "time": now}),
                 );
                 s.selected_layers.clear();
             }
-        }
+        }),
         ids::EASE if !keys.is_empty() => {
             let mode = inv
                 .params
                 .get("mode")
                 .cloned()
                 .unwrap_or(json!("easy_ease"));
-            cx.invoke_with("key.ease", json!({"keys": keys, "mode": mode}));
+            cx.invoke_with("key.ease", args!({"keys": keys, "mode": mode}));
         }
         ids::TOGGLE_HOLD if !keys.is_empty() => {
             let all_hold = keys.iter().all(|k| {
@@ -4514,22 +4874,16 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             let to = if all_hold { "linear" } else { "hold" };
             cx.invoke_with(
                 "key.set_interpolation",
-                json!({"keys": keys, "interp_out": to}),
+                args!({"keys": keys, "interp_out": to}),
             );
         }
         ids::SELECT_KEY_LABEL_GROUP if !keys.is_empty() => {
             // The labels of the selected keyframes, on the selected layers or all.
-            let mut labels: Vec<u8> = keys
-                .iter()
-                .filter_map(|k| {
-                    query::attr_spec(stage, &k.path, &k.attr)
-                        .and_then(|a| a.keyframes.get(&k.time))
-                        .map(|kf| kf.label)
-                })
-                .filter(|l| *l != 0)
-                .collect();
-            labels.sort_unstable();
-            labels.dedup();
+            if let Some(scope) = crate::timeline::visible_label_scope(inv) {
+                s.timeline_toggles.push(scope);
+                return true;
+            }
+            let labels = selected_key_labels(stage, &s);
             let scope = inv
                 .params
                 .get("scope")
@@ -4560,6 +4914,11 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 && a.time != b.time
             {
                 cx.invoke_with("key.exponential_scale", json!({"keys": [a, b]}));
+                let (from, to) = (a.time.min(b.time), a.time.max(b.time));
+                let between = bae_motion::keys::exponential_times(stage, &a.path, from, to);
+                let times = [from].into_iter().chain(between).chain([to]);
+                let new = times.map(|t| KeyRef::new(a.path.clone(), &a.attr, t));
+                s.select_new_keys(new.collect());
             } else {
                 why::say(cx, id, why::SCALE_KEYS);
             }
@@ -4584,9 +4943,16 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 why::say(cx, id, why::NO_TEXT);
                 return true;
             }
+            // (What it adds is selected.)
+            let before = crate::session::TextParts::of(stage, &texts);
+            if id != ids::REMOVE_ALL_TEXT_ANIMATORS {
+                let layers = texts.clone();
+                s.expect(Pending::TextParts { layers, before });
+            }
             match id {
                 // Variable Font Axes: the named axes (or all of them) of the
-                // fonts each layer uses, one undo step per layer.
+                // fonts each layer uses. A single axis can go to all compatible
+                // layers together; the command reads each layer's own value.
                 ids::ANIMATE_TEXT if inv.params.get("property") == Some(&json!("font_axes")) => {
                     let wanted = inv.params.get("axis").and_then(|v| v.as_str());
                     let jobs: Vec<(PrimPath, Vec<String>)> = texts
@@ -4603,6 +4969,13 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                         .collect();
                     if jobs.is_empty() {
                         why::say(cx, id, why::NO_AXES);
+                    } else if let Some(tag) = wanted {
+                        let layers: Vec<_> = jobs.into_iter().map(|(layer, _)| layer).collect();
+                        cx.invoke_with(
+                            "text.animate",
+                            json!({"layers": layers, "property": "font_axes", "axes": [tag]}),
+                        );
+                        return true;
                     }
                     for (layer, axes) in jobs {
                         cx.invoke_with(
@@ -4617,10 +4990,22 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                         .get("property")
                         .cloned()
                         .unwrap_or(json!("position"));
-                    cx.invoke_with(
-                        "text.animate",
-                        json!({"layers": texts, "property": property}),
-                    );
+                    let mut new = Vec::new();
+                    for layer in texts {
+                        match selected_animator(stage, &s, &layer) {
+                            Some(animator) => cx.invoke_with(
+                                "text.animate",
+                                args!({"animator": animator, "property": property}),
+                            ),
+                            None => new.push(layer),
+                        }
+                    }
+                    if !new.is_empty() {
+                        cx.invoke_with(
+                            "text.animate",
+                            args!({"layers": new, "property": property}),
+                        );
+                    }
                 }
                 ids::ADD_TEXT_SELECTOR => {
                     let kind = inv
@@ -4628,18 +5013,15 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                         .get("selector")
                         .and_then(|v| v.as_str())
                         .unwrap_or("range");
-                    if let Some(a) =
-                        bae_motion::text_animators::animators_of(stage, &texts[0]).last()
-                    {
-                        cx.invoke_with(
-                            "text.add_selector",
-                            json!({ "animator": a, "selector": kind }),
-                        );
-                    } else {
-                        why::say(cx, id, why::NO_ANIMATOR);
+                    for layer in &texts {
+                        let to = match selected_animator(stage, &s, layer) {
+                            Some(animator) => args!({ "animator": animator, "selector": kind }),
+                            None => json!({ "layers": [layer], "selector": kind }),
+                        };
+                        cx.invoke_with("text.add_selector", to);
                     }
                 }
-                _ => cx.invoke_with("text.remove_animators", json!({ "layers": texts })),
+                _ => cx.invoke_with("text.remove_animators", args!({ "layers": texts })),
             }
         }
         ids::SET_COMP_MARKER | ids::GO_TO_COMP_MARKER => {
@@ -4657,12 +5039,12 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             } else {
                 match numbered {
                     Some((m, t)) if t != now => {
-                        cx.invoke_with("marker.edit", json!({"path": m, "time": now}));
+                        cx.invoke_with("marker.edit", args!({"path": m, "time": now}));
                     }
                     Some(_) => {}
                     None => cx.invoke_with(
                         "marker.add",
-                        json!({"owner": info.path, "time": now, "comment": n.to_string(), "label": crate::prefs::marker_label(&crate::prefs::current(cx.resources), false)}),
+                        args!({"owner": info.path, "time": now, "comment": n.to_string(), "label": crate::prefs::marker_label(&crate::prefs::current(cx.resources), false)}),
                     ),
                 }
             }
@@ -4672,12 +5054,12 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             if layers.is_empty() {
                 cx.invoke_with(
                     "marker.add",
-                    json!({"owner": info.path, "time": now, "label": label}),
+                    args!({"owner": info.path, "time": now, "label": label}),
                 );
             } else {
                 cx.invoke_with(
                     "marker.add",
-                    json!({"owners": layers, "comp_time": now, "label": label}),
+                    args!({"owners": layers, "comp_time": now, "label": label}),
                 );
             }
         }
@@ -4695,7 +5077,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
         ids::UPDATE_MARKERS => {
             let layers = marker_source_layers(stage, &layers);
             if !layers.is_empty() {
-                cx.invoke_with("marker.update_from_source", json!({ "layers": layers }));
+                cx.invoke_with("marker.update_from_source", args!({ "layers": layers }));
             } else {
                 why::say(cx, id, why::NO_SOURCE_MARKERS);
             }
@@ -4704,7 +5086,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             let all = layers
                 .iter()
                 .all(|l| bae_motion::markers::markers_locked(stage, l));
-            cx.invoke_with("marker.lock", json!({"owners": layers, "locked": !all}));
+            cx.invoke_with("marker.lock", args!({"owners": layers, "locked": !all}));
         }
         ids::CREATE_INTRO | ids::CREATE_OUTRO | ids::PROTECT_WORK_AREA => {
             let (start, end) = match id {
@@ -4717,7 +5099,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             } else if end > start {
                 cx.invoke_with(
                     "marker.add",
-                    json!({"owner": info.path, "time": start, "duration": end - start, "protected_region": true}),
+                    args!({"owner": info.path, "time": start, "duration": end - start, "protected_region": true}),
                 );
             }
         }
@@ -4729,13 +5111,13 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 .map(|(p, _)| p)
                 .collect();
             if !all.is_empty() {
-                cx.invoke_with("marker.delete", json!({ "markers": all }));
+                cx.invoke_with("marker.delete", args!({ "markers": all }));
             } else {
                 why::say(cx, id, why::NO_MARKERS);
             }
         }
         ids::REVERSE_KEYS if keys.len() > 1 => {
-            cx.invoke_with("key.reverse", json!({"keys": keys}));
+            cx.invoke_with("key.reverse", args!({"keys": keys}));
         }
         ids::SELECT_ALL => {
             // AE: Select All skips locked layers, and shy layers while Hide
@@ -4753,13 +5135,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 .filter(|l| !query::is_locked(stage, l) && !(hide_shy && on(l, "shy")))
                 .collect();
         }
-        ids::DESELECT_ALL => {
-            s.selected_layers.clear();
-            s.selected_keys.clear();
-            s.selected_props.clear();
-            s.selected_groups.clear();
-            s.selected_effects.clear();
-        }
+        ids::DESELECT_ALL => s.deselect_all(),
         ids::REVEAL => {
             let what = inv
                 .params
@@ -4772,231 +5148,19 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             } else {
                 layers.clone()
             };
-            for l in &targets {
-                s.hidden_rows.remove(l);
-            }
-            // Double presses (AE): LL the waveform, MM every mask property, EE
-            // the expressions.
-            let double = |slot: &mut Option<Instant>| {
-                if slot
-                    .take()
-                    .is_some_and(|at| at.elapsed() < Duration::from_millis(450))
-                {
-                    true
-                } else {
-                    *slot = Some(Instant::now());
-                    false
-                }
-            };
-            let what = match (what, add) {
-                ("audio:levels", false) if double(&mut s.last_l) => "audio:waveform",
-                ("mask_path", false) if double(&mut s.last_m) => "masks",
-                ("effects", false) if double(&mut s.last_e) => "expressions",
-                // FF: the effects whose plug-in is missing (AE).
-                ("mask_feather", false) if double(&mut s.last_f) => "missing_effects",
-                ("transform:scale", false)
-                    if !s.selected_props.is_empty() && double(&mut s.last_s) =>
-                {
-                    "selected"
-                }
-                _ => what,
-            };
-            // SS: only the selected properties stay shown.
-            if what == "selected" {
-                for l in targets {
-                    let inside = format!("{l}/");
-                    let list: Vec<(PrimPath, String)> = s
-                        .selected_props
-                        .iter()
-                        .filter(|(p, _)| *p == l || p.as_str().starts_with(&inside))
-                        .cloned()
-                        .collect();
-                    if list.is_empty() {
-                        s.reveal.remove(&l);
-                    } else {
-                        s.reveal.insert(l, Reveal::Props(list));
-                    }
-                }
-                return true;
-            }
-            // Shift+U: the animated properties added to those shown.
-            if what == "animated" && add {
-                for l in targets {
-                    let mut list: Vec<(PrimPath, String)> = Vec::new();
-                    let current = s.reveal.get(&l).cloned();
-                    let shown = current
-                        .iter()
-                        .flat_map(|r| crate::props::revealed(stage, &l, r))
-                        .chain(crate::props::revealed(stage, &l, &Reveal::Animated));
-                    for n in shown {
-                        if let crate::props::Node::Prop { path, attr, .. } = n
-                            && !list.iter().any(|(p, a)| *p == path && *a == attr)
-                        {
-                            list.push((path, attr));
-                        }
-                    }
-                    if !list.is_empty() {
-                        s.reveal.insert(l, Reveal::Props(list));
-                    }
-                }
-                return true;
-            }
-            // EE: the properties with expressions.
-            if what == "expressions" {
-                for l in targets {
-                    let list: Vec<(PrimPath, String)> =
-                        crate::props::revealed(stage, &l, &Reveal::Animated)
-                            .into_iter()
-                            .filter_map(|n| match n {
-                                crate::props::Node::Prop { path, attr, .. }
-                                    if query::attr_spec(stage, &path, &attr)
-                                        .is_some_and(|s| s.expression.is_some()) =>
-                                {
-                                    Some((path, attr))
-                                }
-                                _ => None,
-                            })
-                            .collect();
-                    if list.is_empty() {
-                        s.reveal.remove(&l);
-                    } else {
-                        s.reveal.insert(l, Reveal::Props(list));
-                    }
-                }
-                return true;
-            }
-            let reveal = if what == "animated" {
-                let double = s
-                    .last_u
-                    .is_some_and(|t| t.elapsed() < Duration::from_millis(450));
-                s.last_u = Some(Instant::now());
-                if double {
-                    Some(Reveal::Modified)
-                } else {
-                    Some(Reveal::Animated)
-                }
-            } else if what == "modified" {
-                // Animation ▸ Reveal All Modified Properties (UU).
-                Some(Reveal::Modified)
-            } else if what == "animation" {
-                // Animation ▸ Reveal Properties with Animation: keyframes or
-                // expressions, without UU's double-press.
-                Some(Reveal::Animated)
-            } else {
-                None
-            };
-            for l in targets {
-                let current = s.reveal.get(&l).cloned();
-                let next = match (&reveal, current) {
-                    (Some(Reveal::Animated), Some(Reveal::Animated)) => None,
-                    (Some(r), _) => Some(r.clone()),
-                    (None, Some(Reveal::Attrs(mut v))) if add => {
-                        if let Some(i) = v.iter().position(|a| a == what) {
-                            v.remove(i);
-                        } else {
-                            v.push(what.to_owned());
-                        }
-                        (!v.is_empty()).then_some(Reveal::Attrs(v))
-                    }
-                    // Shift+P … after U, UU or SS: the attribute joins (or,
-                    // when already shown, leaves) the properties shown.
-                    (
-                        None,
-                        Some(current @ (Reveal::Animated | Reveal::Modified | Reveal::Props(_))),
-                    ) if add => {
-                        let props = |r: &Reveal| -> Vec<(PrimPath, String)> {
-                            crate::props::revealed(stage, &l, r)
-                                .into_iter()
-                                .filter_map(|n| match n {
-                                    crate::props::Node::Prop { path, attr, .. } => {
-                                        Some((path, attr))
-                                    }
-                                    crate::props::Node::Group { .. } => None,
-                                })
-                                .collect()
-                        };
-                        let mut list = props(&current);
-                        let new = props(&Reveal::Attrs(vec![what.to_owned()]));
-                        if !new.is_empty() && new.iter().all(|p| list.contains(p)) {
-                            list.retain(|p| !new.contains(p));
-                        } else {
-                            for p in new {
-                                if !list.contains(&p) {
-                                    list.push(p);
-                                }
-                            }
-                        }
-                        (!list.is_empty()).then_some(Reveal::Props(list))
-                    }
-                    (None, Some(Reveal::Attrs(v))) if v == [what.to_owned()] => None,
-                    (None, _) => Some(Reveal::Attrs(vec![what.to_owned()])),
-                };
-                match next {
-                    Some(r) => {
-                        s.reveal.insert(l, r);
-                    }
-                    None => {
-                        s.reveal.remove(&l);
-                    }
-                }
-            }
+            crate::reveal::press(stage, &mut s, &targets, what, add);
         }
         ids::TOGGLE_KEY => {
-            let Some(reveal_as) = inv.params.get("attr").and_then(|v| v.as_str()) else {
+            let Some(attr) = inv.params.get("attr").and_then(|v| v.as_str()) else {
                 return true;
             };
-            // Mask Path / Mask Feather (Alt+Shift+M / F): every mask of the layer.
-            let mask_attr = match reveal_as {
-                "mask_path" => Some("path"),
-                "mask_feather" => Some("feather"),
-                _ => None,
+            let targets = if layers.is_empty() {
+                query::comp_layers(stage, &info.path)
+            } else {
+                layers.clone()
             };
-            let targets: Vec<(PrimPath, PrimPath)> = layers
-                .iter()
-                .flat_map(|l| match mask_attr {
-                    Some(_) => crate::props::masks_of(stage, l)
-                        .into_iter()
-                        .map(|m| (l.clone(), m))
-                        .collect::<Vec<_>>(),
-                    None => vec![(l.clone(), l.clone())],
-                })
-                .collect();
-            let attr = mask_attr.unwrap_or(reveal_as);
-            // AE's "Add and Reveal a New … Keyframe" (`only`): a key is added,
-            // never removed, and only that property is shown.
-            let only = inv.params.get("only").and_then(|v| v.as_bool()) == Some(true);
-            for (l, path) in &targets {
-                let kt = query::to_key_time(stage, path, now);
-                let spec = query::attr_spec(stage, path, attr);
-                match spec {
-                    Some(a) if a.keyframes.contains_key(&kt) && only => {}
-                    Some(a) if a.keyframes.contains_key(&kt) => {
-                        cx.invoke_with(
-                            "key.delete",
-                            json!({"keys": [KeyRef::new(path.clone(), attr, kt)]}),
-                        );
-                    }
-                    Some(a) if a.is_animated() => {
-                        if let Some(v) = query::sample_attr(stage, path, attr, kt) {
-                            cx.invoke_with(
-                                "attr.set_at",
-                                json!({"path": path, "attr": attr, "time": kt, "value": v}),
-                            );
-                        }
-                    }
-                    _ => cx.invoke_with(
-                        "attr.set_animated",
-                        json!({"path": path, "attr": attr, "animated": true, "time": kt}),
-                    ),
-                }
-                let mut r = match s.reveal.get(l) {
-                    Some(Reveal::Attrs(v)) if !only => v.clone(),
-                    _ => Vec::new(),
-                };
-                if !r.iter().any(|a| a == reveal_as) {
-                    r.push(reveal_as.to_owned());
-                }
-                s.reveal.insert(l.clone(), Reveal::Attrs(r));
+            if !crate::reveal::toggle_keys(cx, &mut s, &targets, attr, now) {
+                why::say(cx, id, why::NOT_KEYED);
             }
         }
         // AE: with effects, masks or shape items selected, Arrange moves
@@ -5024,9 +5188,9 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 _ => first.saturating_sub(1),
             };
             if all_effects(&moved) {
-                cx.invoke_with("effect.reorder", json!({"effects": moved, "index": index}));
+                cx.invoke_with("effect.reorder", args!({"effects": moved, "index": index}));
             } else {
-                cx.invoke_with("content.reorder", json!({"prims": moved, "index": index}));
+                cx.invoke_with("content.reorder", args!({"prims": moved, "index": index}));
             }
         }
         ids::ORDER if !s.selected_layers.is_empty() => {
@@ -5045,7 +5209,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             };
             cx.invoke_with(
                 "layer.reorder",
-                json!({"layers": s.selected_layers, "index": index}),
+                args!({"layers": s.selected_layers, "index": index}),
             );
         }
         ids::BLENDING_MODE if !layers.is_empty() => {
@@ -5088,21 +5252,11 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 .get("matte")
                 .and_then(|v| v.as_str())
                 .unwrap_or("none");
-            let all = query::comp_layers(stage, &info.path);
             let side = inv.params.get("source").and_then(|v| v.as_str());
-            for l in &layers {
-                let mut p = json!({"layers": [l], "matte": matte});
-                let i = all.iter().position(|x| x == l).unwrap_or(0);
-                let src = match side {
-                    Some("above") => i.checked_sub(1).and_then(|j| all.get(j)),
-                    Some("below") => all.get(i + 1),
-                    _ => None,
-                };
-                if let Some(s) = src {
-                    p["source"] = json!(s);
-                }
-                cx.invoke_with("layer.set_track_matte", p);
-            }
+            cx.invoke_with(
+                "layer.set_track_matte",
+                args!({"layers": layers, "matte": matte, "adjacent": side}),
+            );
         }
         ids::LAYER_SWITCH => {
             let Some(attr) = inv.params.get("switch").and_then(|v| v.as_str()) else {
@@ -5161,7 +5315,15 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 );
             }
         }
-        ids::TIME_REMAP | ids::TIME_REVERSE | ids::FREEZE_FRAME | ids::FREEZE_LAST => {
+        // Any layer: its keyframes are turned around (AE).
+        ids::TIME_REVERSE => {
+            let mut layers = layers;
+            layers.retain(|l| !query::is_locked(stage, l));
+            if !layers.is_empty() {
+                cx.invoke_with("layer.time_reverse", args!({ "layers": layers }));
+            }
+        }
+        ids::TIME_REMAP | ids::FREEZE_FRAME | ids::FREEZE_LAST => {
             // Layers with time to remap: footage with a duration and pre-comps.
             let timed: Vec<PrimPath> = layers
                 .iter()
@@ -5182,16 +5344,17 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                         let on = !timed
                             .iter()
                             .all(|l| switch_on(stage, l, "time_remap_enabled"));
-                        cx.invoke_with("layer.time_remap", json!({"layers": timed, "enabled": on}));
-                    }
-                    ids::TIME_REVERSE => {
-                        cx.invoke_with("layer.time_reverse", json!({ "layers": timed }));
+                        cx.invoke_with("layer.time_remap", args!({"layers": timed, "enabled": on}));
+                        // Its row is listed then.
+                        if on {
+                            crate::reveal::time_remap(stage, &mut s, &timed);
+                        }
                     }
                     ids::FREEZE_FRAME => {
-                        cx.invoke_with("layer.freeze_frame", json!({"layers": timed, "time": now}));
+                        cx.invoke_with("layer.freeze_frame", args!({"layers": timed, "time": now}));
                     }
                     _ => {
-                        cx.invoke_with("layer.freeze_on_last_frame", json!({ "layers": timed }));
+                        cx.invoke_with("layer.freeze_on_last_frame", args!({ "layers": timed }));
                     }
                 }
             } else {
@@ -5220,7 +5383,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
         | ids::FIT_TO_COMP_HEIGHT => {
             let edits = transform_edits(stage, &info, now, &layers, id);
             if !edits.is_empty() {
-                cx.invoke_with("attr.set_many", json!({ "edits": edits }));
+                cx.invoke_with("attr.set_many", args!({ "edits": edits }));
             }
         }
         // Layer ▸ Frame Blending: the selected layers with moving footage (the
@@ -5305,14 +5468,16 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             }
         }
         ids::SELECT_LABEL_GROUP => {
-            // AE: selects every layer with the label of a selected one.
+            // AE: selects every layer with the label of a selected one, after those that are.
             let labels: Vec<i64> = layers.iter().map(|l| label_of(stage, l)).collect();
             if !labels.is_empty() {
-                let group: Vec<PrimPath> = query::comp_layers(stage, &info.path)
-                    .into_iter()
-                    .filter(|l| labels.contains(&label_of(stage, l)) && !query::is_locked(stage, l))
-                    .collect();
-                s.selected_layers = group;
+                let mut others = query::comp_layers(stage, &info.path);
+                others.retain(|l| {
+                    labels.contains(&label_of(stage, l))
+                        && !query::is_locked(stage, l)
+                        && !layers.contains(l)
+                });
+                s.selected_layers = layers.iter().cloned().chain(others).collect();
                 s.selected_keys.clear();
             }
         }
@@ -5323,6 +5488,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 && !props.is_empty() =>
         {
             s.clipboard = Some(KeyClipboard {
+                spatial: crate::path_paste::capture(stage, &props, &s.selected_props[0].0, now),
                 props,
                 values: true,
             });
@@ -5404,7 +5570,8 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                     }),
                 }
             }
-            s.clipboard = (!props.is_empty()).then_some(KeyClipboard {
+            s.clipboard = (!props.is_empty()).then(|| KeyClipboard {
+                spatial: crate::path_paste::capture(stage, &props, &first.path, now),
                 props,
                 values: false,
             });
@@ -5413,18 +5580,17 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             let enabled = id == ids::ENABLE_EXPRESSIONS;
             let mut items = Vec::new();
             for l in layers.iter().filter(|l| !query::is_locked(stage, l)) {
-                for n in crate::props::revealed(stage, l, &Reveal::Animated) {
-                    if let crate::props::Node::Prop { path, attr, .. } = n
-                        && let Some(e) =
-                            query::attr_spec(stage, &path, &attr).and_then(|s| s.expression.clone())
+                for (path, attr) in crate::reveal::with_expression(stage, l) {
+                    if let Some(e) =
+                        query::attr_spec(stage, &path, &attr).and_then(|s| s.expression.clone())
                         && e.enabled != enabled
                     {
-                        items.push(json!({"path": path, "attr": attr, "source": e.source, "enabled": enabled}));
+                        items.push(args!({"path": path, "attr": attr, "source": e.source, "enabled": enabled}));
                     }
                 }
             }
             if !items.is_empty() {
-                cx.invoke_with("attr.set_expressions", json!({"items": items}));
+                cx.invoke_with("attr.set_expressions", args!({"items": items}));
             } else {
                 why::say(cx, id, why::NO_EXPRESSION);
             }
@@ -5438,7 +5604,9 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 let Some(l) = query::owning_layer(stage, &e.prim) else {
                     continue;
                 };
-                if !selected.is_empty() && !selected.contains(&l) {
+                // (Those of the comps in it are not in its Timeline.)
+                let here = query::owning_comp(stage, &l).as_ref() == Some(&info.path);
+                if !here || !selected.is_empty() && !selected.contains(&l) {
                     continue;
                 }
                 let prop = (e.prim, e.attr);
@@ -5451,6 +5619,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 why::say(cx, id, why::NO_ERRORS);
             }
             for (l, props) in by_layer {
+                s.open_expressions.extend(props.iter().cloned());
                 s.reveal.insert(l, Reveal::Props(props));
             }
         }
@@ -5468,7 +5637,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 .cloned()
                 .collect();
             let mut eval = bae_anim::Evaluator::new();
-            let mut items = Vec::new();
+            let (mut items, mut new) = (Vec::new(), Vec::new());
             for (path, attr) in props {
                 let Some(layer) = query::owning_layer(stage, &path) else {
                     continue;
@@ -5479,15 +5648,18 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 let mut keys = Vec::new();
                 while t < end {
                     if let Some(v) = common::current_value(&mut eval, stage, &path, &attr, t) {
-                        keys.push(json!({"time": query::to_key_time(stage, &path, t), "value": v}));
+                        let at = query::to_key_time(stage, &path, t);
+                        keys.push(args!({"time": at, "value": v}));
+                        new.push(KeyRef::new(path.clone(), &attr, at));
                     }
                     t += frame;
                 }
-                items.push(json!({"path": path, "attr": attr, "keys": keys}));
+                items.push(args!({"path": path, "attr": attr, "keys": keys}));
             }
-            // All the properties in one undo step (AE).
+            // All the properties in one undo step (AE), all the new keyframes selected.
             if !items.is_empty() {
-                cx.invoke_with("attr.bake_expression", json!({ "items": items }));
+                cx.invoke_with("attr.bake_expression", args!({ "items": items }));
+                s.select_new_keys(new);
             } else {
                 why::say(cx, id, why::NO_EXPRESSION);
             }
@@ -5510,7 +5682,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                     s.selected_layers.clone(),
                     crate::ae_panels::info::expressions_note(true, items.len()),
                 ));
-                cx.invoke_with("attr.set_expressions", json!({"items": items}));
+                cx.invoke_with("attr.set_expressions", args!({"items": items}));
             } else {
                 why::say(cx, id, why::not_taken(stage, &s, id));
             }
@@ -5523,7 +5695,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 .cloned();
             cx.invoke_with(
                 "layer.paste",
-                json!({"comp": info.path, "layers": s.layer_clipboard, "above": above, "time": now}),
+                args!({"comp": info.path, "layers": s.layer_clipboard, "above": above, "time": now}),
             );
             s.expect(Pending::NewLayers {
                 comp: info.path.clone(),
@@ -5540,13 +5712,14 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 .cloned();
             cx.invoke_with(
                 "layer.paste",
-                json!({"comp": info.path, "layers": s.layer_clipboard, "above": above}),
+                args!({"comp": info.path, "layers": s.layer_clipboard, "above": above}),
             );
             s.expect(Pending::NewLayers {
                 comp: info.path.clone(),
                 before,
             });
         }
+        ids::PASTE if crate::path_paste::paste(cx, &mut s, now, &info) => {}
         ids::PASTE | ids::PASTE_REVERSED => {
             let Some(clip) = s.clipboard.clone() else {
                 if id == ids::PASTE_REVERSED {
@@ -5578,10 +5751,13 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                         })
                     })
                     .collect();
-                cx.invoke_with(
-                    "key.paste_many",
-                    json!({"items": items, "reversed": reversed, "values": clip.values}),
-                );
+                cx.one_step(|cx| {
+                    crate::layer_styles::clipboard::prepare(cx, &items);
+                    cx.invoke_with(
+                        "key.paste_many",
+                        args!({"items": items, "reversed": reversed, "values": clip.values}),
+                    );
+                });
                 if !landing.is_empty() {
                     s.selected_keys = landing.clone();
                     s.expect(Pending::Keys(landing));
@@ -5681,7 +5857,10 @@ fn key_paste_items(
             } else {
                 PrimPath::new(&format!("{layer}/{}", prop.rel)).ok()
             };
-            if let Some(path) = path.filter(|p| takes(p, &prop.attr, prop)) {
+            if let Some(path) = path.filter(|p| {
+                takes(p, &prop.attr, prop)
+                    || crate::layer_styles::clipboard::missing_group(stage, p, &prop.attr).is_some()
+            }) {
                 items.push(item(path, &prop.attr, prop));
             }
         }
@@ -5853,6 +6032,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Copy with Property Links", "带属性链接复制"),
     ("Copy with Relative Property Links", "带相对属性链接复制"),
     ("Manage Effects...", "管理效果..."),
+    (
+        "Find More in the Plug-in Market...",
+        "在插件市场里找更多...",
+    ),
     ("Browse Presets...", "浏览预设..."),
     ("Save Animation Preset...", "保存动画预设..."),
     ("Apply Animation Preset...", "应用动画预设..."),
@@ -5861,7 +6044,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Time-Reverse Layer", "时间反向图层"),
     ("Freeze Frame", "冻结帧"),
     ("Freeze On Last Frame", "在最后一帧上冻结"),
-    ("Guide Layer", "参考图层"),
+    ("Guide Layer", "参考线图层"),
     ("Time Stretch...", "时间伸缩..."),
     ("Auto-Orient...", "自动定向..."),
     ("Go to Time...", "转到时间..."),
@@ -6065,6 +6248,24 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Show Flowchart for Project", "显示项目的流程图"),
     ("Keyboard Shortcuts...", "键盘快捷键..."),
     ("Provide Feedback...", "提供反馈..."),
+    ("Report a Problem...", "报告问题..."),
+    (
+        PROBLEM_REPORT,
+        "**BAE**：{version}
+**系统**：{system}
+**显卡**：{gpu}
+
+**怎么做会出问题**
+
+
+**应该是什么样**
+
+
+**日志和截图拖到这里**
+（首选项 ▸ 关于 ▸ 打开日志文件夹，拖最新的那个。日志里有文件夹的路径，介意的话先看一眼。）
+
+",
+    ),
     ("BAE In-App Tutorials...", "BAE 应用内教程..."),
     ("BAE Online Tutorials...", "BAE 在线教程..."),
     ("Scripting Help...", "脚本帮助..."),
@@ -6072,9 +6273,11 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Effect Reference...", "效果参考..."),
     ("Animation Presets...", "动画预设..."),
     ("Online User Forums...", "联机用户论坛..."),
+    ("Delete Mask or Vertices", "删除蒙版或顶点"),
     ("Delete Without Confirmation", "删除而没有确认"),
     // The undo name of `layer.replace_source`.
     ("Replace Layer Source", "替换图层源"),
+    ("Replace Footage Usage", "替换素材用法"),
     (
         "Switch Between Current and Last Accessed Composition",
         "在当前和上次访问的合成之间切换",
@@ -6195,7 +6398,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
 
 /// Registers this module's Chinese strings (`MotionUiModule::build`).
 pub(crate) fn register(_app: &mut bae_app::AppBuilder) {
-    bae_ui::i18n::register(ZH);
+    bae_ui::i18n::register_table!(ZH);
 }
 
 #[cfg(test)]

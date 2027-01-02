@@ -30,12 +30,16 @@ mod blocks;
 pub(crate) use aep::AeRefused;
 pub(crate) mod demo;
 mod links;
+#[cfg(any(test, windows, target_os = "macos"))]
+pub(crate) mod panels;
 use bae_model::ColdSort as _;
 use links::HowToLeave;
 pub use links::{NotPutAway, PuttingAway};
 #[cfg(test)]
 mod package_tests;
 pub mod put_away;
+mod retention;
+pub(crate) use retention::RetentionStatus;
 mod saving;
 use saving::Kind;
 pub use saving::SaveCanceled;
@@ -52,6 +56,7 @@ use std::time::{Instant, SystemTime};
 pub use stored::StorageNotice;
 
 use anyhow::Context as _;
+use bae_host::copies::Recovered;
 pub use bae_host::files::project_path;
 pub(crate) use bae_host::files::{is_baez, same_path};
 use bae_model::asset::Place;
@@ -66,7 +71,7 @@ use bae_sync::{BranchId, CheckpointId, Line, Lines, ProjectDocs, RevertScope, Ve
 use bae_ui::Invocation;
 use bae_ui::action::ids;
 use bae_ui::history::HistoryLog;
-use bae_ui_collab::SharedVersions;
+use bae_ui_collab::{MERGE_LABEL, RESTORE_LAYER_LABEL, SharedVersions, shown_label};
 
 use crate::i18n::tr;
 use bae_model::UNDO_GROUP;
@@ -119,6 +124,7 @@ pub struct Document {
     assets: AssetLocator,
     commands: CommandRegistry,
     module_commands: Option<Arc<bae_app::Registry<dyn bae_model::DynCommand>>>,
+    project_effects: Option<bae_plugin::project_effects::ProjectEffects>,
     author: AuthorId,
     /// Each line's sublayer versions when the project was last opened or
     /// saved.
@@ -161,7 +167,9 @@ pub struct Document {
     /// The version shown read-only in place of the project.
     viewing: Option<Viewing>,
     /// The source and baseline used for the next AE project save.
-    aep: Option<AepSource>,
+    aep: Option<Arc<AepSource>>,
+    /// See [`Document::recovered`].
+    recovered: Option<Recovered>,
     /// AE projects are saved without what they cannot have
     /// ([`Document::leaving_out`]).
     ae_without: bool,
@@ -205,6 +213,7 @@ pub struct Document {
     catch_up: std::time::Duration,
     /// What to tell the user about sharing ([`Document::take_sharing_notices`]).
     notices: Vec<SharingNotice>,
+    offline_copies: Vec<std::sync::mpsc::Receiver<Option<PathBuf>>>,
     /// What the last command's step says to its author
     /// ([`Document::take_edit_notes`]).
     edit_notes: Vec<bae_model::EditNote>,
@@ -231,18 +240,28 @@ pub struct AgentTouch {
 pub enum SharingNotice {
     /// A link closing in the background failed: the last edits to the
     /// project shared at `place` may not have arrived.
-    CloseFailed { place: String },
+    CloseFailed {
+        place: String,
+    },
     /// Edits of a closed project did not get into its file `place`: they are
     /// in the hidden folder next to it.
-    NotPutAway { place: String, why: NotPutAway },
+    NotPutAway {
+        place: String,
+        why: NotPutAway,
+    },
     /// Edits that were not saved when BAE ended without closing the project
     /// are back.
     Recovered,
+    OfflineCopy(Option<PathBuf>),
     /// The project's file has this name now.
-    Renamed { to: String },
+    Renamed {
+        to: String,
+    },
     /// Next to the project's file were edits of another project that was
     /// there before; they are in the folder `aside` now.
-    SetAside { aside: String },
+    SetAside {
+        aside: String,
+    },
     /// The file with the project's footage was gone: this one is without it.
     FootageLeftBehind,
     /// The project's file was moved away: it was saved into a new one in its
@@ -254,7 +273,10 @@ pub enum SharingNotice {
     /// through: it is not shared any more, the others go on in `place`.
     /// `unsent`: some edits did not reach `place` (they are in the saved
     /// project).
-    LeftFolder { place: String, unsent: bool },
+    LeftFolder {
+        place: String,
+        unsent: bool,
+    },
     /// A collaborator's sublayer `layer` was not added: its ID differs from
     /// `existing`'s only in case or Unicode normalization form, so the two
     /// would share their files (spec sync 4.1). Its edits are not shown.
@@ -266,7 +288,9 @@ pub enum SharingNotice {
     /// the files of a sublayer listed before it (an earlier version let IDs
     /// that differ only in case or Unicode form stand side by side;
     /// [`bae_model::Project::skipped_sublayers`]).
-    NotLoaded { layers: Vec<SublayerId> },
+    NotLoaded {
+        layers: Vec<SublayerId>,
+    },
     /// Pixels of photo documents are nowhere to be found, or damaged: `places` tiles in `layers`.
     /// `saved`: the project was just saved without them; else it was opened.
     MissingPixels {
@@ -276,9 +300,13 @@ pub enum SharingNotice {
     },
     /// Files that documents were opened from are nowhere to be found: what only they have cannot
     /// be saved in their format again.
-    MissingOriginals { count: usize },
+    MissingOriginals {
+        count: usize,
+    },
     /// What is painted cannot be written on this computer: it is only in memory.
-    PixelsNotWritten { why: String },
+    PixelsNotWritten {
+        why: String,
+    },
 }
 
 /// The named versions and branches of a history, to tell whether somebody
@@ -304,18 +332,34 @@ impl Named {
                 .iter()
                 .map(|b| [b.id.to_string(), b.name.clone(), b.note.clone()]),
         );
+        if let Some(policy) = history.retention() {
+            named.push([
+                "history.retention".into(),
+                policy.seconds().unwrap_or(0).to_string(),
+                String::new(),
+            ]);
+        }
         named.cold_sort();
         Named(named)
     }
 }
 
 /// Where a project is shared.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum SharedPlace {
     /// Where it is, a file or a `.bae` folder (on a NAS or any disk).
     Folder(PathBuf),
     /// A project on a hub (`services/bae-hub`): `host:port` and the ID.
     Hub { address: String, project: String },
+}
+
+impl std::fmt::Debug for SharedPlace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Folder(_) => "Folder(..)",
+            Self::Hub { .. } => "Hub(..)",
+        })
+    }
 }
 
 impl SharedPlace {
@@ -370,6 +414,10 @@ struct Placing {
 /// A shared project's link to its folder or hub.
 pub struct Sharing {
     pub place: SharedPlace,
+    pub remember_team: bool,
+    pub team_media: Option<Arc<bae_model::asset::LocalMedia>>,
+    pub setup_pending: bool,
+    pub peer: Option<bae_platform::connections::Peer>,
     /// What [`Sharing::place`] is connected through (a hub's token too).
     target: Target,
     /// `None` while working offline (File ▸ Collaborate ▸ Work Offline).
@@ -383,6 +431,8 @@ pub struct Sharing {
     /// while the others go on; a moment's gap between its `Hello` and the
     /// changes it names is not shown, #1056).
     pub pending_download: bool,
+    /// Keep a failed write visible while reconnecting, until the folder confirms our edits.
+    pub folder_write_failed: bool,
     /// Since when the hub has had more than the link got.
     behind_since: Option<Instant>,
     /// Sublayers whose edits do not fit in one message on an online hub
@@ -390,6 +440,7 @@ pub struct Sharing {
     pub upload_too_large: bool,
     /// The version history (`@history`) does not fit either.
     pub history_too_large: bool,
+    pub upgrade_history: Option<String>,
     /// The link was online at the last pump.
     online: bool,
     /// Since when nothing has come in, while something is there twice
@@ -435,9 +486,18 @@ pub struct Sharing {
     /// Our name as last checked against the history's names while online
     /// ([`Document::publish_name`]); `None` before.
     name_checked: Option<String>,
+    receipt: Option<Instant>,
+    session_versions: bae_sync::history::SessionVersions,
 }
 
 impl Sharing {
+    pub fn ready_for_setup(&self) -> bool {
+        self.setup_pending
+            && self.layout.followed.is_some()
+            && self.behind_since.is_none()
+            && self.online
+    }
+
     /// The link to the folder, unless working offline.
     pub fn connection(&self) -> Option<&Connection> {
         self.connection.as_ref()
@@ -500,7 +560,7 @@ fn import_budget(
 
 /// The link to a shared folder or hub; others see `author` online.
 fn connect(
-    target: &Target,
+    (target, peer): (&Target, Option<&bae_platform::connections::Peer>),
     client: ClientId,
     wake: Arc<dyn Fn() + Send + Sync>,
     author: &AuthorId,
@@ -509,6 +569,12 @@ fn connect(
     first: bool,
 ) -> Connection {
     let mut config = ConnectionConfig::new(client.clone(), wake);
+    if let Some(peer) = peer
+        && let Target::Hub { url, .. } = target
+    {
+        let project = url.rsplit('/').next().unwrap_or_default().to_owned();
+        config.hub_dialer = Some(crate::team_link::dialer(peer.clone(), project));
+    }
     if matches!(target, Target::Folder(_)) {
         config.folder.live = true;
         let mut session = target.session_config(client);
@@ -535,6 +601,7 @@ fn connect(
     config.folder.first = first;
     // Who is here (names and colors come with the collaborator list).
     config.presence = Some(bae_sync::PresenceState {
+        extra: serde_json::Map::from_iter([("historyFloor".to_owned(), true.into())]),
         user: Some(author.clone()),
         name: author.as_str().trim_start_matches("user:").to_owned(),
         ..Default::default()
@@ -571,34 +638,15 @@ fn current_layout(project: &Project) -> bae_sync::Layout {
     }
 }
 
-/// The port `bae-hub` listens on unless told otherwise (its
-/// `config::DEFAULT_PORT`; `deploy/README.md`).
-pub const HUB_PORT: u16 = 7341;
-
-/// A hub's address as typed in the dialog, as `host:port`: without a port
-/// the hub's own ([`HUB_PORT`]; ws:// would mean 80). Spaces, a `ws://` in
-/// front and a `/` after are dropped; a bare IPv6 address gets brackets.
-pub fn hub_address(typed: &str) -> String {
-    let a = typed.trim();
-    let a = a.strip_prefix("ws://").unwrap_or(a).trim_end_matches('/');
-    if let Some(rest) = a.strip_prefix('[') {
-        // [v6] or [v6]:port
-        return match rest.split_once(']') {
-            Some((_, port)) if port.starts_with(':') => a.to_owned(),
-            _ => format!("{a}:{HUB_PORT}"),
-        };
-    }
-    match a.matches(':').count() {
-        0 => format!("{a}:{HUB_PORT}"),
-        1 => a.to_owned(),
-        // A bare IPv6 address (no brackets, so no port).
-        _ => format!("[{a}]:{HUB_PORT}"),
-    }
-}
+#[cfg(test)]
+use bae_platform::connections::HUB_PORT;
+pub use bae_platform::connections::hub_address;
 
 /// What one [`Document::pump_sync`] brought.
 pub struct SyncPump {
     pub outcome: ConnectionOutcome,
+    /// Presence, write access or the shared history choice changed.
+    pub(crate) team_changed: bool,
     /// Our recent edits someone else's met.
     pub notices: Vec<ConcurrentEdit>,
     /// Back online and caught up after being offline: what merged, to
@@ -695,6 +743,7 @@ impl Document {
     /// A new untitled project; changes are attributed to the local user. Every
     /// stage event is recorded in `history` (the History panel's data).
     pub fn new(history: Option<Arc<HistoryLog>>) -> Self {
+        bae_model::project::HistoryRewrite::set_backup_suffix(|| tr(" (before history cleanup)"));
         let project = Project::new();
         let mut doc = Document {
             walkthrough: None,
@@ -718,6 +767,7 @@ impl Document {
             },
             author: local_author(),
             module_commands: None,
+            project_effects: None,
             history,
             own_steps: Default::default(),
             variants: None,
@@ -732,6 +782,7 @@ impl Document {
             unread: stored::Unread::default(),
             viewing: None,
             aep: None,
+            recovered: None,
             ae_without: false,
             save_notes: Vec::new(),
             sharing: None,
@@ -749,6 +800,7 @@ impl Document {
             lost_on_close: false,
             catch_up: CATCH_UP_TIMEOUT,
             notices: Vec::new(),
+            offline_copies: Vec::new(),
             edit_notes: Vec::new(),
             showing: std::time::Duration::ZERO,
             refresh: std::time::Duration::from_secs(1) / 60,
@@ -760,6 +812,13 @@ impl Document {
     /// Add the commands app modules published in `Registry<dyn DynCommand>` (domain
     /// command crates such as `bae-motion`). Built-in ids are kept.
     pub fn add_module_commands(&mut self, app: &bae_app::App) {
+        if self.project_effects.is_none()
+            && let Some(runtime) = app.resource::<bae_plugin::PluginRuntime>()
+        {
+            let effects = runtime.project_effects();
+            self.watching.push(effects.watch(&mut self.project.stage));
+            self.project_effects = Some(effects);
+        }
         self.variants = app.get_registry::<bae_ui::CommandVariant>();
         self.module_commands = app.get_registry::<dyn bae_model::DynCommand>();
         if let Some(open) = app.resource::<bae_blocks::OpenBlocks>() {
@@ -808,12 +867,53 @@ impl Document {
         self.agent_touch.take()
     }
 
-    /// Active file or project folder. Untitled projects have no location.
+    /// Active file or project folder. Untitled projects have no location, nor
+    /// has one of an older After Effects ([`Document::converted`]) or one opened
+    /// from a copy ([`Document::recovered`]) until it is saved.
     pub fn location(&self) -> Option<&Path> {
+        if self.converted().is_some() || self.recovered.is_some() {
+            return None;
+        }
         if bae_platform::is_suite() {
             return self.project.location();
         }
         self.origin().or_else(|| self.project.location())
+    }
+
+    /// The project was opened from an auto-saved copy or from what a crash left, and
+    /// was not saved since. As in After Effects 27 it has no file of its own yet:
+    /// Save asks for one. Saved into the copy, it would go when newer copies come.
+    pub fn recovered(&self) -> Option<&Recovered> {
+        self.recovered.as_ref()
+    }
+
+    /// The copy the project was opened from ([`Document::recovered`]) is one of `project`:
+    /// Save starts in its folder.
+    pub fn recovered_of(&mut self, project: &Path) {
+        if let Some(recovered) = &mut self.recovered {
+            recovered.dir = project.parent().map(Path::to_owned);
+        }
+    }
+
+    /// The project's file, or the one it was opened from while it has none of its own
+    /// ([`Document::converted`]): its auto-saved copies are there, by that name.
+    pub fn kept_at(&self) -> Option<&Path> {
+        self.origin().or(self.location())
+    }
+
+    /// Tells the panels and scripts where the project is and what it is called.
+    pub fn tell(&self, file: &bae_ui::files::ProjectFile) {
+        file.set(self.location().map(Path::to_owned));
+        let unsaved = self.converted().is_some() || self.recovered.is_some();
+        let name = unsaved.then(|| self.save_name().0);
+        file.set_name(name.map(PathBuf::from));
+    }
+
+    /// The older After Effects the open project's file is of ("18.4"). As in
+    /// After Effects 26, the project is one of 26 from then on: it counts as
+    /// changed, and is saved to another file (Save asks for one).
+    pub fn converted(&self) -> Option<&str> {
+        self.aep.as_ref()?.converted()
     }
 
     /// A top-level field of `project.json` that is not project data (e.g. the
@@ -847,7 +947,13 @@ impl Document {
     /// Nobody else is there ([`Document::is_private`]): what is not in the
     /// project's file, as in any other program.
     pub fn is_dirty(&self) -> bool {
-        let unsaved = || self.lost_on_close || self.project_changed() || self.versions_changed();
+        let unsaved = || {
+            self.lost_on_close
+                || self.converted().is_some()
+                || self.recovered.is_some()
+                || self.project_changed()
+                || self.versions_changed()
+        };
         if self.is_private() {
             return unsaved();
         }
@@ -1036,8 +1142,15 @@ impl Document {
     }
 
     /// Project name: the file name (the `.aep` it was opened from until it is
-    /// saved), or "Untitled Project".
+    /// saved), or "Untitled Project". One of an older After Effects says that it
+    /// is converted, as there.
     pub fn display_name(&self) -> String {
+        if let Some(source) = self.aep.as_ref().filter(|s| s.converted().is_some()) {
+            return source.converted_name();
+        }
+        if let Some(from) = &self.recovered {
+            return tr("{name} (recovered)").replace("{name}", &from.name);
+        }
         self.location()
             .and_then(|p| p.file_name())
             .map(|n| n.to_string_lossy().into_owned())
@@ -1053,13 +1166,32 @@ impl Document {
             })
     }
 
+    /// The name and the folder Save As starts with.
+    pub fn save_name(&self) -> (String, Option<&Path>) {
+        let mut name = self.display_name();
+        if self.location().is_none() {
+            let own = if bae_platform::is_suite() {
+                bae_ui::suite::active_face().2
+            } else {
+                self.converted()
+                    .map_or(bae_platform::product().extension, |_| "aep")
+            };
+            name = format!("{name}.{own}");
+        }
+        let recovered = self.recovered.as_ref().and_then(|r| r.dir.as_deref());
+        (
+            name,
+            recovered.or_else(|| self.kept_at().and_then(Path::parent)),
+        )
+    }
+
     /// The active AE project, if any.
     pub fn origin(&self) -> Option<&Path> {
-        self.aep.as_ref().map(AepSource::path)
+        self.aep.as_deref().map(AepSource::path)
     }
 
     /// Window title: project name, with AE's `*` after it while there are unsaved
-    /// changes ("BAE - MyFilm.bae *").
+    /// changes ("BAE <version> - MyFilm.bae *").
     /// A version shown read-only follows ("… - Version 2 (Read Only)").
     pub fn title(&self) -> String {
         let mark = if self.is_dirty() { " *" } else { "" };
@@ -1075,11 +1207,31 @@ impl Document {
         let viewing = self.viewing.as_ref().map_or_else(String::new, |v| {
             format!(" - {}", tr("{name} (Read Only)").replace("{name}", &v.name))
         });
+        let mut name = self.display_name();
+        if self.aep.as_ref().is_some_and(|s| s.saved_as_25()) {
+            name = tr("{name} (25.x)").replace("{name}", &name);
+        }
+        if bae_platform::is_suite() {
+            return format!(
+                "{} - {name}{mark}{branch}{viewing}",
+                crate::ui::program_name()
+            );
+        }
         format!(
-            "{} - {}{mark}{branch}{viewing}",
+            "{} {} - {name}{mark}{branch}{viewing}",
             crate::ui::program_name(),
-            self.display_name()
+            bae_platform::VERSION
         )
+    }
+
+    /// The group of the user's last step ([`bae_model::Stage::undo_group`]).
+    pub fn undo_group(&self) -> Option<bae_model::UndoGroup> {
+        self.project.stage.undo_group(&self.author)
+    }
+
+    /// What was just undone was a step still going on ([`bae_model::Stage::forget_undone`]).
+    pub fn forget_undone(&mut self) {
+        self.project.stage.forget_undone(&self.author);
     }
 
     /// Labels for the Edit menu: `(can_undo, undo label, can_redo, redo label)`.
@@ -1121,7 +1273,7 @@ impl Document {
         let stage = &mut self.project.stage;
         let label = |text: Option<&str>| {
             if let (Some(log), Some(text)) = (&self.history, text) {
-                log.label_next(text);
+                log.label_next(shown_label(text));
             }
         };
         let mut output = serde_json::Value::Null;
@@ -1201,16 +1353,17 @@ impl Document {
                 // The commands of a dialog's OK: one step (and one History entry).
                 let group_id = params[UNDO_GROUP].as_u64();
                 let group = bae_model::take_undo_group(&mut params);
-                // The variant's name ("New Solid") when one matches, else the title.
-                // It becomes the undo label (Edit > Undo) and the History entry.
+                // What the user did when the command says it; else the variant's name
+                // ("New Solid") when one matches, else the title. It becomes the undo
+                // label (Edit > Undo) and the History entry.
+                let named = bae_model::take_undo_label(&mut params);
                 let variants = self.variants.as_ref().map(|r| r.snapshot());
-                let text = variants
-                    .as_ref()
-                    .and_then(|v| {
+                let text = named.unwrap_or_else(|| {
+                    let variant = variants.as_ref().and_then(|v| {
                         bae_ui::action::variant_title(v.iter().map(|e| &**e.item()), id, &params)
-                    })
-                    .unwrap_or(&cmd.info().title)
-                    .to_owned();
+                    });
+                    variant.unwrap_or(&cmd.info().title).to_owned()
+                });
                 label(Some(&text));
                 if let (Some(log), Some(id), Some(_)) = (&self.history, group_id, group) {
                     log.group_next(id);
@@ -1311,20 +1464,39 @@ impl Document {
 
     /// Show a version read-only in place of the project.
     pub fn view_version(&mut self, id: &CheckpointId, name: &str) -> anyhow::Result<()> {
+        // Release the previous large view before measuring headroom for another.
+        if self.viewing.as_ref().is_some_and(|v| v.view.large) {
+            self.return_to_current();
+        }
         let mut versions = self.versions.lock();
-        let view = versions.history.view(&self.project.stage, id)?;
+        let view = versions
+            .history
+            .view(&self.project.stage, id)
+            .map_err(|e| Self::local_version_error(e.into()))?;
         versions.viewing = Some(id.clone());
         self.viewing = Some(Viewing {
             name: name.to_owned(),
             view,
         });
+        if let Some(effects) = &self.project_effects {
+            effects.sync(self.stage());
+        }
         Ok(())
+    }
+
+    pub fn release_closed_view(&mut self, panel_open: impl FnOnce() -> bool) {
+        if self.viewing.as_ref().is_some_and(|v| v.view.large) && !panel_open() {
+            self.return_to_current();
+        }
     }
 
     /// Back from a read-only version to the project.
     pub fn return_to_current(&mut self) {
         self.viewing = None;
         self.versions.lock().viewing = None;
+        if let Some(effects) = &self.project_effects {
+            effects.sync(&self.project.stage);
+        }
     }
 
     /// Put the project back to a version (`History::revert_to`): one
@@ -1417,7 +1589,7 @@ impl Document {
                 (to, what.clone())
             }
         };
-        let pending = bae_sync::history::prepare_revert(&self.project.stage, &to);
+        let pending = bae_sync::history::prepare_revert(&self.project.stage, &to)?;
         if let Some(wake) = self.restore_wake.clone() {
             pending.on_ready(move || wake());
         }
@@ -1452,7 +1624,18 @@ impl Document {
         let applied = self.apply_restore(&request, pending.version());
         // Held until applied: it holds what was made.
         drop(pending);
-        Some(applied)
+        Some(applied.map_err(Self::local_version_error))
+    }
+
+    fn local_version_error(error: anyhow::Error) -> anyhow::Error {
+        if matches!(
+            error.downcast_ref::<bae_sync::SyncError>(),
+            Some(bae_sync::SyncError::VersionNotAvailable(_))
+        ) {
+            anyhow::anyhow!("{}", tr("This version is not on this computer."))
+        } else {
+            error
+        }
     }
 
     fn apply_restore(
@@ -1677,8 +1860,7 @@ impl Document {
         let versions = self.versions.lock();
         let reader = |line: &Line| -> anyhow::Result<LineReader> {
             if *line == versions.line {
-                let read = self.project.stage.snapshot_reader();
-                return Ok(Box::new(move || Ok(read()?)));
+                return Ok(bae_sync::history::checked_reader(&self.project.stage));
             }
             self.lines
                 .snapshot_reader(line, &versions.history)
@@ -1776,8 +1958,10 @@ impl Document {
     /// not written; if not, they go along with the next save.
     pub fn save_versions(&mut self, asked: bool) -> anyhow::Result<()> {
         match self.goes_to() {
-            Some(location) => self.begin_save(&location, Kind::Versions { asked }),
-            None => Ok(()),
+            Some(location) if !crate::files::is_ae_project(&location) => {
+                self.begin_save(&location, Kind::Versions { asked })
+            }
+            _ => Ok(()),
         }
     }
 
@@ -1874,10 +2058,7 @@ impl Document {
             if let Some(log) = &log {
                 // "claude-code: Create Layer": History shows the command's name
                 // in the UI language.
-                log.label_next(match label.split_once(": ") {
-                    Some((agent, title)) => format!("{agent}: {}", tr(title)),
-                    None => tr(label).to_owned(),
-                });
+                log.label_next(shown_label(label));
             }
             written.borrow_mut().push(label.to_owned());
         };
@@ -1947,6 +2128,7 @@ impl Document {
     /// folder, or the `project.json` inside one.
     /// A package to try has a copy of another program's project ([`bae_host::files::leaves_alone`]).
     pub fn load(path: &Path) -> anyhow::Result<OpenedProject> {
+        bae_sync::history::Cleanup::cancel(&project_path(path));
         let opened = bae_host::files::load(path)?;
         if bae_host::files::leaves_alone(path) {
             return Self::copy_of(opened);
@@ -1972,9 +2154,12 @@ impl Document {
     /// Adopt the exact bytes and model loaded by the Open Project worker.
     pub fn replace_from_ae(&mut self, opened: impl Into<ReadProject>, source: AepSource) {
         self.replace(opened);
-        self.aep = Some(source);
-        // Every layer is a new operation to encode: do it before the user saves.
-        self.project.encode_ahead();
+        // Saving back to AE does not need a native history. For a large
+        // effect payload let the first native save or auto-save encode it.
+        if !source.defer_native_encoding {
+            self.project.encode_ahead();
+        }
+        self.aep = Some(source.into());
     }
 
     /// The project that was read: an After Effects one with its source.
@@ -2004,7 +2189,7 @@ impl Document {
         } = opened.into();
         self.leave_saves();
         let unsaved = self.is_dirty() && !self.give_up;
-        self.stop_sharing();
+        self.close_project_links();
         // A package's own fonts win over installed ones (workstream 21).
         bae_text::add_project_fonts(fonts);
         self.aep = None;
@@ -2012,6 +2197,13 @@ impl Document {
         self.renamed_to = None;
         self.project = opened.project;
         self.walkthrough = demo::bookmarks(&self.project.stage);
+        if let Some(path) = self.project.location() {
+            self.closing.reopened(path);
+        }
+        self.recovered = self
+            .project
+            .location()
+            .and_then(bae_host::copies::recovered);
         let skipped = self.project.skipped_sublayers();
         if !skipped.is_empty() {
             tracing::warn!(
@@ -2129,7 +2321,22 @@ impl Document {
 
     /// Keep the template's stage, manifest and asset locator in an untitled document.
     pub fn load_template(path: &Path) -> anyhow::Result<OpenedProject> {
-        Self::copy_of(Self::load(path)?)
+        // A tutorial's embedded files must outlive removal of its extension,
+        // even before the first save of the untitled project.
+        let copy = if bae_ui::data::has_entries()
+            && bae_ui::data::installed()
+                .iter()
+                .any(|entry| entry.kind == "tutorial" && entry.path == path)
+        {
+            Some(bae_package::footage::keep(
+                path,
+                &bae_platform::AppDirs::resolve()?.data,
+            )?)
+        } else {
+            None
+        };
+        let opened = Self::load(copy.as_deref().unwrap_or(path))?;
+        Self::copy_of(opened)
     }
 
     /// `opened` in no place of its own: the first save asks where.
@@ -2193,10 +2400,18 @@ impl Document {
     /// [`Document::save_as`]).
     pub fn save(&mut self) -> anyhow::Result<()> {
         let location = self
-            .location()
+            .save_destination()
             .map(Path::to_owned)
             .context("the project has not been saved yet")?;
+        if self.save_as_25_next() {
+            return self.save_as_25(&location);
+        }
         self.write(&location)
+    }
+
+    pub(crate) fn save_as_25(&mut self, path: &Path) -> anyhow::Result<()> {
+        anyhow::ensure!(crate::files::is_ae_project(path), "expected an .aep file");
+        self.begin_save(path, Kind::Ae25)
     }
 
     /// Save as a native folder, package or AE project and adopt its location.
@@ -2215,12 +2430,36 @@ impl Document {
                 tr("“{file}” already exists. Choose another name.")
                     .replace("{file}", &path.display().to_string())
             );
+            if self.saves_on_worker() {
+                return self.begin_save(path, Kind::AeCopy(None));
+            }
             let (_, notes) = self.write_aep(path)?;
             self.save_notes.extend(notes);
             return Ok(());
         }
         self.leave_ae()?;
         self.begin_save(path, Kind::Copy)
+    }
+
+    /// Save a Copy As 25.x, 24.x, 23.x: an AE project the older After Effects `to`
+    /// opens; the open project stays what it is.
+    pub fn save_older_copy(
+        &mut self,
+        path: &Path,
+        to: bae_interop_ae::aep::Older,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            !path.exists(),
+            "{}",
+            tr("“{file}” already exists. Choose another name.")
+                .replace("{file}", &path.display().to_string())
+        );
+        if self.saves_on_worker() {
+            return self.begin_save(path, Kind::AeCopy(Some(to)));
+        }
+        let notes = self.write_older_copy(path, to)?;
+        self.save_notes.extend(notes);
+        Ok(())
     }
 
     /// Save As over another existing `.bae` project folder (issue #126): the
@@ -2310,9 +2549,13 @@ impl Document {
             self.leave_ae()?;
             return self.begin_save(target, Kind::Project);
         }
+        if self.saves_on_worker() {
+            return self.begin_save(target, Kind::Ae26);
+        }
         let unsent_offline = self.unsent_offline();
         let (saved, notes) = self.write_aep(target)?;
-        self.aep = Some(saved);
+        self.aep = Some(saved.into());
+        self.recovered = None;
         self.save_notes.extend(notes);
         self.mark_saved();
         self.mark_versions_saved();
@@ -2346,12 +2589,12 @@ impl Document {
             return Ok(());
         }
         let target = Target::Folder(location.clone());
-        self.start_sharing(SharedPlace::Folder(location), target, client, wake);
+        self.start_sharing(SharedPlace::Folder(location), target, client, wake, None);
         Ok(())
     }
 
     /// Share the project as `project` on the hub at `address` (`host:port`,
-    /// over ws://; without a port the hub's own, [`HUB_PORT`]): the hub gets
+    /// over ws://; without a port the hub's own): the hub gets
     /// what it does not have, and everyone on that project gets the edits as
     /// they happen. In a new project this joins it. `token`: the hub's, if
     /// it asks for one.
@@ -2373,7 +2616,7 @@ impl Document {
             address: address.to_owned(),
             project: project.to_owned(),
         };
-        self.start_sharing(place, target, client, wake);
+        self.start_sharing(place, target, client, wake, None);
     }
 
     /// Join the hub's project `project` at `address` from a new project
@@ -2395,15 +2638,50 @@ impl Document {
         }
     }
 
+    pub fn secure_hub(
+        &mut self,
+        peer: bae_platform::connections::Peer,
+        project: String,
+        token: Option<String>,
+        client: ClientId,
+        wake: Arc<dyn Fn() + Send + Sync>,
+        join: bool,
+    ) {
+        if !peer.valid() {
+            return;
+        }
+        self.stop_sharing();
+        let address = peer.addresses[0].clone();
+        let target = Target::Hub {
+            url: format!("ws://{address}/projects/{project}"),
+            token,
+        };
+        self.start_sharing(
+            SharedPlace::Hub { address, project },
+            target,
+            client,
+            wake,
+            Some(peer),
+        );
+        if let Some(sharing) = &mut self.sharing {
+            sharing.layout.adopt = join;
+            if join {
+                sharing.team_media = Some(bae_model::asset::LocalMedia::begin());
+                sharing.setup_pending = true;
+            }
+        }
+    }
+
     fn start_sharing(
         &mut self,
         place: SharedPlace,
         target: Target,
         client: ClientId,
         wake: Arc<dyn Fn() + Send + Sync>,
+        peer: Option<bae_platform::connections::Peer>,
     ) {
         let connection = connect(
-            &target,
+            (&target, peer.as_ref()),
             client.clone(),
             wake.clone(),
             &self.author,
@@ -2420,6 +2698,10 @@ impl Document {
             ..Placing::default()
         };
         self.sharing = Some(Sharing {
+            peer,
+            remember_team: matches!(place, SharedPlace::Hub { .. }),
+            team_media: None,
+            setup_pending: false,
             place,
             target,
             connection: Some(connection),
@@ -2430,9 +2712,11 @@ impl Document {
             online_since: None,
             twins_since: None,
             pending_download: false,
+            folder_write_failed: false,
             behind_since: None,
             upload_too_large: false,
             history_too_large: false,
+            upgrade_history: None,
             paused: false,
             access: Access::Unknown,
             same_files: std::collections::BTreeSet::new(),
@@ -2445,6 +2729,8 @@ impl Document {
             recovering: self.is_file(),
             set_aside: None,
             name_checked: None,
+            receipt: None,
+            session_versions: Default::default(),
         });
         *self.local_events.lock().unwrap() = Some(Vec::new());
     }
@@ -2496,7 +2782,7 @@ impl Document {
         {
             sharing.paused = false;
             sharing.connection = Some(connect(
-                &sharing.target,
+                (&sharing.target, sharing.peer.as_ref()),
                 sharing.client.clone(),
                 sharing.wake.clone(),
                 &author,
@@ -2617,6 +2903,25 @@ impl Document {
         *self.local_events.lock().unwrap() = None;
     }
 
+    /// On replacement or exit, check even small savings after the link closes.
+    pub(crate) fn close_project_links(&mut self) {
+        if self.is_file()
+            && !self.read_only()
+            && self.unread.first().is_none()
+            && let Some(place) = self.project.location()
+            && self
+                .versions
+                .lock()
+                .history
+                .retention()
+                .and_then(|r| r.seconds())
+                .is_some()
+        {
+            self.closing.compact_after_close(place.to_owned());
+        }
+        self.stop_sharing();
+    }
+
     /// Not edited together any more. The last one to leave a project that is
     /// one file puts everyone's edits into the file (in the background, once
     /// our link let go; [`links`]).
@@ -2649,6 +2954,7 @@ impl Document {
     /// Close the link for a save that moves the project's folder: its edits
     /// go out first. The link comes back with [`Document::work_online`].
     fn close_link_to_move(&mut self) -> Option<bae_sync::Closing> {
+        self.record_readers(true, true);
         let sharing = self.sharing.as_mut()?;
         let connection = sharing.connection.take()?;
         sharing.online = false;
@@ -2672,6 +2978,7 @@ impl Document {
     /// only to be waited for: a NAS or hub that does not answer its close
     /// makes no question, and its failure is not told (#737 review I).
     fn close_link(&mut self, own: bool) -> Option<Vec<DocKey>> {
+        self.record_readers(true, true);
         // Every edit of ours reached the folder or hub (or none was made
         // since the project was opened as it is there): what the link still
         // counts as unsynced only means it has not heard from the remote
@@ -2794,6 +3101,7 @@ impl Document {
     /// ([`SharingNotice::CloseFailed`]); if it was the open project's own,
     /// the project has unsaved changes until it is saved.
     pub fn poll_closing_links(&mut self) {
+        self.poll_offline_copies();
         let failed = self.closing.poll();
         for done in self.closing.take_put_away_results() {
             if let Some(why) = done.failed {
@@ -2915,6 +3223,7 @@ impl Document {
             // Working offline: the edits wait for the summary.
             return Some(SyncPump {
                 outcome: ConnectionOutcome::default(),
+                team_changed: false,
                 notices,
                 merge: None,
                 branch_gone: false,
@@ -2930,12 +3239,30 @@ impl Document {
             &versions.line,
             &mut self.lines,
         );
+        docs.cache_versions(&mut sharing.session_versions);
         // Hundreds of layers somebody pasted come in over several frames.
         let busy = bae_gpu::warm_up::user_is_busy();
         let budget = import_budget(busy, self.showing, self.refresh);
         connection.set_import_budget(Some(budget));
         let began = Instant::now();
         let mut outcome = connection.pump(&mut docs);
+        if outcome.errors.iter().any(|e| {
+            matches!(
+                e,
+                bae_sync::SyncError::Model(bae_model::ModelError::OfflineHistory)
+            )
+        }) {
+            drop(guard);
+            self.keep_offline_edits();
+            outcome.status_changed = true;
+            return Some(SyncPump {
+                team_changed: true,
+                outcome,
+                notices,
+                merge: None,
+                branch_gone: false,
+            });
+        }
         if !outcome.events.is_empty() {
             let ms = |d: std::time::Duration| d.as_secs_f32() * 1000.0;
             // `BAE_LOG=bae_frame=debug`: each step, next to the time of the
@@ -2950,6 +3277,7 @@ impl Document {
                 "took in"
             );
         }
+        let access_before = sharing.access;
         if connection.access() != Access::Unknown {
             sharing.access = connection.access();
         }
@@ -2962,13 +3290,54 @@ impl Document {
             _ => None,
         };
         let confirmed = online && has_all_of(connection.session().remote_versions(), &docs);
+        if matches!(sharing.place, SharedPlace::Folder(_)) {
+            // A live link can be repairing a replaced log normally. A failed
+            // append leaves the same note but also takes the link down.
+            let failed = !confirmed
+                && ((sharing.folder_write_failed && !connection.folder_writes_finished())
+                    || (!was_clean
+                        && connection.link_notes().not_written.iter().any(|(_, why)| {
+                            !online || !matches!(why, bae_sync::NotWritten::Rewriting)
+                        })));
+            outcome.status_changed |= failed != sharing.folder_write_failed;
+            sharing.folder_write_failed = failed;
+        }
         let hub = online && matches!(sharing.place, SharedPlace::Hub { .. });
         let file = connection.link_notes().file.clone();
-        let alone = !sharing.others_here;
+        let had_others = sharing.others_here;
         if online {
-            sharing.others_here = !connection.presence().is_empty();
+            let peers = connection.presence();
+            sharing.others_here = !peers.is_empty();
+            let upgrade = peers
+                .iter()
+                .find(|peer| {
+                    peer.state
+                        .extra
+                        .get("upgradeHistory")
+                        .and_then(|v| v.as_bool())
+                        == Some(true)
+                        || (connection.session().needs_history_upgrade()
+                            && connection.session().remote_client() == Some(&peer.client))
+                        || (peer.state.extra.get("historyFloor").is_none()
+                            && docs.history.released(peer.client.as_str()))
+                })
+                .map(|p| {
+                    if p.state.name.is_empty() {
+                        p.client.as_str().to_owned()
+                    } else {
+                        p.state.name.clone()
+                    }
+                })
+                .or_else(|| docs.history.unmerged_writer(&docs, connection.link_notes()));
+            outcome.status_changed |= upgrade != sharing.upgrade_history;
+            sharing.upgrade_history = upgrade;
         }
-        let first_came = alone && sharing.others_here;
+        let first_came = !had_others && sharing.others_here;
+        // A pointer or playhead update also changes presence. It must not enumerate receipts.
+        let team_changed = docs.retention_changed()
+            || had_others != sharing.others_here
+            || (sharing.others_here || matches!(sharing.place, SharedPlace::Hub { .. }))
+                && (online != sharing.online || sharing.access != access_before);
         sharing.others_unsaved = file.others_unsaved;
         // The folder's edits are all here: is there something nobody saved?
         let recovered = sharing.recovering && online && connection.behind(&docs).is_empty();
@@ -3048,12 +3417,14 @@ impl Document {
         if recovered && self.is_private() && self.project_changed() {
             self.notices.push(SharingNotice::Recovered);
         }
+        self.record_readers(first_came || outcome.presence_changed, false);
         self.follow_file(file);
         if let Some(why) = unshared {
             self.leave_unshared(&why);
         }
         Some(SyncPump {
             outcome,
+            team_changed,
             notices,
             merge,
             branch_gone,
@@ -3368,6 +3739,9 @@ impl Document {
     fn watch_history(&mut self) {
         self.watch_blocks();
         let stage = &mut self.project.stage;
+        if let Some(effects) = &self.project_effects {
+            self.watching.push(effects.watch(stage));
+        }
         if let Some(log) = self.history.clone() {
             self.watching
                 .push(stage.subscribe(move |event| log.record(event)));
@@ -3398,6 +3772,7 @@ impl Document {
                     Some((path.clone(), Some(attr.clone())))
                 }
                 bae_model::Change::PrimCreated { path }
+                | bae_model::Change::PrimRemoved { path }
                 | bae_model::Change::PrimChanged { path }
                 | bae_model::Change::PrimMoved { to: path, .. } => Some((path.clone(), None)),
                 _ => None,
@@ -3579,38 +3954,6 @@ impl bae_agent::Branches for Document {
         }))
     }
 }
-
-/// An undo label as the Edit menu shows it: a restored version's ("revert
-/// to <name>", `bae-sync`'s) as "Restore “<name>”".
-fn shown_label(label: &str) -> String {
-    if let Some(name) = label.strip_prefix(MERGE_LABEL) {
-        return tr("Merge “{name}”").replace("{name}", name.trim_matches(['“', '”']));
-    }
-    if let Some(name) = label.strip_prefix(RESTORE_LAYER_LABEL) {
-        return tr("Restore Layer “{name}”").replace("{name}", name.trim_matches(['“', '”']));
-    }
-    if let Some(what) = label.strip_prefix(bae_sync::activity::GO_BACK_LABEL) {
-        return tr("Go Back to Before {what}").replace("{what}", what);
-    }
-    if let Some(what) = label.strip_prefix(bae_sync::activity::UNDO_ONE_LABEL) {
-        return tr("Revert {what}").replace("{what}", what);
-    }
-    match label.strip_prefix("revert to ") {
-        Some(rest) if rest.starts_with("automatic snapshot ") => {
-            tr("Restore Automatic Snapshot").to_owned()
-        }
-        Some(name) => tr("Restore “{name}”").replace("{name}", name),
-        None => label.to_owned(),
-    }
-}
-
-/// Start of a merge's undo label (`merge “<source>”`; the Edit menu shows
-/// it localized).
-pub const MERGE_LABEL: &str = "merge ";
-
-/// Start of a restored layer's undo label (`restore layer “<name>”`;
-/// localized like [`MERGE_LABEL`]).
-pub const RESTORE_LAYER_LABEL: &str = "restore layer ";
 
 /// What a rollback goes back to ([`Document::begin_restore`]).
 pub enum RestoreRequest {
@@ -3809,6 +4152,74 @@ mod tests {
 
     fn has(doc: &Document, path: &str) -> bool {
         doc.stage().prim(&path.parse().unwrap()).is_some()
+    }
+
+    fn effect_save(doc: &mut Document) -> Result<String, String> {
+        let mut builder = bae_app::AppBuilder::new();
+        builder.add_module(bae_ui_motion::MotionUiModule);
+        let mut app = builder.build();
+        let mut workspace = crate::ui::Workspace::new(&mut app, bae_ui::WorkbenchState::default());
+        crate::view_state::save_for_effect(&mut app, doc, &mut workspace)
+    }
+
+    #[test]
+    fn idle_effect_save_waits_for_disk_and_leaves_an_existing_save_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Effect.bae");
+        let mut doc = Document::new(None);
+        assert!(effect_save(&mut doc).is_err());
+        doc.save_as(&path).unwrap();
+        let (wake, written) = std::sync::mpsc::channel();
+        doc.save_on_worker(Arc::new(move || {
+            let _ = wake.send(());
+        }));
+        create(&mut doc, "/Before");
+        doc.save().unwrap();
+        // The writer reads live documents. Make the edit after it has written
+        // them, while the original save's reply is still pending in the UI.
+        written
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .unwrap();
+        create(&mut doc, "/After");
+        assert_eq!(
+            effect_save(&mut doc).unwrap_err(),
+            "save already in progress"
+        );
+        doc.wait_save().unwrap().result.unwrap();
+        assert!(!doc.is_saving() && doc.is_dirty());
+        let mut back = Document::new(None);
+        back.open(&path).unwrap();
+        assert!(has(&back, "/Before") && !has(&back, "/After"));
+        effect_save(&mut doc).unwrap();
+        assert!(!doc.is_saving() && !doc.is_dirty());
+        back.open(&path).unwrap();
+        assert!(has(&back, "/After"));
+    }
+
+    #[test]
+    fn idle_effect_save_keeps_a_writable_team_and_rejects_read_only_access() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Shared.bae");
+        let mut doc = Document::new(None);
+        doc.save_as_folder(&path).unwrap();
+        doc.share(ClientId::new("editor").unwrap(), Arc::new(|| {}))
+            .unwrap();
+        create(&mut doc, "/Together");
+        effect_save(&mut doc).unwrap();
+        assert!(doc.sharing().unwrap().connection().is_some());
+        let mut back = Document::new(None);
+        back.open(&path).unwrap();
+        assert!(has(&back, "/Together"));
+        // Offline the last access reported by the link is authoritative.
+        doc.pause_link();
+        doc.wait_own_link(Instant::now() + std::time::Duration::from_secs(10));
+        create(&mut doc, "/Private");
+        doc.sharing_mut().unwrap().access = Access::Read;
+        assert!(doc.read_only());
+        assert_eq!(effect_save(&mut doc).unwrap_err(), "read-only project");
+        assert!(!doc.is_saving());
+        back.open(&path).unwrap();
+        assert!(!has(&back, "/Private"));
     }
 
     /// Pumps both shared documents until `done` (a minute at most).
@@ -4569,6 +4980,29 @@ mod tests {
         for doc in [&mut alice, &mut bob, &mut carol] {
             stop(doc);
         }
+    }
+
+    #[test]
+    fn closing_history_releases_only_a_large_version() {
+        let mut d = Document::new(None);
+        create(&mut d, "/Comp1");
+        d.create_version("One", "").unwrap();
+        let id = d
+            .versions()
+            .lock()
+            .history
+            .named_checkpoints(&Line::Main)
+            .remove(0)
+            .id;
+        d.view_version(&id, "One").unwrap();
+        d.release_closed_view(|| false);
+        assert!(d.viewing.is_some());
+        d.viewing.as_mut().unwrap().view.large = true;
+        d.release_closed_view(|| true);
+        assert!(d.viewing.is_some());
+        d.release_closed_view(|| false);
+        assert!(d.viewing.is_none());
+        assert!(d.versions().lock().viewing.is_none());
     }
 
     /// On a shared project everyone sees everyone's named versions and
@@ -5677,7 +6111,15 @@ mod tests {
                 .filter(|n| matches!(n, SharingNotice::SameFiles { .. }))
                 .count()
         };
-        sync_until(&mut alice, &mut bob, |a, b| told(a) > 0 && told(b) > 0);
+        // The placement records are exported independently of the sublayers.
+        let history = path.join("updates/@history");
+        sync_until(&mut alice, &mut bob, |a, b| {
+            told(a) > 0
+                && told(b) > 0
+                && ["alice.log", "bob.log"]
+                    .iter()
+                    .all(|name| history.join(name).metadata().is_ok_and(|m| m.len() > 0))
+        });
         for _ in 0..20 {
             alice.pump_sync();
             bob.pump_sync();
@@ -5990,6 +6432,11 @@ mod tests {
     fn dirty_follows_the_model_versions() {
         let dir = tempfile::tempdir().unwrap();
         let mut doc = Document::new(None);
+        let version = bae_platform::VERSION;
+        assert_eq!(
+            doc.title(),
+            format!("BAE {version} - {}", doc.display_name())
+        );
         assert!(!doc.is_dirty(), "a new project has no changes");
         // Reading does not count as a change; a failed command neither.
         let _ = doc.stage().prim(&"/Nothing".parse().unwrap());
@@ -6004,10 +6451,14 @@ mod tests {
         assert!(!doc.title().ends_with('*'));
         create(&mut doc, "/Comp1");
         assert!(doc.is_dirty());
-        assert!(doc.title().ends_with(" *"), "{}", doc.title());
+        assert_eq!(
+            doc.title(),
+            format!("BAE {version} - {} *", doc.display_name())
+        );
         doc.save_as(&dir.path().join("a.bae")).unwrap();
         assert!(!doc.is_dirty());
         assert_eq!(doc.display_name(), "a.bae");
+        assert_eq!(doc.title(), format!("BAE {version} - a.bae"));
         // Undo after a save is a change again (the saved file has the comp).
         doc.run(&Invocation::new(ids::UNDO));
         assert!(doc.is_dirty());

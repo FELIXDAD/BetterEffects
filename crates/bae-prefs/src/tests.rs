@@ -2,6 +2,53 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn video_devices_survive_a_restart_and_switching_output_off() {
+    let mut p = Preferences::default();
+    assert!(!p.bool(keys::TRANSMIT));
+    assert!(p.bool(keys::TRANSMIT_BACKGROUND));
+    assert!(p.video_devices().next().is_none());
+    p.set(keys::TRANSMIT, true);
+    for id in ["one", "two", "one"] {
+        p.set_video_device(id, true);
+    }
+    p.set(keys::TRANSMIT, false);
+    let (mut p, fixed) = Preferences::from_json(&p.to_json());
+    assert!(fixed.is_empty());
+    assert_eq!(p.video_devices().collect::<Vec<_>>(), ["one", "two"]);
+    p.set_video_device("two", false);
+    assert_eq!(p.video_devices().next(), Some("one"));
+    p.set_video_device("one", false);
+    assert_eq!(p, Preferences::default());
+}
+
+#[test]
+fn startup_choices_can_be_reopened_after_the_notice_is_gone() {
+    let folders = PAGES.iter().find(|p| p.id == "folders").unwrap();
+    assert!(
+        folders
+            .items
+            .iter()
+            .any(|i| matches!(i, schema::Item::Button("folders.failures", _))),
+        "no way to re-enable a disabled plug-in"
+    );
+}
+
+#[test]
+fn pages_match_the_generator() {
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    let output = std::process::Command::new(python)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args(["-I", "gen/pages.py", "--check"])
+        .output()
+        .expect("run the preference generator with Python 3");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn pages_in_ae_order() {
     let titles: Vec<_> = PAGES.iter().map(|p| p.title).collect();
     assert_eq!(
@@ -24,6 +71,8 @@ fn pages_in_ae_order() {
             "3D",
             "Scripting & Expressions",
             "Plug-in & Script Folders",
+            "Updates",
+            "About",
         ]
     );
 }
@@ -40,8 +89,15 @@ fn keys_unique_and_defaults_valid() {
     // automatic snapshot settings, the two collaborators' pointer switches,
     // the cleanup of a shared folder's logs of collaborators who left (on, days),
     // the UI skin, whether BAE draws Deep Glow and LaForge's slow effects, and the
-    // folders added for plug-ins and scripts.
-    assert_eq!(schema::all().len(), 227);
+    // folders added for plug-ins and scripts, the four of new versions (of BAE: looked
+    // for by itself, downloaded in the background, installed without asking; of plug-ins:
+    // installed by themselves), whether Home offers to import After Effects' settings, the
+    // graphics card BAE draws with, the performance level, whether it was asked for, and four
+    // more of what a level decides (the size while playing, frames at once, a plug-in's
+    // processes, a movie's decoders), and whether
+    // its own Quick Search takes FX Console's place. The selected After Effects
+    // version (folders.ae_version), dictionary tips, response motion and interface size are counted.
+    assert_eq!(schema::all().len(), 244);
     for p in schema::all() {
         assert!(seen.insert(p.key), "duplicate key {}", p.key);
         let v = defaults.get(p.key).unwrap();
@@ -91,6 +147,7 @@ fn ae_defaults() {
     assert!(p.bool(keys::SPLIT_LAYERS_ABOVE));
     assert!(!p.bool(keys::CENTER_SHAPE_ANCHOR));
     assert_eq!(p.str(keys::COLOR_THEME), "darkest");
+    assert_eq!(p.str(keys::INTERFACE_SIZE), "auto");
     assert_eq!(p.int(keys::GRID_SPACING), 80);
     assert_eq!(p.int(keys::GRID_SUBDIVISIONS), 4);
     assert_eq!(p.color(keys::GRID_COLOR), [0, 0x80, 0]);
@@ -110,6 +167,17 @@ fn ae_defaults() {
     assert_eq!(p.label_name(2), "Yellow");
     assert_eq!(p.label_color(1), [0xb5, 0x38, 0x38]);
     assert!(p.label_color_is_default(1));
+}
+
+#[test]
+fn legacy_floating_preference_round_trips_only_for_older_apps() {
+    let key = "appearance.floating_panels_are_windows";
+    let data = json!({ (key): false });
+    let (mut prefs, fixed) = Preferences::from_json(data.as_object().unwrap());
+    assert!(fixed.is_empty());
+    assert!(schema::find(key).is_none());
+    assert!(prefs.set(keys::INTERFACE_SIZE, "150"));
+    assert_eq!(prefs.to_json()[key], false);
 }
 
 #[test]
@@ -141,6 +209,24 @@ fn lenient_reading() {
     let out = p.to_json();
     assert_eq!(out["future.setting"], json!([1, 2]));
     assert_eq!(out["labels.label_name_1"], json!("Hot"));
+}
+
+#[test]
+fn effect_dictionary_tips_are_saved_separately_from_general_tips() {
+    let key = keys::EFFECT_DICTIONARY_TIPS;
+    let mut p = Preferences::default();
+    assert!(p.bool(key));
+    assert!(p.set(key, false));
+    let (mut saved, fixed) = Preferences::from_json(&p.to_json());
+    assert!(fixed.is_empty());
+    assert!(!saved.bool(key));
+    assert!(saved.bool("appearance.show_tool_tips"));
+    let control = schema::find(key).unwrap();
+    assert!(saved.enabled(control));
+    saved.set("appearance.show_tool_tips", false);
+    assert!(!saved.enabled(control));
+    saved.set("appearance.show_tool_tips", true);
+    assert!(!saved.bool(key));
 }
 
 #[test]
@@ -212,6 +298,7 @@ fn every_string_translated() {
                 Item::P(p) => {
                     check(p.label);
                     check(p.unit);
+                    check(p.hint);
                     match p.kind {
                         Kind::Choice { options, .. } => options.iter().for_each(|o| check(o.label)),
                         Kind::Slider { left, right, .. } => {
@@ -223,7 +310,7 @@ fn every_string_translated() {
                 }
                 Item::Row(list) => items(list, check),
                 Item::Cols(cols) => cols.iter().for_each(|c| items(c, check)),
-                Item::Group(title, list) => {
+                Item::Group(title, list) | Item::Fold(title, list) => {
                     check(title);
                     items(list, check);
                 }
@@ -235,6 +322,7 @@ fn every_string_translated() {
                 Item::Only(_, item) | Item::When(_, item) => {
                     items(std::slice::from_ref(*item), check)
                 }
+                Item::Notes(text) => check(text),
                 Item::Preview(_) => {}
             }
         }
@@ -263,6 +351,9 @@ fn file_roundtrip_and_corrupt_fallback() {
     let mut p = (*store.current()).clone();
     p.set(keys::LEVELS_OF_UNDO, 12);
     p.set(keys::GRID_COLOR, "#123456");
+    p.set(keys::INTERFACE_SIZE, "150");
+    p.set(keys::SKIN, "bae");
+    p.set(keys::EFFECT_DICTIONARY_TIPS, false);
     store.set(p.clone()).unwrap();
     // "Restart": read the file again.
     let (again, status) = PrefsStore::open(&path);
@@ -289,12 +380,35 @@ fn file_roundtrip_and_corrupt_fallback() {
 }
 
 #[test]
+fn automatic_disk_space_uses_quarter_gib_steps_and_leaves_three_gib() {
+    let mut p = Preferences::default();
+    for (mib, expected) in [
+        (2048, 0.),
+        (3072, 0.),
+        (3500, 0.25),
+        (4096, 1.),
+        (8192, 2.),
+        (9216, 2.25),
+        (20480, 5.),
+        (102400, 25.),
+        (512000, 100.),
+    ] {
+        p.set_cache_free_space(mib << 20);
+        assert_eq!(p.float(keys::DISK_LIMIT_GB), expected);
+        assert_eq!(p.explicit_disk_limit_gb(), None);
+    }
+    p.set(keys::DISK_LIMIT_GB, 150);
+    p.set_cache_free_space(8 << 30);
+    assert_eq!(p.explicit_disk_limit_gb(), Some(150));
+}
+
+#[test]
 fn measured_limits_follow_the_machine_until_the_user_sets_a_value() {
     let mut p = Preferences::default();
     p.set_installed_ram(128 << 30);
     p.set_cache_free_space(431 << 30);
     assert_eq!(p.int(keys::RAM_RESERVED_GB), 24);
-    assert_eq!(p.int(keys::DISK_LIMIT_GB), 43);
+    assert_eq!(p.int(keys::DISK_LIMIT_GB), 100);
     assert!(!p.to_json().contains_key(keys::DISK_LIMIT_GB));
     p.set(keys::RAM_RESERVED_GB, 500);
     p.set(keys::DISK_LIMIT_GB, 60);
@@ -308,7 +422,7 @@ fn measured_limits_follow_the_machine_until_the_user_sets_a_value() {
     assert_eq!(reopened.int(keys::DISK_LIMIT_GB), 60);
     let reset = reopened.factory_defaults();
     assert_eq!(reset.int(keys::RAM_RESERVED_GB), 3);
-    assert_eq!(reset.int(keys::DISK_LIMIT_GB), 30);
+    assert_eq!(reset.int(keys::DISK_LIMIT_GB), 75);
 }
 
 /// Memory & CPU ▸ Maximum GPU Memory Usage: 80 % by default, 20–95 %,
@@ -348,6 +462,7 @@ fn maximum_gpu_memory_usage_is_saved_and_announced() {
 fn custom_skins_are_kept_with_the_file_and_a_reset() {
     let mut p = Preferences::default();
     assert_eq!(p.str(keys::SKIN), "adobe");
+    assert_eq!(p.str(keys::MOTION_SKIN), "follow");
     let skin = serde_json::json!({"name": "Mine", "base": "nord", "colors": {"accent": "#ff0000"}});
     assert!(p.set_custom_skin("custom-1", skin.clone()));
     assert!(!p.set_custom_skin("custom-1", skin.clone()), "unchanged");

@@ -12,6 +12,7 @@ use egui::{Color32, Painter, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2};
 use crate::theme::color;
 
 mod vector;
+pub(crate) use vector::bind;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Icon {
@@ -53,7 +54,12 @@ pub enum Icon {
     // Project items
     Folder,
     Composition,
-    Footage,
+    /// What footage is: video, a picture, a sequence of pictures, sound, data.
+    Video,
+    Picture,
+    PictureSequence,
+    Sound,
+    Data,
     Star,
     TextLayer,
     Flowchart,
@@ -293,7 +299,11 @@ impl Icon {
         Icon::Pickwhip,
         Icon::Folder,
         Icon::Composition,
-        Icon::Footage,
+        Icon::Video,
+        Icon::Picture,
+        Icon::PictureSequence,
+        Icon::Sound,
+        Icon::Data,
         Icon::Star,
         Icon::TextLayer,
         Icon::Flowchart,
@@ -465,6 +475,12 @@ impl Icon {
 /// Paint `icon` centered in `rect`, scaled to fit.
 pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
     vector::paint(painter, rect, icon, color);
+}
+
+/// How much of each pixel `icon` covers in a square of `px`, 0 to 255, whatever
+/// its colors.
+pub(crate) fn coverage(icon: Icon, px: usize) -> Vec<u8> {
+    vector::coverage(icon, px)
 }
 
 /// Stroke the contours of `icon`'s shapes in `rect` instead of filling

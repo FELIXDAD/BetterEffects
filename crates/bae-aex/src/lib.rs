@@ -12,9 +12,14 @@ pub mod effect;
 pub mod gpu_frame;
 mod input_reuse;
 pub mod learned;
+mod reader;
 mod several;
 mod sound;
+pub mod startup;
+pub mod stay;
 mod tree;
+
+pub use bae_aex_host::windows;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -38,6 +43,18 @@ pub fn set_added_folders(folders: Vec<PathBuf>) {
 
 pub fn added_folders() -> Vec<PathBuf> {
     ADDED.lock().clone()
+}
+
+/// The folders with AE plug-ins that BAE's own plug-ins bring.
+static PLUGGED: parking_lot::Mutex<Vec<PathBuf>> = parking_lot::Mutex::new(Vec::new());
+
+/// `folders` are those that BAE's plug-ins bring now. `true`: they are others than before, and
+/// [`Again::search`] has to look.
+pub fn set_plugged_folders(folders: Vec<PathBuf>) -> bool {
+    let mut there = PLUGGED.lock();
+    let others = *there != folders;
+    *there = folders;
+    others
 }
 
 /// Whose a folder of plug-ins or scripts is.
@@ -116,6 +133,7 @@ pub fn plugin_folders(dirs: &bae_platform::AppDirs, added: &[PathBuf]) -> Vec<(W
         folders.extend(own.into_iter().map(|f| (Whose::Bae, f)));
         folders.extend(ae.into_iter().map(|f| (Whose::AfterEffects, f)));
         folders.extend(inside(added, "Plug-ins"));
+        folders.extend(PLUGGED.lock().iter().map(|f| (Whose::Bae, f.clone())));
     }
     if let Some(extra) = std::env::var_os(PLUGIN_PATH_ENV) {
         let extra = std::env::split_paths(&extra).filter(|p| !p.as_os_str().is_empty());
@@ -140,28 +158,105 @@ fn searched(dirs: &bae_platform::AppDirs) -> Vec<PathBuf> {
     folders.into_iter().map(|(_, folder)| folder).collect()
 }
 
-/// The animation presets that come with the After Effects installed here: its
-/// name and its Presets folder.
-pub fn ae_presets() -> Option<(String, PathBuf)> {
-    bae_aex_host::scan::ae_presets().or_else(|| {
-        let ae = |f: &PathBuf| bae_aex_host::scan::ae_in_folder(f);
-        let mut presets = added_folders().into_iter().filter_map(|folder| {
-            let presets = ae(&folder)?.join("Presets");
-            let name = folder.file_name()?.to_string_lossy().into_owned();
-            presets.is_dir().then_some((name, presets))
+pub use bae_aex_host::scan::{PresetFolder, installed_ae_years, prefer_ae};
+
+/// The folders with animation presets of After Effects (`.ffx`): those of every
+/// After Effects of this machine, the newest first, then the folders `added` in
+/// the preferences.
+pub fn preset_folders(added: &[PathBuf]) -> Vec<(Whose, PresetFolder)> {
+    let ae = bae_aex_host::scan::ae_preset_folders().into_iter();
+    let added = inside(added, "Presets")
+        .into_iter()
+        .filter_map(|(whose, path)| {
+            // (`…/After Effects/Support Files/Presets`: named after what was added.)
+            let named = path.ancestors().find(|p| added.iter().any(|a| a == p))?;
+            let app = named.file_name()?.to_string_lossy().into_owned();
+            Some((
+                whose,
+                PresetFolder {
+                    app,
+                    path,
+                    own: false,
+                },
+            ))
         });
-        presets.next()
-    })
+    ae.map(|f| (Whose::AfterEffects, f)).chain(added).collect()
 }
 
-/// The `bae-aex-runner` executable: [`RUNNER_ENV`], or the one next to BAE.
+/// Register a reader, without scanning installations during startup.
+pub fn register_camera_luts() {
+    bae_effects::LumetriLut::register_camera_luts(|name| {
+        let file = format!("{name}.cube");
+        bae_aex_host::scan::camera_lut_folders(added_folders()).find_map(|dir| {
+            let path = dir.join(&file);
+            bae_color::lutfile::embed(&path).ok()
+        })
+    });
+}
+
+/// How many plug-ins are in the folders of the After Effects on this computer.
+pub fn ae_plugin_count() -> usize {
+    let folders = bae_aex_host::scan::ae_folders();
+    folders.iter().map(|f| count_plugins(f)).sum()
+}
+
+/// Where the After Effects on this computer have their scripts, and the user's.
+pub fn ae_script_folders() -> Vec<PathBuf> {
+    bae_aex_host::scan::ae_script_folders()
+}
+
+/// Whether an After Effects is open. Asks for every program that runs: not on the UI thread.
+pub fn ae_is_open() -> bool {
+    bae_aex_host::scan::ae_is_open()
+}
+
+/// The packaged runner, or the bare executable in a development build.
+fn runner_path(bae: &std::path::Path) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    if bae.parent().is_some_and(|p| p.ends_with("Contents/MacOS")) {
+        return bae.with_file_name("bae-aex-runner.app/Contents/MacOS/bae-aex-runner");
+    }
+    bae.with_file_name(format!("bae-aex-runner{}", std::env::consts::EXE_SUFFIX))
+}
+
+/// The `bae-aex-runner` executable: [`RUNNER_ENV`], or the one shipped with BAE.
 pub fn runner_exe() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os(RUNNER_ENV) {
         return Some(path.into());
     }
+    let bae = std::env::current_exe().ok()?;
+    let path = runner_path(&bae);
+    if path.is_file() {
+        return Some(path);
+    }
+    // Older bundles put the runner directly beside the app.
+    #[cfg(target_os = "macos")]
+    if path.parent() != bae.parent() {
+        let old = bae.with_file_name("bae-aex-runner");
+        return old.is_file().then_some(old);
+    }
+    None
+}
+
+/// The plug-ins that were found and are not used, with the search `again` that found them;
+/// without, that none can be where the program that runs them is gone.
+pub fn unused(again: Option<&Again>) -> Vec<catalog::Unused> {
+    match again {
+        Some(again) => again.known.unused(),
+        None if !cfg!(target_os = "linux") && runner_exe().is_none() => vec![no_runner()],
+        None => Vec::new(),
+    }
+}
+
+/// What is said where the program that runs plug-ins is not next to BAE.
+fn no_runner() -> catalog::Unused {
     let name = format!("bae-aex-runner{}", std::env::consts::EXE_SUFFIX);
-    let path = std::env::current_exe().ok()?.parent()?.join(name);
-    path.is_file().then_some(path)
+    let path = std::env::current_exe().map(|bae| runner_path(&bae));
+    catalog::Unused {
+        path: path.unwrap_or_else(|_| name.into()),
+        why: format!("{}: it is not there", bae_aex_host::ipc::NO_RUNNER),
+        effects: Vec::new(),
+    }
 }
 
 /// Looks for plug-ins again while the app runs (Preferences).
@@ -174,15 +269,48 @@ pub struct Again {
     runner: PathBuf,
     dirs: bae_platform::AppDirs,
     known: catalog::Known,
+    /// The list of all effects.
+    installed: Option<bae_app::InstalledEffects>,
     /// One search at a time; the first one is that of the start.
     turn: Arc<parking_lot::Mutex<()>>,
 }
 
 impl Again {
+    /// Both the initial registration and searches from Preferences hold
+    /// this lock. The panel must never wait for the scanner.
+    pub fn scanning(&self) -> bool {
+        self.turn.is_locked()
+    }
+
+    /// Says once more that the plug-in with the effect `match_name` could not be loaded, and why;
+    /// whether that is known.
+    pub fn say_why(&self, match_name: &str) -> bool {
+        let unused = self.known.unused();
+        let of_it = |u: &&catalog::Unused| u.effects.iter().any(|name| name == match_name);
+        let Some(unused) = unused.iter().find(of_it) else {
+            return false;
+        };
+        self.notices.post(unused.notice());
+        true
+    }
+
+    fn while_scanning<T>(&self, scan: impl FnOnce() -> T) -> T {
+        let turn = self.turn.lock();
+        bae_gpu::warm_up::request_redraw();
+        let result = scan();
+        self.known.publish();
+        drop(turn);
+        bae_gpu::warm_up::request_redraw();
+        result
+    }
+
     /// Registers what is new or another version and takes away what is gone; the rest is left as
     /// it is, the open project goes on with it. Reads new plug-ins: off the UI thread.
     pub fn search(&self) -> catalog::Changes {
-        let _turn = self.turn.lock();
+        self.while_scanning(|| self.search_again())
+    }
+
+    fn search_again(&self) -> catalog::Changes {
         let (found, gone) = (self.packages).search_again(&bae_plugin::plugin_dirs(&self.dirs));
         let cache = catalog::CacheFile::new(self.dirs.cache.join("aex-plugins.json"));
         let folders = searched(&self.dirs);
@@ -193,7 +321,12 @@ impl Again {
             &cache,
             &folders,
             &self.known,
+            self.installed.as_ref(),
         );
+        if let Some(startup) = &self.known.startup {
+            startup.finish();
+        }
+        self.schedule_check();
         catalog::Changes {
             found: found + changes.found,
             gone: gone + changes.gone,
@@ -201,11 +334,27 @@ impl Again {
     }
 }
 
-/// Registers the installed AE effects: in the background for the app
-/// (startup must not wait for plug-ins to be described), before returning
-/// with `wait` (a command-line render needs them). Needs the plugin runtime
-/// and the app's folders in the resources.
-pub fn load_installed(app: &mut bae_app::App, wait: bool) {
+/// When the installed AE plug-ins are read that are not known from an earlier start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reading {
+    /// In the background, for the window: startup does not wait for them.
+    InBackground,
+    /// Before [`load_installed`] returns, for who wants to know of all. (Those that did not
+    /// answer the last time go on after that.)
+    First,
+    /// Only when somebody asks for one ([`bae_app::PendingRegistrations::resolve`]): for a
+    /// command that knows which ones it needs.
+    AsAsked,
+}
+
+/// Registers the installed AE effects, reading the plug-ins as `reading` says. Needs the
+/// plugin runtime and the app's folders in the resources.
+pub fn load_installed(app: &mut bae_app::App, reading: Reading) {
+    // Linux ships no host for Windows or macOS AE binaries. Preserve the
+    // effects in the document and report them when that document is opened.
+    if cfg!(target_os = "linux") {
+        return;
+    }
     // The frame passes compile at startup, not on the first plug-in frame.
     let owner = bae_app::Owner::plugin(catalog::OWNER);
     let _ = app.registry::<dyn bae_gpu::warm_up::WarmUp>().register_arc(
@@ -219,46 +368,73 @@ pub fn load_installed(app: &mut bae_app::App, wait: bool) {
     ) else {
         return;
     };
+    let registries = runtime.registries().clone();
+    effect::scene::knows(&registries);
+    effect::hear();
+    let notices = runtime.with_host(|h| h.notices().clone());
     let Some(runner) = runner_exe() else {
-        tracing::info!("bae-aex-runner not found: AE plug-ins are not loaded");
+        // (An antivirus program may have taken it away.)
+        notices.post(no_runner().notice());
         return;
     };
-    let registries = runtime.registries().clone();
-    let notices = runtime.with_host(|h| h.notices().clone());
+    bae_aex_host::ipc::keep_preferences_in(&dirs.data.join("AE plug-ins/preferences.json"));
+    let to = notices.clone();
+    bae_aex_host::ipc::on_message(move |plugin, message| {
+        let name = plugin.file_stem().unwrap_or_default().to_string_lossy();
+        to.post(bae_plugin::Notice {
+            kind: bae_plugin::NoticeKind::Says,
+            plugin: name.into_owned(),
+            detail: message.to_owned(),
+        });
+    });
     let cache = Arc::new(catalog::CacheFile::new(dirs.cache.join("aex-plugins.json")));
+    let stays = dirs.cache.join("aex-stays.json");
     let dirs = dirs.clone();
+    let startup = Arc::new(startup::Startup::new(
+        dirs.config_file("plug-in-startup.json"),
+    ));
+    let mut known = catalog::Known::with_startup(startup.clone());
+    if let Some(found) = app.resource::<bae_platform::discovered::Discoveries>() {
+        known.products.attach(found.clone(), &dirs);
+    }
     let again = Again {
         packages: runtime.clone(),
         registries: registries.clone(),
         notices: notices.clone(),
         runner: runner.clone(),
         dirs: dirs.clone(),
-        known: catalog::Known::default(),
+        known,
+        installed: app.resource::<bae_app::InstalledEffects>().cloned(),
         turn: Arc::default(),
     };
+    let installed = again.installed.clone();
+    app.insert_resource(startup.clone());
     app.insert_resource(again.clone());
     // The preview has no startup scan. Preferences > Search Again still
     // provides the explicit, on-demand registration path.
     if bae_platform::is_suite() {
         return;
     }
-    if !wait {
-        app.insert_resource(catalog::SaveOnExit(cache.clone()));
+    app.insert_resource(catalog::SaveOnExit(cache.clone()));
+    let in_window = reading == Reading::InBackground;
+    let (pending, mut registering) = bae_app::PendingRegistrations::start();
+    if reading == Reading::AsAsked {
+        registering = registering.as_asked();
     }
-    let (pending, registering) = bae_app::PendingRegistrations::start();
     let register = move || {
-        let _turn = again.turn.lock();
-        let folders = searched(&dirs);
-        let done = catalog::register_first(
-            &registries,
-            &notices,
-            &runner,
-            &cache,
-            &folders,
-            registering,
-            !wait,
-            &again.known,
-        );
+        let done = again.while_scanning(|| {
+            let folders = searched(&dirs);
+            catalog::register_first(
+                &registries,
+                &notices,
+                &runner,
+                &cache,
+                &folders,
+                registering,
+                in_window,
+                &again.known,
+            )
+        });
         for p in &done.problems {
             tracing::info!("AE plug-in not loaded: {p}");
         }
@@ -269,18 +445,29 @@ pub fn load_installed(app: &mut bae_app::App, wait: bool) {
                 done.from_ae.join(", ")
             );
         }
+        if in_window {
+            stay::start(done.general, &runner, &stays, &notices, &startup);
+            startup.finish();
+        } else {
+            stay::cached_readers(&done.general, &runner, &stays);
+        }
     };
-    if wait {
-        register();
-        return;
+    if in_window {
+        bae_aex_host::windows::watch(bae_gpu::warm_up::request_redraw);
     }
     pending.publish();
-    app.insert_resource(pending);
+    if let Some(installed) = installed {
+        installed.read_by(pending.clone());
+    }
+    app.insert_resource(pending.clone());
     if let Err(e) = std::thread::Builder::new()
         .name("bae-aex-scan".into())
         .spawn(register)
     {
         tracing::warn!("AE plug-ins are not loaded: {e}");
+    }
+    if reading == Reading::First {
+        pending.settled();
     }
 }
 
@@ -293,7 +480,7 @@ impl bae_gpu::warm_up::WarmUp for FrameWarmUp {
     }
 
     fn run(&self, gpu: &Arc<bae_gpu::GpuContext>) -> Result<(), String> {
-        gpu_frame::FramePasses::get(gpu);
+        gpu_frame::FramePasses::get(gpu).warm_up(gpu);
         gpu_frame::direct_frames(gpu);
         Ok(())
     }
@@ -303,6 +490,20 @@ impl bae_gpu::warm_up::WarmUp for FrameWarmUp {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_a_packaged_app_looks_in_the_agent_bundle() {
+        use std::path::Path;
+        assert_eq!(
+            runner_path(Path::new("/BAE.app/Contents/MacOS/bae")),
+            Path::new("/BAE.app/Contents/MacOS/bae-aex-runner.app/Contents/MacOS/bae-aex-runner")
+        );
+        assert_eq!(
+            runner_path(Path::new("/target/debug/bae")),
+            Path::new("/target/debug/bae-aex-runner")
+        );
+    }
 
     /// A folder on a server that is away holds the others up no longer than it may.
     #[test]

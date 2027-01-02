@@ -302,10 +302,16 @@ fn line_shape(lines: &[Line]) -> Vec<String> {
         .iter()
         .flat_map(|l| match l {
             Line::Sep => vec!["-".to_owned()],
-            // The effect categories (greyed in both).
+            // The effect categories, each with its effects (#2516).
             Line::Item(t, None) if t == "<effects>" => catalog::effect_categories()
                 .iter()
-                .map(|c| (*c).to_owned())
+                .map(|c| {
+                    let all = crate::effects::directory().iter();
+                    let mut names: Vec<_> =
+                        all.filter(|e| e.category == *c).map(|e| e.name).collect();
+                    names.sort_by_cached_key(|n| crate::effects::menu_sort_key(n));
+                    format!("{c} > [{}]", names.join(", "))
+                })
                 .collect(),
             Line::Item(t, None) => vec![crate::timeline::menus::menu_title(leak(t)).to_owned()],
             Line::Item(t, Some(sub)) => vec![format!("{t} > [{}]", line_shape(sub).join(", "))],
@@ -350,12 +356,20 @@ fn system_menu_lines_are_the_drawn_ones() {
         let native = native_items(&cx, menu, &[], &[], ANY, true);
         // Layer Styles is filled from the styles, not the catalog.
         let mut drawn = line_shape(&lines(menu));
+        if name == "viewer layer" {
+            // This BetterEffects-only command follows Pre-compose in both versions.
+            let i = drawn
+                .iter()
+                .position(|label| label == "Pre-compose...")
+                .unwrap();
+            drawn.insert(i + 1, crate::unprecompose::TITLE.to_owned());
+        }
         let mut ours = shape(&native);
         for s in drawn.iter_mut().chain(ours.iter_mut()) {
             if s.starts_with("Layer Styles > ") {
                 *s = "Layer Styles".into();
             }
-            if s == "Reveal Project in Finder" || s == "Reveal Project in Explorer" {
+            if s == "Reveal Project in Finder" || s == super::reveal_project_title() {
                 *s = "Reveal Project".into();
             }
         }
@@ -386,6 +400,21 @@ fn system_menu_lines_are_the_drawn_ones() {
         matches!(rename, Some(Item::Action { tag: Some(t), invocation: None, .. }) if t == "Rename"),
         "{rename:?}"
     );
+    // A switch has its mark, or the room for one; a command has neither.
+    let mark = |items: &[Item], title: &str| {
+        fn find(items: &[Item], title: &str) -> Option<Option<bool>> {
+            items.iter().find_map(|i| match i {
+                Item::Action { label, checked, .. } if label == title => Some(*checked),
+                Item::Submenu { items, .. } => find(items, title),
+                _ => None,
+            })
+        }
+        find(items, title).unwrap_or_else(|| panic!("no {title}"))
+    };
+    for switch in ["Guide Layer", "3D Layer", "Motion Blur", "Best"] {
+        assert_eq!(mark(&layer, switch), Some(false), "{switch}");
+    }
+    assert_eq!(mark(&layer, "Pre-compose..."), None);
     // Read only: Layer ▸ Pre-compose… greyed, Edit ▸ Copy not.
     let enabled = |items: &[Item], title: &str| {
         fn find(items: &[Item], title: &str) -> Option<bool> {
@@ -402,4 +431,85 @@ fn system_menu_lines_are_the_drawn_ones() {
     let locked = native_items(&cx, VIEWER_LAYER, &[], &[], ANY, true);
     assert_eq!(enabled(&locked, "Pre-compose..."), Some(false));
     assert_eq!(enabled(&locked, "Rename"), Some(true));
+}
+
+#[test]
+fn gaps_import_recent_footage_has_no_placeholder_when_empty() {
+    use bae_ui::native_menu::Item;
+    let mut app = bae_app::AppBuilder::new();
+    app.add_module(crate::MotionUiModule);
+    let app = app.build();
+    let stage = bae_model::Stage::new();
+    let author = bae_model::AuthorId::new("user:test").unwrap();
+    let id = bae_ui::PanelId::new("project");
+    let mut requests = bae_ui::PanelRequests::default();
+    let cx = PanelContext::new(
+        &id,
+        "Project",
+        &stage,
+        &author,
+        app.resources(),
+        &mut requests,
+    );
+    for entries in [PROJECT_BLANK, PROJECT_ITEM] {
+        let menu = native_items(&cx, entries, &[], &[], FOOTAGE, true);
+        assert!(
+            menu.iter()
+                .any(|e| matches!(e, Item::Submenu {label, enabled:false, items}
+            if label == tr("Import Recent Footage") && items.is_empty()))
+        );
+    }
+}
+
+#[test]
+fn gaps_reveal_lists_each_use_in_the_same_composition() {
+    let mut app = bae_app::AppBuilder::new();
+    app.add_module(crate::MotionUiModule);
+    let app = app.build();
+    let mut stage = bae_model::Stage::new();
+    let mut commands = bae_model::CommandRegistry::with_builtins();
+    bae_motion::register_commands(&mut commands);
+    let author = bae_model::AuthorId::new("user:test").unwrap();
+    let mut create = |id: &str, params| {
+        let out = commands
+            .execute(&mut stage, &author, id, params)
+            .unwrap()
+            .output;
+        bae_model::PrimPath::new(out["path"].as_str().unwrap()).unwrap()
+    };
+    let source = create("comp.create", serde_json::json!({"width":16,"height":16}));
+    let comp = create("comp.create", serde_json::json!({"width":64,"height":64}));
+    let layers = ["First", "Second"].map(|name| {
+        create(
+            "layer.create",
+            serde_json::json!({
+                "comp":comp,"kind":"pre_comp","source":source,"name":name
+            }),
+        )
+    });
+    common::session(app.resources()).lock().selected_items = vec![source];
+    let id = bae_ui::PanelId::new("project");
+    let mut requests = bae_ui::PanelRequests::default();
+    let cx = PanelContext::new(
+        &id,
+        "Project",
+        &stage,
+        &author,
+        app.resources(),
+        &mut requests,
+    );
+    let lines = usage(&cx, None);
+    assert_eq!(lines.len(), 2);
+    for layer in layers {
+        let label = format!(
+            "{}, {}",
+            bae_motion::query::display_name_of(&stage, &comp),
+            bae_motion::query::display_name_of(&stage, &layer)
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|(title, inv)| *title == label && inv.params["path"] == layer.as_str())
+        );
+    }
 }

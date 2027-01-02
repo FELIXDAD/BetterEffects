@@ -18,7 +18,7 @@ use crate::keys::refresh_auto;
 use crate::query;
 use crate::util::{ensure_unlocked, set, write_attr};
 
-const POSITION: &str = "transform:position";
+pub(crate) const POSITION: &str = "transform:position";
 const SEPARATE: &str = "transform:separate_dimensions";
 /// X, Y, Z Position.
 pub const COMPONENTS: [&str; 3] = [
@@ -40,6 +40,7 @@ pub struct SeparateDimensionsParams {
 
 impl Command for SeparateDimensions {
     type Params = SeparateDimensionsParams;
+    bae_model::read_command_params!(SeparateDimensionsParams { layers, separated = default });
     type Output = ();
     const ID: &'static str = "transform.separate_dimensions";
     const TITLE: &'static str = "Separate Dimensions";

@@ -258,16 +258,8 @@ impl Brush {
             })
             .or_else(|| (!self.message.is_empty()).then_some(self.message.as_str()))
         {
-            let banner = Rect::from_min_size(track.min - vec2(0., 42.), vec2(track.width(), 20.));
-            let painter = ui.painter_at(banner);
-            painter.rect_filled(banner, 0., Color32::from_rgb(62, 65, 109));
-            painter.text(
-                banner.left_center() + vec2(6., 0.),
-                egui::Align2::LEFT_CENTER,
-                tr(reason),
-                egui::FontId::proportional(12.),
-                Color32::WHITE,
-            );
+            let line = Rect::from_min_size(track.min - vec2(0., 42.), vec2(track.width(), 20.));
+            banner(&ui.painter_at(line), line, tr(reason));
         }
         if let Some(d) = direction
             && let Some(s) = current
@@ -372,7 +364,7 @@ impl Brush {
             if let Some((path, base)) = &self.menu_span
                 && *path == fx.path
             {
-                response.context_menu(|ui| {
+                bae_ui::native_menu::context_menu(&response, &mut |ui| {
                     if ui.button(tr("Remove Span")).clicked() {
                         cx.invoke_with("roto.span", json!({"effect":fx.path,"base":base}));
                         ui.close();

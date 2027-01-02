@@ -6,6 +6,8 @@ use bae_model::ModelError;
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum SyncError {
+    #[error("{0}")]
+    HistoryMemory(String),
     #[error("invalid client ID {0:?}: use 1-64 ASCII letters, digits, '_' or '-'")]
     InvalidClientId(String),
     #[error("invalid document key {0:?}")]
@@ -19,6 +21,9 @@ pub enum SyncError {
     ProtocolMismatch { ours: u32, theirs: u32 },
     #[error("CRDT error: {0}")]
     Crdt(String),
+    /// Updates alone cannot bridge the missing prefix of a shallow document.
+    #[error("the peer needs a snapshot of {0} before updates can resume")]
+    SnapshotRequired(crate::DocKey),
     #[error(transparent)]
     Model(#[from] ModelError),
     #[error("I/O error at {path}: {source}")]
@@ -75,8 +80,8 @@ pub enum SyncError {
     /// accepting it. `bae-hub` uses 401 (bad or missing token), 403 (the token
     /// may not open this project), 404 (no such project, and the token may not
     /// create it), 400 (invalid project ID) and 503 (shutting down).
-    /// `message` is the hub's `{"error": ...}` text when it arrived with the
-    /// response, else the status' standard reason.
+    /// The standard HTTP reason is safe to show even if the peer echoes
+    /// private request details in its response body.
     #[error("hub refused the connection: {status} {message}")]
     HubRefused { status: u16, message: String },
     #[error("no named version {0}")]
@@ -102,6 +107,10 @@ pub enum SyncError {
         /// The top-most ancestor (path at that version) that is gone now.
         revert: bae_model::PrimPath,
     },
+    /// A rollback of one prim gave it its old name, and what goes by that name
+    /// could not follow. Nothing was changed.
+    #[error("what goes by the restored name could not follow it: {0}")]
+    Renamed(String),
     /// [`crate::activity::undo_one`]: the entry moved a prim or edited
     /// several, which only go back with everything after them
     /// ([`crate::activity::go_back`]).

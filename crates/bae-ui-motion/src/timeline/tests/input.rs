@@ -4,6 +4,65 @@
 
 use super::*;
 
+#[test]
+fn skin_navigator_and_values_follow_the_row_and_header() {
+    use crate::timeline::Column;
+    use bae_ui::theme;
+    crate::timeline::register(&mut bae_app::AppBuilder::new());
+    let classic = H::new().bars().last_work_area.unwrap().top();
+    let mut style = theme::skin_style();
+    style.custom = true;
+    style.parts.control_height = Some(25.);
+    for pitch in [17., 25., 32.] {
+        style.timeline.row_height = pitch;
+        theme::with_skin_style(style, || {
+            let mut h = H::new();
+            h.ctx.all_styles_mut(|s| s.spacing.interact_size.y = 25.);
+            h.painted_text = Some(Vec::new());
+            h.keys(ROT, &[(1., float(10.)), (3., float(90.))]);
+            let mut tl = h.bars();
+            let center = tl.last_swept[0].2.center();
+            let (cols, at) = tl.last_cols.as_ref().unwrap();
+            let values = at.x + cols.x(Column::Switches)..at.x + cols.x(Column::Parent);
+            for dx in [-13., 0., 13.] {
+                let icon = h.painted_shapes.iter().find_map(|s| {
+                    let egui::Shape::Mesh(mesh) = &s.shape else {
+                        return None;
+                    };
+                    let rect = mesh.calc_bounds();
+                    let delta = rect.center() - center;
+                    (rect.height() == 15.
+                        && (delta.x - dx).abs() <= 1.
+                        && delta.y.abs() < pitch / 2.)
+                        .then_some(rect)
+                });
+                let icon = icon.expect("navigator arrow or diamond");
+                assert!(
+                    (icon.center().y - center.y).abs() <= 1.,
+                    "{pitch}: {icon:?} at {center:?}"
+                );
+            }
+            let mut count = 0;
+            for (_, rect) in h.painted_text.as_ref().unwrap() {
+                let delta = (rect.center().y - center.y).abs();
+                if values.contains(&rect.center().x) && delta < pitch / 2. {
+                    count += 1;
+                    assert!(delta <= 1., "{pitch}: {rect:?} at {center:?}");
+                }
+            }
+            assert!(count > 0, "missing rotation value");
+            h.click(&mut tl, center + vec2(13., 0.), Modifiers::NONE);
+            assert_eq!(h.session().lock().time(&h.comp), Time(SEC));
+            let work = tl.last_work_area.unwrap().top();
+            assert_eq!(work, classic + 4.);
+            let ruler = pos2(x_of(&tl, 3.01), work - 10.);
+            h.click(&mut tl, ruler, Modifiers::NONE);
+            assert_eq!(h.session().lock().time(&h.comp), Time(3 * SEC));
+        });
+    }
+    assert_eq!(H::new().bars().last_work_area.unwrap().top(), classic);
+}
+
 fn alt() -> Modifiers {
     Modifiers {
         alt: true,
@@ -26,6 +85,79 @@ fn middle(pos: Pos2, pressed: bool) -> Event {
         button: PointerButton::Middle,
         pressed,
         modifiers: Modifiers::NONE,
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_wheel_and_precise_zoom_in_timeline_and_graph() {
+    for graph in [false, true] {
+        let mut h = H::new();
+        h.keys(ROT, &[(1., float(0.)), (4., float(300.))]);
+        let mut tl = if graph { h.graph() } else { h.bars() };
+        let span = |tl: &TimelinePanel| tl.last_axis.unwrap().span.0 as f64;
+        let at = pos2(x_of(&tl, 5.), 240.);
+        h.frame(&mut tl, vec![Event::PointerMoved(at)], Modifiers::NONE);
+        let full = span(&tl);
+        for (event, mods) in crate::zoom_input::pan_then_zoom(alt()) {
+            h.frame(&mut tl, vec![event], mods);
+        }
+        assert_eq!(span(&tl), full);
+        let mut turn = |unit, amount, phase| {
+            let before = span(&tl);
+            h.frame(
+                &mut tl,
+                vec![Event::MouseWheel {
+                    unit,
+                    delta: vec2(0., amount),
+                    phase,
+                    modifiers: alt(),
+                }],
+                alt(),
+            );
+            h.frame(&mut tl, vec![], Modifiers::NONE);
+            before / span(&tl)
+        };
+        for (unit, delta, phase, steps) in crate::zoom_input::gestures() {
+            let factor = turn(unit, delta, phase);
+            assert!(
+                (factor - 1.25_f64.powf(f64::from(steps))).abs() < 0.0001,
+                "graph={graph}, {delta}: {factor}"
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_wheel_command_changes_only_the_manual_graph_range() {
+    let mut h = H::new();
+    h.keys(ROT, &[(1., float(0.)), (4., float(300.))]);
+    let mut tl = h.graph();
+    tl.graph_editor().settings.auto_zoom = false;
+    let va = vaxis(&mut tl, ROT);
+    let at = pos2(x_of(&tl, 3.), (va.top + va.bottom) / 2.);
+    h.frame(&mut tl, vec![Event::PointerMoved(at)], Modifiers::NONE);
+    let time = tl.last_axis.unwrap().span;
+    for (unit, delta, phase, steps) in crate::zoom_input::gestures() {
+        let before = vaxis(&mut tl, ROT).per_point();
+        h.frame(
+            &mut tl,
+            vec![Event::MouseWheel {
+                unit,
+                delta: vec2(0., delta),
+                phase,
+                modifiers: Modifiers::COMMAND,
+            }],
+            Modifiers::COMMAND,
+        );
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        let changed = vaxis(&mut tl, ROT).per_point() / before;
+        assert!(
+            (changed - (1. - 0.12 * f64::from(steps))).abs() < 0.0001,
+            "ratio: {changed} for {delta}"
+        );
+        assert_eq!(time, tl.last_axis.unwrap().span);
     }
 }
 
@@ -131,10 +263,10 @@ fn a_middle_drag_over_a_layer_bar_pans_and_moves_nothing() {
     h.session().lock().set_time(&info, Time::from_seconds(1.0));
     let mut tl = h.bars();
     assert_eq!(h.session().lock().selected_layers, vec![layer.clone()]);
-    // Zoomed in, so a sideways pan shows.
+    // Leave room for all five pans. macOS counts one notch per wheel event.
     let over = pos2(x_of(&tl, 4.0), bar_rect(&tl, &layer).center().y);
     h.frame(&mut tl, vec![Event::PointerMoved(over)], Modifiers::NONE);
-    h.frame(&mut tl, vec![wheel(6.0, alt())], alt());
+    h.frame(&mut tl, vec![wheel(1.0, alt()); 6], alt());
     h.frame(&mut tl, Vec::new(), Modifiers::NONE);
     let timing = |h: &H| {
         let t = query::layer_timing(&h.stage, &layer);
@@ -361,10 +493,137 @@ fn marquees_select_layers_from_the_empty_outline_and_keys_in_the_graph() {
     assert!(keys_sel(&h).is_empty());
 }
 
+fn enable_test_actor() {
+    let mut skin = bae_ui::skin::Skin::from_toml(
+        "custom-1",
+        "skin_version=2\n[[actor]]\nwho='agent:*'\nidle={file='actors/rest.png'}",
+    )
+    .unwrap();
+    // A one-pixel RGBA fixture. The checker accepts only bounded static PNGs.
+    skin.load_resources(|_, _| {
+        Ok(vec![
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
+            8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 208, 49,
+            119, 250, 15, 0, 2, 221, 1, 165, 99, 138, 194, 106, 0, 0, 0, 0, 73, 69, 78, 68, 174,
+            66, 96, 130,
+        ])
+    })
+    .unwrap();
+    let mut prefs = bae_prefs::Preferences::default();
+    prefs.set_custom_skin("custom-1", skin.to_json());
+    prefs.set(bae_prefs::keys::MOTION_SKIN, "custom-1");
+    bae_ui::settings::apply(&prefs);
+    assert!(bae_ui::pointers::actors_active());
+}
+
+#[test]
+fn low_tier_actor_glides_without_changing_the_collaborator_arrow() {
+    use bae_ui::pointers::{Pointer, PointerAt, PointerKind, Trail};
+    use std::time::{Duration, Instant};
+
+    enable_test_actor();
+    bae_ui::theme::set_skin_low_end(true);
+    let agent = Pointer {
+        id: "agent".into(),
+        name: "Example".into(),
+        kind: PointerKind::Agent,
+        at: PointerAt::Control {
+            panel: "timeline".into(),
+            control: "Layer".into(),
+        },
+        color: egui::Color32::WHITE,
+        doing: None,
+    };
+    let arrow = Pointer {
+        id: "peer".into(),
+        kind: PointerKind::Collaborator,
+        ..agent.clone()
+    };
+    assert!(agent.has_actor() && !arrow.has_actor());
+    let start = Instant::now();
+    for still in [false, true] {
+        let mut trail = Trail::default();
+        let mut baseline = Trail::default();
+        let mut samples = Vec::new();
+        for frame in 0..=20 {
+            let time = start + Duration::from_secs_f64(f64::from(frame) / 60.);
+            let target = pos2(if frame == 0 { 0. } else { 100. }, 10.);
+            let (shown, busy) = trail.update_with(
+                time,
+                &[(target, &agent), (target, &arrow)],
+                1.5,
+                still,
+                |_, _| None,
+            );
+            let (ordinary, _) = baseline.update(time, &[(target, &arrow)]);
+            assert_eq!(shown[1], ordinary[0]);
+            let x = shown[0].pos.x;
+            if frame > 0 && still {
+                assert_eq!(x, target.x);
+            } else if frame == 1 {
+                assert!(
+                    x > 0. && x < 100.,
+                    "low-end background stopped actor motion"
+                );
+                assert!(busy);
+            }
+            samples.push(x);
+        }
+        assert_eq!(samples.last(), Some(&100.));
+        if !still {
+            assert!(samples.windows(2).filter(|pair| pair[0] != pair[1]).count() >= 8);
+        }
+    }
+    bae_ui::theme::set_skin_low_end(false);
+    bae_ui::settings::apply(&bae_prefs::Preferences::default());
+}
+
 /// Pointers on the rows ([`bae_ui::pointers`]): someone's in their Timeline
 /// on a layer's row at a time, an agent's on the property it changes (at
 /// the current time); this user's over a row goes out as that row and the
 /// time under it.
+#[test]
+fn actors_point_at_bar_edges_and_visible_key_centers() {
+    use bae_ui::pointers::{Pointer, PointerAt, PointerKind, Pointers};
+    let mut h = H::new();
+    h.keys(ROT, &[(1.0, float(0.0)), (6.0, float(90.0))]);
+    let info = query::comp_info(&h.stage, &h.comp).unwrap();
+    h.session().lock().set_time(&info, Time::from_seconds(2.));
+    let pointers = Pointers::default();
+    h.resources.insert(pointers.clone());
+    enable_test_actor();
+    pointers.set(
+        "test",
+        ["in_point", "out_point", ROT]
+            .into_iter()
+            .map(|attr| Pointer {
+                id: attr.into(),
+                name: "Example".into(),
+                kind: PointerKind::Agent,
+                color: egui::Color32::WHITE,
+                at: PointerAt::Property {
+                    path: h.layer.clone(),
+                    attr: attr.into(),
+                },
+                doing: None,
+            })
+            .collect(),
+    );
+    let mut tl = h.bars();
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    bae_ui::settings::apply(&bae_prefs::Preferences::default());
+    let bar = bar_rect(&tl, &h.layer);
+    let at = |name: &str| {
+        tl.last_pointers
+            .iter()
+            .find(|(id, _)| id == name)
+            .map(|(_, p)| *p)
+    };
+    assert_eq!(at("in_point"), Some(bar.left_top()));
+    assert_eq!(at("out_point"), Some(bar.right_top()));
+    assert_eq!(at(ROT), Some(bar_key(&tl, &h.key(ROT, 1.))));
+}
+
 #[test]
 fn pointers_show_on_rows_at_their_time() {
     use bae_ui::pointers::{Pointer, PointerAt, PointerKind, Pointers};
@@ -451,4 +710,290 @@ fn pointers_show_on_rows_at_their_time() {
         h.session().lock().my_pointer(),
         Some(PointerAt::Timeline { prop: Some((p, a)), .. }) if p == layer && a == ROT
     ));
+}
+
+/// The indicator is drawn where the hand is in the same picture: a picture later it is
+/// behind for as long as the hand moves.
+#[test]
+fn the_time_indicator_is_under_the_hand_that_drags_it() {
+    use bae_ui::theme::color;
+    let mut h = H::new();
+    let mut tl = h.bars();
+    let info = query::comp_info(&h.stage, &h.comp).unwrap();
+    let y = tl.last_work_area.unwrap().top() - 10.0;
+    let line_of = |tl: &TimelinePanel, frame: i64| {
+        x_of(tl, info.frame_rate.frame_to_time(frame).as_seconds())
+    };
+    // The hand in the middle of a frame: at its edge it may be the one before.
+    let at = |tl: &TimelinePanel, frame: i64| {
+        pos2((line_of(tl, frame) + line_of(tl, frame + 1)) / 2.0, y)
+    };
+    let press = |pos, pressed| Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let from = at(&tl, 30);
+    h.frame(&mut tl, vec![Event::PointerMoved(from)], Modifiers::NONE);
+    h.frame(&mut tl, vec![press(from, true)], Modifiers::NONE);
+    h.painted_text = Some(Vec::new());
+    for frame in [60, 90, 75] {
+        let to = at(&tl, frame);
+        h.frame(&mut tl, vec![Event::PointerMoved(to)], Modifiers::NONE);
+        let lines = h.painted_lines.iter();
+        let drawn: Vec<f32> = lines
+            .filter(|(_, c)| *c == color::PLAYHEAD)
+            .map(|(r, _)| r.left())
+            .collect();
+        assert!(
+            drawn.len() >= 2,
+            "in the ruler and through the rows: {drawn:?}"
+        );
+        assert!(
+            drawn.iter().all(|x| (x - line_of(&tl, frame)).abs() < 0.5),
+            "the hand is at {}, in frame {frame}, the indicator at {drawn:?}",
+            to.x
+        );
+    }
+    let end = at(&tl, 75);
+    h.frame(&mut tl, vec![press(end, false)], Modifiers::NONE);
+    assert!(tl.drag.is_none());
+}
+
+/// Two of 101 layers dragged down past the last row in sight and up again: the rows go by at the
+/// edges and not with the wheel (AE 26.2.1), rows of properties are no places of their own, and
+/// the layers land where the line is.
+#[test]
+fn reorder_scrolls_at_the_edges_and_drops_at_the_visible_slot() {
+    let mut h = H::new();
+    for _ in 0..100 {
+        h.run("layer.create", json!({"comp": h.comp, "kind": "solid"}));
+    }
+    let original = query::comp_layers(&h.stage, &h.comp);
+    let mut tl = h.bars();
+    for layer in &original[4..8] {
+        h.session().lock().reveal.insert(
+            layer.clone(),
+            crate::session::Reveal::Attrs(vec![POS.into(), ROT.into()]),
+        );
+    }
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let from = pos2(182.0, bar_rect(&tl, &original[1]).center().y);
+    let bottom = pos2(from.x, 800.0 - crate::timeline::FOOT_H - 2.0);
+    let top = pos2(from.x, bar_rect(&tl, &original[0]).top() + 2.0);
+    let middle = pos2(from.x, 400.0);
+    let mods = Modifiers::NONE;
+    h.session().lock().selected_layers = original[1..3].to_vec();
+    h.frame(&mut tl, vec![Event::PointerMoved(from)], mods);
+    h.frame(&mut tl, vec![button(from, true, mods)], mods);
+    h.frame(&mut tl, vec![Event::PointerMoved(middle)], mods);
+    assert!(matches!(
+        tl.drag,
+        Some(crate::timeline::Drag::Reorder { .. })
+    ));
+    h.frame(&mut tl, vec![wheel(-2.0, mods)], mods);
+    h.frame(&mut tl, vec![], mods);
+    assert_eq!(tl.rows_offset, 0.0, "the wheel");
+    h.frame(&mut tl, vec![Event::PointerMoved(bottom)], mods);
+    for _ in 0..26 {
+        assert!(h.frame(&mut tl, vec![], mods).invocations.is_empty());
+    }
+    let down = tl.rows_offset;
+    assert!(down > 150.0, "{down}");
+    h.frame(&mut tl, vec![Event::PointerMoved(top)], mods);
+    for _ in 0..6 {
+        h.frame(&mut tl, vec![], mods);
+    }
+    assert!(tl.rows_offset < down);
+    // (Two frames in the middle: the rows stand still.)
+    for _ in 0..2 {
+        h.frame(&mut tl, vec![Event::PointerMoved(middle)], mods);
+    }
+    let target = tl.last_bars[10].clone();
+    let slot = original.iter().position(|l| l == &target.0).unwrap();
+    let at = pos2(from.x, target.1.center().y - 3.0);
+    h.frame(&mut tl, vec![Event::PointerMoved(at)], mods);
+    let r = h.frame(&mut tl, vec![button(at, false, mods)], mods);
+    assert_eq!(r.invocations.len(), 1);
+    h.apply(&r);
+    let reordered = query::comp_layers(&h.stage, &h.comp);
+    assert_eq!(reordered[slot - 2..slot], original[1..3]);
+    assert_eq!(reordered[slot], target.0);
+    h.undo();
+    assert_eq!(query::comp_layers(&h.stage, &h.comp), original);
+}
+
+#[test]
+fn timeline_scrollbar_drag_page_and_wheel_share_the_time_axis() {
+    let mut h = H::new();
+    let mut tl = h.bars();
+    let m = Modifiers::NONE;
+    let full = tl.last_axis.unwrap().span;
+    assert!(
+        !h.labels(&mut tl)
+            .iter()
+            .any(|label| label == "Scroll Timeline")
+    );
+    tl.zoom = 0.45;
+    h.frame(&mut tl, vec![], m);
+    let axis = tl.last_axis.unwrap();
+    let big = tl.last_mountains[1];
+    let left = big.right() + 8.0;
+    let right = axis.left + axis.width - 8.0;
+    let at = |x| pos2(x, big.center().y);
+    let from = at(left + 3.0);
+    h.drag(&mut tl, from, at(right + 30.0), m);
+    let end = full - axis.span;
+    assert_eq!(tl.last_axis.unwrap().start, end);
+    assert!(
+        h.labels(&mut tl)
+            .iter()
+            .any(|label| label == "Scroll Timeline")
+    );
+    h.click(&mut tl, from, m);
+    assert_eq!(tl.last_axis.unwrap().start, end - axis.span);
+    h.click(&mut tl, at(right - 5.0), m);
+    assert_eq!(tl.last_axis.unwrap().start, end);
+    let event = Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(6.0, 0.0),
+        phase: egui::TouchPhase::Move,
+        modifiers: m,
+    };
+    h.frame(&mut tl, vec![event], m);
+    assert!(tl.last_axis.unwrap().start < end);
+    assert_eq!(tl.last_axis.unwrap().span, axis.span);
+    assert_eq!(h.session().lock().time(&h.comp), Time::ZERO);
+}
+
+#[test]
+fn timeline_scrollbar_graph_editor_uses_the_same_navigator_and_clamps_the_smallest_thumb() {
+    let mut h = H::new();
+    let mut tl = h.graph();
+    let m = Modifiers::NONE;
+    let full = tl.last_axis.unwrap().span;
+    tl.zoom = 1.;
+    h.frame(&mut tl, vec![], m);
+    let nav = tl.last_navigator.unwrap();
+    let big = tl.last_mountains[1];
+    let from = pos2(big.right() + 12., big.center().y);
+    let to = pos2(h.width + 10., from.y);
+    h.drag(&mut tl, from, to, m);
+    let axis = tl.last_axis.unwrap();
+    assert_eq!(axis.start + axis.span, full);
+    assert!(tl.last_navigator.unwrap().left() > nav.right());
+    let shift = Modifiers { shift: true, ..m };
+    let p = pos2(axis.left + 20., from.y - 100.);
+    h.frame(
+        &mut tl,
+        vec![Event::PointerMoved(p), wheel(1., shift)],
+        shift,
+    );
+    assert!(tl.last_axis.unwrap().start < axis.start);
+    assert_eq!(tl.last_axis.unwrap().span, axis.span);
+    tl.zoom = 0.;
+    h.frame(&mut tl, vec![], m);
+    assert_eq!(tl.last_axis.unwrap().start, Time::ZERO);
+    assert!(tl.drag.is_none());
+}
+
+#[test]
+fn disclosure_moves_paint_only_and_stops_when_scrolling() {
+    let mut h = H::new();
+    h.painted_text = Some(Vec::new());
+    h.run("layer.create", json!({"comp":h.comp,"kind":"solid"}));
+    let mut tl = h.bars();
+    let (path, bar) = tl.last_bars[1].clone();
+    let hit = pos2(75., tl.last_bars[0].1.center().y);
+    h.click(&mut tl, hit, Modifiers::NONE);
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let goal = bar_rect(&tl, &path);
+    assert!(goal.top() > bar.top());
+    let displayed = |h: &H| {
+        h.painted_fills.iter().any(|(r, _)| {
+            r.width() == goal.width()
+                && r.height() == goal.height()
+                && r.top() > bar.top()
+                && r.top() < goal.top()
+        })
+    };
+    assert!(
+        displayed(&h),
+        "the first frame must move the paint, not the hit region"
+    );
+    h.frame(&mut tl, vec![wheel(-2., Modifiers::NONE)], Modifiers::NONE);
+    assert!(!displayed(&h));
+}
+
+#[test]
+fn reorder_tracks_only_the_other_rows_and_cancels_on_undo() {
+    let mut h = H::new();
+    for _ in 0..5 {
+        h.run("layer.create", json!({"comp":h.comp,"kind":"solid"}));
+    }
+    let mut tl = h.bars();
+    h.painted_text = Some(Vec::new());
+    let (dragged, bar) = tl.last_bars[1].clone();
+    let other = tl.last_bars[2].clone();
+    let mods = Modifiers::NONE;
+    h.session().lock().selected_layers = vec![dragged.clone()];
+    let from = pos2(182., bar.center().y);
+    let to = pos2(from.x, tl.last_bars[4].1.center().y - 3.);
+    h.frame(&mut tl, vec![Event::PointerMoved(from)], mods);
+    h.frame(&mut tl, vec![button(from, true, mods)], mods);
+    h.frame(&mut tl, vec![Event::PointerMoved(to)], mods);
+    let drop = h.frame(&mut tl, vec![button(to, false, mods)], mods);
+    assert_eq!(drop.invocations.len(), 1);
+    h.apply(&drop);
+    h.frame(&mut tl, vec![], mods);
+    let goal = bar_rect(&tl, &other.0);
+    assert!(goal.top() < other.1.top());
+    assert!(
+        h.painted_fills
+            .iter()
+            .any(|(r, _)| *r == bar_rect(&tl, &dragged))
+    );
+    assert!(
+        h.painted_fills
+            .iter()
+            .any(|(r, _)| r.width() == goal.width()
+                && r.top() > goal.top()
+                && r.top() < other.1.top()),
+        "neighboring rows must make room"
+    );
+    h.undo();
+    h.frame(&mut tl, vec![], mods);
+    assert!(h.painted_fills.iter().any(|(r, _)| *r == other.1));
+}
+
+#[test]
+fn skin_playhead_handle_and_both_line_segments_follow_scrubbing() {
+    use bae_ui::{skin::Playhead, theme};
+    crate::timeline::register(&mut bae_app::AppBuilder::new());
+    let mut style = theme::skin_style();
+    style.timeline.playhead = Playhead::Triangle;
+    style.timeline.line = 3.;
+    theme::with_skin_style(style, || {
+        let mut h = H::new();
+        h.painted_text = Some(Vec::new());
+        let mut tl = h.bars();
+        let y = tl.last_work_area.unwrap().top() - 10.;
+        let to = pos2(x_of(&tl, 3.01), y);
+        h.click(&mut tl, to, Modifiers::NONE);
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        let x = x_of(&tl, 3.);
+        let color = theme::color::PLAYHEAD;
+        assert!(h.painted_shapes.iter().any(|s| matches!(&s.shape,
+            egui::Shape::Path(path) if path.fill == color && path.points.len() == 3
+                && path.points.iter().any(|p| (p.x - x).abs() < 0.5)
+        )));
+        let lines = h.painted_shapes.iter().filter(|s| {
+            matches!(&s.shape,
+                egui::Shape::LineSegment {points, stroke} if stroke.color == color
+                    && stroke.width == 3. && points.iter().all(|p| (p.x - x).abs() < 0.5)
+            )
+        });
+        assert_eq!(lines.count(), 2);
+    });
 }

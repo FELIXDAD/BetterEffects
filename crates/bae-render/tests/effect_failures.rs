@@ -118,6 +118,7 @@ fn a_frame_lists_the_effects_left_out_of_it() {
         frame.effect_failures[0].message,
         "SMART_RENDER failed (515)"
     );
+    assert!(frame.retry_effect && frame.content_key.is_none());
     let short = &frame.effect_shortages[..];
     assert_eq!(short.len(), 1);
     assert_eq!((short[0].used, short[0].asked), (3, 8));
@@ -178,6 +179,7 @@ fn an_effect_without_a_pipeline_leaves_the_layer() {
     assert_eq!(red.to_f32(), 1.0);
     // With other settings the driver takes it: the note is gone.
     fail.store(false, Ordering::Relaxed);
+    assert!(!frame.retry_effect);
     comp.time = bae_model::Time::from_flicks(1);
     let frame = r.render_frame(&comp, &RenderRequest::default()).unwrap();
     assert!(frame.effect_failures.is_empty());
@@ -196,10 +198,10 @@ fn an_effect_without_room_does_not_end_the_export() {
     left_out("no-room", "image of 1048576×8 exceeds");
 }
 
-/// What there is room for limits only what effects ask for: comps, their layers and the
-/// comps in them are drawn as large as they are.
+/// Where there is no room for a picture an effect asks for its layer is drawn coarser, and the
+/// frame says so; the effect is left out when that does not help either.
 #[test]
-fn only_an_effect_is_left_out_for_want_of_room() {
+fn an_effect_without_room_gets_a_coarser_layer() {
     let Some(gpu) = bae_gpu::testing::shared_context() else {
         return;
     };
@@ -228,11 +230,20 @@ fn only_an_effect_is_left_out_for_want_of_room() {
     }];
     let mut comp = RenderComp::new(path("/comps/outer"), 640, 640);
     comp.layers = vec![layer];
-    for (room, left_out) in [(8 * 640 * 640, 0), (8 * 640 * 640 - 1, 1), (1, 1)] {
+    let coarser = Some(bae_render::DRAWN_COARSER);
+    let all = 8 * 640 * 640;
+    for (room, said) in [
+        (all, None),
+        (all - 1, coarser),
+        (1, Some("image of 640×640")),
+    ] {
         r.set_effect_room(room);
         comp.time = bae_model::Time::from_flicks(room as i64);
         let frame = r.render_frame(&comp, &RenderRequest::default()).unwrap();
-        assert_eq!(frame.effect_failures.len(), left_out, "room for {room}");
+        let failed: Vec<_> = frame.effect_failures.iter().map(|f| &*f.message).collect();
+        assert_eq!(failed.len(), said.iter().len(), "room for {room}");
+        let as_said = said.is_none_or(|said| failed[0].starts_with(said));
+        assert!(as_said, "room for {room}: {failed:?}");
         let raw = bae_gpu::transfer::read_texture(&gpu, &frame.image.texture).unwrap();
         for at in [8, 632] {
             let red = half::f16::from_le_bytes(raw.pixel(at, at)[..2].try_into().unwrap());
@@ -674,5 +685,60 @@ fn an_export_renders_a_frame_again_for_what_an_effect_asks() {
         let mut pixels = vec![0; png.output_buffer_size().unwrap()];
         png.next_frame(&mut pixels).unwrap();
         assert_eq!(pixels[..3], [0, 0, 255], "frame {frame}");
+    }
+}
+
+/// A sound that is moved leaves the picture of an effect that takes the comp's layers but
+/// never asked what they are, as most AE plug-ins (#2962). One that asks may go by it.
+#[test]
+fn where_a_sound_is_counts_for_effects_that_ask() {
+    use bae_model::{FrameRate, Time};
+    use bae_render::CompEvaluator as _;
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut scene = SceneBuilder::new();
+    let end = Time::from_seconds(5.0);
+    let comp = scene.comp("heard", 16, 16, FrameRate::FPS_30, end).unwrap();
+    let layer = scene
+        .solid_layer(&comp, "l", [1.0, 0.0, 0.0, 1.0], [16, 16], [0.0, 0.0])
+        .unwrap();
+    let sound = scene.layer(&comp, "sound", "audio", None).unwrap();
+    let effects = format!("{layer}/effects");
+    scene.prim(&effects, "Folder").unwrap();
+    let fx = scene.prim(&format!("{effects}/curious"), "Effect").unwrap();
+    let name = Value::String("test.curious".into());
+    scene.set(&fx, "match_name", name).unwrap();
+    scene.set(&fx, "enabled", Value::Bool(true)).unwrap();
+    let mut r = Renderer::new(gpu);
+    for knows in [false, true] {
+        r.effects_mut().register(Arc::new(Curious {
+            def: EffectDef {
+                match_name: "test.curious".into(),
+                name: "Curious".into(),
+                category: String::new(),
+                plugin: None,
+                params: Vec::new(),
+                thread_safe: true,
+                gpu: true,
+            },
+            knows: AtomicBool::new(knows),
+        }));
+        let [first, moved] = [0.0, 2.0].map(|at| {
+            let at = Value::Time(Time::from_seconds(at));
+            scene.set(&sound, "in_point", at).unwrap();
+            let mut evaluator = AnimEvaluator::new(None);
+            let stage = scene.stage();
+            let rc = evaluator.evaluate(stage, &comp, Time::ZERO).unwrap();
+            assert_eq!(r.listens(&rc), knows);
+            let mut frames = bae_render::eval::EvaluatorFrames {
+                stage,
+                evaluator: &mut evaluator,
+            };
+            let request = RenderRequest::default();
+            let key = r.content_key(&rc, &request, Some(&mut frames)).unwrap();
+            key.expect("it has one")
+        });
+        assert_eq!(first != moved, knows);
     }
 }

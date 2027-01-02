@@ -1,0 +1,25 @@
+schema_version = 1
+
+[plugin]
+id = "org.bae.signal-dots"
+version = "1.0.0"
+api = "1.1"
+host = ">=0.2.18"
+name = "Signal Dots"
+description = "A font of round dots, as on a departure board. Letters, digits and signs; regular and bold."
+authors = ["BAE"]
+license = "OFL-1.1"
+
+[market]
+category = "display"
+tags = ["dot matrix", "led", "board", "station", "monospaced"]
+cover = "images/cover.jpg"
+about = "Every letter is made of 5 by 7 dots and as wide as the others, so numbers that count do not move. It has no lower case: small letters look like capitals."
+changes = "First version."
+repository = "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/signal-dots"
+
+[[font]]
+id = "signal-dots"
+name = "Signal Dots"
+files = ["fonts/SignalDots-Regular.ttf", "fonts/SignalDots-Bold.ttf"]
+languages = ["en"]

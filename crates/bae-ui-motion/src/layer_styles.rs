@@ -1,3 +1,5 @@
+pub(crate) mod clipboard;
+
 use bae_model::{
     PrimPath, Stage, Value,
     effect::{param_attr, param_id},
@@ -54,6 +56,14 @@ impl Item {
                 _ => true,
             }
     }
+}
+
+/// What parameter `id` of a layer's styles is called: in English and in Chinese.
+pub(super) fn label_of(id: u32) -> Option<(&'static str, &'static str)> {
+    styles::GROUPS.iter().find_map(|g| {
+        let field = g.fields.iter().find(|f| f.id == id);
+        (field.map(|f| (f.name, f.zh))).or_else(|| (g.enabled == id).then_some((g.name, g.zh)))
+    })
 }
 
 fn items() -> impl Iterator<Item = Item> {
@@ -175,11 +185,9 @@ impl ActionHandler for Actions {
             let mut s = session.lock();
             for l in layers {
                 s.reveal.remove(&l);
-                s.reveal_style_groups
-                    .extend([l.to_string(), format!("{l}#styles")]);
+                s.open_groups.extend([l.to_string(), format!("{l}#styles")]);
                 if !item.style.is_empty() {
-                    s.reveal_style_groups
-                        .push(format!("{l}#styles#{}", item.style));
+                    s.open_groups.push(format!("{l}#styles#{}", item.style));
                 }
             }
         }
@@ -187,13 +195,62 @@ impl ActionHandler for Actions {
     }
 }
 
+/// Rows for individual styles have no prim of their own.
+pub(super) fn clear_selected(
+    cx: &mut PanelContext<'_>,
+    s: &mut crate::session::Session,
+    layers: &[PrimPath],
+) {
+    let mut removed = false;
+    for layer in layers {
+        if s.selected_groups.contains(&format!("{layer}#styles")) {
+            cx.invoke_with(
+                "layer.styles",
+                json!({"layers": [layer], "operation": "remove_all"}),
+            );
+            removed = true;
+            continue;
+        }
+        let prefix = format!("{layer}#styles#");
+        let tokens: Vec<_> = s
+            .selected_groups
+            .iter()
+            .filter_map(|row| row.strip_prefix(&prefix))
+            .filter_map(styles::group)
+            .filter(|g| g.enabled != 0)
+            .map(|g| g.token)
+            .collect();
+        if !tokens.is_empty() {
+            cx.invoke_with(
+                "layer.styles",
+                json!({"layers": [layer], "operation": "remove", "styles": tokens}),
+            );
+            removed = true;
+        }
+    }
+    if removed {
+        s.selected_groups.clear();
+    }
+}
+
 pub(super) fn node(stage: &Stage, layer: &PrimPath) -> Option<Node> {
-    let path = layer.child(styles::PRIM).ok()?;
+    let path = styles::effective_styles(stage, layer)?;
+    let inherited = path.parent().as_ref() != Some(layer);
     let view = stage.prim(&path)?;
     let mut groups = Vec::new();
     for g in styles::GROUPS {
         let enabled = param_attr(g.enabled);
         if view.attr(&enabled).is_none() {
+            continue;
+        }
+        // Never expose the shared asset's attributes as editable properties
+        // of this layer. Removing a style makes a local copy in the command.
+        if inherited {
+            groups.push(Node::Group {
+                id: format!("{layer}#styles#{}", g.token),
+                label: tr(g.name).into(),
+                children: Vec::new(),
+            });
             continue;
         }
         let mut children = Vec::new();
@@ -254,7 +311,8 @@ pub(super) fn edit(
             let mut current = (*n - 1).clamp(0, names.len() as i64 - 1) as usize;
             let before = current;
             let labels: Vec<_> = names.iter().map(|n| tr(n)).collect();
-            bae_ui::widgets::dropdown(ui, id.with("style_choice"), &mut current, &labels, 140.);
+            let width = ui.available_width().min(140.);
+            bae_ui::widgets::dropdown(ui, id.with("style_choice"), &mut current, &labels, width);
             Some(if before == current {
                 Edit::None
             } else {
@@ -350,8 +408,9 @@ fn gradient(ui: &mut Ui, stops: &[f64]) -> Edit {
 }
 
 pub(super) fn register_i18n() {
-    let mut pairs: Vec<_> = styles::GROUPS.iter().map(|g| (g.name, g.zh)).collect();
-    pairs.extend([
+    let pairs: Vec<_> = styles::GROUPS.iter().map(|g| (g.name, g.zh)).collect();
+    i18n::register(&pairs);
+    i18n::register_table!(&[
         ("Layer Styles", "图层样式"),
         ("Show All", "全部显示"),
         ("Remove All", "全部移除"),
@@ -382,5 +441,4 @@ pub(super) fn register_i18n() {
         ("Outside", "外部"),
         ("Inside", "内部"),
     ]);
-    i18n::register(&pairs);
 }

@@ -21,9 +21,12 @@
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 
 mod a11y_focus;
+mod activity_log;
 mod ae_import;
 mod ae_moves;
 mod ae_pictures;
+mod aex_commands;
+mod aex_examiner;
 mod another_project;
 mod appearance_colors;
 mod appearance_preferences;
@@ -37,6 +40,7 @@ mod cep;
 mod classic_effects;
 mod collab_faces;
 mod comp_navigation;
+mod control_centers;
 mod corpus;
 #[cfg(target_os = "macos")]
 mod dialogs;
@@ -59,20 +63,26 @@ mod layers;
 mod layout;
 mod liquify;
 mod marker_label_preferences;
+mod market_panels;
 mod media_panels;
 mod memory_preferences;
 #[cfg(any(target_os = "macos", windows))]
 mod menus;
+mod menus_over_panels;
 mod modal_text_edit;
 mod monkey;
+mod one_undo;
 mod panel_parity;
+mod plugin_waits;
 mod preference_controls;
 mod preview_preferences;
 mod preview_properties;
 mod preview_switches;
 mod project_keys;
+mod project_memory;
 mod project_playback;
 mod project_preferences;
+mod quick_apply;
 mod random_projects;
 #[cfg(target_os = "macos")]
 mod release_001;
@@ -82,6 +92,7 @@ mod render_queue;
 mod render_templates;
 #[cfg(any(target_os = "macos", windows))]
 mod responsiveness;
+mod retention;
 mod says_why;
 mod script_services;
 mod settings;
@@ -110,6 +121,7 @@ mod type_preferences;
 mod version_history;
 mod viewer_clicks;
 mod vision;
+mod window_import_from_ae;
 mod window_workspaces;
 
 use std::collections::VecDeque;
@@ -143,9 +155,11 @@ pub(crate) fn build_app() -> App {
         .add_module(bae_effects::EffectsModule)
         .add_module(bae_motion::MotionModule)
         .add_module(bae_plugin::PluginModule)
+        .add_module(bae_market::MarketModule)
         .add_module(crate::shell::ShellModule)
         .add_module(bae_ui_motion::MotionUiModule)
-        .add_module(bae_ui_collab::CollabUiModule);
+        .add_module(bae_ui_collab::CollabUiModule)
+        .add_module(bae_ui_market::MarketUiModule);
     let _ = builder.register_arc::<dyn bae_render::SourceProvider>(
         bae_vector::SHAPE_PROVIDER,
         Arc::new(bae_vector::render::ShapeProvider::new()),
@@ -248,6 +262,8 @@ pub(crate) struct Gui {
     pub dispatched: Vec<Invocation>,
     /// Document outcomes of model commands: `(id, outcome)`.
     pub outcomes: Vec<(String, String)>,
+    /// As the shell's.
+    step_notice: crate::ui::step_notice::StepNotice,
     /// The merge dialog's preview being worked out (as the shell's).
     merge_preview: Option<crate::collab::MergeJob>,
     /// Quit went through (the window would close).
@@ -259,6 +275,27 @@ pub(crate) struct Gui {
     pub prefs: Arc<bae_prefs::PrefsStore>,
     prefs_generation: u64,
     autosave: crate::autosave::AutoSave,
+}
+
+impl crate::script_commands::Host for Gui {
+    fn app(&self) -> &App {
+        &self.app
+    }
+    fn document(&self) -> &Document {
+        &self.doc
+    }
+    fn workspace(&mut self) -> &mut Workspace {
+        &mut self.workspace
+    }
+    fn run(&mut self, inv: &mut Invocation) -> (Outcome, serde_json::Value) {
+        self.doc.run_with_output(inv)
+    }
+    fn dispatch(&mut self, inv: Invocation) {
+        Gui::dispatch(self, inv);
+    }
+    fn later(&mut self, inv: Invocation) {
+        self.pending.push(inv);
+    }
 }
 
 impl Gui {
@@ -311,6 +348,7 @@ impl Gui {
             themed: false,
             dispatched: Vec::new(),
             outcomes: Vec::new(),
+            step_notice: Default::default(),
             merge_preview: None,
             quit: false,
             alerts: false,
@@ -353,20 +391,18 @@ impl Gui {
                 }
             }
         }
+        let events = ui.input(|i| i.focused.then(|| i.raw.events.clone()));
+        self.status.user_is_there(&events.unwrap_or_default());
         let invocations = self
             .workspace
             .ui(ui, &self.status, &self.doc, self.app.resources());
         self.pending.extend(invocations);
-        for inv in std::mem::take(&mut *self.sent.lock().unwrap()) {
+        let sent = std::mem::take(&mut *self.sent.lock().unwrap());
+        for inv in sent {
             // (Said at once: `dispatched` holds what the user's input ran.)
-            match inv.params["text"]
-                .as_str()
-                .filter(|_| inv.id == ids::NOTICE)
-            {
-                Some(text) => {
-                    self.status.say(text.to_owned());
-                }
-                None => self.pending.push(inv),
+            match inv.id == ids::NOTICE && inv.params["text"].is_string() {
+                true => self.notice(&inv.params),
+                false => self.pending.push(inv),
             }
         }
         let queue = self.app.resource::<bae_ui_motion::SharedRenderQueue>();
@@ -402,6 +438,14 @@ impl Gui {
         }
     }
 
+    /// Says a notice (`ids::NOTICE`) as the shell does, with what it offers.
+    fn notice(&mut self, params: &serde_json::Value) {
+        let text = params["text"].as_str().unwrap_or_default();
+        self.status.say(text.to_owned());
+        self.status.notice_action = crate::ui::NoticeAction::of(params);
+        self.status.notice_kept = params["stays"] == true;
+    }
+
     /// `shell::Shell::dispatch` without the window.
     pub fn dispatch(&mut self, inv: Invocation) {
         self.dispatched.push(inv.clone());
@@ -434,7 +478,9 @@ impl Gui {
                 .workspace
                 .show_settings(inv.params.get("page").and_then(|p| p.as_str())),
             id if files::is_file_command(id) => {
-                // As `Shell::dispatch`.
+                // As Shell::dispatch, completing the template read immediately.
+                let prefs = self.prefs.current();
+                let template = files::template_path(&prefs);
                 let Gui {
                     app,
                     doc,
@@ -444,14 +490,22 @@ impl Gui {
                 } = self;
                 let outcome = if self.alerts {
                     let mut asking = files::Asking::new(dialogs, &inv);
-                    let outcome =
-                        crate::view_state::run_file_command(app, doc, workspace, &mut asking, &inv);
+                    let outcome = crate::view_state::run_file_command(
+                        app,
+                        doc,
+                        workspace,
+                        &mut asking,
+                        &inv,
+                        template,
+                    );
                     for alert in asking.alerts(&inv) {
                         workspace.alert(alert);
                     }
                     outcome
                 } else {
-                    crate::view_state::run_file_command(app, doc, workspace, dialogs, &inv)
+                    crate::view_state::run_file_command(
+                        app, doc, workspace, dialogs, &inv, template,
+                    )
                 };
                 // As `Shell::start_read` and `finish_read`, read at once.
                 if let Some(files::FileOutcome::Read(path)) = outcome {
@@ -483,12 +537,17 @@ impl Gui {
                 }
             }
             ids::HELP => {}
-            ids::NOTICE => {
-                let text = inv.params["text"].as_str().unwrap_or_default();
-                self.status.say(text.to_owned());
-            }
+            ids::NOTICE => self.notice(&inv.params),
             // Sharing needs the shell's event loop to wake it; the document's
             // tests share projects through a folder.
+            bae_ui_motion::dialogs::retention::APPLY => {
+                if let Err(message) =
+                    crate::collab::apply_retention(&mut self.doc, self.app.resources())
+                {
+                    self.dialogs.errors.push(message);
+                }
+                crate::collab::publish_retention(&self.doc, self.app.resources(), false);
+            }
             id if crate::collab::is_command(id) => {}
             // As `Shell::run_version`.
             id if crate::collab::is_version_command(id) => {
@@ -527,16 +586,21 @@ impl Gui {
             _ => {
                 // As `Shell::dispatch`: a failure is explained in the status bar
                 // until the next change.
-                let outcome = match self.doc.run(&inv) {
+                let ran = match crate::script_commands::runs_script(&inv) {
+                    true => self.run_script(inv.params.clone(), false).0,
+                    false => self.doc.run(&inv),
+                };
+                let outcome = match ran {
                     Outcome::Changed => {
                         // What the step tells its author (a take-over, a
                         // hidden edit), else nothing.
                         let notes = self.doc.take_edit_notes();
-                        self.status.notice = crate::ui::edit_notice(
+                        let text = crate::ui::edit_notice(
                             &self.app.registry::<dyn bae_ui::Craft>(),
                             self.doc.stage(),
                             &notes,
                         );
+                        self.status.notice = self.step_notice.after(&inv, None).unwrap_or(text);
                         self.status.notice_action = crate::ui::edit_notice_action(
                             self.doc.stage(),
                             &notes,
@@ -553,7 +617,10 @@ impl Gui {
                     }
                     Outcome::ReadOnly => "read-only".to_owned(),
                     Outcome::Failed(error) => {
-                        self.status.notice = crate::ui::failure_notice(&error);
+                        self.workspace.import_failed(&inv, &error);
+                        let failure = Some(crate::ui::failure_notice(&error));
+                        let text = self.step_notice.after(&inv, failure);
+                        self.status.notice = text.unwrap_or_default();
                         self.status.notice_action = None;
                         format!("failed: {error}")
                     }
@@ -561,6 +628,16 @@ impl Gui {
                 self.outcomes.push((inv.id.clone(), outcome));
             }
         }
+    }
+
+    /// As `Shell::run_session_script`: `in_page` as an extension's page does it.
+    pub fn run_script(
+        &mut self,
+        params: serde_json::Value,
+        in_page: bool,
+    ) -> (Outcome, serde_json::Value) {
+        let inv = Invocation::with_params(bae_script::RUN_SCRIPT, params);
+        crate::script_commands::run(self, inv, in_page)
     }
 
     /// A native menu click on the contributed item `registry_id` (e.g.
@@ -828,7 +905,7 @@ pub(crate) fn native_menu(h: &mut Ui, registry_id: &str, clipboard: &str) -> boo
     let focused = h.ctx.text_edit_focused();
     let item = h.state().menu_item(registry_id);
     let id = item.invocation.id.clone();
-    let text = focused && menu::TEXT_EDIT_ACTIONS.contains(&id.as_str());
+    let text = focused && menu::field_takes(&id, false);
     // `AppMenu::sync` keeps these enabled while a text field has the keyboard.
     if !item.enabled && !text {
         return false;
@@ -843,7 +920,8 @@ pub(crate) fn native_menu(h: &mut Ui, registry_id: &str, clipboard: &str) -> boo
     if text {
         send(h, menu::text_edit_event(&id, || clipboard.to_owned()));
     } else {
-        h.state_mut().pending.push(item.invocation);
+        let inv = bae_ui_motion::menus::clicked(item.invocation, Some(&h.ctx));
+        h.state_mut().pending.push(inv);
     }
     true
 }
@@ -1239,7 +1317,7 @@ pub(crate) fn in_child_at(test: &str, env: &[(&str, &str)], cwd: Option<&Path>) 
     for (k, v) in env {
         command.env(k, v);
     }
-    let output = output_within(&mut command, std::time::Duration::from_secs(600));
+    let output = output_within(&mut command, child_limit());
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
@@ -1247,6 +1325,14 @@ pub(crate) fn in_child_at(test: &str, env: &[(&str, &str)], cwd: Option<&Path>) 
         "child test {test} failed:\n{stdout}\n{stderr}"
     );
     false
+}
+
+/// How long a child may take: ten minutes where eight threads run at once, longer in
+/// proportion on a smaller machine. (On GitHub's Intel Mac, four slow cores, the four
+/// parts of the menu's test needed more than ten.)
+fn child_limit() -> std::time::Duration {
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get() as u64);
+    std::time::Duration::from_secs(600 * 8 / threads.clamp(2, 8))
 }
 
 /// `Command::output` (stdin closed, output captured) that fails the test, and

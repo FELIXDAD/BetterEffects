@@ -20,25 +20,41 @@ bae-anim.workspace = true
 bae-ipc.workspace = true
 bae-model.workspace = true
 libloading.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+# DirectX 12 for the plug-ins that render with it (COM: windows-sys has none).
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D12",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Security",
+    "Win32_System_Threading",
+] }
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_GdiPlus",
     "Win32_Security",
     "Win32_System_Console",
+    "Win32_System_Diagnostics_Debug",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_Environment",
     "Win32_System_JobObjects",
     "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
     "Win32_System_StationsAndDesktops",
     "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+libc.workspace = true
 objc2.workspace = true
 objc2-metal = { workspace = true, features = [
     "MTLAllocation",
@@ -55,19 +71,66 @@ bae-aex.workspace = true
 bae-aex-host = { workspace = true, features = ["testing"] }
 bae-app.workspace = true
 bae-gpu.workspace = true
+bae-media.workspace = true
+bae-motion.workspace = true
 bae-plugin.workspace = true
 bae-render.workspace = true
+tempfile.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { workspace = true, features = ["Win32_Graphics_OpenGL"] }
+bae-platform.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]
 libc.workspace = true
 
 # Plug-ins for the tests.
 [[example]]
+name = "asks_for_more"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "takes_memory"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "asks_first"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "looks"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "sleeps"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "asks_facts"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "wants_scene"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "polls_abort"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "declares_directx"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "asks_for_suites"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "opens_windows"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "window_answers"
 crate-type = ["cdylib"]
 
 [[example]]
@@ -80,6 +143,36 @@ crate-type = ["cdylib"]
 
 [[example]]
 name = "talks"
+crate-type = ["cdylib"]
+
+# Asks its host for everything; run in AE and in BAE (`tools/aex-examiner`).
+[[example]]
+name = "examiner"
+path = "examples/examiner/lib.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "stays"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "scripts_at_start"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "aeio_reader"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "sampling_answers"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "port_answers"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "queue_state"
 crate-type = ["cdylib"]
 
 [lints]

@@ -145,10 +145,11 @@ fn find<'a>(
     } else if let Some(id) = bae_model::effect::param_id(attr) {
         // By its place among the effect's parameters (its layer is 0).
         let mn = string(on, "match_name")?;
-        let def = defs.of(on).def;
+        let definition = defs.of(on);
+        let (ours, def) = (definition.is_ours(), definition.def);
         let params = effects::plan(on, mn, def.as_deref()).ok()?;
         let i = params.iter().position(|p| p.id == id)?;
-        place.push((Some(i as u32 + 1), effects::param_name(mn, id)));
+        place.push((Some(i as u32 + 1), effects::param_name(mn, id, ours)));
     } else {
         let path = names::decode(attr)?;
         place.extend(path.into_iter().map(|s| (None, s.match_name)));
@@ -229,11 +230,11 @@ impl<'a> Index<'a> {
         let pair = |(w, h): (u16, u16)| [f64::from(w), f64::from(h), f64::from(h)];
         let source = reference(layer, "source").and_then(|p| self.trees.get(p));
         let source = source.map(|s| pair(size(s)));
-        let kind = string(layer, "kind").unwrap_or("solid");
-        let collapsed = flag(layer, "collapse_transformation", false);
-        let own = source.filter(|_| !bae_model::effect::effects_in_comp_space(kind, collapsed));
+        let own = source.filter(|_| !super::effects_in_comp_space(layer));
         Ok([
-            source.unwrap_or([1.; 3]),
+            source
+                .filter(|_| !self.shows_model(layer))
+                .unwrap_or([1.; 3]),
             match own {
                 Some(s) => s,
                 None => pair(size(comp)),
@@ -735,6 +736,7 @@ impl Index<'_> {
             base: 24_576,
             start: 0.,
             stretch: 100.,
+            preset: false,
         };
         let size = ([1.; 3], false);
         let none = |_: &str| None;

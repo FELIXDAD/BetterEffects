@@ -55,8 +55,9 @@
 | Save As ▸ Save As... | 21889025 | `file.save_as` |  | Ctrl+Shift+S | Cmd+Shift+S | B | ✅ |
 | Save As ▸ Save a Copy... | 21889026 | `file.save_a_copy` |  |  |  | B | ✅ |
 | Save As ▸ Save a Copy As XML... | 21889027 | `motion.file.save_a_copy_as_xml` |  |  |  | B | Ⓐ |
-| Save As ▸ Save a Copy As 25.x... | 21889028 | `motion.file.save_a_copy_as_25_x` |  |  |  | B | Ⓐ |
-| Save As ▸ Save a Copy As 24.x... | 21889029 | `motion.file.save_a_copy_as_24_x` |  |  |  | B | Ⓐ |
+| Save As ▸ Save a Copy As 25.x... | 21889028 | `file.save_a_copy` | `{"for":"25.x"}` |  |  | B | ◐ |
+| Save As ▸ Save a Copy As 24.x... | 21889029 | `file.save_a_copy` | `{"for":"24.x"}` |  |  | B | ◐ |
+| Save As ▸ Save a Copy As 23.x... | 4294967295 | `file.save_a_copy` | `{"for":"23.x"}` |  |  | B | ◐ |
 | Increment and Save | 131082 | `file.increment_and_save` |  | Ctrl+Alt+Shift+S | Cmd+Opt+Shift+S | B | ✅ |
 | Revert | 131083 | `file.revert` |  |  |  | B | ✅ |
 | Import ▸ File... | 9764865 | `motion.file.import_file` |  | Ctrl+I | Cmd+I | E | ✅ |
@@ -76,6 +77,7 @@
 | Export ▸ Lottie (.json)... | 4294967295 | `motion.file.export_lottie` |  |  |  | B | ✅ |
 | Export ▸ Frame as PDF (.pdf)... | 4294967295 | `motion.file.export_frame_pdf` |  |  |  | B | ✅ |
 | Export ▸ Frame as SVG (.svg)... | 4294967295 | `motion.file.export_frame_svg` |  |  |  | B | ✅ |
+| Import from After Effects... | 4294967295 | `app.import_from_ae` |  |  |  | B | ✅ |
 | Add Fonts from Adobe... | 131089 | `motion.file.add_fonts_from_adobe` |  |  |  | B | Ⓐ |
 | Adobe Dynamic Link ▸ New Premiere Sequence... | 12845057 | `motion.file.new_premiere_sequence` |  |  |  | B | Ⓐ |
 | Adobe Dynamic Link ▸ Import Premiere Sequence... | 12845058 | `motion.file.import_premiere_sequence` |  |  |  | B | ✅ |
@@ -132,6 +134,7 @@
 |---|---|---|---|---|---|---|---|
 | Undo | 196609 | `edit.undo` |  | Ctrl+Z | Cmd+Z | B | ✅ |
 | Redo | 196610 | `edit.redo` |  | Ctrl+Shift+Z | Cmd+Shift+Z | B | ✅ |
+| Quick Apply... | 4294967295 | `motion.edit.quick_apply` |  | Ctrl+Enter | Cmd+Enter | B | ✅ |
 | Cut | 196613 | `edit.cut` |  | Ctrl+X | Cmd+X | B | ✅ |
 | Copy | 196614 | `edit.copy` |  | Ctrl+C | Cmd+C | B | ✅ |
 | Copy with Property Links | 196615 | `motion.edit.copy_with_property_links` |  | Ctrl+Alt+C | Cmd+Opt+C | B | ✅ |
@@ -169,8 +172,8 @@
 | Label ▸ Edit Label Colors... | 16646166 | `motion.edit.edit_label_colors` |  |  |  | D | ✅ |
 | Select Keyframe Label Group ▸ On Selected Layers | 23592961 | `motion.edit.select_keyframe_label_group` | `{"scope":"selected_layers"}` |  |  | C | ✅ |
 | Select Keyframe Label Group ▸ On All Layers | 23592962 | `motion.edit.select_keyframe_label_group` | `{"scope":"all_layers"}` |  |  | C | ✅ |
-| Select Keyframe Label Group ▸ Visible Keyframes on Selected Layers | 23592964 | `motion.edit.select_keyframe_label_group` | `{"scope":"visible_selected_layers"}` |  |  | C | ◐ |
-| Select Keyframe Label Group ▸ Visible Keyframes on All Layers | 23592965 | `motion.edit.select_keyframe_label_group` | `{"scope":"visible_all_layers"}` |  |  | C | ◐ |
+| Select Keyframe Label Group ▸ Visible Keyframes on Selected Layers | 23592964 | `motion.edit.select_keyframe_label_group` | `{"scope":"visible_selected_layers"}` |  |  | C | ✅ |
+| Select Keyframe Label Group ▸ Visible Keyframes on All Layers | 23592965 | `motion.edit.select_keyframe_label_group` | `{"scope":"visible_all_layers"}` |  |  | C | ✅ |
 | Purge ▸ All Cache... | 11403265 | `motion.edit.purge` | `{"what":"all_caches"}` | Alt+Z | Opt+Z | B | ✅ |
 | Purge ▸ All Memory & Disk Cache... | 11403266 | `motion.edit.purge` | `{"what":"memory_and_disk_cache"}` |  |  | B | ✅ |
 | Purge ▸ All Memory | 11403267 | `motion.edit.purge` | `{"what":"all_memory"}` | Ctrl+Alt+PadSlash | Control+PadClear / Cmd+Opt+PadSlash | B | ✅ |
@@ -222,6 +225,8 @@
 | Save Frame As ▸ File... | 15335425 | `motion.comp.save_frame_as_file` |  | Ctrl+Alt+S | Cmd+Opt+S | B | ✅ |
 | Save Frame As ▸ Photoshop Layers... | 15335427 | `motion.comp.save_frame_as_photoshop_layers` |  |  |  | B | ✅ |
 | Save Frame As ▸ ProEXR... | 15335428 | `motion.comp.save_frame_as_proexr` |  |  |  | B | Ⓐ |
+| Keep Frame in Gallery | 4294967295 | `motion.comp.keep_frame` |  |  |  | B | ✅ |
+| Frame Gallery... | 4294967295 | `motion.comp.frame_gallery` |  |  |  | B | ✅ |
 | Pre-render... | 327695 | `motion.comp.pre_render` |  |  |  | B | ✅ |
 | Save Current Preview... | 327696 | `motion.comp.save_current_preview` |  | Ctrl+Pad0 / Ctrl+PadInsert | Control+Shift+C / Cmd+Pad0 / Cmd+PadInsert | B | ✅ |
 | Open in Essential Graphics | 327698 | `motion.comp.open_in_essential_graphics` |  |  |  | E | ✅ |
@@ -426,6 +431,7 @@
 | Light ▸ Create Environment Light Background Layer | 328990723 | `motion.layer.create_environment_light_background_layer` |  |  |  | B | ✅ |
 | Auto-trace... | 393250 | `motion.layer.auto_trace` |  |  |  | B | ✅ |
 | Pre-compose... | 393251 | `motion.layer.pre_compose` |  | Ctrl+Shift+C | Cmd+Shift+C | E | ✅ |
+| Un-precompose | 4294967295 | `motion.layer.unprecompose` |  |  |  | E | ✅ |
 | Scene Edit Detection... | 393252 | `motion.layer.scene_edit_detection` |  |  |  | B | ✅ |
 
 ### Effect
@@ -642,8 +648,8 @@
 | Render Queue | 524327 | `window.panel` | `{"id":"render_queue","toggle":true}` | Ctrl+Alt+0 | Cmd+Opt+0 | B | ✅ |
 | Footage | 524328 | `window.panel` | `{"id":"footage","toggle":true}` |  |  | E | ✅ |
 | Project | 524329 | `window.panel` | `{"id":"project","toggle":true}` | Ctrl+0 | Cmd+0 | B | ✅ |
-| Create Nulls From Paths.jsx（仅 Windows） | 524331 | `window.panel` | `{"id":"create_nulls_from_paths","toggle":true}` |  |  | B | ✅ |
-| VR Comp Editor.jsx（仅 Windows） | 524338 | `window.panel` | `{"id":"vr_comp_editor","toggle":true}` |  |  | B | ✅ |
+| Create Nulls From Paths.jsx | 524331 | `window.panel` | `{"id":"create_nulls_from_paths","toggle":true}` |  |  | B | ✅ |
+| VR Comp Editor.jsx | 524338 | `window.panel` | `{"id":"vr_comp_editor","toggle":true}` |  |  | B | ✅ |
 
 ### Help
 
@@ -723,7 +729,7 @@ AE 快捷键文件里不在主菜单上的命令（菜单上的命令见上表�
 | AE 命令 | BAE 动作 id | 参数 | Windows | macOS | 作用范围 | 负责 | 状态 |
 |---|---|---|---|---|---|---|---|
 | `AddLayerMarkerWithDialog` | `motion.timeline.add_marker_with_dialog` |  | Alt+PadMultiply | Opt+PadMultiply / Control+Opt+8 |  | C | ✅ |
-| `ClearMask` | `motion.layer.delete_mask_or_vertices` |  | Alt+Backspace / Alt+Delete | Opt+Backspace / Opt+Delete |  | A | ⏸ |
+| `ClearMask` | `motion.layer.delete_mask_or_vertices` |  | Alt+Backspace / Alt+Delete | Opt+Backspace / Opt+Delete | composition | A | ✅ |
 | `OpenSource`（由负责的 agent 绑定） | `motion.layer.open_source` |  | PadEnter / Enter | PadEnter / Enter |  | B | ✅ |
 | `PasteAlt` | `motion.edit.paste_at_current_time` |  | Ctrl+Alt+V | Cmd+Opt+V |  | B | ✅ |
 | `SelectNext` | `motion.layer.select_next` | `{"add":false}` | Ctrl+Down | Cmd+Down |  | B | ✅ |
@@ -957,7 +963,7 @@ AE 快捷键文件里不在主菜单上的命令（菜单上的命令见上表�
 | `ShowConsole` | `motion.window.console` |  | Ctrl+F12 | Cmd+F12 |  | B | ⏸ |
 | `ShowDebugMonitor` | `motion.window.debug_monitor` |  | Ctrl+Shift+9 | Cmd+Shift+9 |  | B | Ⓐ |
 | `TestHostPlugin` | `motion.help.test_host_plugin` |  | Ctrl+Shift+F12 | Cmd+Shift+F12 |  | B | Ⓐ |
-| `ToggleTransmit` | `motion.view.mercury_transmit` |  | PadSlash | PadSlash / Control+Shift+/ |  | B | Ⓐ |
+| `ToggleTransmit` | `motion.view.mercury_transmit` |  | PadSlash | PadSlash / Control+Shift+/ |  | B | ◐ |
 | `WriteStringFile` | `motion.help.write_string_file` |  |  | Control+Cmd+Opt+Shift+S |  | B | Ⓐ |
 
 ### `CEggAppTool`
@@ -1081,7 +1087,7 @@ AE 快捷键文件里不在主菜单上的命令（菜单上的命令见上表�
 
 | AE 命令 | BAE 动作 id | 参数 | Windows | macOS | 作用范围 | 负责 | 状态 |
 |---|---|---|---|---|---|---|---|
-| `ClearMask` | `motion.layer.delete_mask_or_vertices` |  | Alt+Backspace / Alt+Delete | Opt+Backspace / Opt+Delete | layer | A | ⏸ |
+| `ClearMask` | `motion.layer.delete_mask_or_vertices` |  | Alt+Backspace / Alt+Delete | Opt+Backspace / Opt+Delete | layer | A | ✅ |
 | `OpenComp` | `motion.panel.toggle_viewer_timeline` |  | \\ | \\ | layer | B | ✅ |
 | `TimeSetIn` | `motion.move_in` |  | [ | [ | layer | B | ✅ |
 | `TimeSetOut` | `motion.move_out` |  | ] | ] | layer | B | ✅ |

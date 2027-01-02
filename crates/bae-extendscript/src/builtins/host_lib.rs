@@ -1,8 +1,8 @@
 //! What BAE's own host code (the AE object model written in JavaScript)
 //! uses beyond AE's ExtendScript: Map, Set, JSON, `globalThis`, ES5's
 //! `Object.defineProperty` and array methods, and `__lib.indexed` (1-based
-//! collections). Only code compiled as host code sees them (its property
-//! and global lookups fall back to these when nothing else has the name),
+//! collections). Host code prefers its own globals and constructor methods.
+//! Other methods are fallbacks when the receiver has no such member,
 //! so a user script still finds `typeof Map` and `typeof [].map`
 //! undefined, as in AE.
 
@@ -17,13 +17,104 @@ use crate::vm::{ErrorKind, MAX_NESTED, NativeCall, NativeFn, Vm};
 /// (constructors for statics, prototypes for methods).
 #[derive(Default)]
 pub struct HostLib {
-    pub globals: HashMap<Atom, Value>,
+    /// (Five of them: looked through faster than hashed.)
+    globals: Vec<(Atom, Value)>,
     pub members: HashMap<(Obj, Atom), Value>,
+    /// Who is asked for what the objects with this prototype do not have (`__lib.missing`): so
+    /// few that looking for one costs a script's other objects nothing.
+    pub asked: Vec<(Obj, Value)>,
+    identities: Vec<Identity>,
+}
+
+struct Identity {
+    prototype: Value,
+    member: Key,
+    path: Key,
+    parent: Option<Key>,
 }
 
 impl HostLib {
+    /// The global `name` of the library: host code reads these before the script's own of the
+    /// same name (many bring a `JSON` or `Map`, not all of them whole).
+    pub fn global(&self, name: Atom) -> Option<&Value> {
+        let mut all = self.globals.iter();
+        all.find(|(n, _)| *n == name).map(|(_, v)| v)
+    }
+
+    // A few host classes return a fresh wrapper at every lookup. Compare
+    // their own data slots, never getters, names in the UI or host queries.
+    pub fn same_reference(&self, vm: &Vm, mut x: Obj, mut y: Obj) -> bool {
+        fn field(o: &Object, key: Key) -> Option<&Value> {
+            o.props
+                .get(key)
+                .filter(|p| p.flags & ACCESSOR == 0)
+                .map(|p| &p.value)
+                .filter(|v| !matches!(v, Value::Undefined | Value::Null | Value::Hole))
+        }
+        // An effect may serve fresh wrappers sharing one parameter record.
+        // Look through that one indirection, without walking user prototypes.
+        fn record(vm: &Vm, object: Obj) -> &Object {
+            let view = vm.heap.get(object);
+            if let Some(proto) = view.proto
+                && proto != vm.realm.object_proto
+                && !vm.heap.get(proto).registered
+            {
+                return vm.heap.get(proto);
+            }
+            view
+        }
+        // A script can form a cycle by writing a private field.
+        for _ in 0..MAX_NESTED {
+            let (left, right) = (record(vm, x), record(vm, y));
+            let Some(proto) = left.proto else {
+                return false;
+            };
+            if left.proto != right.proto || !vm.heap.get(proto).registered {
+                return false;
+            }
+            let Some(rule) = self
+                .identities
+                .iter()
+                .find(|r| r.prototype.as_object() == Some(proto))
+            else {
+                return false;
+            };
+            let (Some(a), Some(b)) = (field(left, rule.member), field(right, rule.member)) else {
+                return false;
+            };
+            if !vm.strict_equals(a, b) {
+                return false;
+            }
+            match (field(left, rule.path), field(right, rule.path)) {
+                (Some(a), Some(b)) => return vm.strict_equals(a, b),
+                (None, None) => {}
+                _ => return false,
+            }
+            // A fixed group has no path. Its member ID is local to its parent.
+            let Some(key) = rule.parent else {
+                return false;
+            };
+            let (Some(Value::Object(a)), Some(Value::Object(b))) =
+                (field(left, key), field(right, key))
+            else {
+                return false;
+            };
+            if a == b {
+                return true;
+            }
+            (x, y) = (*a, *b);
+        }
+        false
+    }
+
     pub fn values(&self) -> impl Iterator<Item = &Value> {
-        self.globals.values().chain(self.members.values())
+        let asked = self.asked.iter().map(|(_, f)| f);
+        self.globals
+            .iter()
+            .map(|(_, v)| v)
+            .chain(self.members.values())
+            .chain(asked)
+            .chain(self.identities.iter().map(|r| &r.prototype))
     }
 }
 
@@ -35,7 +126,7 @@ fn hidden(vm: &mut Vm, owner: Obj, name: &str, length: u32, f: NativeFn) {
 
 fn hidden_global(vm: &mut Vm, name: &str, v: Value) {
     let a = vm.atoms.intern_str(name);
-    vm.host_lib.globals.insert(a, v);
+    vm.host_lib.globals.push((a, v));
 }
 
 pub fn install(vm: &mut Vm) {
@@ -58,6 +149,71 @@ pub fn install(vm: &mut Vm) {
             Kind::Indexed(c.arg(1)),
         ));
         Ok(Value::Object(o))
+    });
+    // Who is asked for what the objects with this prototype do not have: `f(object, name)`.
+    method(vm, lib, "missing", 2, |vm, c| {
+        let Value::Object(prototype) = c.arg(0) else {
+            return vm.throw(ErrorKind::Type, "missing needs an object and a function");
+        };
+        vm.host_lib.asked.push((prototype, c.arg(1)));
+        vm.heap.get_mut(prototype).registered = true;
+        Ok(Value::Undefined)
+    });
+    // More host code, when a script asks for what is in it.
+    method(vm, lib, "run", 1, |vm, c| {
+        let source = vm.to_str(&c.arg(0))?.to_rust();
+        let code = crate::parser::parse_host(&source).map_err(|e| e.message);
+        let code = code.and_then(|script| {
+            crate::compile::compile_script(&script, &mut vm.atoms).map_err(|e| e.message)
+        });
+        match code {
+            Ok(code) => vm.run_script(code),
+            Err(e) => vm.throw(ErrorKind::Syntax, &e),
+        }
+    });
+    // Host prototypes include non-enumerable accessors. Retirement must
+    // cover these too, without invoking any getter or exposing new JS APIs.
+    method(vm, lib, "memberNames", 1, |vm, c| {
+        let o = vm.to_object(&c.arg(0))?;
+        let keys = vm
+            .heap
+            .get(o)
+            .props
+            .iter()
+            .map(|(k, _)| vm.key_value(k))
+            .collect();
+        Ok(Value::Object(vm.new_array(keys)))
+    });
+    // What scripts are told the class is of the objects with this prototype.
+    method(vm, lib, "named", 2, |vm, c| {
+        let (Value::Object(prototype), Value::String(name)) = (c.arg(0), c.arg(1)) else {
+            return vm.throw(ErrorKind::Type, "named needs an object and a name");
+        };
+        let class = vm.names.class;
+        vm.host_lib
+            .members
+            .insert((prototype, class), Value::String(name));
+        vm.heap.get_mut(prototype).registered = true;
+        Ok(Value::Undefined)
+    });
+    method(vm, lib, "identity", 4, |vm, c| {
+        let member = vm.to_key(&c.arg(1))?;
+        let path = vm.to_key(&c.arg(2))?;
+        let parent = if c.arg(3).is_undefined() {
+            None
+        } else {
+            Some(vm.to_key(&c.arg(3))?)
+        };
+        if let Value::Object(proto) = c.arg(0) {
+            vm.heap.get_mut(proto).host_reference = true;
+        }
+        vm.host_lib.identities.push(Identity {
+            prototype: c.arg(0),
+            member,
+            path,
+            parent,
+        });
+        Ok(Value::Undefined)
     });
     hidden_global(vm, "__lib", Value::Object(lib));
 
@@ -181,9 +337,7 @@ pub fn install(vm: &mut Vm) {
             Value::Null => None,
             _ => return vm.throw(ErrorKind::Type, "Object.create needs an object or null"),
         };
-        let o = vm
-            .heap
-            .alloc(Object::new(proto, Class::Object, Kind::Ordinary));
+        let o = vm.with_prototype(proto);
         if let Value::Object(props) = c.arg(1) {
             for k in vm.enumerable_own_keys(props) {
                 let key = vm.to_key(&k)?;
@@ -797,6 +951,13 @@ fn write_json(
                 Kind::Boolean(b) => {
                     let b = *b;
                     return stringify(vm, &Value::Bool(b), out, seen);
+                }
+                Kind::Date(ms) => {
+                    match crate::date::json(*ms) {
+                        Some(s) => quote(&s.encode_utf16().collect::<Vec<_>>(), out),
+                        None => out.extend("null".encode_utf16()),
+                    }
+                    return Ok(true);
                 }
                 _ => {}
             }

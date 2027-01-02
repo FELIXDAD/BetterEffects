@@ -10,6 +10,12 @@ use std::sync::{
 };
 
 static COUNT: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static FAIL_NEXT_LOG_OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 pub fn test_file_operations() -> u64 {
     COUNT.load(Ordering::Relaxed)
 }
@@ -121,6 +127,10 @@ impl File {
     }
     pub(super) fn open_uncached(p: &Path) -> io::Result<Self> {
         delay();
+        #[cfg(test)]
+        if FAIL_NEXT_LOG_OPEN.replace(false) {
+            return Err(io::ErrorKind::NetworkUnreachable.into());
+        }
         let guard = Reader::open(p);
         bae_model::durable::open_uncached(p).map(|f| Self {
             inner: f,
@@ -149,14 +159,24 @@ impl std::ops::Deref for File {
         &self.inner
     }
 }
+#[cfg(test)]
+thread_local! {
+    pub(super) static READ_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 impl Read for File {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         delay();
-        self.inner.read(buf)
+        let n = self.inner.read(buf)?;
+        #[cfg(test)]
+        READ_BYTES.set(READ_BYTES.get() + n);
+        Ok(n)
     }
     fn read_to_end(&mut self, buf: &mut Vec<u8>) -> io::Result<usize> {
         delay();
-        self.inner.read_to_end(buf)
+        let n = self.inner.read_to_end(buf)?;
+        #[cfg(test)]
+        READ_BYTES.set(READ_BYTES.get() + n);
+        Ok(n)
     }
 }
 impl Write for File {

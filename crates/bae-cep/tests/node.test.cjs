@@ -17,14 +17,25 @@ function page(platform, root, web = {}) {
     send(body) {
       const args = JSON.parse(body);
       let result = { err: 3 };
-      if (this.url.endsWith("/util/env")) result = { err: 0, data: {} };
+      if (this.url.endsWith("/util/hash")) {
+        const digest = require("node:crypto").createHash(args.alg).update(Buffer.from(args.data, "base64"));
+        result = { err: 0, data: digest.digest("base64") };
+      }
+      if (this.url.endsWith("/util/env")) result = { err: 0, data: web.variables || {} };
+      if (web.program && this.url.includes("/process/")) result = web.program(this.url.split("/").pop(), args);
       if (this.url.endsWith("/util/zlib")) {
         const zlib = require("node:zlib");
         result = { data: zlib[args.op + "Sync"](Buffer.from(args.data, "base64")).toString("base64") };
       }
       if (this.url.endsWith("/net/lookup")) result = { data: [{ address: "127.0.0.1", family: 4 }] };
+      else if (this.url.includes("/net/") && web.net) result = web.net(this.url.split("/").pop(), args);
       if (this.url.includes("/files/")) result = web.files(this.url.split("/").pop(), args);
       if (this.url.includes("/fd/")) result = web.fdRequest(this.url.split("/").pop(), args);
+      const text = web.reads && web.reads[args.path];
+      if (text !== undefined && this.url.endsWith("/fs/stat")) result = { err: 0, data: { isFile: true } };
+      if (text !== undefined && this.url.endsWith("/fs/readFile")) {
+        result = { err: 0, data: args.encoding === "Base64" ? Buffer.from(text).toString("base64") : text };
+      }
       if (args.path === chunk) {
         if (this.url.endsWith("/fs/stat")) result = { err: 0, data: { isFile: true } };
         if (this.url.endsWith("/fs/readFile")) {
@@ -41,9 +52,126 @@ function page(platform, root, web = {}) {
     TextEncoder, TextDecoder, URL, URLSearchParams, queueMicrotask, performance, btoa, atob, AbortController, ...web,
   };
   ctx.window = ctx;
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src/node.js"), "utf8"), ctx);
+  for (const file of ["node.js", "node_more.js"]) {
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src", file), "utf8"), ctx);
+  }
+  ctx.require.window = ctx;
   return ctx.require;
 }
+
+test("a server is closed once the last who connected has gone, as in Node", async () => {
+  const asked = [], net = op => { asked.push(op); return op === "listen" ? { id: 1, local: { address: "127.0.0.1", port: 9 } } : {}; };
+  const load = page("darwin", "/panel", { net }), said = [], turn = () => new Promise(done => setTimeout(done, 5));
+  const server = load("net").createServer(peer => peer.on("data", () => {}).on("close", () => said.push("the peer")));
+  server.listen(9);
+  load.window.__baeSocket({ id: 1, socket: { id: 2, local: {}, peer: {} } });
+  await turn();
+  server.getConnections((error, count) => said.push(count));
+  server.close(() => said.push("closed"));
+  await turn();
+  assert.deepEqual(said, [1]);
+  load.window.__baeSocket({ id: 2, end: true });
+  await turn();
+  assert.deepEqual(said, [1, "the peer", "closed"]);
+  // Nobody there: at once.
+  const other = load("net").createServer();
+  other.listen(9); other.close(() => said.push("the other"));
+  await turn();
+  assert.equal(said.at(-1), "the other");
+});
+
+// A bundler's page calls its own things what it likes, `ipc`, `process`, `global`: a name of ours that it could not take
+// ended its script ("Cannot assign to read only property", "has already been declared").
+test("a page may take every name BAE puts into it, and BAE's own go on", () => {
+  const files = { "/panel/a.txt": "text", "/panel/m.js": "module.exports = [typeof process, typeof Buffer, typeof require, require('path').sep, Buffer.from('ab').toString('hex')];" };
+  class Request {
+    open(method, url) { this.url = url; }
+    setRequestHeader() {}
+    send(body) {
+      const args = JSON.parse(body || "{}"), text = files[args.path];
+      let result = { err: 3 };
+      if (text !== undefined && this.url.endsWith("/fs/stat")) result = { err: 0, data: { isFile: true } };
+      if (text !== undefined && this.url.endsWith("/fs/readFile")) result = { err: 0, data: /base64/i.test(args.encoding) ? Buffer.from(text).toString("base64") : text };
+      this.status = 200;
+      this.responseText = JSON.stringify(result);
+    }
+  }
+  const ctx = {
+    BAE_CONSTANTS: { platform: "darwin", cwd: "/panel", extensionFolder: "/panel", pageFolder: "/panel", pageFile: "/panel/index.html", extensionId: "a", extensions: [], hostOrigin: "" },
+    XMLHttpRequest: Request, setTimeout, clearTimeout, setInterval, clearInterval, TextEncoder, TextDecoder, URL, URLSearchParams, queueMicrotask,
+    performance, btoa, atob, AbortController, fetch() {}, addEventListener() {}, localStorage: {}, navigator: {},
+    document: { addEventListener() {}, createElement: () => ({ style: {} }) }, location: { href: "file:///panel/index.html", protocol: "file:" },
+  };
+  ctx.window = ctx;
+  const before = new Set(Object.getOwnPropertyNames(ctx));
+  for (const file of ["bridge.js", "cep.js", "node.js", "node_more.js"]) vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src", file), "utf8"), ctx);
+  const ours = Object.getOwnPropertyNames(ctx).filter(name => !before.has(name));
+  assert.deepEqual([...ours].sort(), ["Buffer", "__adobe_cep__", "__baeSocket", "__bae_cep", "__dirname", "__filename", "cep", "cep_node", "clearImmediate",
+    "global", "module", "process", "require", "setImmediate"]);
+  for (const name of ours) {
+    const how = Object.getOwnPropertyDescriptor(ctx, name);
+    assert.ok(how.configurable && how.writable, name);
+  }
+  const load = ctx.require, taken = ours.filter(name => !name.startsWith("__bae") && name !== "__adobe_cep__");
+  vm.runInNewContext(`"use strict"; for (const name of ${JSON.stringify(taken)}) window[name] = "mine";`, ctx);
+  vm.runInNewContext(taken.map(name => `const ${name} = "the page's";`).join("\n"), ctx);
+  assert.deepEqual([...load("/panel/m.js")], ["object", "function", "function", "/", "6162"]);
+  assert.equal(load("fs").readFileSync("/panel/a.txt", "utf8"), "text");
+  assert.equal(ctx.process, "mine");
+});
+
+// AE 26.2.1's answers.
+test("what a panel sends another arrives as what it says", () => {
+  class Request { open() {} setRequestHeader() {} send() {} }
+  const ctx = { BAE_CONSTANTS: { extensionId: "a", extensions: [], hostEnvironment: "{}" }, XMLHttpRequest: Request, console, addEventListener() {}, setTimeout, clearTimeout,
+    document: { addEventListener() {}, createElement: () => ({ style: {} }) }, location: { href: "file:///panel/index.html", protocol: "file:" }, navigator: {} };
+  ctx.window = ctx;
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src/bridge.js"), "utf8"), ctx);
+  const got = [];
+  ctx.__adobe_cep__.addEventListener("t", e => got.push(typeof e.data + " " + (typeof e.data === "string" ? e.data : JSON.stringify(e.data))));
+  for (const data of ['{"a":1}', "[1,2]", "5", "true", '"q"', "null", "plain", "{bad", "", "{a:1}", "undefined", "1e3", "<x/>"]) ctx.__bae_cep.dispatch({ type: "t", data });
+  assert.deepEqual(got, ['object {"a":1}', "object [1,2]", "number 5", "boolean true", "string q", "object null", "string plain", "string {bad", "string ", "string {a:1}", "string undefined", "number 1000", "string <x/>"]);
+});
+
+// What Node 17.7.2 says of the same.
+test("a module's timers are Node's, and the page can stop them", async () => {
+  const number = set => (...args) => +set(...args);
+  const file = "/panel/lib/timers.js", source = `
+    const said = [], timers = require("timers");
+    const once = setTimeout(function (a) { said.push(["ran", a, this === once, once._destroyed]); }, 5, "x");
+    said.push(once.constructor.name, once.hasRef(), once.unref() === once, once.hasRef(), once.ref() === once, typeof +once,
+      once._idleTimeout, once._repeat, once._destroyed, once.refresh() === once);
+    let turns = 0;
+    const often = setInterval(() => { if (++turns === 2) clearInterval(often); }, 1);
+    said.push(often._repeat);
+    const never = () => said.push("never");
+    const a = setTimeout(never, 5); said.push(a.close() === a, a._destroyed, a.hasRef(), a.refresh() === a);
+    const b = setTimeout(never, 5); clearTimeout(+b);
+    const c = setTimeout(never, 5); clearInterval(String(+c));
+    [undefined, null, {}, "x"].forEach(clearTimeout); clearImmediate(); clearImmediate(null);
+    const soon = setImmediate(x => said.push(["soon", x]), 7);
+    said.push(soon.constructor.name, soon.hasRef(), soon.unref() === soon, soon.hasRef(), typeof +soon, soon.refresh, soon.close);
+    const not = setImmediate(never); clearImmediate(not); said.push(not._destroyed);
+    for (const call of [() => setTimeout("x", 1), () => setInterval(), () => setImmediate(5)]) {
+      try { call(); } catch (error) { said.push([error.name, error.code, error.message].join(" ")); }
+    }
+    let again = 0;
+    const more = setTimeout(() => { if (++again < 3) more.refresh(); }, 2);
+    module.exports = { said, end: () => [turns, again, often._destroyed], late: setTimeout(never, 20), later: call => setTimeout(call, 1) };`;
+  const web = { reads: { [file]: source }, setTimeout: number(setTimeout), setInterval: number(setInterval), clearTimeout, clearInterval };
+  const load = page("darwin", "/panel", web), { said, end, late, later } = load(file);
+  clearTimeout(+late);
+  await new Promise(done => setTimeout(done, 80));
+  const bad = "TypeError ERR_INVALID_CALLBACK Callback must be a function. Received ";
+  const all = [...said], ran = all.filter(Array.isArray).map(one => JSON.stringify(one)).sort();
+  assert.deepEqual(ran, ['["ran","x",true,false]', '["soon",7]']);
+  assert.deepEqual(all.filter(one => !Array.isArray(one)), ["Timeout", true, true, false, true, "number", 5, null, false, true, 1,
+    true, true, true, true, "Immediate", true, true, false, "number", undefined, undefined, true, bad + "'x'", bad + "undefined", bad + "5"]);
+  assert.deepEqual([...end()], [2, 3, true]);
+  // Who puts other timers in their place gets the module's, too.
+  load.window.setTimeout = call => ["watched", typeof call];
+  assert.deepEqual([...later(() => 1)], ["watched", "function"]);
+});
 
 for (const [platform, root] of [["win32", "C:\\测试\\CEP"], ["darwin", "/测试/CEP"]]) {
   test(platform + " loads bundled relative modules and distinguishes missing APIs from missing files", () => {
@@ -71,7 +199,7 @@ for (const [platform, root] of [["win32", "C:\\测试\\CEP"], ["darwin", "/测�
 test("import checks are inert and unsupported operations fail at call time", async () => {
   const load = page("win32", "C:\\CEP");
   for (const [name, method] of [["dgram", "createSocket"], ["cluster", "fork"], ["https", "createServer"],
-                                ["worker_threads", "Worker"], ["vm", "runInNewContext"]]) {
+                                ["worker_threads", "Worker"], ["vm", "measureMemory"]]) {
     const mod = load(name);
     assert.equal(await Promise.resolve(mod), mod);
     assert.equal(load("node:" + name), mod);
@@ -90,6 +218,38 @@ test("import checks are inert and unsupported operations fail at call time", asy
   assert.equal(load("vm").runInThisContext("20 + 22"), 42);
   assert.equal(load("perf_hooks").performance, performance);
   assert.ok(load("module").builtinModules.includes("v8"));
+});
+
+test("a panel can check raw bytes and UTF-8 text including BOM and CRLF", async () => {
+  const root = "c:\\测试 扩展\\CEP", file = root + "\\清单 1.json";
+  const text = '\uFEFF{"title":"面板"}\r\n', bytes = Buffer.from(text);
+  const script = root + "\\模块 1.js";
+  const load = page("win32", root, { reads: { [file]: text, [script]: "\uFEFFmodule.exports = 42;\r\n" } });
+  const lib = load("fs"), crypto = load("crypto"), url = load("url").pathToFileURL(file);
+  assert.equal(load("url").fileURLToPath(url), file);
+  const raw = lib.readFileSync(url);
+  assert.equal(raw.toString("base64"), bytes.toString("base64"));
+  const decoded = await lib.promises.readFile(file, "utf8");
+  const decoder = new (load("string_decoder").StringDecoder)("utf8");
+  const split = decoder.write(raw.subarray(0, 1)) + decoder.write(raw.subarray(1, 2)) + decoder.end(raw.subarray(2));
+  assert.deepEqual([raw.toString(), decoded, split], [text, text, text]);
+  // Only the module loader strips a BOM. Parsing the file directly still fails.
+  assert.throws(() => JSON.parse(lib.readFileSync(file)), SyntaxError);
+  assert.throws(() => JSON.parse(lib.readFileSync(file, "utf8")), SyntaxError);
+  assert.equal(load(script), 42);
+  assert.equal(load(file).title, "面板");
+  for (const algorithm of ["md5", "sha1", "sha256"]) {
+    const expected = require("node:crypto").createHash(algorithm).update(bytes).digest("hex");
+    const hash = () => crypto.createHash(algorithm);
+    assert.equal(hash().update(raw).digest("hex"), expected);
+    assert.equal(hash().update(decoded).digest("hex"), expected);
+    assert.equal(hash().update(raw.subarray(0, 1)).update(raw.subarray(1)).digest("hex"), expected);
+    const stream = hash().setEncoding("hex");
+    const finished = new Promise((resolve, reject) => stream.on("finish", resolve).on("error", reject));
+    load("stream").Readable.from([raw.subarray(0, 2), raw.subarray(2)]).pipe(stream);
+    await finished;
+    assert.equal(stream.read(), expected);
+  }
 });
 
 test("streams decode UTF-8 across input boundaries and split CRLF once", async () => {
@@ -151,11 +311,19 @@ test("address classification, async lookup and HTTP responses", async () => {
   assert.equal(result, "ok");
 });
 
+// What bridge.js posts goes to `posted`.
+function transport(posted = []) {
+  return class {
+    open() {}
+    send(text) { posted.push(JSON.parse(text)); }
+  };
+}
+
 test("suite listeners receive matching messages, never a callback on registration", async () => {
   const posted = [];
   function panel(id) {
     const ctx = { BAE_CONSTANTS: { extensionId: id }, setTimeout,
-      document: { addEventListener() {} }, addEventListener() {}, ipc: { postMessage: text => posted.push(JSON.parse(text)) } };
+      document: { addEventListener() {} }, addEventListener() {}, XMLHttpRequest: transport(posted) };
     ctx.window = ctx;
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src/bridge.js"), "utf8"), ctx);
     return ctx;
@@ -195,6 +363,8 @@ test("descriptors preserve flags, buffers, offsets and closed-handle errors", as
   const lib = load("fs");
   const handle = await load("fs/promises").open("中文.bin", "wx+");
   assert.equal(handle.fd, 3);
+  // The first thing: what the page before left open is closed.
+  assert.equal(calls.shift()[0], "reset");
   assert.deepEqual(calls[0][1], { path: "C:\\CEP\\中文.bin", mode: 0o666, read: true, write: true, create: true,
     append: false, truncate: true, exclusive: true });
   const buffer = load("buffer").Buffer.from("[...]");
@@ -327,7 +497,7 @@ test("a folder that is watched says what became of its files", async t => {
 });
 
 test("window visibility is local and updated before host callbacks", () => {
-  const ctx = { BAE_CONSTANTS: { visible: false }, document: { addEventListener() {} }, addEventListener() {} };
+  const ctx = { BAE_CONSTANTS: { visible: false }, document: { addEventListener() {} }, addEventListener() {}, XMLHttpRequest: transport() };
   ctx.window = ctx;
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src/bridge.js"), "utf8"), ctx);
   const api = ctx.__adobe_cep__;
@@ -337,6 +507,45 @@ test("window visibility is local and updated before host callbacks", () => {
   ctx.__bae_cep.hostEvent(type, "CSXS", true);
   ctx.__bae_cep.hostEvent(type, "CSXS", false);
   assert.deepEqual(values, ["false", "true", "false"]);
+});
+
+test("Windows' environment has names in any case", () => {
+  const variables = { Path: "C:\\Windows", COMSPEC: "C:\\cmd.exe" };
+  const { env } = page("win32", "C:\\CEP", { variables })("process");
+  assert.deepEqual([env.PATH, env.ComSpec, env.none, "path" in env, "none" in env], ["C:\\Windows", "C:\\cmd.exe", undefined, true, false]);
+  env.path = 7;
+  delete env.comspec;
+  assert.deepEqual(Object.assign({}, env), { Path: "7" });
+  assert.equal(page("darwin", "/CEP", { variables })("process").env.PATH, undefined);
+});
+
+test("a program that leaves another behind has ended, and one stopped after a time is not waited for", async () => {
+  const told = {}, asked = [];
+  const on = kind => (pid, callback) => { told[kind] = callback; };
+  const web = {
+    program: (op, args) => { asked.push([op, args.signal]); return { err: 0, data: 5 }; },
+    cep: { process: { stdout: on("stdout"), stderr: on("stderr"), onquit: on("quit") } },
+    __bae_cep: { processClosed: on("closed") },
+  };
+  const cp = page("win32", "C:\\CEP", web)("child_process"), text = t => Buffer.from(t).toString("base64");
+  const seen = [], child = cp.spawn("a");
+  child.on("exit", (code, signal) => seen.push(["exit", code, signal])).on("close", code => seen.push(["close", code]));
+  child.stdout.on("data", data => seen.push(data.toString()));
+  told.quit({ code: 3, signal: null, open: true });
+  told.stdout(text("more"));
+  await new Promise(done => setTimeout(done, 5));
+  assert.deepEqual(seen, [["exit", 3, null], "more"]);
+  told.closed();
+  await new Promise(done => setTimeout(done, 5));
+  assert.deepEqual(seen.pop(), ["close", 3]);
+
+  // Windows says 1 of one that was ended.
+  const answer = new Promise(resolve => cp.exec("ping", { timeout: 5 }, (error, out) => resolve([error.killed, error.signal, error.code, out])));
+  told.stdout(text("one"));
+  await new Promise(done => setTimeout(done, 20));
+  assert.deepEqual(asked.at(-1), ["signal", 15]);
+  told.quit({ code: 1, signal: null, open: true });
+  assert.deepEqual(await answer, [true, "SIGTERM", null, "one"]);
 });
 
 test("domains route emitter errors and intercept callback failures locally", () => {
@@ -384,7 +593,7 @@ test("readline promises reads a line and reports a closed interface", async () =
 
 test("Vulcan reports the local endpoint and responds to unavailable application queries", () => {
   const ctx = { BAE_CONSTANTS: { hostEnvironment: JSON.stringify({ appId: "AEFT", appVersion: "26.2.0", appLocale: "en_US" }),
-    execPath: "/app/bae" }, document: { addEventListener() {} }, addEventListener() {} };
+    execPath: "/app/bae" }, document: { addEventListener() {} }, addEventListener() {}, XMLHttpRequest: transport() };
   ctx.window = ctx;
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src/bridge.js"), "utf8"), ctx);
   const sync = ctx.__adobe_cep__.invokeSync;
@@ -447,6 +656,54 @@ test("path variants preserve drive roots, UNC shares and POSIX literals on both 
   }
 });
 
+test("CEP text skips one BOM while Base64 and Node keep the bytes", () => {
+  const file = "/panel/清单 1.json", text = '\ufeff\ufeff{"v":"你好"}\r\n';
+  const load = page("darwin", "/panel", {
+    reads: { [file]: text }, location: { href: "file:///panel/index.html" }, __bae_cep: {},
+    document: { addEventListener() {} }, fetch() {}, addEventListener() {},
+  });
+  const ctx = load.window;
+  ctx.BAE_CONSTANTS.hostOrigin = "bae-cep://localhost/own";
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src/cep.js"), "utf8"), ctx);
+  const cep = ctx.cep;
+  assert.equal(cep.fs.readFile(file).data, text.slice(1));
+  assert.equal(cep.fs.readFile(file, cep.encoding.UTF8).data, text.slice(1));
+  assert.equal(cep.fs.readFile(file, cep.encoding.Base64).data, Buffer.from(text).toString("base64"));
+  assert.equal(load("fs").readFileSync(file, "utf8"), text);
+  assert.equal(cep.fs.readFile("/missing").err, 3);
+});
+
+test("local CSP page URLs map only this bundle to native paths", () => {
+  for (const [platform, root, origin] of [
+    ["win32", "c:\\测试 扩展\\自查 1", "http://bae-cep.localhost/own"],
+    ["darwin", "/测试 扩展/自查 1", "bae-cep://localhost/own"],
+  ]) {
+    const native = platform === "win32" ? path.win32 : path.posix;
+    const rel = "网页 1/图 #1%20.html";
+    const file = native.join(root, rel);
+    const load = page(platform, root, { reads: { [file]: "body" } });
+    load.window.BAE_CONSTANTS.hostOrigin = origin;
+    const url = load("url");
+    const pageUrl = new URL(origin + "/" + rel.split("/").map(encodeURIComponent).join("/") + "?x=1#id");
+    assert.equal(url.fileURLToPath(pageUrl.href), file);
+    assert.equal(url.fileURLToPath(pageUrl), file);
+    assert.equal(load("fs").readFileSync(pageUrl, "utf8"), "body");
+    assert.equal(url.fileURLToPath(new URL("../data%201.json", pageUrl)), native.join(root, "data 1.json"));
+    assert.equal(url.fileURLToPath(url.pathToFileURL(file)), file);
+    for (const other of [origin + "2/a", origin + "/%2e%2e/a", "https://example.com/own/a"]) {
+      assert.throws(() => url.fileURLToPath(other), { code: "ERR_INVALID_URL_SCHEME" });
+    }
+    for (const other of ["a%2fb", "__host/call", "__file/a", "__post", "/abs", "a%00b"]) {
+      assert.throws(() => url.fileURLToPath(origin + "/" + other), { code: "ERR_INVALID_FILE_URL_PATH" });
+    }
+    if (platform === "win32") {
+      for (const other of ["c:/outside", "a%5cb"]) {
+        assert.throws(() => url.fileURLToPath(origin + "/" + other), { code: "ERR_INVALID_FILE_URL_PATH" });
+      }
+    }
+  }
+});
+
 test("file URLs keep Windows hosts and POSIX backslashes", () => {
   const win = page("win32", "C:\\插件")("url");
   const share = "\\\\files\\共享\\A #%?.bin";
@@ -467,5 +724,229 @@ test("module resolution decodes file URLs and stops at the share root", () => {
   assert.equal(nested("../assets/shared.cjs"), 4);
   assert.deepEqual(Array.from(nested.resolve.paths("sample")), [
     root + "\\listener\\node_modules", root + "\\node_modules", "\\\\files\\共享\\node_modules",
+  ]);
+});
+
+// Panels keep their code encrypted, and give it to the module class themselves.
+test("loaders make modules of their own", () => {
+  const root = "/插件", there = { [root + "/a.secret"]: "cba", [root + "/lib/b.js"]: "exports.here = __dirname;", [root + "/c.json"]: "{", [root + "/d.node"]: "x" };
+  const load = page("darwin", root, {
+    program: undefined,
+    files: undefined,
+    reads: there,
+  });
+  const Module = load("module");
+  assert.equal(typeof Module, "function");
+  assert.equal(Module.Module, Module);
+  const made = new Module("made", null);
+  made.filename = root + "/made.js";
+  made.paths = Module._nodeModulePaths(root);
+  made._compile("module.exports = [require('path').join('a', 'b'), require('./lib/b').here, __filename, typeof require.extensions]", made.filename);
+  assert.deepEqual(Array.from(made.exports), ["a/b", root + "/lib", root + "/made.js", "object"]);
+  Module._extensions[".secret"] = (module, filename) => { module.exports = there[filename].split("").reverse().join(""); };
+  assert.equal(load(root + "/a"), "abc");
+  assert.equal(load.resolve("./a", { paths: [root] }), root + "/a.secret");
+  assert.throws(() => load(root + "/c"), /c\.json: /);
+  assert.throws(() => load(root + "/d"), { code: "ERR_DLOPEN_FAILED" });
+  const { Script } = load("vm"), one = new Script("1+2", { produceCachedData: true });
+  assert.equal(one.runInThisContext(), 3);
+  assert.equal(new Script("1+2", { cachedData: one.cachedData }).cachedDataRejected, false);
+  // Compiled by V8 elsewhere (bytenode): said, not run as nothing.
+  assert.equal(new Script("", { cachedData: new Uint8Array(9) }).cachedDataRejected, true);
+});
+
+// What express and many more ask as they load (`depd`): who called? WebKit says it in a text only.
+test("callers are known where the engine has them as text", () => {
+  class Told extends Error {
+    constructor(text) {
+      super(text);
+      this.stack = ["calls@user-script:2:1:1", "captureStackTrace@user-script:2:9:9", "asks@file:///CEP/a%20b/depd.js:3:5",
+        "@file:///CEP/index.js:7:9", "global code@file:///CEP/index.html:1:2"].join("\n");
+    }
+  }
+  Told.captureStackTrace = Told.prepareStackTrace = undefined;
+  page("darwin", "/CEP", { Error: Told });
+  const taken = {};
+  Told.captureStackTrace(taken);
+  assert.match(taken.stack, /^asks@/);
+  Told.prepareStackTrace = (object, sites) => sites;
+  Told.captureStackTrace(taken);
+  const about = Array.from(taken.stack, s => [s.getFileName(), s.getLineNumber(), s.getColumnNumber(), s.getFunctionName(), s.isEval()]);
+  assert.deepEqual(about, [["/CEP/a b/depd.js", 3, 5, "asks", false], ["/CEP/index.js", 7, 9, null, false], ["/CEP/index.html", 1, 2, null, false]]);
+  assert.equal(String(taken.stack[0]), "asks (/CEP/a b/depd.js:3:5)");
+  const asks = { name: "asks" };
+  Told.captureStackTrace(taken, asks);
+  assert.equal(taken.stack[0].getFileName(), "/CEP/index.js");
+});
+
+// What a page calls and BAE has not is named, once, in BAE's log: the error alone may be kept
+// by the page, or say no more than "o[...] is not a function".
+test("what is missing is named", () => {
+  const posted = [];
+  const ctx = { BAE_CONSTANTS: { extensionId: "a" }, document: { addEventListener() {} }, addEventListener() {}, setTimeout,
+    XMLHttpRequest: transport(posted) };
+  ctx.window = ctx;
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src/bridge.js"), "utf8"), ctx);
+  const load = page("darwin", "/CEP", { __bae_cep: ctx.__bae_cep });
+  assert.throws(() => load("child_process").fork("a.js"), { code: "ERR_METHOD_NOT_IMPLEMENTED" });
+  assert.throws(() => load("child_process").fork("b.js"), /child_process\.fork/);
+  assert.throws(() => load("tls").connect(1), /tls\.connect/);
+  assert.equal(ctx.__adobe_cep__.invokeSync("noSuchCommand", ""), "");
+  assert.equal(ctx.__adobe_cep__.imsFetchAccounts(), "");
+  assert.deepEqual(posted.map(m => m.message.replace(/, which the page called$/, "")), ["BAE has no child_process.fork", "BAE has no tls.connect",
+    'BAE has no invokeSync("noSuchCommand")', "BAE has no __adobe_cep__.imsFetchAccounts"]);
+});
+
+// What a user sends us is the log: a panel that stays empty has to leave there why.
+test("what goes wrong in a page is told, each thing once", () => {
+  const posted = [], heard = {}, shown = [];
+  const ctx = { BAE_CONSTANTS: { hostOrigin: "bae-cep://localhost", extensionFolder: "/x" }, document: { addEventListener() {} },
+    addEventListener: (kind, listener) => (heard[kind] = heard[kind] || []).push(listener), XMLHttpRequest: transport(posted),
+    fetch() {}, setTimeout, location: { href: "file:///x/index.html", protocol: "file:" }, localStorage: {},
+    console: { error: (...args) => shown.push(args), warn() {}, log() {} } };
+  ctx.window = ctx;
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src/bridge.js"), "utf8"), ctx);
+  const send = (kind, event) => heard[kind].forEach(listener => listener(event));
+  const error = Object.assign(new TypeError("no list"), { stack: "TypeError: no list\n    at open (file:///x/js/app.js:12:7)" });
+  send("unhandledrejection", { reason: { code: 7, inner: error, retry() {} } });
+  send("unhandledrejection", { reason: error });
+  send("error", { target: { tagName: "SCRIPT", src: "file:///x/js/vendor.js" } });
+  send("error", { message: "Uncaught SyntaxError: 'gc'", filename: "file:///x/js/panel.js", lineno: 1, target: ctx });
+  ctx.console.error("cannot start:", error, { step: 2 });
+  ctx.console.error("cannot start:", error, { step: 2 });
+  const told = posted.filter(one => one.op === "pageError").map(one => one.message);
+  assert.deepEqual(told, [
+    'unhandled rejection: {"code":7,"inner":"TypeError: no list","retry":"function"}',
+    "unhandled rejection: TypeError: no list (app.js:12:7)",
+    "<script> could not load js/vendor.js",
+    "Uncaught SyntaxError: 'gc' (panel.js:1)",
+    'console.error: cannot start: TypeError: no list (app.js:12:7) {"step":2}',
+  ]);
+  assert.equal(shown.length, 2);
+  for (let i = 0; i < 99; i++) ctx.console.warn("again " + i);
+  const last = posted.filter(one => one.op === "pageError");
+  assert.equal(last.length, 60);
+  assert.match(last[59].message, /no more of this page is logged/);
+});
+
+test("net takes a socket file or a pipe where Node does", async () => {
+  const asked = [];
+  class Request {
+    open(method, url) { this.url = url; }
+    send(body) {
+      const op = this.url.split("/net/")[1], args = JSON.parse(body);
+      if (args.path || args.port) asked.push([op, args]);
+      this.status = 200;
+      this.responseText = JSON.stringify(op === "listen" ? { id: 1, local: args.path } : op === "connect" ? { err: "ENOENT" } : {});
+    }
+  }
+  const net = page("win32", "C:\\CEP", { XMLHttpRequest: Request })("net"), pipe = "\\\\.\\pipe\\kbar";
+  const server = net.createServer();
+  await new Promise(resolve => server.listen(pipe, resolve));
+  assert.equal(server.address(), pipe);
+  const failed = await new Promise(resolve => net.connect({ path: pipe }).on("error", resolve));
+  assert.equal(failed.message, "connect ENOENT " + pipe);
+  assert.deepEqual([failed.code, failed.errno, failed.syscall, failed.address], ["ENOENT", -4058, "connect", pipe]);
+  net.connect("8080").on("error", () => {});
+  await new Promise(resolve => setTimeout(resolve, 5));
+  assert.deepEqual(asked.map(([op, args]) => [op, args.path || args.port]), [["listen", pipe], ["connect", pipe], ["connect", 8080]]);
+});
+
+// Node 17.7.2: lists, constants and checks are there, what only Node uses says so when it is
+// called, and any other name is an error.
+test("process.binding gives old packages what they read", () => {
+  const load = page("win32", "C:\\CEP"), process = load("process");
+  const util = process.binding("util");
+  assert.notEqual(process.binding("util"), util);
+  assert.equal(process.binding("constants"), process.binding("constants"));
+  assert.deepEqual([util.isDate(new Date()), util.isRegExp({}), util.isUint8Array(new Uint8Array(1)), util.isPromise(Promise.resolve())], [true, false, true, true]);
+  const { os, fs: files } = process.binding("constants");
+  assert.deepEqual([os.signals.SIGTERM, os.UV_UDP_REUSEADDR, files.O_RDONLY, files.S_IFDIR], [15, 4, 0, 16384]);
+  const uv = process.binding("uv");
+  assert.equal(uv.errname(uv.UV_ENOENT), "ENOENT");
+  // (Packages take the modules' names from here, or run a module's source again.)
+  const natives = process.binding("natives"), made = { exports: {} };
+  assert.ok("path" in natives && !("express" in natives));
+  new Function("module", "require", natives.path)(made, load);
+  assert.equal(made.exports, load("path"));
+  assert.throws(() => process.binding("nothing"), { name: "Error", message: "No such module: nothing" });
+  assert.throws(() => process.binding("toString"), { message: "No such module: toString" });
+  assert.throws(() => process.binding("tcp_wrap").TCP(), /process\.binding\('tcp_wrap'\)\.TCP/);
+});
+
+// After Effects 26.2, CEP 12: names.txt.
+test("everything After Effects' pages have is there", () => {
+  const names = fs.readFileSync(path.join(__dirname, "names.txt"), "utf8").split("\n").filter(line => line && !line.startsWith("#"));
+  for (const platform of ["darwin", "win32"]) {
+    const posted = [];
+    const ctx = { BAE_CONSTANTS: { hostOrigin: "bae-cep://localhost", extensionFolder: "/x" }, document: { addEventListener() {} }, addEventListener() {},
+      XMLHttpRequest: transport(posted), fetch() {}, setTimeout, location: { href: "bae-cep://localhost/x", protocol: "bae-cep:" }, localStorage: {} };
+    ctx.window = ctx;
+    for (const file of ["bridge.js", "cep.js"]) vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src", file), "utf8"), ctx);
+    const load = page(platform, platform === "win32" ? "C:\\CEP" : "/CEP");
+    const roots = { "__adobe_cep__": ctx.__adobe_cep__, cep: ctx.cep, cep_node: load.window.cep_node };
+    assert.equal(ctx.cep_node, undefined, "a page without Node");
+    const node = roots.cep_node;
+    for (const name of ["require", "process", "Buffer"]) {
+      assert.equal(node[name], node.global[name]);
+    }
+    assert.equal(node.require("path").sep, platform === "win32" ? "\\" : "/");
+    assert.equal(node.Buffer.from("CEP").toString("hex"), "434550");
+    assert.equal(node.process.platform, platform);
+    ctx.__adobe_cep__.requestOpenExtension("sample.dialog");
+    assert.deepEqual(posted.pop(), { op: "open", extension: "sample.dialog", params: "" });
+    const missing = [];
+    for (const line of names) {
+      const [root, list] = line.split(": ");
+      const [of, only] = root.split("@");
+      if (only && only !== platform) continue;
+      const [, binding] = /^binding\((.*)\)$/.exec(of) || [];
+      const api = binding ? load("process").binding(binding)
+        : of.split(".").slice(1).reduce((o, key) => o && o[key], roots[of.split(".")[0]] || load(of.split(".")[0]));
+      const host = Object.hasOwn(roots, of.split(".")[0]);
+      for (const name of list.split(" ")) {
+        if (!api || ((host || !(name in api)) && api[name] === undefined)) missing.push(of + "." + name);
+      }
+    }
+    assert.deepEqual(missing, [], platform);
+  }
+});
+
+test("values are written out, and names of old packages answer, as in Node 17.7.2", () => {
+  const load = page("darwin", "/CEP", { crypto: require("node:crypto").webcrypto });
+  const code = fs.readFileSync(path.join(__dirname, "values.js"), "utf8"), wanted = JSON.parse(fs.readFileSync(path.join(__dirname, "values.json"), "utf8"));
+  const module = {};
+  new Function("module", code)(module);
+  const found = JSON.parse(JSON.stringify(module.exports(load)));
+  for (const list in wanted) wanted[list].forEach((one, at) => assert.deepEqual(found[list][at], one, list + " " + at));
+  // Packages ask whether these are there before they ask servers for Brotli, which BAE does not read.
+  assert.equal(load("zlib").createBrotliDecompress, undefined);
+});
+
+test("only diagnostic replies report their outcome, without content or swallowing throws", () => {
+  const posted = [];
+  const ctx = { BAE_CONSTANTS: { extensionId: "test" }, setTimeout,
+    document: { addEventListener() {} }, addEventListener() {}, XMLHttpRequest: transport(posted) };
+  ctx.window = ctx;
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src/bridge.js"), "utf8"), ctx);
+  function ask(fn) {
+    ctx.__adobe_cep__.evalScript("private source", fn);
+    return posted.pop().id;
+  }
+  const reply = ctx.__bae_cep.reply;
+  const got = [];
+  const normal = ask(value => got.push(value));
+  reply(normal, "normal");
+  const id = ask(value => got.push(value));
+  reply(id, "private result", true);
+  reply(id, "duplicate", true);
+  const error = new Error("private message");
+  const failed = ask(() => { throw error; });
+  assert.throws(() => reply(failed, "private result", true), e => e === error);
+  assert.deepEqual(got, ["normal", "private result"]);
+  assert.deepEqual(posted, [
+    { op: "callback", id, found: true, threw: false },
+    { op: "callback", id, found: false, threw: false },
+    { op: "callback", id: failed, found: true, threw: true },
   ]);
 });

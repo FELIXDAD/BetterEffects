@@ -354,6 +354,48 @@ fn content_aware_fill_generates_a_masked_sequence_and_undo_removes_it() {
         );
         assert_eq!(buf[3], 0, "original outside the mask stays clear");
     }
+    // The sequence and parent are native AE data. The editing controls
+    // have to survive too, without asking to omit anything from the file.
+    let original = file.to_owned();
+    run(
+        &mut h,
+        "attr.set",
+        json!({"path":layer, "attr":"vision:fill_expansion", "value":Value::Int(2)}),
+    );
+    let path = dir.path().join("Fill.aep");
+    let what = bae_host::aep::Saving {
+        stage: h.state().stage(),
+        base_dir: Some(dir.path()),
+        view: None,
+    };
+    bae_host::aep::write_aep(what, None, false, &path).unwrap();
+    let (opened, _) = bae_host::aep::load_ae(&path, &|_| None).unwrap();
+    let back = &opened.project.stage;
+    let comp = &bae_motion::query::comps(back)[0];
+    let layers = bae_motion::query::comp_layers(back, comp);
+    assert_eq!(layers.len(), 2);
+    let output = back.prim(&layers[0]).unwrap();
+    assert_eq!(
+        output.value("parent").and_then(Value::as_prim_ref),
+        Some(&layers[1])
+    );
+    assert_eq!(
+        back.prim(&layers[1])
+            .unwrap()
+            .value("vision:fill_expansion"),
+        Some(&Value::Int(2))
+    );
+    let src = output.value("source").and_then(Value::as_prim_ref).unwrap();
+    let item = back.prim(src).unwrap();
+    assert_eq!(item.value("vision:fill_footage"), Some(&Value::Bool(true)));
+    assert_eq!(item.value("kind").and_then(Value::as_str), Some("sequence"));
+    let first = std::path::Path::new(item.value("file:original").and_then(Value::as_str).unwrap());
+    assert_eq!(
+        first.canonicalize().unwrap(),
+        original.canonicalize().unwrap()
+    );
+    assert!(first.with_file_name("frame_00000001.png").is_file());
+    key(&mut h, cmd(Key::Z).0, Key::Z);
     let (modifiers, z) = cmd(Key::Z);
     if fill_first {
         key(&mut h, modifiers, z);

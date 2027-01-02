@@ -4,14 +4,15 @@
 //! which answers with the result. Memory handles carry the result, as in AE.
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use after_effects_sys as ae;
 use bae_aex_host::ipc::CompInfo;
 
-use super::{STUB_SLOTS, Stub, bad, ok, stubs_of, table};
+use super::{STUB_SLOTS, Stub, bad, fresh, ok, stubs_of, table};
 use crate::host::{running, unsupported};
 
 /// Runs a script in BAE: its result as text, or its error.
@@ -58,6 +59,8 @@ thread_local! {
     /// How the scripts of the running idle hooks, or of a command that is not of a
     /// frame, reach BAE.
     static SCRIPT: RefCell<Option<*mut Script<'static>>> = const { RefCell::new(None) };
+    /// The project's timestamp after the last script of the command that runs.
+    static AFTER: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 }
 
 /// Whether the plug-in asked for idle time.
@@ -68,29 +71,61 @@ pub fn has_idle_hooks() -> bool {
 /// Runs the idle hooks once, `active_comp` the active item and `stamp` the
 /// project's timestamp; `script` runs the scripts they ask for.
 pub fn idle(active_comp: Option<CompInfo>, stamp: u64, script: &mut Script<'_>) {
+    with_idle(active_comp, stamp, script, hooks);
+}
+
+/// The idle hooks run, or those that say what can be chosen: nobody waits for the plug-in.
+static IS_IDLE: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn is_idle() -> bool {
+    IS_IDLE.load(Ordering::Relaxed)
+}
+
+/// Runs `f`, which the plug-in does by itself.
+pub(crate) fn by_itself(f: impl FnOnce()) {
+    TURN.fetch_add(1, Ordering::Relaxed);
+    let before = IS_IDLE.swap(true, Ordering::Relaxed);
+    f();
+    IS_IDLE.store(before, Ordering::Relaxed);
+}
+
+/// Runs the idle hooks once, in [`with_idle`].
+pub(crate) fn hooks() {
+    by_itself(run_hooks);
+}
+
+fn run_hooks() {
     let hooks = HOOKS.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    with_idle(active_comp, stamp, script, || {
-        let _doing = crate::crash::doing("an idle hook");
-        for (plugin, hook, hook_refcon) in hooks {
-            let refcon = crate::general::refcon(plugin);
-            // SAFETY: a hook the plug-in registered, with the refcons it gave.
-            let hook: ae::AEGP_IdleHook = unsafe { std::mem::transmute(hook) };
-            let mut sleep: ae::A_long = 0;
-            if let Some(hook) = hook {
-                // SAFETY: as above; `sleep` is the hook's out value.
-                let err = unsafe { hook(refcon as _, hook_refcon as _, &mut sleep) };
-                if err != ok() {
-                    eprintln!("bae-aex-runner: an idle hook failed ({err})");
-                }
+    let _doing = crate::crash::doing("an idle hook");
+    for (plugin, hook, hook_refcon) in hooks {
+        let refcon = crate::general::refcon(plugin);
+        // SAFETY: a hook the plug-in registered, with the refcons it gave.
+        let hook: ae::AEGP_IdleHook = unsafe { std::mem::transmute(hook) };
+        let mut sleep: ae::A_long = 0;
+        if let Some(hook) = hook {
+            // SAFETY: as above; `sleep` is the hook's out value.
+            let err = unsafe { hook(refcon as _, hook_refcon as _, &mut sleep) };
+            if err != ok() {
+                eprintln!("bae-aex-runner: an idle hook failed ({err})");
             }
         }
-    });
+    }
+    super::later::deliver();
+}
+
+/// In [`with_idle`]: the active comp is another, or the project is at `stamp`.
+pub(crate) fn now(active_comp: Option<CompInfo>, stamp: u64) {
+    if let Some(idle) = IDLE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        idle.active_comp = active_comp;
+        idle.given = stamp;
+        idle.stamp = stamp;
+    }
 }
 
 /// Runs `f` in idle time: AE's answers are about `active_comp` and the
 /// project at `stamp`, and `script` runs the scripts asked for. One idle
 /// time at once.
-pub(super) fn with_idle<R>(
+pub(crate) fn with_idle<R>(
     active_comp: Option<CompInfo>,
     stamp: u64,
     script: &mut Script<'_>,
@@ -98,6 +133,7 @@ pub(super) fn with_idle<R>(
 ) -> R {
     static ONE: Mutex<()> = Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    TURN.fetch_add(1, Ordering::Relaxed);
     *IDLE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Idle {
         active_comp,
         given: stamp,
@@ -106,11 +142,25 @@ pub(super) fn with_idle<R>(
     // SAFETY: only the lifetime is erased; the pointer is taken away below,
     // before `script` goes.
     let erased: *mut Script<'static> = unsafe { std::mem::transmute(script as *mut Script<'_>) };
-    SCRIPT.with(|s| *s.borrow_mut() = Some(erased));
+    // An editor can request idle time inside the event's script scope.
+    let outer = SCRIPT.replace(Some(erased));
     let r = f();
-    SCRIPT.with(|s| *s.borrow_mut() = None);
+    SCRIPT.set(outer);
     *IDLE.lock().unwrap_or_else(|e| e.into_inner()) = None;
     r
+}
+
+/// How often plug-ins were called for something that is not a frame.
+static TURN: AtomicU64 = AtomicU64::new(0);
+
+/// A number that is another one each time a plug-in is called.
+pub(super) fn turn() -> u64 {
+    TURN.load(Ordering::Relaxed)
+}
+
+/// The plug-in is called for something the user does.
+pub(crate) fn called() {
+    TURN.fetch_add(1, Ordering::Relaxed);
 }
 
 /// Runs `f`, a command that is not of a frame: AE runs scripts plug-ins ask for in it.
@@ -118,14 +168,20 @@ pub fn with_scripts<R>(script: &mut Script<'_>, f: impl FnOnce() -> R) -> R {
     // SAFETY: only the lifetime is erased; the pointer is taken away below, before
     // `script` goes.
     let erased: *mut Script<'static> = unsafe { std::mem::transmute(script as *mut Script<'_>) };
-    let outer = SCRIPT.replace(Some(erased));
+    TURN.fetch_add(1, Ordering::Relaxed);
+    let outer = (SCRIPT.replace(Some(erased)), AFTER.replace(None));
     let r = f();
-    SCRIPT.set(outer);
+    SCRIPT.set(outer.0);
+    AFTER.set(outer.1);
     r
 }
 
-/// The project's timestamp now (after a script the hooks ran changed it).
+/// The project's timestamp now (after a script changed it; 0: no script ran).
 pub fn set_idle_stamp(stamp: u64) {
+    if stamp == 0 {
+        return;
+    }
+    AFTER.set(Some(stamp));
     if let Some(idle) = IDLE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
         idle.stamp = stamp;
     }
@@ -160,15 +216,29 @@ struct Block {
 
 /// The blocks there are: a plug-in can come with a handle it never got (it did not look at an
 /// error) or gave back before.
-static BLOCKS: Mutex<BTreeSet<usize>> = Mutex::new(BTreeSet::new());
+// Only new_mem contributes to the per-plug-in totals. Other suites also
+// give out valid handles, for example to return a script's result.
+type Ledger = BTreeMap<usize, Option<(ae::AEGP_PluginID, ae::AEGP_MemSize)>>;
+static BLOCKS: Mutex<Ledger> = Mutex::new(BTreeMap::new());
+static REPORT: AtomicBool = AtomicBool::new(false);
 
-fn blocks() -> std::sync::MutexGuard<'static, BTreeSet<usize>> {
+fn blocks() -> std::sync::MutexGuard<'static, Ledger> {
     BLOCKS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Whether an opaque handle is still owned by this memory suite.
+pub(super) fn live_block(handle: ae::AEGP_MemHandle) -> bool {
+    blocks().contains_key(&(handle as usize))
+}
+
 pub(super) fn new_block(bytes: Vec<u8>) -> ae::AEGP_MemHandle {
+    allocate(bytes, None)
+}
+
+fn allocate(bytes: Vec<u8>, id: Option<ae::AEGP_PluginID>) -> ae::AEGP_MemHandle {
+    let owner = id.map(|id| (id, bytes.len() as ae::AEGP_MemSize));
     let block = Box::into_raw(Box::new(Block { bytes }));
-    blocks().insert(block as usize);
+    blocks().insert(block as usize, owner);
     block.cast()
 }
 
@@ -188,9 +258,27 @@ pub(super) fn utf16_handle(text: &str) -> ae::AEGP_MemHandle {
 /// # Safety
 /// It is not freed while it is used.
 unsafe fn block<'a>(handle: ae::AEGP_MemHandle) -> Option<&'a mut Block> {
-    let there = blocks().contains(&(handle as usize));
+    let there = live_block(handle);
     // SAFETY: a block of `new_block`, as the caller accepts.
     there.then(|| unsafe { &mut *handle.cast::<Block>() })
+}
+
+/// A copy of what is in `handle`; `None`: it is no handle.
+///
+/// # Safety
+/// As [`block`].
+pub(super) unsafe fn bytes_of(handle: ae::AEGP_MemHandle) -> Option<Vec<u8>> {
+    // SAFETY: as the caller accepts.
+    unsafe { block(handle) }.map(|b| b.bytes.clone())
+}
+
+/// Transfer one of our blocks to the host without copying its bytes.
+#[cfg(test)]
+pub(super) fn take_flat(handle: ae::AEGP_MemHandle) -> Option<Vec<u8>> {
+    blocks().remove(&(handle as usize))?;
+    // SAFETY: removing this live entry gives us exclusive ownership of
+    // the Box made by new_block. No plug-in code runs under the lock.
+    Some(unsafe { Box::from_raw(handle.cast::<Block>()) }.bytes)
 }
 
 /// The bytes of `handle`, which is freed.
@@ -199,23 +287,21 @@ unsafe fn block<'a>(handle: ae::AEGP_MemHandle) -> Option<&'a mut Block> {
 /// As [`block`].
 #[cfg(test)]
 pub(super) unsafe fn taken_block(handle: ae::AEGP_MemHandle) -> Vec<u8> {
-    assert!(blocks().remove(&(handle as usize)));
-    // SAFETY: a box `new_block` made, freed once.
-    unsafe { Box::from_raw(handle.cast::<Block>()) }.bytes
+    take_flat(handle).expect("live allocation")
 }
 
 /// AEGP_NewMemHandle: zeroed.
 unsafe extern "C" fn new_mem(
-    _: ae::AEGP_PluginID,
+    id: ae::AEGP_PluginID,
     _: *const c_char,
     size: ae::AEGP_MemSize,
     _: ae::AEGP_MemFlag,
     out: *mut ae::AEGP_MemHandle,
 ) -> ae::A_Err {
     // SAFETY: the plug-in's out value.
-    match unsafe { out.as_mut() } {
+    match unsafe { fresh(out) } {
         Some(out) => {
-            *out = new_block(vec![0; size as usize]);
+            *out = allocate(vec![0; size as usize], Some(id));
             ok()
         }
         None => bad(),
@@ -224,7 +310,7 @@ unsafe extern "C" fn new_mem(
 
 /// AEGP_FreeMemHandle.
 unsafe extern "C" fn free_mem(handle: ae::AEGP_MemHandle) -> ae::A_Err {
-    if !blocks().remove(&(handle as usize)) {
+    if blocks().remove(&(handle as usize)).is_none() {
         return bad();
     }
     // SAFETY: a block `new_block` made, freed once.
@@ -236,7 +322,7 @@ unsafe extern "C" fn free_mem(handle: ae::AEGP_MemHandle) -> ae::A_Err {
 /// resized).
 unsafe extern "C" fn lock_mem(handle: ae::AEGP_MemHandle, at: *mut *mut c_void) -> ae::A_Err {
     // SAFETY: a block; `at` is the plug-in's out value.
-    match unsafe { (block(handle), at.as_mut()) } {
+    match unsafe { (block(handle), fresh(at)) } {
         (Some(b), Some(out)) => {
             *out = b.bytes.as_mut_ptr().cast();
             ok()
@@ -256,7 +342,7 @@ unsafe extern "C" fn mem_size(
     size: *mut ae::AEGP_MemSize,
 ) -> ae::A_Err {
     // SAFETY: a block; `size` is the plug-in's out value.
-    match unsafe { (block(handle), size.as_mut()) } {
+    match unsafe { (block(handle), fresh(size)) } {
         (Some(b), Some(out)) => {
             *out = b.bytes.len() as ae::AEGP_MemSize;
             ok()
@@ -271,31 +357,57 @@ unsafe extern "C" fn resize_mem(
     size: ae::AEGP_MemSize,
     handle: ae::AEGP_MemHandle,
 ) -> ae::A_Err {
-    // SAFETY: a block.
-    match unsafe { block(handle) } {
-        Some(b) => {
-            b.bytes.resize(size as usize, 0);
-            ok()
-        }
-        None => bad(),
+    let mut live = blocks();
+    let Some(owner) = live.get_mut(&(handle as usize)) else {
+        return bad();
+    };
+    // SAFETY: allocate created this live block. Holding the ledger
+    // prevents a concurrent release or transfer during resize.
+    let bytes = unsafe { &mut (*handle.cast::<Block>()).bytes };
+    bytes.resize(size as usize, 0);
+    if let Some((_, n)) = owner {
+        *n = size;
     }
-}
-
-/// AEGP_SetMemReportingOn: BAE keeps no memory report.
-unsafe extern "C" fn mem_reporting(_: ae::A_Boolean) -> ae::A_Err {
     ok()
 }
 
-/// AEGP_GetMemStats: BAE does not count handles.
+unsafe extern "C" fn mem_reporting(on: ae::A_Boolean) -> ae::A_Err {
+    REPORT.store(on != 0, Ordering::Relaxed);
+    ok()
+}
+
+fn totals(owner: Option<ae::AEGP_PluginID>) -> (i32, i32) {
+    blocks()
+        .values()
+        .flatten()
+        .filter(|(id, _)| owner.is_none_or(|wanted| wanted == *id))
+        .fold((0i32, 0i32), |(n, size), (_, bytes)| {
+            (n.saturating_add(1), size.saturating_add_unsigned(*bytes))
+        })
+}
+
+/// Run after death hooks so they can free the plug-in's remaining data.
+pub(super) fn report_leaks() {
+    if REPORT.load(Ordering::Relaxed) {
+        let (n, size) = totals(None);
+        if n != 0 {
+            eprintln!("AEGP Memory Suite: {n} live handles ({size} bytes) after shutdown");
+        }
+    }
+}
+
 unsafe extern "C" fn mem_stats(
-    _: ae::AEGP_PluginID,
+    id: ae::AEGP_PluginID,
     count: *mut ae::A_long,
     size: *mut ae::A_long,
 ) -> ae::A_Err {
     // SAFETY: the plug-in's out values.
-    match unsafe { (count.as_mut(), size.as_mut()) } {
+    match unsafe { (fresh(count), fresh(size)) } {
         (Some(c), Some(s)) => {
-            (*c, *s) = (0, 0);
+            // AE 26.2.1 leaves both freshly cleared outputs at zero by default.
+            if REPORT.load(Ordering::Relaxed) {
+                (*c, *s) = totals(Some(id));
+            }
             ok()
         }
         _ => bad(),
@@ -339,7 +451,7 @@ pub(super) static MEMORY_SUITE1: std::sync::LazyLock<[Stub; STUB_SLOTS]> =
 
 /// `text` as a NUL-terminated memory handle (UTF-8, or the system's code
 /// page when `platform`).
-fn text_handle(text: &str, platform: bool) -> ae::AEGP_MemHandle {
+pub(super) fn text_handle(text: &str, platform: bool) -> ae::AEGP_MemHandle {
     let mut bytes = if platform {
         crate::host::to_platform_text(text)
     } else {
@@ -358,15 +470,17 @@ pub(super) unsafe extern "C" fn execute_script(
     result: *mut ae::AEGP_MemHandle,
     error: *mut ae::AEGP_MemHandle,
 ) -> ae::A_Err {
+    // SAFETY: the plug-in's out value.
+    let _ = unsafe { (fresh(result), fresh(error)) };
     if source.is_null() {
         return bad();
     }
     // SAFETY: the plug-in's NUL-terminated script.
     let bytes = unsafe { CStr::from_ptr(source) }.to_bytes();
     let source = if platform != 0 {
-        crate::host::from_platform_text(bytes)
+        std::borrow::Cow::Owned(crate::host::from_platform_text(bytes))
     } else {
-        String::from_utf8_lossy(bytes).into_owned()
+        String::from_utf8_lossy(bytes)
     };
     let Some(script) = SCRIPT.with(|s| *s.borrow()) else {
         // SAFETY: called while the plug-in runs a command, if any.
@@ -377,22 +491,45 @@ pub(super) unsafe extern "C" fn execute_script(
     };
     // SAFETY: set for the duration of what runs, on this thread.
     let outcome = unsafe { (*script)(&source) };
-    let (text, failed) = match &outcome {
-        Ok(text) => (text.as_str(), ""),
-        Err(e) => ("", e.as_str()),
+    let (text, failed, success) = match outcome {
+        Ok(text) => (text, String::new(), true),
+        Err(e) => (String::new(), e, false),
+    };
+    // Neither the script nor the returned text belongs in the user's log.
+    crate::trace::trace!(
+        "AEGP_ExecuteScript idle={} success={success} source={} result={} error={} (UTF-8 bytes)",
+        is_idle(),
+        source.len(),
+        text.len(),
+        failed.len()
+    );
+    // AE reports a script exception through the error handle (26.2.1).
+    // A failure to reach the engine still fails the call.
+    let executed = success || failed.starts_with("Uncaught JavaScript exception: ");
+    let handle = |text: String| {
+        if text.is_empty() {
+            return new_block(vec![0]);
+        }
+        if platform != 0 {
+            return text_handle(&text, true);
+        }
+        let mut bytes = text.into_bytes();
+        bytes.push(0);
+        new_block(bytes)
     };
     // SAFETY: the plug-in's optional out values.
     unsafe {
-        if let Some(out) = result.as_mut() {
-            *out = text_handle(text, platform != 0);
+        if let Some(out) = fresh(result) {
+            *out = handle(text);
         }
-        if let Some(out) = error.as_mut() {
-            *out = text_handle(failed, platform != 0);
+        if let Some(out) = fresh(error) {
+            *out = handle(failed);
         }
     }
-    match outcome {
-        Ok(_) => ok(),
-        Err(_) => crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err),
+    if executed {
+        ok()
+    } else {
+        crate::gaps::refused_for(ae::A_Err_GENERIC as ae::A_Err, "AEGP_ExecuteScript failed")
     }
 }
 
@@ -406,15 +543,29 @@ pub(super) fn idle_comp() -> Option<CompInfo> {
         .and_then(|i| i.active_comp.clone())
 }
 
-/// The project's timestamps, in idle time.
+/// The project's timestamps, in idle time and while the user works with the plug-in.
 pub(super) fn idle_stamp() -> Option<Stamps> {
-    IDLE.lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .map(|i| Stamps {
-            given: i.given,
-            now: i.stamp,
+    let idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
+    let idle = idle.as_ref().map(|i| Stamps {
+        given: i.given,
+        now: i.stamp,
+    });
+    idle.or_else(|| {
+        SCRIPT.with(|s| *s.borrow())?;
+        // SAFETY: called while the plug-in runs a command.
+        let frame = unsafe { running() }.and_then(|call| call.frame.as_ref());
+        let given = frame.map_or(0, |frame| frame.document());
+        Some(Stamps {
+            given,
+            now: AFTER.get().unwrap_or(given),
         })
+    })
+}
+
+/// Whether the project is another than the one of the frame that is open: what the plug-in
+/// had changed while the user works with it is there for it at once, as in AE.
+pub(super) fn moved_on() -> bool {
+    SCRIPT.with(|s| s.borrow().is_some()) && idle_stamp().is_some_and(|s| s.given != s.now)
 }
 
 /// The handle of item `id`, with what BAE said of it when it is a layer's
@@ -465,26 +616,26 @@ pub(super) fn item_id(item: ae::AEGP_ItemH) -> Option<u32> {
     }
 }
 
-/// Runs `source` in BAE as the idle hooks' scripts run (`None` outside
-/// idle time).
+/// `bae_extendscript::OWN`: a script of BAE's own, not one of a plug-in's.
+const OWN: &str = "/*BAE*/";
+
+/// Runs `source`, one of BAE's own, as the idle hooks' scripts run (`None` outside idle time).
+/// After Effects reads conditions without parentheses from left to right, and so do plug-ins'
+/// scripts here ([`execute_script`]); this one is read by the standard.
 pub(super) fn run_script(source: &str) -> Option<Result<String, String>> {
     let script = SCRIPT.with(|s| *s.borrow())?;
     // SAFETY: set for the duration of what runs, on this thread.
-    Some(unsafe { (*script)(source) })
+    Some(unsafe { (*script)(&format!("{OWN}{source}")) })
 }
 
 /// AEGP_GetCurrentTimestamp: changes when the project does (for a frame: the
 /// project the frame is of).
 pub(super) unsafe extern "C" fn current_timestamp(stamp: *mut ae::AEGP_TimeStamp) -> ae::A_Err {
     // SAFETY: the plug-in's out value.
-    let Some(out) = (unsafe { stamp.as_mut() }) else {
+    let Some(out) = (unsafe { fresh(stamp) }) else {
         return bad();
     };
-    let s = IDLE
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .map(|i| i.stamp);
+    let s = idle_stamp().map(|s| s.now);
     // SAFETY: called while the plug-in runs a command or an idle hook.
     let frame = || unsafe { running() }.and_then(|call| call.frame.as_ref());
     let s = s.or_else(|| Some(frame()?.document())).unwrap_or_default();
@@ -496,6 +647,132 @@ pub(super) unsafe extern "C" fn current_timestamp(stamp: *mut ae::AEGP_TimeStamp
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    static REPORT_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn memory_reports_are_empty_by_default_through_the_measured_sequence() {
+        let _guard = REPORT_TESTS.lock().unwrap();
+        let stats = || {
+            let (mut count, mut bytes) = (-1, -1);
+            // SAFETY: the two output slots are writable and distinct.
+            let code = unsafe { mem_stats(52, &mut count, &mut bytes) };
+            (code, count, bytes)
+        };
+        let (mut a, mut b) = (std::ptr::null_mut(), std::ptr::null_mut());
+        // SAFETY: each handle is created here and freed exactly once.
+        unsafe {
+            let empty = stats();
+            assert_eq!(new_mem(52, c"one".as_ptr(), 13, 0, &mut a), 0);
+            let one = stats();
+            assert_eq!(new_mem(52, c"two".as_ptr(), 7, 0, &mut b), 0);
+            let two = stats();
+            assert_eq!(resize_mem(c"grow".as_ptr(), 19, a), 0);
+            let resized = stats();
+            assert_eq!(free_mem(b), 0);
+            let left = stats();
+            assert_eq!(free_mem(a), 0);
+            assert_eq!([empty, one, two, resized, left, stats()], [(0, 0, 0); 6]);
+        }
+    }
+
+    #[test]
+    fn memory_stats_follow_the_owner_through_resize_and_transfer() {
+        let _guard = REPORT_TESTS.lock().unwrap();
+        let (a, b) = (73431, 73432);
+        let stats = |id| {
+            let (mut count, mut bytes) = (-1, -1);
+            // SAFETY: both outputs live until the call returns.
+            assert_eq!(unsafe { mem_stats(id, &mut count, &mut bytes) }, ok());
+            (count, bytes)
+        };
+        let alloc = |id, size| {
+            let mut handle = std::ptr::null_mut();
+            // SAFETY: the name and output are valid for the call.
+            let result = unsafe { new_mem(id, c"probe".as_ptr(), size, 0, &mut handle) };
+            assert_eq!(result, ok());
+            handle
+        };
+        let hidden = new_block(vec![0; 31]);
+        let first = alloc(a, 13);
+        let next = alloc(a, 7);
+        let other = alloc(b, 5);
+        // SAFETY: the suite accepts a Boolean with no borrowed data.
+        assert_eq!(unsafe { mem_reporting(1) }, ok());
+        assert_eq!(stats(a), (2, 20));
+        assert_eq!(stats(b), (1, 5));
+        // SAFETY: these are independent live handles owned by this test.
+        unsafe {
+            assert_eq!(resize_mem(c"grow".as_ptr(), 17, first), ok());
+            assert_eq!(stats(a), (2, 24));
+            assert_eq!(resize_mem(c"shrink".as_ptr(), 3, first), ok());
+            assert_eq!(stats(a), (2, 10));
+            assert_eq!(take_flat(next).unwrap().len(), 7);
+            assert_eq!(stats(a), (1, 3));
+            assert_eq!(free_mem(first), ok());
+            assert_eq!(stats(a), (0, 0));
+            assert_eq!(stats(b), (1, 5));
+            assert_eq!(free_mem(other), ok());
+            assert_eq!(free_mem(hidden), ok());
+            assert_eq!(stats(b), (0, 0));
+            assert_eq!(mem_reporting(0), ok());
+        }
+    }
+
+    /// An idle plug-in that needs each result, including zero and false,
+    /// and keeps the first result until after the next script.
+    #[test]
+    fn idle_scripts_retain_their_utf8_results() {
+        let ask = |source: &CStr| {
+            let (mut value, mut error) = (std::ptr::null_mut(), std::ptr::null_mut());
+            // SAFETY: local outputs and the string are live throughout the call.
+            let code = unsafe { execute_script(1, source.as_ptr(), 0, &mut value, &mut error) };
+            (code, value, error)
+        };
+        let literal = c"'ready'";
+        let mut ready = String::with_capacity(64);
+        ready.push_str("ready");
+        let storage = ready.as_ptr();
+        let borrowed = std::cell::Cell::new(false);
+        let mut host = |source: &str| match source {
+            "'ready'" => {
+                borrowed.set(source.as_ptr() == literal.as_ptr().cast());
+                Ok(std::mem::take(&mut ready))
+            }
+            "''" => Ok(String::new()),
+            "fail()" => Err("script error".into()),
+            _ => Ok(source.to_owned()),
+        };
+        let take = |h| {
+            // SAFETY: each answer is taken once.
+            unsafe { taken_block(h) }
+        };
+        with_idle(None, 8, &mut host, || {
+            by_itself(|| {
+                let (code, first, error) = ask(literal);
+                assert_eq!(code, 0);
+                assert_eq!(take(error), b"\0");
+                for src in [c"0", c"false", c"\u{754c}\u{9762}", c"''", c"fail()", c"42"] {
+                    let (code, text, error) = ask(src);
+                    let (text, error) = (take(text), take(error));
+                    if src == c"fail()" {
+                        assert_ne!(code, 0);
+                        assert_eq!(text, b"\0");
+                        assert_eq!(error, b"script error\0");
+                    } else {
+                        assert_eq!(code, 0);
+                        let expected = if src == c"''" { c"" } else { src };
+                        assert_eq!(text, expected.to_bytes_with_nul());
+                        assert_eq!(error, b"\0");
+                    }
+                }
+                let first = take(first);
+                assert_eq!(first, b"ready\0");
+                assert!(borrowed.get());
+                assert_eq!(first.as_ptr(), storage);
+            });
+        });
+    }
 
     /// A hook's script goes to BAE; its result comes back as a text handle,
     /// and the timestamp it reads afterwards is the one BAE gave after it.
@@ -531,6 +808,33 @@ mod tests {
         });
         assert_eq!(seen, ["0 ran 1+1 [9, 0, 0, 0]"]);
     }
+
+    /// The error is a second answer, not the result code of ExecuteScript.
+    #[test]
+    fn a_plugin_gets_the_exception_in_the_error_handle() {
+        let mut script = |source: &str| match source {
+            "throw new Error('test 42')" => Err("Uncaught JavaScript exception: test 42".into()),
+            "'ok'" => Ok("ok".into()),
+            _ => Err("BAE is gone".into()),
+        };
+        with_scripts(&mut script, || {
+            let ask = |source: &CStr| {
+                let (mut value, mut error) = (std::ptr::null_mut(), std::ptr::null_mut());
+                // SAFETY: the handles are read and freed once, with the script installed.
+                unsafe {
+                    let code = execute_script(1, source.as_ptr(), 0, &mut value, &mut error);
+                    (code, taken_block(value), taken_block(error))
+                }
+            };
+            let (code, value, error) = ask(c"throw new Error('test 42')");
+            assert_eq!(code, 0);
+            assert_eq!(value, b"\0");
+            assert_eq!(error, b"Uncaught JavaScript exception: test 42\0");
+            assert_eq!(ask(c"'ok'"), (0, b"ok\0".to_vec(), vec![0]));
+            assert_ne!(ask(c"host offline").0, 0);
+        });
+    }
+
     /// In a click, for a changed parameter, in a dialog: BAE runs it too, and what it
     /// gives and what went wrong are told apart. None is run once the command is over.
     #[test]

@@ -190,8 +190,9 @@ const FILE: &[Node] = &[
             it(21889025, "Save As...", "file.save_as", "", B, Done),
             it(21889026, "Save a Copy...", "file.save_a_copy", "", B, Done),
             it(21889027, "Save a Copy As XML...", "motion.file.save_a_copy_as_xml", "", B, Adobe),
-            it(21889028, "Save a Copy As 25.x...", "motion.file.save_a_copy_as_25_x", "", B, Adobe),
-            it(21889029, "Save a Copy As 24.x...", "motion.file.save_a_copy_as_24_x", "", B, Adobe),
+            it(21889028, "Save a Copy As 25.x...", "file.save_a_copy", r#"{"for":"25.x"}"#, B, Partial),
+            it(21889029, "Save a Copy As 24.x...", "file.save_a_copy", r#"{"for":"24.x"}"#, B, Partial),
+            it(super::BAE_ONLY, "Save a Copy As 23.x...", "file.save_a_copy", r#"{"for":"23.x"}"#, B, Partial),
         ],
     ),
     it(131082, "Increment and Save", "file.increment_and_save", "", B, Done),
@@ -230,6 +231,8 @@ const FILE: &[Node] = &[
             it(super::BAE_ONLY, "Frame as SVG (.svg)...", "motion.file.export_frame_svg", "", B, Done),
         ],
     ),
+    // BAE: AE's workspaces and settings.
+    it(super::BAE_ONLY, "Import from After Effects...", "app.import_from_ae", "", B, Done),
     SEP,
     it(131089, "Add Fonts from Adobe...", "motion.file.add_fonts_from_adobe", "", B, Adobe),
     SEP,
@@ -347,6 +350,9 @@ const EDIT: &[Node] = &[
         ],
     ),
     SEP,
+    // AE 26.2 has it here (10809); the list the numbers are of is 26.0's.
+    it(super::BAE_ONLY, "Quick Apply...", "motion.edit.quick_apply", "", B, Done),
+    SEP,
     it(196613, "Cut", "edit.cut", "", B, Done),
     it(196614, "Copy", "edit.copy", "", B, Done),
     it(196615, "Copy with Property Links", "motion.edit.copy_with_property_links", "", B, Done),
@@ -398,8 +404,8 @@ const EDIT: &[Node] = &[
             it(23592961, "On Selected Layers", "motion.edit.select_keyframe_label_group", r#"{"scope":"selected_layers"}"#, C, Done),
             it(23592962, "On All Layers", "motion.edit.select_keyframe_label_group", r#"{"scope":"all_layers"}"#, C, Done),
             SEP,
-            it(23592964, "Visible Keyframes on Selected Layers", "motion.edit.select_keyframe_label_group", r#"{"scope":"visible_selected_layers"}"#, C, Partial),
-            it(23592965, "Visible Keyframes on All Layers", "motion.edit.select_keyframe_label_group", r#"{"scope":"visible_all_layers"}"#, C, Partial),
+            it(23592964, "Visible Keyframes on Selected Layers", "motion.edit.select_keyframe_label_group", r#"{"scope":"visible_selected_layers"}"#, C, Done),
+            it(23592965, "Visible Keyframes on All Layers", "motion.edit.select_keyframe_label_group", r#"{"scope":"visible_all_layers"}"#, C, Done),
         ],
     ),
     SEP,
@@ -496,6 +502,8 @@ const COMPOSITION: &[Node] = &[
             it(15335428, "ProEXR...", "motion.comp.save_frame_as_proexr", "", B, Adobe),
         ],
     ),
+    it(super::BAE_ONLY, "Keep Frame in Gallery", "motion.comp.keep_frame", "", B, Done),
+    it(super::BAE_ONLY, "Frame Gallery...", "motion.comp.frame_gallery", "", B, Done),
     it(327695, "Pre-render...", "motion.comp.pre_render", "", B, Done),
     it(327696, "Save Current Preview...", "motion.comp.save_current_preview", "", B, Done),
     SEP,
@@ -857,6 +865,7 @@ const LAYER: &[Node] = &[
     ),
     it(393250, "Auto-trace...", "motion.layer.auto_trace", "", B, Done),
     it(393251, "Pre-compose...", "motion.layer.pre_compose", "", E, Done),
+    it(super::BAE_ONLY, "Un-precompose", "motion.layer.unprecompose", "", E, Done),
     it(393252, "Scene Edit Detection...", "motion.layer.scene_edit_detection", "", B, Done),
 ];
 
@@ -1193,8 +1202,9 @@ const WINDOW: &[Node] = &[
     s(it(524328, "Footage", "window.panel", r#"{"id":"footage","toggle":true}"#, E, Done)),
     s(it(524329, "Project", "window.panel", r#"{"id":"project","toggle":true}"#, B, Done)),
     SEP,
-    win(it(524331, "Create Nulls From Paths.jsx", "window.panel", r#"{"id":"create_nulls_from_paths","toggle":true}"#, B, Done)),
-    win(it(524338, "VR Comp Editor.jsx", "window.panel", r#"{"id":"vr_comp_editor","toggle":true}"#, B, Done)),
+    // (Among them, by their names, the scripts' panels: `bae-ui-motion`, `scriptui.rs`.)
+    s(it(524331, "Create Nulls From Paths.jsx", "window.panel", r#"{"id":"create_nulls_from_paths","toggle":true}"#, B, Done)),
+    s(it(524338, "VR Comp Editor.jsx", "window.panel", r#"{"id":"vr_comp_editor","toggle":true}"#, B, Done)),
 ];
 
 /// Help.

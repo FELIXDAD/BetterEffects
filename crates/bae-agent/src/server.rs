@@ -19,6 +19,7 @@ use crate::render::{
 };
 use crate::session::{AgentError, AgentSession, ExecOutcome, Step};
 use crate::tools::{self, ToolEntry, ToolKind};
+use crate::track::{Analyses, TrackCancelParams, TrackStartParams, TrackStatusParams};
 use crate::workspace::{HistoryError, Host, SharedWorkspace, WorkspaceMut};
 
 /// Operating rules from the agent guide (workstream 18), English (default).
@@ -30,8 +31,8 @@ pub const GUIDE_INSTRUCTIONS_ZH: &str =
 
 /// Server-specific notes appended to the guide text: the actual tool naming and the
 /// guide tools this server does not offer yet.
-const SERVER_NOTE_EN: &str = "\n\nServer notes (bae mcp)\n- Tool names use _ instead of . (stage.describe -> stage_describe, attr.set -> attr_set).\n- Instead of transaction.begin / transaction.commit, send the steps of one change in a single command_batch call: one undo step, all or nothing.\n- attribute_evaluate gives the final value at frames (expressions, layer time); prim_get shows what is authored.\n- Not available yet: proposal.describe and comment.add (summarize your proposal in your reply instead).\n- schema_get lists attribute names, value types and defaults; sublayer_diff shows your whole proposal.\n- Times: wherever a command takes a time, you may pass a frame number {\"frame\": 12} or \"12f\", or timecode \"0:00:00:12\"; integers are flicks. Frames count at the comp's frame rate, in the parameter's own time base (layer time for keyframes on layers, the same frames prim_get reports).\n- Commands with a project parameter (package_*, asset_relink) get the open project filled in.\n- Scripts (script_run) open and save projects: app.open(new File(path)), app.project.save(), app.project.save(new File(path)); .bae, .baez and .aep. Not in a command_batch. An .aep and a session without autosave are only saved this way.\n- Named versions: history_checkpoint saves one, history_list / history_diff compare (history_list with kind auto or all also lists the automatic snapshots), stage_describe and prim_get take a checkpoint to look at an old version, history_revert goes back (with own-layer permission, give sublayer agent/<you>).\n";
-const SERVER_NOTE_ZH: &str = "\n\n本服务器说明（bae mcp）\n- 工具名用 _ 代替 .（stage.describe -> stage_describe，attr.set -> attr_set）。\n- 不用 transaction.begin / transaction.commit：一个修改的所有步骤放进一次 command_batch 调用，是一个撤销单元，要么全部生效，要么全部不生效。\n- attribute_evaluate 给出某几帧的最终值（含表达式、图层时间）；prim_get 显示写入的内容。\n- 暂未提供：proposal.describe 和 comment.add（在回复里写提案说明）。\n- schema_get 列出属性名、值类型和默认值；sublayer_diff 显示你的完整提案。\n- 时间参数可以直接写帧号 {\"frame\": 12} 或 \"12f\"，或者时码 \"0:00:00:12\"；整数仍是 flicks。帧号按合成帧速率计算，时间基准跟参数本身一致（图层上的关键帧用图层时间，和 prim_get 返回的帧号一致）。\n- 带 project 参数的命令（package_*、asset_relink）由服务器自动填入当前工程。\n- 脚本（script_run）能打开和保存工程：app.open(new File(路径))、app.project.save()、app.project.save(new File(路径))，.bae、.baez、.aep 都行；不能放进 command_batch。打开的是 .aep、或者关了自动保存时，只有这样才会存盘。\n- 命名版本：history_checkpoint 保存一个版本，history_list / history_diff 列出和比较（history_list 的 kind 为 auto 或 all 时也列出自动快照），stage_describe 和 prim_get 传 checkpoint 可以查看旧版本，history_revert 回到某个版本（只写自己层的权限下请指定 sublayer agent/<你>）。\n";
+const SERVER_NOTE_EN: &str = "\n\nServer notes (bae mcp)\n- Tool names use _ instead of . (stage.describe -> stage_describe, attr.set -> attr_set).\n- Instead of transaction.begin / transaction.commit, send the steps of one change in a single command_batch call: one undo step, all or nothing.\n- attribute_evaluate gives the final value at frames (expressions, layer time); prim_get shows what is authored.\n- Not available yet: proposal.describe and comment.add (summarize your proposal in your reply instead).\n- schema_get lists attribute names, value types and defaults; sublayer_diff shows your whole proposal.\n- Times: wherever a command takes a time, you may pass a frame number {\"frame\": 12} or \"12f\", or timecode \"0:00:00:12\"; integers are flicks. Frames count at the comp's frame rate, in the parameter's own time base (layer time for keyframes on layers, the same frames prim_get reports).\n- Commands with a project parameter (package_*, asset_relink) get the open project filled in.\n- Scripts (script_run) open and save projects: app.open(new File(path)), app.project.save(), app.project.save(new File(path)); .bae, .baez and .aep. Not in a command_batch. An .aep and a session without autosave are only saved this way. Put parentheses around nested conditions and where && and || meet: scripts are read from left to right, as in After Effects (`a ? b : c ? d : e` is `(a ? b : c) ? d : e`); `warnings` in the report names the lines without them.\n- Named versions: history_checkpoint saves one, history_list / history_diff compare (history_list with kind auto or all also lists the automatic snapshots), stage_describe and prim_get take a checkpoint to look at an old version, history_revert goes back (with own-layer permission, give sublayer agent/<you>).\n";
+const SERVER_NOTE_ZH: &str = "\n\n本服务器说明（bae mcp）\n- 工具名用 _ 代替 .（stage.describe -> stage_describe，attr.set -> attr_set）。\n- 不用 transaction.begin / transaction.commit：一个修改的所有步骤放进一次 command_batch 调用，是一个撤销单元，要么全部生效，要么全部不生效。\n- attribute_evaluate 给出某几帧的最终值（含表达式、图层时间）；prim_get 显示写入的内容。\n- 暂未提供：proposal.describe 和 comment.add（在回复里写提案说明）。\n- schema_get 列出属性名、值类型和默认值；sublayer_diff 显示你的完整提案。\n- 时间参数可以直接写帧号 {\"frame\": 12} 或 \"12f\"，或者时码 \"0:00:00:12\"；整数仍是 flicks。帧号按合成帧速率计算，时间基准跟参数本身一致（图层上的关键帧用图层时间，和 prim_get 返回的帧号一致）。\n- 带 project 参数的命令（package_*、asset_relink）由服务器自动填入当前工程。\n- 脚本（script_run）能打开和保存工程：app.open(new File(路径))、app.project.save()、app.project.save(new File(路径))，.bae、.baez、.aep 都行；不能放进 command_batch。打开的是 .aep、或者关了自动保存时，只有这样才会存盘。套着写的条件、混着写的 && 和 || 一定加括号：脚本照 AE 从左往右读（`a ? b : c ? d : e` 是 `(a ? b : c) ? d : e`），返回里的 `warnings` 写着没加括号的行。\n- 命名版本：history_checkpoint 保存一个版本，history_list / history_diff 列出和比较（history_list 的 kind 为 auto 或 all 时也列出自动快照），stage_describe 和 prim_get 传 checkpoint 可以查看旧版本，history_revert 回到某个版本（只写自己层的权限下请指定 sublayer agent/<你>）。\n";
 
 /// Language of the built-in instructions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -55,8 +56,8 @@ impl std::str::FromStr for InstructionsLang {
 
 /// The built-in `instructions` text: the guide's rules plus server notes.
 /// Appended in the desktop app, where agents act as the user (no proposal layer).
-const APP_NOTE_EN: &str = "\n\nIn the BAE app\n- You edit the project open in BAE as the user: your changes go to the user's current edit target and onto the user's undo stack, labelled \"<you>: <command>\" in History and Edit > Undo. There is no proposal sublayer here, so rule 2 does not apply and sublayer_diff does not show your work (check with render_frame and prim_get).\n- The user sees each change at once and may keep working meanwhile. history_undo undoes only your own last step; when the user's step is on top, ask them.\n- selection_get tells what the user has selected (comp, current frame, layers, properties, keyframes): start there when they say \"this layer\" or \"here\".\n- Nothing is saved for you: the user saves the project. When they ask you to save, run app.project.save() or app.project.save(new File(path)) with script_run (.bae, .baez or .aep); \"saved\" in the reply is true, or tells what an .aep file has no place for, or why it was not saved: tell the user.\n- Branches: branch_list, branch_create, branch_switch and branch_merge work on the project's lines (a branch is a separate line of work, merged back later); the user's view switches with you, and history_list / history_checkpoint are about the line being edited.\n";
-const APP_NOTE_ZH: &str = "\n\n在 BAE 应用里\n- 你以用户身份修改 BAE 里打开的工程：修改写入用户当前的编辑目标和用户的撤销栈，历史面板和 编辑 > 撤消 里显示为 \"<你>: 命令名\"。这里没有提案子层，所以第 2 条不适用，sublayer_diff 也看不到你的修改（用 render_frame 和 prim_get 检查）。\n- 用户实时看到每个修改，也可能同时在操作。history_undo 只撤销你自己的最后一步；最上面是用户的步骤时，请让用户处理。\n- selection_get 告诉你用户选中了什么（合成、当前帧、图层、属性、关键帧）：用户说“这个图层”“这里”时先调用它。\n- 不会替你保存：工程由用户保存。用户要你保存时，用 script_run 运行 app.project.save() 或 app.project.save(new File(路径))（.bae、.baez 或 .aep）；返回里的 \"saved\" 是 true，或者写着 .aep 里放不下的内容，或者没存成的原因，请转告用户。\n- 分支：branch_list、branch_create、branch_switch、branch_merge 操作工程的各条线（分支是单独的一条工作线，之后合并回来）；用户的画面跟着你切换，history_list / history_checkpoint 针对正在编辑的那条线。\n";
+const APP_NOTE_EN: &str = "\n\nIn the BAE app\n- You edit the project open in BAE as the user: your changes go to the user's current edit target and onto the user's undo stack, labelled \"<you>: <command>\" in History and Edit > Undo. There is no proposal sublayer here, so rule 2 does not apply and sublayer_diff does not show your work (check with render_frame and prim_get).\n- The user sees each change at once and may keep working meanwhile. history_undo undoes only your own last step; when the user's step is on top, ask them.\n- selection_get tells what the user has selected (comp, current frame, layers, properties, keyframes): start there when they say \"this layer\" or \"here\".\n- The panels are the user's: openInViewer() in your script_run makes a comp the current one, but brings no panel to the front and takes no keyboard. There is no tool that opens a panel: tell the user which one to look at.\n- Nothing is saved for you: the user saves the project. When they ask you to save, run app.project.save() or app.project.save(new File(path)) with script_run (.bae, .baez or .aep); \"saved\" in the reply is true, or tells what an .aep file has no place for, or why it was not saved: tell the user.\n- Branches: branch_list, branch_create, branch_switch and branch_merge work on the project's lines (a branch is a separate line of work, merged back later); the user's view switches with you, and history_list / history_checkpoint are about the line being edited.\n";
+const APP_NOTE_ZH: &str = "\n\n在 BAE 应用里\n- 你以用户身份修改 BAE 里打开的工程：修改写入用户当前的编辑目标和用户的撤销栈，历史面板和 编辑 > 撤消 里显示为 \"<你>: 命令名\"。这里没有提案子层，所以第 2 条不适用，sublayer_diff 也看不到你的修改（用 render_frame 和 prim_get 检查）。\n- 用户实时看到每个修改，也可能同时在操作。history_undo 只撤销你自己的最后一步；最上面是用户的步骤时，请让用户处理。\n- selection_get 告诉你用户选中了什么（合成、当前帧、图层、属性、关键帧）：用户说“这个图层”“这里”时先调用它。\n- 面板归用户：你的 script_run 里写 openInViewer()，合成会变成当前的，但不会把面板切到前面，也不抢键盘。没有打开面板的工具，要用户看哪个面板，就在回话里说。\n- 不会替你保存：工程由用户保存。用户要你保存时，用 script_run 运行 app.project.save() 或 app.project.save(new File(路径))（.bae、.baez 或 .aep）；返回里的 \"saved\" 是 true，或者写着 .aep 里放不下的内容，或者没存成的原因，请转告用户。\n- 分支：branch_list、branch_create、branch_switch、branch_merge 操作工程的各条线（分支是单独的一条工作线，之后合并回来）；用户的画面跟着你切换，history_list / history_checkpoint 针对正在编辑的那条线。\n";
 
 pub fn instructions(lang: InstructionsLang) -> String {
     match lang {
@@ -107,11 +108,14 @@ const HOST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 pub struct BaeMcpServer {
     host: Arc<dyn Host>,
     session: Arc<Mutex<Option<AgentSession>>>,
+    effects: Option<crate::EffectLookup>,
     options: Arc<McpOptions>,
     audit: Arc<AuditLog>,
     renderer: Arc<dyn FrameRenderer>,
     save_error_text: Option<SaveErrorText>,
     scripts: Option<Arc<dyn ScriptHost>>,
+    footage: Option<crate::ReadFootage>,
+    analyses: Option<Arc<dyn Analyses>>,
 }
 
 /// Does what scripts wait for that the workspace alone cannot give them: another
@@ -237,7 +241,7 @@ struct Done {
 
 /// Two parts of a script's report as one: what it said, and how it ended.
 fn join_reports(report: &mut Json, mut next: Json) {
-    for list in ["log", "alerts"] {
+    for list in ["log", "alerts", "warnings"] {
         let mut all = Vec::new();
         for part in [&mut *report, &mut next] {
             let said = part.as_object_mut().and_then(|r| r.remove(list));
@@ -283,6 +287,32 @@ fn saved(saves: &crate::SaveResults) -> Json {
     }
 }
 
+impl Done {
+    /// With `more` said in its reply, whenever that comes.
+    fn told(self, more: Json) -> Self {
+        fn join(reply: &mut Reply, more: Json) {
+            if let (Reply::Json(Json::Object(reply)), Json::Object(more)) = (reply, more) {
+                reply.extend(more);
+            }
+        }
+        let reply = match self.reply {
+            Reply::Later(later) => Reply::Later(Box::new(move || {
+                let mut reply = later()?;
+                join(&mut reply, more);
+                Ok(reply)
+            })),
+            mut reply => {
+                join(&mut reply, more);
+                reply
+            }
+        };
+        Done {
+            reply,
+            event: self.event,
+        }
+    }
+}
+
 impl From<Reply> for Done {
     fn from(reply: Reply) -> Self {
         Done { reply, event: None }
@@ -290,11 +320,13 @@ impl From<Reply> for Done {
 }
 
 fn parse<P: DeserializeOwned>(tool: &ToolEntry, args: &Json) -> Result<P, AgentError> {
+    let schema = Json::Object((*tool.input_schema).clone());
+    crate::unknown::check(&schema, args)
+        .map_err(|e| AgentError::Invalid(format!("{}: {e}", tool.name)))?;
     serde_json::from_value(args.clone()).map_err(|e| {
         AgentError::Invalid(format!(
-            "invalid arguments for {}: {e}. Expected schema: {}",
+            "invalid arguments for {}: {e}. Expected schema: {schema}",
             tool.name,
-            Json::Object((*tool.input_schema).clone())
         ))
     })
 }
@@ -318,6 +350,19 @@ fn revert_target(
         return bae_sync::ProjectVersion::from_json(&json).ok();
     }
     None
+}
+
+/// What was written in the place of numbers that cannot be, in words.
+fn adjusted(notes: &[bae_model::EditNote]) -> Vec<String> {
+    /// A script may give a thousand of them.
+    const MOST: usize = 20;
+    let mut said: Vec<String> = notes.iter().filter_map(|n| n.adjusted()).collect();
+    if said.len() > MOST {
+        let more = said.len() - MOST;
+        said.truncate(MOST);
+        said.push(format!("… and {more} more"));
+    }
+    said
 }
 
 fn changed_paths(event: &StageEvent) -> Vec<&PrimPath> {
@@ -346,17 +391,39 @@ impl BaeMcpServer {
         BaeMcpServer {
             host,
             session: Arc::new(Mutex::new(None)),
+            effects: None,
             options: Arc::new(options),
             audit: Arc::new(AuditLog::new()),
             renderer: Arc::new(PlaceholderRenderer),
             save_error_text: None,
             scripts: None,
+            footage: None,
+            analyses: None,
         }
+    }
+
+    /// Files that agents only name are looked into: `read` does it.
+    pub fn with_footage_reader(mut self, read: crate::ReadFootage) -> Self {
+        self.footage = Some(read);
+        self
+    }
+
+    /// Agents can track motion: `analyses` does it.
+    pub fn with_analyses(mut self, analyses: Arc<dyn Analyses>) -> Self {
+        self.analyses = Some(analyses);
+        self
     }
 
     /// Scripts can open and save projects: `scripts` does it.
     pub fn with_script_host(mut self, scripts: Arc<dyn ScriptHost>) -> Self {
         self.scripts = Some(scripts);
+        self
+    }
+
+    /// The effects there are: what is set of their parameters is within the limits
+    /// these say.
+    pub fn with_effects(mut self, effects: crate::EffectLookup) -> Self {
+        self.effects = Some(effects);
         self
     }
 
@@ -403,7 +470,8 @@ impl BaeMcpServer {
         );
         *slot = Some(
             AgentSession::new(identity.clone(), self.options.permission)
-                .with_as_user(self.options.as_user),
+                .with_as_user(self.options.as_user)
+                .with_effects(self.effects.clone()),
         );
         Ok(identity)
     }
@@ -411,12 +479,16 @@ impl BaeMcpServer {
     /// For `history_revert` and `version_revert`: starts making the version
     /// the call goes back to on another thread (`prepare_revert`) and waits
     /// for it here, on the server's thread, not the host's.
-    fn prepare_revert(&self, name: &str, args: &Json) -> Option<bae_sync::history::PreparedRevert> {
+    fn prepare_revert(
+        &self,
+        name: &str,
+        args: &Json,
+    ) -> Result<Option<bae_sync::history::PreparedRevert>, AgentError> {
         let revert = [tools::HISTORY_REVERT, bae_sync::REVERT_COMMAND]
             .iter()
             .any(|id| name == *id || name == tools::tool_name(id));
         if !revert {
-            return None;
+            return Ok(None);
         }
         let (name, args) = (name.to_owned(), args.clone());
         let prepared = self
@@ -424,11 +496,51 @@ impl BaeMcpServer {
                 let tool = tools::resolve(ws.registry, &name)?;
                 let to = revert_target(ws, &tool, &args)?;
                 Some(bae_sync::history::prepare_revert(&ws.project.stage, &to))
-            })
-            .ok()
-            .flatten()?;
-        prepared.wait(HOST_TIMEOUT);
-        Some(prepared)
+            })?
+            .transpose()?;
+        if let Some(pending) = &prepared {
+            pending.wait(HOST_TIMEOUT);
+        }
+        Ok(prepared)
+    }
+
+    /// `args` with what is in the files they only name: read here, on the
+    /// server's thread, not the host's (a file on a share takes its time).
+    fn read_footage(&self, name: &str, mut args: Json) -> Result<Json, AgentError> {
+        let Some(read) = &self.footage else {
+            return Ok(args);
+        };
+        if !crate::footage::may_name_files(&args) {
+            return Ok(args);
+        }
+        // The command called, and those of a batch: which, and with what.
+        let mut commands = vec![name.to_owned()];
+        let batch = args.get("commands").and_then(Json::as_array);
+        commands.extend(batch.into_iter().flatten().map(|step| {
+            let command = step.get("command").and_then(Json::as_str);
+            command.unwrap_or_default().to_owned()
+        }));
+        let schemas = self.with_ws(move |ws| {
+            let schema = |command: &String| {
+                let id = tools::resolve_command(ws.registry, command)?;
+                let cmd = ws.registry.get(&id)?;
+                if cmd.agent_read_only().is_some() {
+                    return None;
+                }
+                Some(cmd.info().params_schema.clone())
+            };
+            commands.iter().map(schema).collect::<Vec<_>>()
+        })?;
+        for (i, schema) in schemas.iter().enumerate() {
+            let params = match i.checked_sub(1) {
+                None => Some(&mut args),
+                Some(step) => args.pointer_mut(&format!("/commands/{step}/params")),
+            };
+            if let (Some(schema), Some(params)) = (schema, params) {
+                crate::footage::complete(schema, params, read).map_err(AgentError::Invalid)?;
+            }
+        }
+        Ok(args)
     }
 
     /// Run `f` with the workspace on the host and wait for its result.
@@ -456,12 +568,16 @@ impl BaeMcpServer {
             .lock()
             .as_ref()
             .map_or(self.options.permission, AgentSession::permission);
-        self.with_ws(move |ws| Self::entries(ws, permission))
+        let tracks = self.analyses.is_some();
+        self.with_ws(move |ws| Self::entries(ws, permission, tracks))
             .unwrap_or_default()
     }
 
-    fn entries(ws: &WorkspaceMut<'_>, permission: Permission) -> Vec<ToolEntry> {
+    fn entries(ws: &WorkspaceMut<'_>, permission: Permission, tracks: bool) -> Vec<ToolEntry> {
         let mut entries = tools::catalog(ws.registry, permission);
+        if !tracks {
+            entries.retain(|t| !tools::TRACK_TOOLS.contains(&t.id.as_str()));
+        }
         if ws.user.is_none() {
             // Only the desktop app has a user who selects things.
             entries.retain(|t| t.id != tools::SELECTION_GET);
@@ -473,6 +589,10 @@ impl BaeMcpServer {
         if ws.project.location().is_some() {
             for t in &mut entries {
                 if t.kind == ToolKind::Command
+                    && ws
+                        .registry
+                        .get(&t.id)
+                        .is_some_and(|cmd| cmd.agent_read_only().is_none())
                     && tools::takes_project(&Json::Object((*t.input_schema).clone()))
                 {
                     let mut schema = (*t.input_schema).clone();
@@ -516,9 +636,13 @@ impl BaeMcpServer {
         // until the call is done.
         let prepared = self.prepare_revert(name, &args);
         let server = self.clone();
-        let (wanted, call_args) = (name.to_owned(), args.clone());
-        let (tool, result) = self
-            .with_ws(move |ws| {
+        let wanted = name.to_owned();
+        let (prepared, input) = match prepared {
+            Ok(held) => (held, self.read_footage(name, args.clone())),
+            Err(error) => (None, Err(error)),
+        };
+        let call = input.and_then(|call_args| {
+            self.with_ws(move |ws| {
                 let tool = tools::resolve(ws.registry, &wanted);
                 let result = match &tool {
                     Some(t) => server.dispatch(ws, t, &call_args),
@@ -528,7 +652,8 @@ impl BaeMcpServer {
                 };
                 (tool, result)
             })
-            .unwrap_or_else(|e| (None, Err(e)));
+        });
+        let (tool, result) = call.unwrap_or_else(|e| (None, Err(e)));
         let result = result.and_then(|done| match done.reply {
             Reply::Later(finish) => finish().map(|reply| Done {
                 reply,
@@ -606,6 +731,11 @@ impl BaeMcpServer {
         }
     }
 
+    fn analyses(&self) -> Result<&Arc<dyn Analyses>, AgentError> {
+        let missing = || AgentError::Invalid("this BAE cannot track motion".into());
+        self.analyses.as_ref().ok_or_else(missing)
+    }
+
     /// Fails for a read-only agent: it may not `what`.
     fn writable(&self, what: &str) -> Result<(), AgentError> {
         let session = self.session.lock();
@@ -649,6 +779,21 @@ impl BaeMcpServer {
         args: &Json,
     ) -> Result<Done, AgentError> {
         if tool.kind == ToolKind::Command {
+            if tool.read_only {
+                // A query needs neither a proposal layer nor any of the save paths in run_steps.
+                let command = ws
+                    .registry
+                    .get(&tool.id)
+                    .filter(|c| c.agent_read_only() == Some(true))
+                    .ok_or_else(|| AgentError::Invalid(tool.id.clone()))?;
+                crate::unknown::check(&command.info().params_schema, args)
+                    .map_err(AgentError::Invalid)?;
+                let output = ws
+                    .project
+                    .stage
+                    .query(|tx| command.run_json(tx, args.clone()))?;
+                return Ok(Reply::Json(json!({"ok":true,"output":output})).into());
+            }
             let step = Step {
                 command: tool.id.clone(),
                 params: args.clone(),
@@ -906,6 +1051,38 @@ impl BaeMcpServer {
                 let p: tools::ContactSheetParams = parse(tool, args)?;
                 self.render_contact_sheet(ws, &p).map(Done::from)
             }
+            tools::TRACK_START => {
+                let p: TrackStartParams = parse(tool, args)?;
+                self.writable("track motion")?;
+                let analyses = self.analyses()?;
+                let started = analyses.start(&ws.project.stage, &p);
+                Ok(Reply::Json(started.map_err(AgentError::Invalid)?).into())
+            }
+            tools::TRACK_STATUS => {
+                let p: TrackStatusParams = parse(tool, args)?;
+                let analyses = self.analyses()?.clone();
+                let found = analyses.found(&ws.project.stage, p.job);
+                let Some(found) = found.map_err(AgentError::Invalid)? else {
+                    let wait = p.wait();
+                    return Ok(Reply::Later(Box::new(move || {
+                        let status = analyses.status(p.job, wait);
+                        status.map(Reply::Json).map_err(AgentError::Invalid)
+                    }))
+                    .into());
+                };
+                let step = Step {
+                    command: found.command,
+                    params: found.params,
+                };
+                let done = self.run_steps(ws, Some("Analyze Motion"), vec![step])?;
+                analyses.kept(p.job);
+                Ok(done.told(found.told))
+            }
+            tools::TRACK_CANCEL => {
+                let p: TrackCancelParams = parse(tool, args)?;
+                let ended = self.analyses()?.cancel(p.job, p.keep);
+                Ok(Reply::Json(ended.map_err(AgentError::Invalid)?).into())
+            }
             tools::COMMAND_BATCH => {
                 let p: tools::BatchParams = parse(tool, args)?;
                 let steps = {
@@ -988,6 +1165,15 @@ impl BaeMcpServer {
         } else {
             reply["outputs"] = json!(outcome.outputs);
         }
+        let adjusted = adjusted(&outcome.event.notes);
+        if !adjusted.is_empty() {
+            reply["adjusted"] = json!(adjusted);
+        }
+        let told = outcome.event.notes.iter().filter_map(|n| n.told());
+        let told: Vec<String> = told.take(20).collect();
+        if !told.is_empty() {
+            reply["notes"] = json!(told);
+        }
         if let Some(saved) = self.autosave(ws) {
             reply["saved"] = saved;
         }
@@ -1060,6 +1246,7 @@ impl BaeMcpServer {
                 }
             }
             so_far.changes.extend(next.event.changes);
+            so_far.notes.extend(next.event.notes);
             if let Some(next) = next.outputs.into_iter().next() {
                 join_reports(report, next);
             }
@@ -1355,7 +1542,7 @@ fn attribute_evaluate(
 }
 
 /// `selection.get`: times as frames of the selected comp.
-fn selection_json(stage: &Stage, s: &crate::workspace::Selection) -> Json {
+pub fn selection_json(stage: &Stage, s: &crate::workspace::Selection) -> Json {
     let rate = s
         .comp
         .as_ref()
@@ -1485,6 +1672,71 @@ mod tests {
         out.sort();
         out.dedup();
         out
+    }
+
+    #[test]
+    fn data_skill_query_has_no_edit_target_or_save() {
+        use bae_model::{CommandError, CommandInfo, DynCommand, Transaction};
+        struct Count(CommandInfo);
+        impl DynCommand for Count {
+            fn info(&self) -> &CommandInfo {
+                &self.0
+            }
+            fn agent_read_only(&self) -> Option<bool> {
+                Some(true)
+            }
+            fn run_json(&self, tx: &mut Transaction<'_>, _: Json) -> Result<Json, CommandError> {
+                assert!(!tx.may_write(tx.target()));
+                assert!(tx.stage().has_preview());
+                assert!(matches!(
+                    tx.apply(bae_model::Op::SetMeta {
+                        key: "unexpected".into(),
+                        value: Some("write".into()),
+                    }),
+                    Err(bae_model::ModelError::WriteDenied(_))
+                ));
+                Ok(json!(tx.stage().layer_stack().len()))
+            }
+        }
+        let mut ws = Workspace::new(bae_model::Project::new());
+        let count = ws.project.stage.layer_stack().len();
+        let artist = bae_model::AuthorId::new("user:artist").unwrap();
+        ws.project
+            .stage
+            .preview(&artist, &|_| true, |_| Ok::<_, CommandError>(()))
+            .unwrap();
+        let id = "plugin.org.example.studio.count";
+        ws.registry
+            .register_dyn(Arc::new(Count(CommandInfo {
+                id: id.into(),
+                title: "Count".into(),
+                description: String::new(),
+                params_schema: json!({"type":"object","properties":{}}).into(),
+                owner: Some("org.example.studio".into()),
+            })))
+            .unwrap();
+        let shared = ws.shared();
+        let server = BaeMcpServer::new(
+            shared.clone(),
+            McpOptions {
+                permission: Permission::ReadOnly,
+                ..Default::default()
+            },
+        );
+        let name = tools::tool_name(id);
+        assert!(
+            server
+                .tool_entries()
+                .iter()
+                .any(|e| e.name == name && e.read_only)
+        );
+        let revision = shared.lock().project.stage.revision();
+        let result = server.call(&name, json!({}));
+        assert_eq!(result.structured.unwrap()["output"], json!(count));
+        assert_eq!(shared.lock().project.stage.revision(), revision);
+        assert!(shared.lock().project.stage.has_preview());
+        assert_eq!(shared.lock().project.stage.layer_stack().len(), count);
+        assert!(server.call("attr_set", json!({})).is_error);
     }
 
     #[test]

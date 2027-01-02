@@ -20,12 +20,21 @@ const SHADOW: &str = "ADBE Drop Shadow";
 /// A plug-in's.
 const SCENE: &str = "Vendor/Scene";
 
+/// Its first parameter is a layer: the one it is on, until another is chosen.
+const RIG: &str = "Pseudo/Rig";
+/// Its first parameter is a layer: none, until one is chosen.
+const BLUR: &str = "ADBE Compound Blur";
+
 impl bae_anim::EffectParams for Controls {
     fn id(&self, match_name: &str, name: &str) -> Option<u32> {
         (match_name == SLIDER && name == "Slider").then_some(1)
     }
     fn name(&self, match_name: &str, id: u32) -> Option<String> {
         (match_name == SLIDER && id == 1).then(|| "Slider".to_owned())
+    }
+    fn default_names(&self, match_name: &str) -> Vec<String> {
+        let names = ["Slider Control", "滑块控制"].map(String::from);
+        names.into_iter().filter(|_| match_name == SLIDER).collect()
     }
     fn count(&self, match_name: &str) -> Option<usize> {
         (match_name == SLIDER).then_some(1)
@@ -55,6 +64,13 @@ impl bae_anim::EffectParams for Controls {
             vec![(2, [0.0, 255.0])]
         } else {
             Vec::new()
+        }
+    }
+    fn layers(&self, match_name: &str) -> Vec<(u32, bool)> {
+        match match_name {
+            RIG => vec![(1, true)],
+            BLUR => vec![(1, false)],
+            _ => Vec::new(),
         }
     }
     fn is_plugin(&self, match_name: &str) -> bool {
@@ -175,6 +191,45 @@ fn a_parameter_left_at_its_default_reads_as_the_default() {
     assert_eq!(tiny.rotation.z, 0.25 * 7.0);
 }
 
+/// In Chinese the app shows `Slider Control` as 滑块控制, as After Effects does, and that is what
+/// people write; the project has the English name. One with a name of its own has only that.
+#[test]
+fn an_effect_is_found_by_the_name_it_is_shown_with() {
+    bae_anim::set_effect_params(Arc::new(Controls));
+    let mut stage = Stage::new();
+    let text = |s: &str| AttrSpec::with_value(Value::String(s.into()));
+    stage
+        .transact(&AuthorId::new("user:test").unwrap(), "build", |tx| {
+            prim(tx, "/comps", PrimType::FOLDER);
+            prim(tx, "/comps/main", PrimType::COMP);
+            let long = AttrSpec::with_value(Value::Time(Time::from_seconds(1.0)));
+            apply(tx, "/comps/main", "duration", long);
+            prim(tx, "/comps/main/layers", PrimType::FOLDER);
+            layer(tx, "Ctrl", Some(1.0));
+            let fx = "/comps/main/layers/Ctrl/effects";
+            for (id, name, v) in [("a", "Slider Control", 20.0), ("b", "Slider Control 2", 300.0)] {
+                let at = format!("{fx}/{id}");
+                prim(tx, &at, PrimType::EFFECT);
+                apply(tx, &at, "match_name", text(SLIDER));
+                apply(tx, &at, "name", text(name));
+                apply(tx, &at, "param:0001", AttrSpec::with_value(Value::Float(v)));
+            }
+            let sum = AttrSpec {
+                value: Some(Value::Float(0.0)),
+                expression: Some(Expression::new(
+                    r#"effect("滑块控制")("滑块") + thisComp.layer("Ctrl").effect("滑块控制 2")(1) + effect("Slider Control")("滑块") * 100"#,
+                )),
+                ..Default::default()
+            };
+            apply(tx, "/comps/main/layers/Ctrl", "transform:rotation", sum);
+            Ok::<_, bae_model::ModelError>(())
+        })
+        .unwrap();
+    let ec = evaluate_comp(&stage, &p("/comps/main"), Time::ZERO).unwrap();
+    assert!(ec.errors.is_empty(), "{:?}", ec.errors);
+    assert_eq!(ec.layers[0].transform.rotation.z, 20.0 + 300.0 + 2000.0);
+}
+
 /// What an effect has besides its parameters is for the plug-in that renders it;
 /// BAE's own do not read it, nor does it cost them anything.
 #[test]
@@ -200,7 +255,7 @@ fn a_plugin_gets_what_it_keeps_besides_the_parameters() {
             let name = AttrSpec::with_value(Value::String(SCENE.into()));
             apply(tx, theirs, "match_name", name);
             for fx in [own, theirs] {
-                let state = AttrSpec::with_value(Value::Bytes(vec![1, 2]));
+                let state = AttrSpec::with_value(Value::Bytes(vec![1, 2].into()));
                 apply(tx, fx, bae_model::effect::STATE_ATTR, state);
             }
             Ok::<_, bae_model::ModelError>(())
@@ -212,7 +267,7 @@ fn a_plugin_gets_what_it_keeps_besides_the_parameters() {
         let fx = all.find(|e| e.match_name == match_name).unwrap();
         fx.param(bae_model::effect::STATE_PARAM).cloned()
     };
-    assert_eq!(kept(SCENE), Some(Value::Bytes(vec![1, 2])));
+    assert_eq!(kept(SCENE), Some(Value::Bytes(vec![1, 2].into())));
     assert_eq!(kept(SLIDER), None);
 }
 
@@ -359,4 +414,62 @@ fn expressions_on_a_slider_of_percentages_work_in_percent() {
             }
         }
     }
+}
+
+/// A parameter that is a layer is that layer in expressions, whatever the effect; None is
+/// undefined, and the layer has no value of its own (AE 26.2.1; issue 2870, Duik's rigs).
+#[test]
+fn a_layer_parameter_of_any_effect_is_the_layer() {
+    bae_anim::set_effect_params(Arc::new(Controls));
+    let mut stage = Stage::new();
+    stage
+        .transact(&AuthorId::new("user:test").unwrap(), "build", |tx| {
+            prim(tx, "/comps", PrimType::FOLDER);
+            prim(tx, "/comps/main", PrimType::COMP);
+            let second = Value::Time(Time::from_seconds(1.0));
+            apply(tx, "/comps/main", "duration", AttrSpec::with_value(second));
+            prim(tx, "/comps/main/layers", PrimType::FOLDER);
+            layer(tx, "Target", Some(7.0));
+            layer(tx, "Holder", None);
+            let holder = "/comps/main/layers/Holder";
+            let target = || Value::PrimRef(p("/comps/main/layers/Target"));
+            for (name, match_name, stored) in [
+                ("IK", RIG, Some(target())),
+                ("Own", RIG, None),
+                ("Empty", RIG, Some(Value::String("".into()))),
+                ("Map", BLUR, Some(target())),
+                ("None", BLUR, None),
+            ] {
+                let fx = format!("{holder}/effects/{name}");
+                prim(tx, &fx, PrimType::EFFECT);
+                for (attr, v) in [("match_name", match_name), ("name", name)] {
+                    apply(tx, &fx, attr, AttrSpec::with_value(Value::String(v.into())));
+                }
+                if let Some(v) = stored {
+                    apply(tx, &fx, "param:0001", AttrSpec::with_value(v));
+                }
+            }
+            let expr = |src: &str| AttrSpec {
+                value: Some(Value::Float(0.0)),
+                expression: Some(Expression::new(src)),
+                ..Default::default()
+            };
+            let all = r#"
+                var ik = effect("IK")(1);
+                if (ik.name !== "Target" || ik.value !== undefined) throw Error("IK");
+                if (effect("Own")(1).index !== thisLayer.index) throw Error("Own");
+                if (effect("Empty")(1) !== undefined) throw Error("Empty");
+                if (effect("None")(1) !== undefined) throw Error("None");
+                ik.effect("Gain")("Slider") * 2 + effect("Map")(1).effect("Gain")(1)
+            "#;
+            apply(tx, holder, "transform:rotation", expr(all));
+            let short = r#"effect("IK")(1).effect("Gain")(1)"#;
+            apply(tx, holder, "transform:opacity", expr(short));
+            Ok::<_, bae_model::ModelError>(())
+        })
+        .unwrap();
+    let ec = evaluate_comp(&stage, &p("/comps/main"), Time::ZERO).unwrap();
+    assert!(ec.errors.is_empty(), "{:?}", ec.errors);
+    let holder = &ec.layers[1].transform;
+    assert_eq!((holder.rotation.z, holder.opacity), (21.0, 7.0));
 }

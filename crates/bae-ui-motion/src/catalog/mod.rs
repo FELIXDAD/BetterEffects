@@ -3,10 +3,11 @@
 pub use bae_catalog::*;
 
 pub mod mnemonics;
+pub mod shortcuts;
 
 /// Menu titles that read the same in Chinese (AE keeps them in English).
 pub const SAME_IN_CHINESE: &[&str] = &[
-    // AE's bundled script panels (file names; Windows only).
+    // AE's bundled script panels (file names).
     "Create Nulls From Paths.jsx",
     "VR Comp Editor.jsx",
     // Their panel tabs: the script names without the extension.
@@ -77,6 +78,8 @@ const READS: &[&str] = &[
     "motion.comp.save_frame_as_file",
     "motion.comp.save_frame_as_photoshop_layers",
     "motion.comp.save_frame_as_proexr",
+    "motion.comp.keep_frame",
+    "motion.comp.frame_gallery",
     "motion.comp.save_current_preview",
     "motion.comp.open_in_essential_graphics",
     "motion.comp.composition_flowchart",
@@ -189,9 +192,9 @@ pub fn live_by_handler(
 }
 
 /// Panel actions (`viewer.*`, `timeline.*`) only run in their own panel: AE
-/// also lists them in other contexts (zoom in the Effect Controls, Layer and
-/// Footage panels, `=` application-wide), but there the key would only be
-/// swallowed. Their bindings stay in the panel they act on.
+/// also lists them elsewhere (Layer, Footage, `=` application-wide). The
+/// few keys routed to Composition from another panel are added explicitly
+/// in [`ae_bindings`].
 pub fn in_own_panel(k: &Key) -> bool {
     let own = match k.action.split('.').next() {
         Some("viewer") => "composition",
@@ -232,6 +235,17 @@ pub fn ae_bindings(keys: &[Key], live: &dyn Fn(&Key) -> bool) -> Vec<bae_ui::Bin
                     && o.action == b.action
                     && o.params == b.params
             }) {
+                // Both editing panels can send the quote keys and the two
+                // plain zoom keys to the viewer. Effect Controls already has slash.
+                let zoom = k.context == "CPanoProjItem"
+                    && matches!(k.action, "viewer.zoom_in" | "viewer.zoom_out")
+                    && matches!(chord.as_str(), "Period" | "Comma");
+                if zoom || k.context == "CItem" && k.command.starts_with("TitleAction") {
+                    out.push(b.clone().when("timeline"));
+                    out.push(b.clone().when("effect_controls"));
+                } else if k.context == "CPanoProjItem" && k.action == crate::viewer::ZOOM_100 {
+                    out.push(b.clone().when("timeline"));
+                }
                 out.push(b);
             }
         }

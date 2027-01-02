@@ -1,0 +1,3 @@
+ADBE Fractal Noise-0027|6417|true|true|true|1,2|true|20|true|40|11
+ADBE Echo-0002|6417|true|true|true|1,2|true|20|true|40|11
+ADBE Wave Warp-0002|6417|true|true|true|1,2|true|20|true|40|10.8245732007223

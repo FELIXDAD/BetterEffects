@@ -25,12 +25,15 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
-    FDE_OVERWRITE_RESPONSE, FDE_SHAREVIOLATION_RESPONSE, FDEOR_ACCEPT, FDEOR_DEFAULT,
-    FDESVR_DEFAULT, FOS_FORCEFILESYSTEM, FOS_NOTESTFILECREATE, FileSaveDialog, IFileDialog,
-    IFileDialogEvents, IFileDialogEvents_Impl, IFileSaveDialog, IShellItem,
+    CDCS_ENABLEDVISIBLE, CDCS_VISIBLE, FDE_OVERWRITE_RESPONSE, FDE_SHAREVIOLATION_RESPONSE,
+    FDEOR_ACCEPT, FDEOR_DEFAULT, FDESVR_DEFAULT, FOS_FORCEFILESYSTEM, FOS_NOTESTFILECREATE,
+    FileSaveDialog, IFileDialog, IFileDialogControlEvents, IFileDialogControlEvents_Impl,
+    IFileDialogCustomize, IFileDialogEvents, IFileDialogEvents_Impl, IFileSaveDialog, IShellItem,
     SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
 };
-use windows::core::{HRESULT, HSTRING, PCWSTR, PWSTR, Ref, implement};
+use windows::core::{
+    BOOL, HRESULT, HSTRING, Interface, PCWSTR, PWSTR, Ref, Result as WinResult, implement,
+};
 
 use super::save_guard::{SaveGuard, typed_path};
 
@@ -46,8 +49,8 @@ pub struct SaveRequest<'a> {
     pub parent: Option<HWND>,
 }
 
-/// Show the dialog; `None` = cancelled (or the dialog could not be shown).
-pub fn pick(request: &SaveRequest<'_>) -> Option<PathBuf> {
+/// The chosen path and 1-based file type. Two AE versions share an extension.
+pub fn pick(request: &SaveRequest<'_>) -> Option<(PathBuf, u32)> {
     let _com = Com::init();
     match show(request) {
         Ok(path) => path,
@@ -59,21 +62,24 @@ pub fn pick(request: &SaveRequest<'_>) -> Option<PathBuf> {
 }
 
 /// The dialog's events, sharing one [`SaveGuard`] with [`show`].
-#[implement(IFileDialogEvents)]
+#[implement(IFileDialogEvents, IFileDialogControlEvents)]
 struct Events {
-    guard: Rc<RefCell<SaveGuard>>,
+    // Only Save As treats project directories as files.
+    guard: Option<Rc<RefCell<SaveGuard>>>,
     /// File types' extensions, by the dialog's 1-based type index.
     extensions: Vec<String>,
+    folder: Rc<RefCell<Option<String>>>,
 }
 
-fn show(request: &SaveRequest<'_>) -> windows::core::Result<Option<PathBuf>> {
+fn show(request: &SaveRequest<'_>) -> windows::core::Result<Option<(PathBuf, u32)>> {
     // SAFETY: COM is initialized on this thread (`pick`); the class and interface
     // are the documented FileSaveDialog / IFileSaveDialog pair.
     let dialog: IFileSaveDialog =
         unsafe { CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)? };
     let guard = Rc::new(RefCell::new(SaveGuard::default()));
     let events: IFileDialogEvents = Events {
-        guard: guard.clone(),
+        guard: Some(guard.clone()),
+        folder: Rc::default(),
         extensions: request.types.iter().map(|(_, e)| (*e).to_owned()).collect(),
     }
     .into();
@@ -89,7 +95,11 @@ fn show(request: &SaveRequest<'_>) -> windows::core::Result<Option<PathBuf>> {
             Ok(()) => dialog.GetResult().ok().and_then(|item| item_path(&item)),
             Err(_) => None, // cancelled, or closed by OnFolderChanging
         };
-        Ok(guard.borrow_mut().picked(result))
+        let selected = dialog.GetFileTypeIndex().unwrap_or_default();
+        Ok(guard
+            .borrow_mut()
+            .picked(result)
+            .map(|path| (path, selected)))
     }
 }
 
@@ -145,6 +155,11 @@ impl IFileDialogEvents_Impl for Events_Impl {
         let Some(dialog) = pfd.as_ref() else {
             return Ok(());
         };
+        let Some(guard) = &self.guard else {
+            // The edit box no longer owns its text after Show returns.
+            self.folder.replace(subfolder(&dialog.cast()?)?);
+            return Ok(());
+        };
         let mut candidates = Vec::new();
         // SAFETY: the dialog calls back on its own thread with itself; these are
         // the getters documented as valid during OnFileOk.
@@ -165,7 +180,7 @@ impl IFileDialogEvents_Impl for Events_Impl {
                 candidates.push(path);
             }
         }
-        self.guard.borrow_mut().file_ok(&candidates);
+        guard.borrow_mut().file_ok(&candidates);
         Ok(())
     }
 
@@ -174,16 +189,18 @@ impl IFileDialogEvents_Impl for Events_Impl {
         pfd: Ref<'_, IFileDialog>,
         psifolder: Ref<'_, IShellItem>,
     ) -> windows::core::Result<()> {
-        let (Some(dialog), Some(target)) = (pfd.as_ref(), psifolder.as_ref().and_then(item_path))
-        else {
+        let (Some(guard), Some(dialog), Some(target)) = (
+            &self.guard,
+            pfd.as_ref(),
+            psifolder.as_ref().and_then(item_path),
+        ) else {
             return Ok(());
         };
         // SAFETY: `dialog` is the live dialog calling back.
         let current = unsafe { dialog.GetFolder() }
             .ok()
             .and_then(|i| item_path(&i));
-        let chosen = self
-            .guard
+        let chosen = guard
             .borrow_mut()
             .folder_changing(&target, current.as_deref());
         if !chosen {
@@ -199,8 +216,12 @@ impl IFileDialogEvents_Impl for Events_Impl {
         Err(cancelled.into())
     }
 
-    fn OnFolderChange(&self, _pfd: Ref<'_, IFileDialog>) -> windows::core::Result<()> {
-        self.guard.borrow_mut().folder_changed();
+    fn OnFolderChange(&self, pfd: Ref<'_, IFileDialog>) -> windows::core::Result<()> {
+        if let Some(guard) = &self.guard {
+            guard.borrow_mut().folder_changed();
+        } else if let Some(dialog) = pfd.as_ref() {
+            align_folder(dialog);
+        }
         Ok(())
     }
 
@@ -225,11 +246,207 @@ impl IFileDialogEvents_Impl for Events_Impl {
         _pfd: Ref<'_, IFileDialog>,
         psi: Ref<'_, IShellItem>,
     ) -> windows::core::Result<FDE_OVERWRITE_RESPONSE> {
+        let Some(guard) = &self.guard else {
+            return Ok(FDEOR_DEFAULT);
+        };
         let ours = psi
             .as_ref()
             .and_then(item_path)
-            .is_some_and(|p| self.guard.borrow().overwrite_is_ours(&p));
+            .is_some_and(|p| guard.borrow().overwrite_is_ours(&p));
         Ok(if ours { FDEOR_ACCEPT } else { FDEOR_DEFAULT })
+    }
+}
+
+const FOLDER: u32 = 1;
+const NAME: u32 = 2;
+
+// The Shell places both controls at the same x. Inset the name to the
+// checkbox caption if this Windows version exposes that pair of controls.
+fn align_folder(dialog: &IFileDialog) {
+    use windows::Win32::Foundation::{LPARAM, LRESULT, RECT, WPARAM};
+    use windows::Win32::System::Ole::IOleWindow;
+    use windows::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumChildWindows, FindWindowExW, GW_HWNDNEXT, GetClientRect, GetWindow, MoveWindow,
+        WINDOWPOS, WM_NCDESTROY, WM_WINDOWPOSCHANGING,
+    };
+    use windows::core::w;
+
+    // The Shell can reset the child width after the folder change, clipping
+    // the right edge. Constrain every layout to the remaining host width.
+    unsafe extern "system" fn fit(
+        edit: HWND,
+        msg: u32,
+        w: WPARAM,
+        l: LPARAM,
+        id: usize,
+        _: usize,
+    ) -> LRESULT {
+        // SAFETY: Windows supplies a writable WINDOWPOS for this message.
+        unsafe {
+            if msg == WM_WINDOWPOSCHANGING {
+                let pos = &mut *(l.0 as *mut WINDOWPOS);
+                // The checkbox and gap occupy 17 px at 100%, 25 px at 150%.
+                pos.x = (GetDpiForWindow(edit) as i32 * 33 + 96) / 192;
+                // The Shell batches these moves. The host may not have its
+                // new size yet, so use the incoming width of the edit itself.
+                pos.cx = (pos.cx - pos.x).max(0);
+            } else if msg == WM_NCDESTROY {
+                let _ = RemoveWindowSubclass(edit, Some(fit), id);
+            }
+            DefSubclassProc(edit, msg, w, l)
+        }
+    }
+
+    unsafe extern "system" fn find(group: HWND, title: LPARAM) -> BOOL {
+        let label = PCWSTR(title.0 as *const u16);
+        let mut r = RECT::default();
+        // SAFETY: Only our dialog's checkbox host and the immediately
+        // following edit host are considered. Stay inside its client area.
+        unsafe {
+            if FindWindowExW(Some(group), None, w!("Button"), label).is_ok()
+                && let Ok(next) = GetWindow(group, GW_HWNDNEXT)
+                && let Ok(edit) = FindWindowExW(Some(next), None, w!("Edit"), PCWSTR::null())
+                && GetClientRect(next, &mut r).is_ok()
+                && SetWindowSubclass(edit, Some(fit), 1, 0).as_bool()
+            {
+                if r.right > r.bottom && r.bottom > 0 {
+                    let _ = MoveWindow(edit, 0, 0, r.right, r.bottom, true);
+                }
+                return false.into();
+            }
+        }
+        true.into()
+    }
+    let title = HSTRING::from(crate::i18n::tr("Save in subfolder"));
+    // SAFETY: Synchronous on the dialog thread. The title outlives enumeration.
+    unsafe {
+        if let Ok(ole) = dialog.cast::<IOleWindow>()
+            && let Ok(window) = ole.GetWindow()
+            && !window.is_invalid()
+        {
+            let _ = EnumChildWindows(Some(window), Some(find), LPARAM(title.as_ptr() as isize));
+        }
+    }
+}
+
+fn enable_name(custom: &IFileDialogCustomize, checked: bool) -> windows::core::Result<()> {
+    let state = if checked {
+        CDCS_ENABLEDVISIBLE
+    } else {
+        CDCS_VISIBLE
+    };
+    // SAFETY: NAME belongs to this dialog.
+    unsafe { custom.SetControlState(NAME, state) }
+}
+
+fn subfolder_controls(
+    dialog: &IFileSaveDialog,
+    folder: &str,
+    checked: bool,
+) -> windows::core::Result<IFileDialogCustomize> {
+    let custom: IFileDialogCustomize = dialog.cast()?;
+    // SAFETY: The dialog copies the labels. A group stacks its controls vertically.
+    unsafe {
+        custom.StartVisualGroup(3, &HSTRING::from(""))?;
+        custom.AddCheckButton(
+            FOLDER,
+            &HSTRING::from(crate::i18n::tr("Save in subfolder")),
+            checked,
+        )?;
+        custom.AddEditBox(NAME, &HSTRING::from(folder))?;
+        custom.EndVisualGroup()?;
+    }
+    enable_name(&custom, checked)?;
+    Ok(custom)
+}
+
+fn subfolder(custom: &IFileDialogCustomize) -> windows::core::Result<Option<String>> {
+    // SAFETY: The controls are still live during OnFileOk. GetEditBoxText
+    // transfers the allocated string to the caller, freed by take_string.
+    unsafe {
+        if !custom.GetCheckButtonState(FOLDER)?.as_bool() {
+            return Ok(None);
+        }
+        let name = take_string(PWSTR(custom.GetEditBoxText(NAME)?)).unwrap_or_default();
+        Ok(Some(name.to_string_lossy().into_owned()))
+    }
+}
+
+fn output_events(folder: Rc<RefCell<Option<String>>>) -> IFileDialogEvents {
+    Events {
+        guard: None,
+        folder,
+        extensions: Vec::new(),
+    }
+    .into()
+}
+
+pub(super) fn output(
+    parent: Option<HWND>,
+    request: &bae_ui::files::SaveRequest,
+    folder: &str,
+    checked: bool,
+) -> windows::core::Result<Option<(PathBuf, Option<String>)>> {
+    let _com = Com::init();
+    let types: Vec<_> = request
+        .filters
+        .iter()
+        .flat_map(|(label, extensions)| {
+            extensions
+                .iter()
+                .map(move |ext| (label.as_str(), ext.as_str()))
+        })
+        .collect();
+    // SAFETY: COM is initialized on the calling thread.
+    let dialog: IFileSaveDialog =
+        unsafe { CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)? };
+    configure(
+        &dialog,
+        &SaveRequest {
+            title: &request.title,
+            name: &request.file_name,
+            dir: request.directory.as_deref(),
+            types: &types,
+            parent,
+        },
+    )?;
+    subfolder_controls(&dialog, folder, checked)?;
+    let name = Rc::default();
+    let events = output_events(Rc::clone(&name));
+    // SAFETY: Synchronous on this thread. Release the event subscription even on cancel.
+    unsafe {
+        let cookie = dialog.Advise(&events)?;
+        let result = dialog.Show(parent);
+        let _ = dialog.Unadvise(cookie);
+        if result.is_err() {
+            return Ok(None);
+        }
+        Ok(item_path(&dialog.GetResult()?).map(|path| (path, name.take())))
+    }
+}
+
+type Controls<'a> = Ref<'a, IFileDialogCustomize>;
+
+impl IFileDialogControlEvents_Impl for Events_Impl {
+    fn OnCheckButtonToggled(&self, custom: Controls<'_>, id: u32, checked: BOOL) -> WinResult<()> {
+        if id == FOLDER
+            && let Some(custom) = custom.as_ref()
+        {
+            enable_name(custom, checked.as_bool())?;
+        }
+        Ok(())
+    }
+
+    fn OnItemSelected(&self, _: Controls<'_>, _: u32, _: u32) -> WinResult<()> {
+        Ok(())
+    }
+    fn OnButtonClicked(&self, _: Controls<'_>, _: u32) -> WinResult<()> {
+        Ok(())
+    }
+    fn OnControlActivating(&self, _: Controls<'_>, _: u32) -> WinResult<()> {
+        Ok(())
     }
 }
 
@@ -253,6 +470,51 @@ fn take_string(s: PWSTR) -> Option<OsString> {
         CoTaskMemFree(Some(s.0 as *const std::ffi::c_void));
         Some(text)
     }
+}
+
+/// Read only the stored target on the background indexer. No execution,
+/// no Resolve (search, network or UI), and no changes to the link.
+pub(crate) fn preset_shortcut(path: &Path) -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows::Win32::Storage::FileSystem::GetDriveTypeW;
+    use windows::Win32::System::Com::{IPersistFile, STGM_READ};
+    use windows::Win32::UI::Shell::{IShellLinkW, SLGP_RAWPATH, ShellLink};
+    use windows::core::Interface;
+    let _com = Com::init();
+    let mut name = [0u16; 260];
+    // SAFETY: this thread holds COM until after both interfaces are dropped.
+    // The path is NUL terminated, the output slice sized by the binding.
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        link.cast::<IPersistFile>()
+            .ok()?
+            .Load(&HSTRING::from(path), STGM_READ)
+            .ok()?;
+        link.GetPath(&mut name, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32)
+            .ok()?;
+    }
+    let end = name.iter().position(|&x| x == 0)?;
+    let target = PathBuf::from(OsString::from_wide(&name[..end]));
+    if !preset_drive(&target, |root| {
+        // SAFETY: the root is a NUL-terminated drive letter and backslash.
+        unsafe { GetDriveTypeW(&HSTRING::from(root)) }
+    }) {
+        return None;
+    }
+    // A disconnected mapped library is retried on the next background scan.
+    target.exists().then_some(target)
+}
+
+fn preset_drive(path: &Path, kind: impl FnOnce(&Path) -> u32) -> bool {
+    use std::path::{Component, Prefix};
+    // Reject UNC before asking Windows anything about that host. A drive
+    // explicitly mapped by the user is allowed (removable, fixed or remote).
+    path.is_absolute()
+        && matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
+        && path
+            .ancestors()
+            .last()
+            .is_some_and(|root| matches!(kind(root), 2..=4))
 }
 
 /// COM for this thread while a dialog is up (winit has usually initialized it
@@ -286,6 +548,27 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn preset_shortcuts_accept_mapped_drives_without_probing_unc_hosts() {
+        for link in [
+            r"\\example.invalid\share\A.ffx",
+            r"\\?\UNC\example.invalid\share\A.ffx",
+            r"Z:relative.ffx",
+        ] {
+            assert!(!preset_drive(Path::new(link), |_| panic!(
+                "unexpected probe"
+            )));
+        }
+        let mapped = Path::new(r"Z:\Presets\A.ffx");
+        for kind in [2, 3, 4] {
+            assert!(preset_drive(mapped, |root| {
+                assert_eq!(root, Path::new(r"Z:\"));
+                kind
+            }));
+        }
+        assert!(!preset_drive(mapped, |_| 1));
+    }
+
     fn item(path: &Path) -> IShellItem {
         // SAFETY: COM is initialized by `setup` on this test thread.
         unsafe { SHCreateItemFromParsingName(&HSTRING::from(path), None) }.unwrap()
@@ -303,7 +586,8 @@ mod tests {
             unsafe { CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER) }.unwrap();
         let guard = Rc::new(RefCell::new(SaveGuard::default()));
         let events: IFileDialogEvents = Events {
-            guard: guard.clone(),
+            guard: Some(guard.clone()),
+            folder: Rc::default(),
             extensions: vec!["bae".into(), "baez".into()],
         }
         .into();
@@ -344,6 +628,31 @@ mod tests {
         }
         let picked = guard.borrow_mut().picked(None).unwrap();
         assert!(crate::document::same_path(&picked, &proj), "{picked:?}");
+    }
+
+    #[test]
+    fn output_folder_field_follows_the_checkbox_and_keeps_its_text() {
+        let (_com, dialog, _, _) = setup();
+        let name = Rc::default();
+        let events = output_events(Rc::clone(&name));
+        let custom = subfolder_controls(&dialog, "Main", false).unwrap();
+        let control: IFileDialogControlEvents = events.cast().unwrap();
+        assert_eq!(subfolder(&custom).unwrap(), None);
+        // SAFETY: The dialog and its controls live on this COM thread.
+        unsafe {
+            events.OnFolderChange(&dialog).unwrap();
+            assert_eq!(custom.GetControlState(NAME).unwrap(), CDCS_VISIBLE);
+            custom.SetCheckButtonState(FOLDER, true).unwrap();
+            control.OnCheckButtonToggled(&custom, FOLDER, true).unwrap();
+            assert_eq!(custom.GetControlState(NAME).unwrap(), CDCS_ENABLEDVISIBLE);
+            assert_eq!(subfolder(&custom).unwrap().as_deref(), Some("Main"));
+            custom
+                .SetEditBoxText(NAME, &HSTRING::from("Version 2"))
+                .unwrap();
+            events.OnFileOk(&dialog).unwrap();
+            custom.SetEditBoxText(NAME, &HSTRING::from("")).unwrap();
+            assert_eq!(name.take().as_deref(), Some("Version 2"));
+        }
     }
 
     #[test]

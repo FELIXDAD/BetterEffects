@@ -132,6 +132,21 @@ impl TargetEffect for ChannelEffect {
             return Ok(input.clone());
         }
         let params = Params::new(&self.def, p);
+        // Without its pass Cryptomatte leaves the picture as it is, whatever its output
+        // (AE 26.2.1).
+        if self.method == Method::Crypto && !ids::has_pass(channels, params) {
+            // A click can start a new selection on the first available pass.
+            // Read only its dominant ID plane, without changing the picture.
+            if let Some(first) = channels.info.crypto.first()
+                && first.dominant.get().is_none()
+                && let Some(rank) = first.ranks.first()
+                && let Ok(index) = usize::try_from(rank[0])
+                && index < channels.info.channels.len()
+            {
+                let _ = channels.planes(&[index]);
+            }
+            return Ok(input.clone());
+        }
         let ramp = (self.method == Method::Fog)
             .then(|| layer_input::dependency(p, 7, false))
             .flatten()
@@ -164,14 +179,13 @@ impl TargetEffect for ChannelEffect {
         let selected = if objects.is_empty() {
             rt.scratch("bae.effects.empty_ids", 4)
         } else {
-            use wgpu::util::DeviceExt;
+            use bae_gpu::BufferInit as _;
             let bytes: Vec<_> = objects.into_iter().flat_map(u32::to_le_bytes).collect();
-            rt.device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("bae.effects.selected_ids"),
-                    contents: &bytes,
-                    usage: wgpu::BufferUsages::STORAGE,
-                })
+            rt.device.buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("bae.effects.selected_ids"),
+                contents: &bytes,
+                usage: wgpu::BufferUsages::STORAGE,
+            })
         };
         let offset = gpu::push_uniform(&rt, &u);
         let group = rt.bind_group(

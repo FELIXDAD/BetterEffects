@@ -12,7 +12,7 @@
 | 插件 ID | 反向域名，至少两段，每段 `[a-z0-9]([a-z0-9-]*[a-z0-9])?`，不超过 128 字节。`bae.*` 留给官方 | `com.example.glow` |
 | 贡献 ID（效果、命令……） | `[a-z][a-z0-9_-]*`，不超过 64 字节，同一插件同一种类里唯一 | `box-blur` |
 | 参数 key | `[a-z][a-z0-9_]*`，不超过 64 字节，不能以 `bae_` 开头，不能是 WGSL 关键字 | `amount` |
-| 参数 id | 1 到 2147483647 的整数，同一效果里唯一，**永不复用** | `3` |
+| 参数 id | 1 到 9999999 的整数（最多 7 位），同一效果里唯一，**永不复用**。更大的数存成 `.aep` 再打开会变回默认值 | `3` |
 | 平台键 | `macos-aarch64`、`macos-x86_64`、`windows-x86_64`、`windows-aarch64`、`linux-x86_64`、`linux-aarch64` | |
 
 插件 ID、贡献 ID、参数 id 会写进工程文件，发布后不能改。
@@ -37,7 +37,7 @@ replaces = ["com.example.old-vignette"]           # 可选：取代的旧插件 
 icon = "icons/vignette.svg"         # 可选，只用自己绘制的 SVG
 ```
 
-`api`：宿主接受"主版本相同、宿主次版本 ≥ 插件次版本"的插件。现在的宿主是 API 1.0（M1 起稳定）；按 0.1 预发布版写的插件（`api = "0.1"`）布局相同，仍然接受。原生插件的 `abi_required` 必须等于这里的值。
+`api`：宿主接受"主版本相同、宿主次版本 ≥ 插件次版本"的插件。BAE 0.2.14 开始接受清单 API 1.1。字体、皮肤和 AE 类内容需要 `host = ">=0.2.18"`。原生 BAE 插件仍用 API 和 ABI 1.0，`abi_required` 必须等于 `api`。按 0.1 预发布版写的插件（`api = "0.1"`）布局相同，仍然接受。
 
 ## `[[effect]]`
 
@@ -45,7 +45,7 @@ icon = "icons/vignette.svg"         # 可选，只用自己绘制的 SVG
 [[effect]]
 id = "vignette"                     # 必需
 name = "Vignette"                   # 必需
-category = "Stylize"                # "效果和预设"里的分类（英文键）
+category = "Stylize"                # “效果”菜单里的分类，写英文，只能从下面的单子里选
 description = "..."                 # 提示文字，也给 Agent 看
 class = "filter"                    # filter（默认）| generator | transition
 implementation = "wgsl"             # 必需：wgsl（声明式）| native（原生）
@@ -66,6 +66,8 @@ entry = "vignette"                  # 像素式：像素函数名，默认 = id 
 identity_when = "params.amount == 0"  # 成立时跳过效果
 cost = "2 * params.samples"           # 只有很重的效果要写：每个 pass 每像素在 Apple M4 上约多少纳秒，宿主据此分条提交
 ```
+
+`category` 只能写这些，前后不要多空格（界面上按 Adobe 的中文译名显示）：3D Channel（3D 通道）、Audio（音频）、Blur & Sharpen（模糊和锐化）、Channel（通道）、Color Correction（颜色校正）、Distort（扭曲）、Expression Controls（表达式控制）、Generate（生成）、Immersive Video（沉浸式视频）、Keying（抠像）、Matte（遮罩）、Noise & Grain（杂色和颗粒）、Perspective（透视）、Simulation（模拟）、Stylize（风格化）、Text（文本）、Time（时间）、Transition（过渡）、Utility（实用工具）。写了别的也能装，但菜单里会单独多出一个分类，用户找不到；检查工具会提醒，上不了架。
 
 效果的完整 ID（工程里的 `match_name`）是 `<插件 ID>/<效果 ID>`。
 
@@ -96,7 +98,9 @@ read = "ceil(params.radius)"        # 四边都读多少像素；也可以分别
 grows = true                        # 结果按读取范围向外扩展（模糊的典型情况）
 ```
 
-像素式效果只读自己的像素，不能写 `read*`。
+计算式效果如果会从输入图像的任意位置取样，例如曲面映射，可以在 `[effect.roi]` 中设置 `whole_input = true`（默认 `false`）。即使只画一小块输出，宿主也会为效果提供完整的可用输入。此选项不改变输出范围。能确定取样半径时，优先用 `read` 或各方向的读取边距，减少局部重绘的开销。完整示例见 [CRT Screen](../../plugins/market/crt-screen/bae-plugin.toml)。
+
+像素式效果只读自己的像素，不能写 `read*` 或启用 `whole_input`。需要读取其他像素时，使用 `style = "compute"` 并实现对应的计算通道。
 
 ### `[[effect.texture]]` 与 `[[effect.pass]]`（声明式，计算式）
 
@@ -186,6 +190,8 @@ memory_limit_mb = 64                # 默认 64，最大 1024
 
 ## 其他贡献
 
+BAE 0.2.18 开始接受清单 API 1.2。`[[data]]` 登记文件条目，`[[command]]` 的 `agent` 指定技能的读写权限。这两种写法都需要 `host = ">=0.2.18"`，见[预设、语言包和 Agent 技能](data.md)。
+
 ```toml
 [[command]]                         # 命令：菜单、快捷键、Agent 的 MCP 工具
 id = "align-to-grid"
@@ -193,7 +199,7 @@ name = "Align Layers to Grid"
 implementation = "script"           # script | native
 entry = "alignToGrid"               # 脚本导出的函数
 schema = "schemas/align-to-grid.json"   # 参数的 JSON Schema（必需）
-menu = "Layer/Transform"
+menu = "Layer/Transform"            # 写了就出现在菜单里；位置都是“动画 ▸ 脚本工具”
 shortcut = { motion = "Ctrl+Alt+G" }    # 按工作区设置默认快捷键
 description = "..."                 # 也是 MCP 工具的说明
 
@@ -201,12 +207,84 @@ description = "..."                 # 也是 MCP 工具的说明
 id = "report-off-grid"
 name = "Report Off-Grid Layers"
 entry = "reportOffGrid"
-menu = "File/Scripts"
 ```
+
+脚本在菜单里的位置由 BAE 定，都在“动画 ▸ 脚本工具”，用户不用到处找。`menu` 写什么路径都一样，旧插件不用改。
 
 命令在命令注册表里的 ID 是 `plugin.<插件 ID>.<命令 ID>`，自动化脚本是 `script.<插件 ID>.<ID>`。
 
+```toml
+[[preset]]                          # 动画预设：出现在“效果和预设”的 * 动画预设 里
+id = "soft-in"
+name = "Soft In"
+file = "presets/soft-in.baepreset"  # BAE 的 .baepreset，或 AE 的 .ffx
+description = "..."
+
+[[template]]                        # 工程模板：用它新建一个工程
+id = "lower-third"
+name = "Lower Third"
+file = "templates/lower-third.baez" # .bae 或 .baez；素材要在里面，用 .baez
+
+[[ae_script]]                       # AE 脚本（API 1.1）：出现在“文件 ▸ 脚本”里
+id = "number-layers"
+name = "Number Layers"              # 菜单里显示这个名字
+file = "scripts/number-layers.jsx"  # .jsx 或 .js；看不到源码的 .jsxbin 不收
+panel = false                       # true：脚本面板，出现在“窗口”菜单最下面
+
+[[ae_plugin]]                       # AE 插件（API 1.1）：出现在“效果”菜单里它自己的分类
+id = "swarm"
+name = "Swarm"
+windows = "windows"                 # Windows 的文件夹，里面放 .aex 和它要用的文件
+macos = "macos"                     # Mac 的文件夹，里面放 .plugin
+
+[[ae_extension]]                    # AE 扩展面板，CEP（API 1.1）：出现在“窗口 ▸ 扩展”里
+id = "toolbox"
+name = "Toolbox"
+folder = "extension"                # 里面有 CSXS/manifest.xml，和放在 Adobe 的扩展文件夹里的一样
+
+[[font]]                            # 字体（API 1.1）：出现在字符面板的字体列表里
+id = "signal-dots"
+name = "Signal Dots"
+files = ["fonts/SignalDots-Regular.ttf", "fonts/SignalDots-Bold.ttf"]   # .otf .ttf .ttc .otc，每个字重一个
+languages = ["en"]                  # 能写哪些语言：en、zh-CN、ja……
+
+[[skin]]                            # 界面皮肤（API 1.1）：出现在 首选项 ▸ 外观 ▸ 皮肤 里
+id = "night-harbor"
+name = "Night Harbor"
+file = "skins/night-harbor.toml"    # 格式见 docs/ui/skins.md，和“导出皮肤…”存出来的一样
+```
+
+安装后在“首选项 ▸ 外观 ▸ 皮肤”里选择，卸载正在使用的皮肤会恢复经典外观。
+
+只有效果、预设、模板、字体、皮肤的插件不带代码，安装时不用问用户。
+
+AE 脚本没有权限表：它能读这台电脑上的文件；首选项里“允许脚本写入文件和访问网络”开着时，还能写文件、上网、启动别的程序。所以安装前一定会问用户，换一个版本再问一次。`#include` 的文件和图片放在插件文件夹里，用相对路径。
+
+AE 插件是只有作者看得到源码的程序，它能做用户能做的一切。所以市场里的由人放行，安装前一定会问用户，换一个版本再问一次，市场里一直标着“源码不公开”。两个系统的文件夹至少写一个；只写一个时，`[plugin]` 的 `platforms` 也要写明。文件夹里不能有安装程序和脚本（`.exe`、`.msi`、`.bat`、`.sh`、`.pkg`……）。Adobe 的文件夹里已经有同一个效果时，用版本高的那一个。
+
+AE 扩展面板也一样，安装前一定会问用户。它不用签名，市场和你的同意代替签名；它只给 BAE 用，不会放进 Adobe 的文件夹。Adobe 的文件夹里已经有同一个编号的扩展时，用版本高的那一个。文件夹里可以有网页要用的文件（`.html`、`.css`、图片、网页字体、声音、视频……），不能有程序（`.exe`、`.dll`、`.node`……）和 `.jsxbin`。
+
+字体只给 BAE 用，不装进系统。系统里已经有同名的字体时，用系统的。字体文件必须写在 `files` 里，别的插件不能带字体文件。
+
 `[[shape_operator]]`、`[[importer]]`、`[[exporter]]`、`[[codec]]`、`[[panel]]`、`[[workspace]]`、`[[keymap]]`、`[[expression_library]]` 的格式见规格 §5.3.8；API 1.0 的宿主会解析它们，但还不加载（给出警告）。
+
+## `[market]`
+
+插件市场里显示的内容，`[plugin]` 里已经有的（名字、一句话说明、作者、许可证）不用重写。
+
+```toml
+[market]
+category = "stylize"                # stylize | blur-sharpen | color | distort | generate | transition |
+                                    # text | motion | template | workflow | other
+tags = ["retro", "print"]           # 还能用哪些词搜到
+cover = "images/cover.png"          # 列表里的图：png、jpg、webp
+screenshots = ["images/1.png"]
+about = "..."                       # 几句话说清楚做什么
+changes = "..."                     # 这一版改了什么
+repository = "https://github.com/example/halftone"
+```
+
+`about` 和 `changes` 的中文写在 `locales/zh-CN.toml` 的 `[market]` 里。
 
 ## `[permissions]`、`[dependencies]`、`[exports]`
 
@@ -251,6 +329,15 @@ amount = "数量"
 
 [command.align-to-grid]
 name = "对齐到网格"
+
+[preset.soft-in]
+name = "柔和进入"
+
+[market]
+about = "……"
+changes = "……"
 ```
+
+插件给自己的东西取中文名，不能改 BAE 已有的词：英文已经有译名的（比如 Radius），用 BAE 的译名。
 
 清单里的英文是默认值，缺少的翻译会退回英文。分类和菜单路径用英文键，界面按 Adobe 官方中文译名显示（`docs/glossary.md`）。

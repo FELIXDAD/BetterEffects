@@ -1,30 +1,34 @@
 //! Stereo composition mix, shared by the preview device and file encoders.
 //! A pre-comp layer's sound is its composition's mix; Time Remap and Time
 //! Stretch change a layer's speed and pitch together, as in AE.
-pub(crate) mod aside;
+mod ahead;
 mod clips;
 pub use clips::{level_at, level_curve};
 mod live;
 pub use live::{Held, Knob, Live};
+#[cfg(test)]
+mod joins;
 mod loudness;
 mod nested;
+pub(crate) mod opening;
 mod remap;
 mod sinc;
-use clips::{AFTER, BEFORE};
+mod treated;
 use loudness::Loudness;
 use nested::Nested;
 use remap::Remap;
 use sinc::Sinc;
+use treated::Treated;
 
 use crate::conform::ConformedAudio;
-use crate::item_sound::ItemSound;
+use crate::item_sound::{ItemSound, Samples};
 use bae_anim::LayerTiming;
 use bae_model::{PrimPath, PrimView, Stage, Time, Value, essential};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::audio::{footage_with_sound, imported_from, layer_footage, sample_to_time};
-use crate::{AudioSource, FileAudio, MediaError};
+use crate::{AudioInfo, AudioSource, FileAudio, MediaError};
 
 struct Track {
     input: Input,
@@ -38,10 +42,22 @@ struct Track {
     glides: Option<Glide>,
     effects: crate::audio_fx::Rack,
     /// Of the thousands of clips of a sequence few are heard at a time: its file
-    /// is opened shortly before and closed again.
+    /// is closed again after that ([`opening`]).
     late: bool,
+    goes: Goes,
     /// Of a sequence: which clip and which track it is of. (Those of one track follow each other.)
     whose: Option<live::Whose>,
+}
+
+/// How it goes with the file of a track.
+#[derive(Clone, Copy, Default)]
+struct Goes {
+    /// It could not be read: where it plays it is left out.
+    failed: bool,
+    /// It was read since it was opened.
+    heard: bool,
+    /// It should be heard and is not there yet; that was said.
+    waits: bool,
 }
 
 /// From how loud something was at the beginning of a block of so many frames.
@@ -58,19 +74,38 @@ enum Input {
     Comp(Nested),
     /// Nothing: an effect makes the sound (Tone).
     Silence,
+    /// The layer's own sound through its effects, with an AE plug-in among them.
+    Treated(Box<Treated>),
 }
 
 struct Footage {
     path: PathBuf,
     /// Opened when it is first needed.
-    file: Option<FileAudio>,
+    file: Option<Open>,
+    /// Somebody opens it: what comes of that is waiting in [`opening::Opened`], or will be.
+    asked: bool,
     sound: ItemSound,
     joined: Vec<f32>,
     /// Only these of its channels, left and right, and them read last.
     pick: Option<[usize; 2]>,
     picked: Vec<f32>,
-    /// It plays, and is opened on another thread.
-    aside: Option<aside::Aside>,
+}
+
+/// An open file.
+enum Open {
+    /// Decoded as it is mixed: into a file, that is as good.
+    Here(Box<FileAudio>),
+    /// Decoded by threads, for what plays.
+    Ahead(ahead::Ahead),
+}
+
+impl Open {
+    fn info(&self) -> &AudioInfo {
+        match self {
+            Open::Here(file) => AudioSource::info(&**file),
+            Open::Ahead(file) => Samples::info(file),
+        }
+    }
 }
 
 impl Footage {
@@ -87,11 +122,11 @@ impl Footage {
         Footage {
             path,
             file: None,
+            asked: false,
             sound: ItemSound::default(),
             joined: Vec::new(),
             pick: None,
             picked: Vec::new(),
-            aside: None,
         }
     }
 
@@ -104,17 +139,60 @@ impl Footage {
 }
 
 impl Input {
-    fn open(&mut self, cache: Option<&ConformedAudio>) -> Result<(), MediaError> {
-        if let Input::File(footage) = self
-            && footage.file.is_none()
-        {
-            footage.file = Some(ConformedAudio::open_source(cache, &footage.path)?);
+    /// `false`: it plays, and the file is on its way. Nothing waits for that here.
+    fn open(&mut self, files: Files<'_>) -> Result<bool, MediaError> {
+        let Some(footage) = self.footage() else {
+            return Ok(true);
+        };
+        if footage.file.is_some() {
+            return Ok(true);
         }
-        Ok(())
+        let file = match files.opened.take(&footage.path) {
+            Some(came) => {
+                footage.asked = false;
+                came?
+            }
+            None if footage.asked && files.threads.is_some() => return Ok(false),
+            None => ConformedAudio::open_source(files.cache, &footage.path)?,
+        };
+        footage.file = Some(match files.threads {
+            Some(threads) => Open::Ahead(ahead::Ahead::new(file, threads)),
+            None => Open::Here(Box::new(file)),
+        });
+        Ok(true)
+    }
+
+    /// The mix of the composition it is, also behind effects.
+    fn nested(&mut self) -> Option<&mut Nested> {
+        match self {
+            Input::Comp(nested) => Some(nested),
+            Input::Treated(treated) => treated.input()?.nested(),
+            _ => None,
+        }
+    }
+
+    /// The footage it is, also behind effects.
+    fn footage(&mut self) -> Option<&mut Footage> {
+        match self {
+            Input::File(footage) => Some(footage),
+            Input::Treated(treated) => treated.input()?.footage(),
+            _ => None,
+        }
+    }
+
+    /// For [`AudioMix::content`].
+    fn content(&self, h: &mut std::hash::DefaultHasher) {
+        use std::hash::Hash as _;
+        match self {
+            Input::File(f) => (0, &f.path, format!("{:?}", f.sound)).hash(h),
+            Input::Comp(n) => (1, n.mix.content(), n.duration()).hash(h),
+            Input::Silence => 2.hash(h),
+            Input::Treated(t) => t.content(h),
+        }
     }
 
     /// Its file, once it is open.
-    fn file(&self) -> Option<&FileAudio> {
+    fn file(&self) -> Option<&Open> {
         match self {
             Input::File(footage) => footage.file.as_ref(),
             _ => None,
@@ -147,7 +225,10 @@ impl Input {
                 ..
             }) => {
                 let channels = usize::from(file.info().channels).max(1);
-                let data = sound.read(file, joined, start, count)?;
+                let data = match file {
+                    Open::Here(file) => sound.read(&mut **file, joined, start, count)?,
+                    Open::Ahead(file) => sound.read(file, joined, start, count)?,
+                };
                 let Some(pick) = pick else {
                     return Ok(data);
                 };
@@ -158,6 +239,7 @@ impl Input {
                 Ok(picked)
             }
             Input::Comp(mix) => mix.read(start, count, rate),
+            Input::Treated(treated) => treated.read(start, count, rate),
             _ => Ok(&[]),
         }
     }
@@ -166,11 +248,43 @@ impl Input {
 /// Where the file of a footage item is ([`AudioMix::with_files`]).
 type Place<'a> = &'a dyn Fn(&PrimView<'_>) -> Option<PathBuf>;
 
+/// Which switches of the layers count in a mix (Render Settings ▸ Solo Switches, Guide
+/// Layers).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Switches {
+    /// Else it is as if no layer were soloed, in the nested comps either.
+    pub solo: bool,
+    /// The comp's own guide layers are heard, as in a preview. Those of the comps in it
+    /// never are (AE 26.2.1).
+    pub guides: bool,
+}
+
+impl Switches {
+    /// What one hears of the comp one is in.
+    pub const PREVIEW: Self = Self {
+        solo: true,
+        guides: true,
+    };
+    /// What another comp hears of it.
+    pub const NESTED: Self = Self {
+        solo: true,
+        guides: false,
+    };
+}
+
 /// A snapshot of layer switches, trims, stretch and stereo dB automation.
 /// Each instance owns independent streaming decoders.
 #[derive(Default)]
 pub struct AudioMix {
+    /// Set only on the outer composition. Nested mixes already run on this clock.
+    project_rate: Option<u32>,
+    converter: Option<Box<OutputRate>>,
     cache: Option<Arc<ConformedAudio>>,
+    /// Files opened ahead of their time, those of the mixes in it, too.
+    opened: Arc<opening::Opened>,
+    /// It plays: files are decoded ahead, and one that cannot be read is silent
+    /// instead of all of it.
+    threads: Option<Arc<ahead::Threads>>,
     tracks: Vec<Track>,
     /// Somebody mixes while it is heard.
     live: Option<Arc<Live>>,
@@ -225,13 +339,19 @@ impl AudioMix {
     /// thread. `place`: where a footage item's file is (one in the project
     /// itself, taken out); `None`: where it was imported from.
     pub fn with_files(stage: &Stage, comp: &PrimPath, place: Place<'_>) -> Self {
-        Self::with_solo(stage, comp, place, true)
+        Self::with_switches(stage, comp, place, Switches::PREVIEW)
     }
 
-    /// [`AudioMix::with_files`]; without `solo` as if no layer were soloed, in the
-    /// nested comps either (Render Settings ▸ Solo Switches: All Off).
-    pub fn with_solo(stage: &Stage, comp: &PrimPath, place: Place<'_>, solo: bool) -> Self {
-        Self::nested(stage, comp, &[], (place, solo), &mut Vec::new())
+    /// [`AudioMix::with_files`], the layers' switches used as `switches` says.
+    pub fn with_switches(
+        stage: &Stage,
+        comp: &PrimPath,
+        place: Place<'_>,
+        switches: Switches,
+    ) -> Self {
+        let mut mix = Self::nested(stage, comp, &[], (place, switches), &mut Vec::new());
+        mix.project_rate = Some(bae_model::project::audio_rate(stage));
+        mix
     }
 
     /// [`AudioMix::with_files`] of a comp inside those of `outer`; `media`:
@@ -240,7 +360,7 @@ impl AudioMix {
         stage: &Stage,
         comp: &PrimPath,
         media: &[(PrimPath, PrimPath)],
-        (place, solo): (Place<'_>, bool),
+        (place, switches): (Place<'_>, Switches),
         outer: &mut Vec<PrimPath>,
     ) -> Self {
         // A comp in itself (a broken project) is silent there.
@@ -255,8 +375,8 @@ impl AudioMix {
         outer.push(comp.clone());
         let sequence = is(&bae_model::PrimType::SEQUENCE);
         let mix = match sequence {
-            true => Self::clips_of(stage, comp, (place, solo), outer),
-            false => Self::layers_of(stage, comp, media, (place, solo), outer),
+            true => Self::clips_of(stage, comp, (place, switches), outer),
+            false => Self::layers_of(stage, comp, media, (place, switches), outer),
         };
         outer.pop();
         mix
@@ -266,7 +386,7 @@ impl AudioMix {
         stage: &Stage,
         comp: &PrimPath,
         media: &[(PrimPath, PrimPath)],
-        (place, solo): (Place<'_>, bool),
+        (place, switches): (Place<'_>, Switches),
         outer: &mut Vec<PrimPath>,
     ) -> Self {
         let layers = stage.children(&comp.child("layers").expect("valid name"));
@@ -284,32 +404,60 @@ impl AudioMix {
                 if !flag(l, "audio_enabled", true) {
                     return None;
                 }
-                let effects = crate::audio_fx::Rack::read(stage, l);
+                let stack = crate::audio_fx::Stack::read(stage, l);
+                let effects = stack.rack;
                 let shown = media.iter().find(|(at, _)| at == l).map(|(_, item)| item);
                 let footage = match shown {
                     Some(item) => footage_with_sound(stage, item),
                     None => layer_footage(stage, l),
                 };
-                let input = if effects.generates {
-                    Input::Silence
-                } else if let Some(asset) = footage {
-                    let file = place(&asset).or_else(|| imported_from(&asset))?;
-                    Input::File(Footage::new(file, &asset))
-                } else {
-                    let source = match shown {
-                        Some(item) => comp_item(stage, item)?,
-                        None => precomp(stage, l)?,
+                let has_comp = shown.is_some() || precomp(stage, l).is_some();
+                let input =
+                    if effects.generates || (stack.makes_sound && footage.is_none() && !has_comp) {
+                        Input::Silence
+                    } else if let Some(asset) = footage {
+                        let file = place(&asset).or_else(|| imported_from(&asset))?;
+                        Input::File(Footage::new(file, &asset))
+                    } else {
+                        let source = match shown {
+                            Some(item) => comp_item(stage, item)?,
+                            None => precomp(stage, l)?,
+                        };
+                        // A layer further out goes first: its comp can publish media of a
+                        // comp further in.
+                        let inner = [media.to_vec(), essential::media_shown(stage, l)].concat();
+                        let within = Switches {
+                            guides: false,
+                            ..switches
+                        };
+                        let mix = Self::nested(stage, &source, &inner, (place, within), outer);
+                        match mix.is_empty() {
+                            true if stack.makes_sound => Input::Silence,
+                            true => return None,
+                            false => Input::Comp(Nested::new(mix, duration_of(stage, &source))),
+                        }
                     };
-                    // A layer further out goes first: its comp can publish media of a
-                    // comp further in.
-                    let inner = [media.to_vec(), essential::media_shown(stage, l)].concat();
-                    let mix = Self::nested(stage, &source, &inner, (place, solo), outer);
-                    if mix.is_empty() {
-                        return None;
-                    }
-                    Input::Comp(Nested::new(mix, duration_of(stage, &source)))
-                };
                 let view = stage.prim(l)?;
+                let timing = bae_anim::layer_timing(&view, duration);
+                let remap = Remap::read(&view);
+                let input = if stack.steps.is_empty() {
+                    input
+                } else {
+                    let range = match remap {
+                        // (It goes wherever it likes.)
+                        Some(_) => (
+                            Time::ZERO,
+                            bae_anim::assumed_end(&view).unwrap_or(Time::from_seconds(1e6)),
+                        ),
+                        None => {
+                            let ends = [timing.in_point, timing.out_point];
+                            let [a, b] = ends.map(|t| timing.layer_time(t));
+                            (a.min(b), a.max(b))
+                        }
+                    };
+                    let treated = Treated::new(input, stack.steps, range, timing, stack.content);
+                    Input::Treated(Box::new(treated))
+                };
                 let levels = match view.value("audio:levels") {
                     Some(Value::Vec2(db)) => *db,
                     _ => [0.0; 2],
@@ -318,12 +466,15 @@ impl AudioMix {
                     .attr("audio:levels")
                     .and_then(|s| bae_anim::curve_of(&view, "audio:levels", s));
                 Some((
-                    solo && flag(l, "solo", false),
+                    (
+                        switches.solo && flag(l, "solo", false),
+                        flag(l, "guide", false),
+                    ),
                     Track {
                         input,
                         kernel: None,
-                        timing: bae_anim::layer_timing(&view, duration),
-                        remap: Remap::read(&view),
+                        timing,
+                        remap,
                         loudness: Loudness {
                             levels,
                             automation,
@@ -332,20 +483,20 @@ impl AudioMix {
                         glides: None,
                         effects,
                         late: false,
+                        goes: Goes::default(),
                         whose: None,
                     },
                 ))
             })
             .collect();
-        if tracks.iter().any(|(solo, _)| *solo) {
-            tracks.retain(|(solo, _)| *solo);
+        if tracks.iter().any(|((solo, _), _)| *solo) {
+            tracks.retain(|((solo, _), _)| *solo);
         }
+        // (A soloed guide layer silences the others all the same.)
+        tracks.retain(|((_, guide), _)| switches.guides || !guide);
         Self {
-            cache: None,
-            live: None,
-            was_held: None,
-            alone: Vec::new(),
             tracks: tracks.into_iter().map(|(_, t)| t).collect(),
+            ..Self::default()
         }
     }
 
@@ -361,17 +512,13 @@ impl AudioMix {
     }
 
     /// The sound of the file at `path`, as a layer of it has it.
-    #[cfg(any(windows, target_vendor = "apple"))]
+    #[cfg(any(windows, target_vendor = "apple", target_os = "linux", test))]
     pub(crate) fn of_file(path: PathBuf) -> Self {
         Self::of_footage(Footage::at(path))
     }
 
     fn of_footage(file: Footage) -> Self {
         Self {
-            cache: None,
-            live: None,
-            was_held: None,
-            alone: Vec::new(),
             tracks: vec![Track {
                 input: Input::File(file),
                 kernel: None,
@@ -381,8 +528,10 @@ impl AudioMix {
                 glides: None,
                 effects: crate::audio_fx::Rack::default(),
                 late: false,
+                goes: Goes::default(),
                 whose: None,
             }],
+            ..Self::default()
         }
     }
 
@@ -392,43 +541,58 @@ impl AudioMix {
     }
 
     fn set_cache(&mut self, cache: Option<Arc<ConformedAudio>>) {
-        for track in &mut self.tracks {
-            if let Input::Comp(nested) = &mut track.input {
-                nested.mix.set_cache(cache.clone());
-            }
-        }
-        self.cache = cache;
+        self.share(cache, self.opened.clone(), self.threads.clone());
     }
 
-    /// Probe enabled sources on the preview producer, before the first seek.
-    pub(crate) fn prepare_sources(&mut self, rate: u32) {
+    /// The mixes in it have what it has.
+    fn share(
+        &mut self,
+        cache: Option<Arc<ConformedAudio>>,
+        opened: Arc<opening::Opened>,
+        threads: Option<Arc<ahead::Threads>>,
+    ) {
         for track in &mut self.tracks {
-            track.effects.prepare(rate);
-            if let Input::Comp(nested) = &mut track.input {
-                nested.mix.prepare_sources(rate);
+            if let Input::Treated(treated) = &mut track.input {
+                treated.live = threads.is_some();
             }
-            if track.late {
-                if let Input::File(footage) = &mut track.input {
-                    footage.aside = Some(aside::Aside::default());
-                }
-                continue;
-            }
-            if track.input.open(self.cache.as_deref()).is_err() {
-                continue;
-            }
-            let source_rate = track.input.rate(rate);
-            if track.remap.is_none() {
-                let step = source_step(track.timing, source_rate, rate);
-                if (step.abs() - 1.0).abs() > 1e-9 {
-                    track.kernel = Some(Sinc::new((1.0 / step.abs()).min(1.0)));
-                }
-            }
-            let at = track.timing.in_point.min(track.timing.out_point);
-            let first = track.source_seconds(at) * source_rate;
-            if track.input.file().is_some() {
-                let _ = track.input.read(first.max(0.0) as u64, 1, rate);
+            if let Some(nested) = track.input.nested() {
+                let (cache, opened) = (cache.clone(), opened.clone());
+                nested.mix.share(cache, opened, threads.clone());
             }
         }
+        (self.cache, self.opened, self.threads) = (cache, opened, threads);
+    }
+
+    /// For the preview's producer, before the first seek: what does not need the files.
+    pub(crate) fn prepare(&mut self, rate: u32) {
+        let live = Some(ahead::Threads::new());
+        self.share(self.cache.clone(), self.opened.clone(), live);
+        self.prepare_effects(self.project_rate.unwrap_or(rate));
+    }
+
+    fn prepare_effects(&mut self, rate: u32) {
+        for track in &mut self.tracks {
+            track.effects.prepare(rate);
+            if let Some(nested) = track.input.nested() {
+                nested.mix.prepare_effects(rate);
+            }
+        }
+    }
+
+    /// It is played again, from another place: what could not be read then may be there now.
+    pub(crate) fn try_again(&mut self) {
+        self.converter = None;
+        for track in &mut self.tracks {
+            track.goes.failed = false;
+            if let Some(nested) = track.input.nested() {
+                nested.mix.try_again();
+            }
+        }
+    }
+
+    /// Somebody may change it while it is heard: then little of it waits for the device.
+    pub(crate) fn is_mixed(&self) -> bool {
+        self.live.is_some()
     }
 
     /// A number for what it sounds like, before anything of it is rendered: the same of
@@ -437,12 +601,9 @@ impl AudioMix {
     pub fn content(&self) -> u64 {
         use std::hash::{Hash as _, Hasher as _};
         let mut h = std::hash::DefaultHasher::new();
+        self.project_rate.hash(&mut h);
         for t in &self.tracks {
-            match &t.input {
-                Input::File(f) => (0, &f.path, format!("{:?}", f.sound)).hash(&mut h),
-                Input::Comp(n) => (1, n.mix.content(), n.duration()).hash(&mut h),
-                Input::Silence => 2.hash(&mut h),
-            }
+            t.input.content(&mut h);
             let remap = t.remap.as_ref().map(Remap::content);
             let moves = format!("{:?} {:?}", t.timing, t.loudness);
             (moves, remap, t.effects.content()).hash(&mut h);
@@ -463,15 +624,42 @@ impl AudioMix {
         rate: u32,
         out: &mut [[f32; 2]],
     ) -> Result<(), MediaError> {
+        if let Some(project) = self.project_rate
+            && project != rate
+            && rate != 0
+            && !out.is_empty()
+            && !self.tracks.is_empty()
+        {
+            let mut converter = self
+                .converter
+                .take()
+                .filter(|c| c.rate == rate)
+                .unwrap_or_else(|| Box::new(OutputRate::new(project, rate)));
+            converter.read(self, start, project, out)?;
+            self.converter = Some(converter);
+            return Ok(());
+        }
+        self.converter = None;
+        self.render_tracks(start, rate, out)
+    }
+
+    fn render_tracks(
+        &mut self,
+        start: i64,
+        rate: u32,
+        out: &mut [[f32; 2]],
+    ) -> Result<(), MediaError> {
         out.fill([0.0; 2]);
         if let Some(live) = self.live.clone() {
             return self.render_live(&live, start, rate, out);
         }
+        let files = Files {
+            cache: self.cache.as_deref(),
+            opened: &self.opened,
+            threads: self.threads.as_ref(),
+        };
         for track in &mut self.tracks {
-            if track.late {
-                track.come_and_go(start, rate, self.cache.as_ref());
-            }
-            track.add(start, rate, out, self.cache.as_deref())?;
+            track.play(start, rate, out, files)?;
         }
         Ok(())
     }
@@ -489,6 +677,11 @@ impl AudioMix {
         let before = std::mem::replace(&mut self.was_held, held.clone());
         let moved = before != held;
         let mut own = std::mem::take(&mut self.alone);
+        let files = Files {
+            cache: self.cache.as_deref(),
+            opened: &self.opened,
+            threads: self.threads.as_ref(),
+        };
         let mut rest = &mut self.tracks[..];
         while let Some(first) = rest.first() {
             let of = first.whose.as_ref().map(|w| w.track.clone());
@@ -499,9 +692,6 @@ impl AudioMix {
             own.clear();
             own.resize(out.len(), [0.0; 2]);
             for track in these {
-                if track.late {
-                    track.come_and_go(start, rate, self.cache.as_ref());
-                }
                 let with = |held: &Option<live::Held>| {
                     let (held, whose) = held.as_ref().zip(track.whose.as_ref())?;
                     whose.with(held, &track.loudness)
@@ -513,7 +703,7 @@ impl AudioMix {
                     track.glides = Some(Glide { from, long });
                 }
                 let was = now.map(|now| std::mem::replace(&mut track.loudness, now));
-                let added = track.add(start, rate, &mut own, self.cache.as_deref());
+                let added = track.play(start, rate, &mut own, files);
                 track.glides = None;
                 if let Some(was) = was {
                     track.loudness = was;
@@ -556,13 +746,105 @@ fn gain(
     [0, 1].map(|c| from[c] + (now[c] - from[c]) * t)
 }
 
+/// Mix and run effects on the project clock, then convert once to the device or
+/// file clock. Keep the overlapping filter taps so effects never run twice at a join.
+struct OutputRate {
+    rate: u32,
+    kernel: Sinc,
+    first: i64,
+    data: Vec<[f32; 2]>,
+}
+
+impl OutputRate {
+    fn new(project: u32, rate: u32) -> Self {
+        Self {
+            rate,
+            kernel: Sinc::new((f64::from(rate) / f64::from(project)).min(1.0)),
+            first: 0,
+            data: Vec::new(),
+        }
+    }
+
+    fn read(
+        &mut self,
+        mix: &mut AudioMix,
+        start: i64,
+        project: u32,
+        out: &mut [[f32; 2]],
+    ) -> Result<(), MediaError> {
+        let rate = i128::from(self.rate);
+        let at = |i: i64| i128::from(i) * i128::from(project);
+        let index = |i| at(i).div_euclid(rate) as i64;
+        let radius = self.kernel.reach() as i64;
+        // Bound scratch memory even when an encoder asks for several minutes.
+        let chunk = ((32768 * rate / i128::from(project)) as usize).max(1);
+        for (n, block) in out.chunks_mut(chunk).enumerate() {
+            let begin = start + (n * chunk) as i64;
+            let first = index(begin) - radius;
+            let last = index(begin + block.len() as i64 - 1) + radius + 1;
+            let have = self.first + self.data.len() as i64;
+            if first < self.first || first > have {
+                self.data.clear();
+            } else {
+                self.data.drain(..(first - self.first) as usize);
+            }
+            self.first = first;
+            let keep = self.data.len();
+            if first + (keep as i64) < last {
+                self.data.resize((last - first) as usize, [0.0; 2]);
+                mix.render_tracks(first + keep as i64, project, &mut self.data[keep..])?;
+            }
+            let samples = self.data.as_flattened();
+            for (i, dst) in block.iter_mut().enumerate() {
+                let t = begin + i as i64;
+                let pos = (index(t) - first) as f64 + at(t).rem_euclid(rate) as f64 / rate as f64;
+                *dst = self.kernel.sample(samples, 2, pos);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Where a mix gets its files from.
+#[derive(Clone, Copy)]
+struct Files<'a> {
+    cache: Option<&'a ConformedAudio>,
+    opened: &'a opening::Opened,
+    threads: Option<&'a Arc<ahead::Threads>>,
+}
+
 impl Track {
+    /// Adds it to `out`. Where it plays, one that cannot be read is left out from then on and the
+    /// others play on. (It would be tried again for every block.)
+    fn play(
+        &mut self,
+        start: i64,
+        rate: u32,
+        out: &mut [[f32; 2]],
+        files: Files<'_>,
+    ) -> Result<(), MediaError> {
+        if self.late && self.goes.heard {
+            self.leave(sample_to_time(start, rate), files.opened);
+        }
+        if self.goes.failed {
+            return Ok(());
+        }
+        match self.add(start, rate, out, files) {
+            Err(error) if files.threads.is_some() => {
+                self.goes.failed = true;
+                tracing::warn!(%error, "a sound of the preview cannot be read and is left out");
+                Ok(())
+            }
+            done => done,
+        }
+    }
+
     fn add(
         &mut self,
         start: i64,
         rate: u32,
         out: &mut [[f32; 2]],
-        cache: Option<&ConformedAudio>,
+        files: Files<'_>,
     ) -> Result<(), MediaError> {
         let first_at = |time: Time| {
             (i128::from(time.0) * i128::from(rate) + i128::from(Time::FLICKS_PER_SECOND) - 1)
@@ -574,12 +856,15 @@ impl Track {
         if a >= b {
             return Ok(());
         }
-        if let Input::File(footage) = &mut self.input
-            && footage.is_missing()
-        {
+        if !self.input.open(files)? {
+            if !std::mem::replace(&mut self.goes.waits, true)
+                && let Input::File(footage) = &self.input
+            {
+                tracing::warn!("silent until it is open: {}", footage.path.display());
+            }
             return Ok(());
         }
-        self.input.open(cache)?;
+        (self.goes.heard, self.goes.waits) = (true, false);
         if self.remap.is_some() {
             return self.add_remapped(start, rate, out, (a, b));
         }
@@ -698,7 +983,8 @@ fn source_step(timing: LayerTiming, source_rate: f64, output_rate: u32) -> f64 {
     timing.layer_time(second).as_seconds() * source_rate / f64::from(output_rate)
 }
 
-fn db_gain(db: f64) -> f32 {
+/// What a sample is multiplied by at `db` decibels.
+pub fn db_gain(db: f64) -> f32 {
     10.0_f32.powf(db as f32 / 20.0)
 }
 
@@ -819,10 +1105,10 @@ fn replaced_media_brings_its_own_sound() {
     assert!(silent("/plain"));
 }
 
-/// Only the soloed layers are heard, in a nested comp its own; without solo all of
-/// them, nested ones too (AE 26.2.1's export with Solo Switches at All Off).
-#[test]
-fn solos_count_unless_told_not_to() {
+/// The comps "/in" and "/out", each of two layers with a tone, a and b; "/in" is in "/out",
+/// as its layer pre. With the switches `on` (layer, attribute).
+#[cfg(test)]
+fn tones(on: &[(&str, &str)]) -> Stage {
     use bae_model::{AuthorId, CommandRegistry};
     use serde_json::json;
     let mut stage = Stage::new();
@@ -831,6 +1117,7 @@ fn solos_count_unless_told_not_to() {
     let mut run = |id: &str, params| {
         reg.execute(&mut stage, &user, id, params).unwrap();
     };
+    let set = |path: &str, attr: &str, value| json!({"path": path, "attr": attr, "value": value});
     for comp in ["/in", "/out"] {
         run("prim.create", json!({"path": comp, "prim_type": "Comp"}));
         let layers = format!("{comp}/layers");
@@ -848,37 +1135,63 @@ fn solos_count_unless_told_not_to() {
                 run("prim.create", json!({"path": path, "prim_type": ty}));
             }
             let tone = Value::String("ADBE Aud Tone".into());
-            for (path, attr, value) in [
-                (format!("{layer}/effects/tone"), "match_name", tone),
-                (layer.clone(), "solo", Value::Bool(name == "a")),
-            ] {
-                run(
-                    "attr.set",
-                    json!({"path": path, "attr": attr, "value": value}),
-                );
-            }
+            let effect = format!("{layer}/effects/tone");
+            run("attr.set", set(&effect, "match_name", tone));
         }
     }
     let pre = "/out/layers/pre";
     run("prim.create", json!({"path": pre, "prim_type": "Layer"}));
-    for (attr, value) in [
-        ("kind", Value::Enum("pre_comp".into())),
-        ("source", Value::PrimRef(PrimPath::new("/in").unwrap())),
-        ("solo", Value::Bool(true)),
-    ] {
-        run(
-            "attr.set",
-            json!({"path": pre, "attr": attr, "value": value}),
-        );
+    let shown = Value::PrimRef(PrimPath::new("/in").unwrap());
+    run("attr.set", set(pre, "kind", Value::Enum("pre_comp".into())));
+    run("attr.set", set(pre, "source", shown));
+    for (layer, attr) in on {
+        run("attr.set", set(layer, attr, Value::Bool(true)));
     }
-    fn heard(mix: &AudioMix) -> usize {
+    stage
+}
+
+/// How many tones are heard in "/out".
+#[cfg(test)]
+fn heard(stage: &Stage, switches: Switches) -> usize {
+    fn count(mix: &AudioMix) -> usize {
         let of = |t: &Track| match &t.input {
-            Input::Comp(nested) => heard(&nested.mix),
+            Input::Comp(nested) => count(&nested.mix),
             _ => 1,
         };
         mix.tracks.iter().map(of).sum()
     }
     let out = PrimPath::new("/out").unwrap();
-    let mix = |solo| heard(&AudioMix::with_solo(&stage, &out, &|_| None, solo));
-    assert_eq!([mix(true), mix(false)], [2, 4]);
+    count(&AudioMix::with_switches(stage, &out, &|_| None, switches))
+}
+
+/// Only the soloed layers are heard, in a nested comp its own; without solo all of
+/// them, nested ones too (AE 26.2.1's export with Solo Switches at All Off).
+#[test]
+fn solos_count_unless_told_not_to() {
+    let stage = tones(&["/in/layers/a", "/out/layers/a", "/out/layers/pre"].map(|l| (l, "solo")));
+    let with = |solo| {
+        let switches = Switches {
+            solo,
+            ..Switches::PREVIEW
+        };
+        heard(&stage, switches)
+    };
+    assert_eq!([with(true), with(false)], [2, 4]);
+}
+
+/// Like the picture of a guide layer (AE 26.2.1, exports of sound): heard in its own comp
+/// only, in an export with Guide Layers at Current Settings alone. Soloed, it silences the
+/// others where it is not heard itself.
+#[test]
+fn guide_layers_are_heard_in_their_own_comp_only() {
+    let both = |on: &[(&str, &str)]| {
+        let stage = tones(on);
+        [Switches::PREVIEW, Switches::NESTED].map(|s| heard(&stage, s))
+    };
+    assert_eq!(both(&[]), [4, 4]);
+    assert_eq!(both(&[("/out/layers/a", "guide")]), [4, 3]);
+    assert_eq!(both(&[("/in/layers/a", "guide")]), [3, 3]);
+    assert_eq!(both(&[("/out/layers/pre", "guide")]), [4, 2]);
+    let soloed = [("/out/layers/a", "guide"), ("/out/layers/a", "solo")];
+    assert_eq!(both(&soloed), [1, 0]);
 }

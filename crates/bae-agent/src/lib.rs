@@ -25,27 +25,36 @@
 mod attrs;
 pub mod audit;
 pub mod describe;
+mod footage;
 pub mod http;
 mod identity;
+mod limits;
 pub mod proposal;
 pub mod protocol;
 pub mod render;
 mod server;
 mod session;
+mod stays;
 pub mod timeargs;
 pub mod tools;
+pub mod track;
+mod unknown;
 mod workspace;
 
 pub use audit::{AuditEntry, AuditLog, AuditOutcome};
 /// Named versions (`bae-sync`'s history of checkpoints) as tool calls see them.
 pub use bae_sync::History as NamedVersions;
+pub use footage::ReadFootage;
 pub use identity::{AgentIdentity, InvalidAgentName, Permission};
+pub use limits::EffectLookup;
 pub use render::{FrameRenderer, FrameRequest, PlaceholderRenderer, RenderError, RgbaImage};
 pub use server::{
     BaeMcpServer, Content, GUIDE_INSTRUCTIONS_EN, GUIDE_INSTRUCTIONS_ZH, InstructionsLang,
     McpOptions, SaveErrorText, ScriptHost, ServeError, Served, ToolResult, instructions, run_stdio,
+    selection_json,
 };
 pub use session::{AgentError, AgentSession, ExecOutcome, Step};
+pub use track::Analyses;
 pub use workspace::{
     BranchJob, Branches, DrawingSelection, HistoryError, Host, HostError, Job, SaveResults,
     Selection, SequenceSelection, SharedWorkspace, UserSide, Workspace, WorkspaceMut,
@@ -59,3 +68,6 @@ pub fn register_commands(registry: &mut bae_model::CommandRegistry) {
 
 #[doc(no_inline)]
 pub use bae_model::CommandRegistry;
+
+#[cfg(test)]
+mod reader_cases;

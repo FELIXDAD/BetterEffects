@@ -1,13 +1,14 @@
 use super::{Desktop, Result};
-use bae_app::Registry;
+use bae_app::{Registry, RegistrySnapshot};
 use bae_script::{ScriptWindow, ScriptWindows};
-use bae_ui::files::{OpenRequest, SharedFilePicker};
+use bae_ui::files::SharedFilePicker;
 use bae_ui::{
-    ActionHandler, ActionInfo, Invocation, MenuContext, MenuItemSpec, PanelContext, PanelKind, tr,
+    ActionHandler, ActionInfo, Invocation, MenuContext, MenuItemSpec, PanelContext, PanelKind,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 const APPLY: &str = "motion.file.jsx_application";
@@ -128,28 +129,20 @@ impl Requests {
 pub(crate) fn install(app: &mut bae_app::AppBuilder, desktop: Desktop) {
     let reqs = Requests::default();
     app.insert_resource(reqs.clone());
-    let menus = Menus {
-        items: app.registry::<MenuItemSpec>(),
-        handlers: Arc::downgrade(&app.registry::<dyn ActionHandler>()),
-        infos: app.registry::<ActionInfo>(),
-        panels: app.registry::<PanelKind>(),
-    };
-    let actions: Arc<dyn ActionHandler> = Arc::new(Actions {
-        desktop,
-        reqs,
-        menus,
-    });
+    let menus = Menus::of(app);
+    let _ = desktop.0.menu_items.set(Arc::downgrade(&menus.items));
+    app.insert_resource(menus);
+    let actions: Arc<dyn ActionHandler> = Arc::new(Actions { desktop, reqs });
     let _ = app.register_arc("bae.script.application", actions);
 }
 
 struct Actions {
     desktop: Desktop,
     reqs: Requests,
-    menus: Menus,
 }
-/// What the menu bar looks at to grey items, so `executeCommand` runs only what
-/// the user could click.
-struct Menus {
+/// The menu items and what the menu bar looks at to grey them, so `executeCommand` and Quick
+/// Apply run only what the user could click (an app resource).
+pub struct Menus {
     items: Arc<Registry<MenuItemSpec>>,
     /// Weak: this handler is in that registry (a strong one would keep the
     /// app's handlers, the script desktop and the session alive for ever).
@@ -158,27 +151,129 @@ struct Menus {
     panels: Arc<Registry<PanelKind>>,
 }
 impl Menus {
-    fn enabled(&self, cx: &PanelContext<'_>, item: &crate::catalog::Item, params: &Value) -> bool {
-        let Some(handlers) = self.handlers.upgrade() else {
-            return false;
-        };
+    pub(crate) fn of(app: &mut bae_app::AppBuilder) -> Self {
+        Menus {
+            items: app.registry::<MenuItemSpec>(),
+            handlers: Arc::downgrade(&app.registry::<dyn ActionHandler>()),
+            infos: app.registry::<ActionInfo>(),
+            panels: app.registry::<PanelKind>(),
+        }
+    }
+
+    /// `look` with the menu items and what tells which of them can be clicked now, `front` being
+    /// the kind of the panel in front.
+    pub(crate) fn look<R>(
+        &self,
+        stage: &bae_model::Stage,
+        resources: &bae_app::Resources,
+        front: Option<&str>,
+        look: impl FnOnce(&RegistrySnapshot<MenuItemSpec>, &MenuContext<'_>) -> R,
+    ) -> Option<R> {
+        // (Far from the menu bar's own numbers: the state is looked at once for all items.)
+        static LOOKS: AtomicU64 = AtomicU64::new(u64::MAX);
+        let handlers = self.handlers.upgrade()?;
         let actions = bae_ui::menu::handled_actions(
             crate::menus::WORKSPACE,
             &handlers.snapshot(),
             &self.infos.snapshot(),
             &self.panels.snapshot(),
         );
-        let mcx = MenuContext::new(cx.stage, cx.resources, crate::menus::WORKSPACE)
-            .with_actions(&actions);
-        self.items.snapshot().iter().any(|e| {
-            let spec = e.item();
-            spec.title == item.title
-                && spec.action == item.action
-                && spec.params == *params
-                && spec.is_enabled(&mcx)
-        })
+        let mcx = MenuContext::new(stage, resources, crate::menus::WORKSPACE)
+            .with_actions(&actions)
+            .with_focused(front)
+            .with_generation(LOOKS.fetch_sub(1, Ordering::Relaxed));
+        Some(look(&self.items.snapshot(), &mcx))
+    }
+
+    /// What a script's menu command of number `id` does now, as part of the undo `step`. As in
+    /// AE, one that is greyed or that there is not does nothing.
+    pub fn chosen(
+        &self,
+        stage: &bae_model::Stage,
+        resources: &bae_app::Resources,
+        id: u64,
+        step: bae_model::UndoGroup,
+    ) -> Option<Invocation> {
+        if id >= PLUGIN_BASE {
+            let inv = resources
+                .get::<Desktop>()?
+                .plugin_command(id, stage, resources)?;
+            return Some(bae_ui::action::part_of(inv, step));
+        }
+        let item = super::menu_command(id)?;
+        let params = match item.params {
+            "" => Value::Null,
+            params => serde_json::from_str(params).expect("catalog params are JSON"),
+        };
+        let title = crate::catalog::shown_title(item.title);
+        let found = self.look(stage, resources, None, |items, cx| {
+            items.iter().map(|e| e.item()).any(|spec| {
+                spec.title == title
+                    && spec.action == item.action
+                    && spec.params == params
+                    && spec.is_enabled(cx)
+            })
+        });
+        (found == Some(true))
+            .then(|| bae_ui::action::part_of(Invocation::with_params(item.action, params), step))
     }
 }
+
+// A plug-in command number is only unique within one effect in one file.
+// Assign script numbers lazily, outside the catalog but still positive i32.
+// Registry slots can move or be reused on refresh, so remember the command
+// identity, never an index into the menu or a stale enabled callback.
+pub(super) const PLUGIN_BASE: u64 = 1 << 30;
+
+impl Desktop {
+    fn plugin_items(&self) -> Option<RegistrySnapshot<MenuItemSpec>> {
+        Some(self.0.menu_items.get()?.upgrade()?.snapshot())
+    }
+
+    pub(super) fn plugin_id(&self, name: &str) -> Option<u64> {
+        if matches!(name, "" | "-") {
+            return None;
+        }
+        let items = self.plugin_items()?;
+        let item = items
+            .iter()
+            .map(|e| e.item())
+            .find(|i| i.action == crate::plugin_menus::CHOOSE && i.title == name)?;
+        let mut ids = self.0.plugin_ids.lock().unwrap();
+        let index = ids
+            .iter()
+            .position(|p| *p == item.params)
+            .unwrap_or_else(|| {
+                ids.push(item.params.clone());
+                ids.len() - 1
+            });
+        Some(PLUGIN_BASE + index as u64)
+    }
+
+    pub(super) fn plugin_command(
+        &self,
+        id: u64,
+        stage: &bae_model::Stage,
+        resources: &bae_app::Resources,
+    ) -> Option<Invocation> {
+        let item = self.plugin_item(id)?;
+        let cx = MenuContext::new(stage, resources, crate::menus::WORKSPACE);
+        item.is_enabled(&cx)
+            .then(|| Invocation::with_params(&item.action, item.params.clone()))
+    }
+
+    pub(super) fn plugin_item(&self, id: u64) -> Option<Arc<MenuItemSpec>> {
+        let index = usize::try_from(id.checked_sub(PLUGIN_BASE)?).ok()?;
+        let ids = self.0.plugin_ids.lock().unwrap();
+        let params = ids.get(index)?;
+        self.plugin_items()?
+            .iter()
+            .map(|e| e.item())
+            .find(|i| i.action == crate::plugin_menus::CHOOSE && i.params == *params)
+            .cloned()
+    }
+}
+
 impl Actions {
     fn perform(&self, cx: &mut PanelContext<'_>, w: &ScriptWindow) -> Result<Option<Value>> {
         let args = &w.tree["args"];
@@ -191,38 +286,13 @@ impl Actions {
                     .finish_later(w.id, move || sockets.call(None, &op, &args))?;
                 Ok(None)
             }
-            Some("folder") => {
-                let picker = cx
-                    .resources
-                    .get::<SharedFilePicker>()
-                    .ok_or("file picker unavailable")?;
-                let title = args["title"].as_str().unwrap_or(tr("Select a folder"));
-                Ok(Some(json!(picker.0.pick_folder(title))))
-            }
-            Some("pickFile") => {
-                let request = OpenRequest {
-                    title: args["title"].as_str().unwrap_or(tr("Open")).into(),
-                    ..Default::default()
-                };
-                Ok(Some(json!(
-                    SharedFilePicker::open(cx.resources, &request)
-                        .into_iter()
-                        .next()
+            Some(op @ ("folder" | "pickFile" | "saveFile")) => {
+                let picker = cx.resources.get::<SharedFilePicker>();
+                Ok(Some(super::pick(
+                    picker.ok_or("file picker unavailable")?,
+                    op,
+                    args,
                 )))
-            }
-            Some("menu") => {
-                let id = args["id"].as_u64().ok_or("expected menu command id")?;
-                let item = super::menu_command(id).ok_or("unknown menu command")?;
-                let params = if item.params.is_empty() {
-                    Value::Null
-                } else {
-                    serde_json::from_str(item.params).map_err(|e| e.to_string())?
-                };
-                // Like AE: a greyed command does nothing.
-                if self.menus.enabled(cx, &item, &params) {
-                    cx.invoke_with(item.action, params);
-                }
-                Ok(Some(Value::Null))
             }
             Some("save") => {
                 let path = self.desktop.save_target(args)?;

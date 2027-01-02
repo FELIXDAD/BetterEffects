@@ -510,7 +510,15 @@ id = "premiere"; name = "Premiere Pro style"; file = "keymaps/premiere.toml"; wo
 
 [[expression_library]]
 id = "easing"; namespace = "easing"; implementation = "script"; entry = "scripts/easing.js"
+
+[[preset]]                               # listed with the user's animation presets
+id = "soft-in"; name = "Soft In"; file = "presets/soft-in.baepreset"     # .baepreset or .ffx
+
+[[template]]                             # a project to begin a new one from
+id = "lower-third"; name = "Lower Third"; file = "templates/lower-third.baez"   # .bae or .baez
 ```
+
+`[market]` (category, pictures, longer texts for the plug-in market): [manifest.md](../plugins/manifest.md).
 
 Commands get the registry id `plugin.<plugin-id>.<command-id>` (dots in the plugin id are
 kept), which is also their MCP tool name; automation scripts get `script.<plugin-id>.<id>`.
@@ -602,6 +610,11 @@ process (§6.4).
 
 ### 6.3 Install / uninstall / enable / disable
 
+> *Implemented in 0.2.7* by `bae-market` ([plugin-market.md](plugin-market.md)), as functions and
+> `bae plugin install|remove|enable|disable|info|pack`. Differences to the text below: an install
+> that needs consent ends with an approval code (exit code 3) instead of `--yes`; the older version
+> is deleted once the new one is in place; native packages are refused.
+
 All four are app-level commands in `CommandRegistry` (so Agents and scripts can call
 them, subject to permissions): `plugin.install {source, scope}`, `plugin.uninstall {id,
 version?, scope}`, `plugin.set_enabled {id, enabled}`, `plugin.list`, and the CLI
@@ -627,7 +640,7 @@ API-compatible versions in trusted scopes (plus the project scope if trusted). S
 1. If the open project's plugin lock (§6.7) names a version and a candidate with the same
    **major** exists, prefer the highest such candidate.
 2. Otherwise pick the highest version; ties are broken by scope: project > user > system
-   > bundled (the most specific scope wins, so a project can ship a fixed copy).
+   > bundled > built in (the most specific scope wins, so a project can ship a fixed copy).
 3. All dependency requirements of active plugins must be satisfied (§6.5); otherwise the
    resolver backtracks to the next-lower candidate, and finally reports a conflict.
 
@@ -1511,7 +1524,7 @@ semaphores. The host decides; plugins only honour non-zero fences.
 
 | Letter | Thread | Notes |
 |---|---|---|
-| UI | main/UI thread | plugins never run here, except script panels' render callbacks (§17.6) |
+| UI | main/UI thread | panel command batches enter here after permission checks (§17.6) |
 | M | model thread | owns the Stage, executes commands; may coincide with UI in early milestones but plugin code never blocks UI frames for long (§8.5 budgets) |
 | L | plugin thread | one host thread for load/unload, `bae_plugin_entry`, `global_setup`/`setdown`, `define_params`, `shutdown` |
 | R | render workers | pool sized to cores; GPU encoding and CPU nodes |
@@ -1687,7 +1700,7 @@ ships no extra executable; `BAE_PLUGIN_RUNNER` names a dedicated runner (the
   responses). Suite calls that need host state
   (`checkout_input`, `checkout_param`, `bae.command`) become synchronous RPCs back to the
   host; per-pixel helpers (`parallel_for`, `alloc_cpu_image`) run inside the runner.
-- Frames: betterAfterEffects allocates a shared segment for both processes. On Unix the
+- Frames: BetterEffects allocates a shared segment for both processes. On Unix the
   host unlinks the POSIX shared memory name immediately and passes the descriptor over
   the runner's stdin socket. On Windows the runner opens a named pagefile-backed
   section. The host grows the segment on demand and reuses it across frames. The
@@ -1785,7 +1798,7 @@ importFile), `CompItem`/`FootageItem`/`FolderItem`, `Layer` (name, index, inPoin
 startTime, enabled, solo, locked, parent, transform, effects, masks), `Property`/
 `PropertyGroup` (value, valueAtTime, setValue, setValueAtTime, keys, expression,
 addKey/removeKey). ExtendScript-only facilities are replaced: `File`/`Folder` → `bae.fs`
-(permissioned), `$.writeln` → `console.log`, ScriptUI → declarative panels (§17.6).
+(permissioned), `$.writeln` → `console.log`, ScriptUI → extension panels (§17.6).
 
 ### 17.3 Mutation, undo, commands
 
@@ -1820,12 +1833,16 @@ IO) during animation evaluation, where 03 caches results.
 
 ### 17.6 Panels
 
-A script panel returns a declarative widget tree (column, row, label, button, slider,
-number, text, checkbox, dropdown, list, image, separator) with callbacks; the host renders
-it with egui (11) and calls back on events; `panel.update(state)` re-renders (the host
-diffs). No HTML/DOM/WebView for BAE-native script panels (ARCHITECTURE §1); AE CEP extension panels are a separate compatibility host on the system WebView (ARCHITECTURE §11, 2026-12-02). Native panels are reserved
-(`BAE_KIND_PANEL`): egui types cannot cross a C ABI, so a native panel API would also be
-declarative; deferred until a concrete need.
+清单 API 1.1（原生 ABI 仍为 1.0）的 `[[panel]]` 声明 `id`、`name`、包内入口 `page`。
+安装或更新后从“窗口 > 扩展”打开。卸载或更新使旧网页及其排队请求失效。
+工程内附的包不登记面板。示例见 [Stagger](../../plugins/examples/stagger/)。
+
+系统 WebView 只运行包内脚本。联网默认关闭，可给 `permissions.network` 列出允许请求或加载图片的 HTTPS 来源。
+网页不接入 CEP 和文件接口。工程默认只读，`project = "none"` 也收不到通知。暂不提供取帧接口。
+
+- `await bae.query(name, params)` 支持 `selection.get`、`comp.list`、`comp.layers`（传 `comp`）和 `prim.get`。
+- `await bae.run([{id, params}, …])` 需要 `project = "write"`。宿主仅放行已审核的命令和属性，整批一起撤销，出错全撤回。
+- `bae.on("projectChanged", ({full}) => …)` 返回取消函数。隐藏时暂停通知。换工程或变更记录过期时 `full` 为真，应重新查询。
 
 ### 17.7 Agents
 
@@ -1972,7 +1989,8 @@ native — host-mediated APIs check (`bae.command.invoke` of mutating commands n
 ### 21.4 Integrity and signing
 
 At install the host records a content hash of the package; a modified installed package
-is reported in the Plugin Manager. Code signing and a marketplace are out of scope (§1.2).
+is reported (`bae plugin info`, the market's "Installed" page). The market's catalog is signed and has the
+size and SHA-256 of every package: [plugin-market.md](plugin-market.md). Signing of native code is open.
 
 ---
 

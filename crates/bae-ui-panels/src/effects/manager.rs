@@ -145,15 +145,19 @@ impl EffectManager {
             .filter(|row| {
                 let def = &row.def;
                 query.is_empty()
-                    || [tr(&def.name), &def.name, &def.match_name]
-                        .iter()
-                        .any(|n| n.to_lowercase().contains(&query))
+                    || [
+                        super::effect_name(&def.match_name, Some(def)).as_str(),
+                        &def.name,
+                        &def.match_name,
+                    ]
+                    .iter()
+                    .any(|n| n.to_lowercase().contains(&query))
             })
             .collect();
         let text = |row: &InstalledEffect, column: usize| -> String {
             match column {
-                1 => tr(&row.def.name).to_owned(),
-                2 => tr(super::listed_category(&row.def.category)).to_owned(),
+                1 => super::effect_name(&row.def.match_name, Some(&row.def)),
+                2 => super::category_title(super::listed_category(&row.def.category)).to_owned(),
                 3 => version(row).to_owned(),
                 6 => path(row),
                 _ => String::new(),
@@ -357,8 +361,8 @@ impl EffectManager {
                 continue;
             }
             let text = match n {
-                1 => tr(&row.def.name).to_owned(),
-                2 => tr(super::listed_category(&row.def.category)).to_owned(),
+                1 => super::effect_name(&row.def.match_name, Some(&row.def)),
+                2 => super::category_title(super::listed_category(&row.def.category)).to_owned(),
                 3 => version(row).to_owned(),
                 6 => path(row),
                 // BAE keeps no crash record or support link per effect.
@@ -465,7 +469,7 @@ mod tests {
         let names = |m: &EffectManager| -> Vec<String> {
             m.shown(installed)
                 .iter()
-                .map(|r| tr(&r.def.name).to_owned())
+                .map(|r| crate::effects::effect_name(&r.def.match_name, Some(&r.def)))
                 .collect()
         };
         let all = names(&m);

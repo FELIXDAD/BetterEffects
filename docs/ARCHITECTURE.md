@@ -14,7 +14,7 @@
 | 窗口与菜单 | winit；原生菜单栏用 muda | 标准做法，体积小 | — |
 | 协同数据结构 | Loro（Rust 实现的 CRDT） | 支持树、Map、List、版本向量、历史回溯、增量同步、按用户撤销 | Automerge、Yjs (yrs) |
 | 表达式 | 常见写法编译成 Rust 执行，其余 QuickJS（rquickjs） | AE 表达式就是 JavaScript；QuickJS 只有约 1MB；AE 预设里 83% 的表达式（ES3 写法里 88%，含文字和表达式选择器）走编译路径，每个快 5–10 倍，结果和 QuickJS 逐项一致 | V8（几十 MB）、Boa |
-| 视频编解码 | 系统框架：macOS 用 VideoToolbox / AVFoundation，Windows 用 Media Foundation；FFmpeg 作为可选的按需下载插件 | 硬件加速，且不增加安装包体积 | 内置 FFmpeg（体积和许可） |
+| 视频编解码 | 系统框架：macOS 用 VideoToolbox / AVFoundation，Windows 用 Media Foundation；FFmpeg 作为可选的按需下载插件。Linux 没有系统框架：读用这个插件，写用系统里装的 `ffmpeg` 程序 | 硬件加速，且不增加安装包体积 | 内置 FFmpeg（体积和许可） |
 | 图像格式 | image / zune（PNG、JPEG、WebP）、exr、psd | 纯 Rust | OpenImageIO |
 | 音频 | symphonia 解码 + cpal 播放 | 纯 Rust | — |
 | 色彩 | 自研 bae-color：常用变换在 GPU 上实现，并能读取 OCIO 配置的常用子集 | OpenColorIO 体积大、构建成本高 | 链接 OCIO C++ 库 |
@@ -260,21 +260,21 @@ Stage ──► bae-anim 在时间 t 求值 ──► EvaluatedComp（这一帧�
 | 项目 | 上限 |
 |---|---|
 | macOS arm64 应用包（解压后） | 40 MB |
-| Windows x64 程序及依赖（解压后） | 52 MB（2026-11-23 从 40 MB 调整，要装得下 50 MB 的可执行文件） |
+| Windows x64 程序及依赖（解压后） | 53 MB（2026-11-23 从 40 MB 调到 52 MB，2026-12-29 随可执行文件再加 1 MB） |
 | 安装包（压缩后） | 20 MB |
 | bae-hub 二进制 | 15 MB |
 | M0 阶段应用本体 | 15 MB |
 | M1 起应用本体（可执行文件） | 30 MB（2026-11-20 调整：模型、MCP、界面、音频、渲染陆续接入；上面的应用包和安装包上限不变） |
 | M1 和 0.0.1 期间应用本体（可执行文件） | 32 MB（2026-11-21 临时放宽，见下面的说明；已被下一行取代） |
-| 0.0.1 之后应用本体（可执行文件） | Windows 50 MB，macOS 38 MB（2026-11-23 用户放宽，见下面的说明） |
+| 0.0.1 之后应用本体（可执行文件） | 0.2.18 和 0.2.19 经批准，Apple 芯片 Mac 上限为 44 MiB，Windows 和 Intel Mac 各为 53 MiB。其他版本分别为 42、52 和 50 MiB。Linux 为 60 MiB。每项改动仍须控制体积。 |
 
 - release 配置：`lto = "fat"`、`codegen-units = 1`、`strip = true`；性能热点 crate 用 `opt-level = 3`，界面等冷 crate 可以单独设成 `opt-level = "s"`。
 - 不打包：Chromium/CEF、Node.js、Qt、FFmpeg、OpenColorIO、OpenUSD、中文字体。
-- **2026-12-02 用户决定支持 AE 的 CEP 扩展面板**（“CEP 也要支持吧……让 bae 能用上很多 ae 用户常用的 ae 插件和脚本”）。CEP 面板用操作系统自带的 WebView：macOS 用 WKWebView，Windows 用 WebView2（Win10/11 自带的 Evergreen 运行时）。可以用 `wry` 这一层封装，但不打包任何浏览器内核。WebView 只在用户打开 CEP 面板时创建，启动和不用 CEP 的用户不受影响。视口、时间轴等主体界面仍然是 egui。
+- **2026-12-02 用户决定支持 AE 的 CEP 扩展面板**（“CEP 也要支持吧……让 bae 能用上很多 ae 用户常用的 ae 插件和脚本”）。CEP 面板和 BAE 扩展面板用操作系统自带的 WebView：macOS 用 WKWebView，Windows 用 WebView2（Win10/11 自带的 Evergreen 运行时）。可以用 `wry` 这一层封装，但不打包任何浏览器内核。WebView 只在打开这些面板时创建。BAE 扩展使用独立的网页环境，权限由宿主检查，不开放 CEP 的文件和脚本入口。视口、时间轴等主体界面仍然是 egui。
   - `evalScript` 走 `bae-script` 的 ExtendScript 引擎。
   - 面板常用的 Node 内置模块（fs、path、os、child_process、events、buffer、stream、zlib 等）由一层小的兼容脚本提供，文件和进程操作经 IPC 交给 Rust，不带 Node.js 运行时。
   - 体积增量照上面 0.3 MiB 的规矩写明。
-- CI 在每个 PR 上输出体积报告，超出预算直接失败。提高预算需要单独的 PR 并说明理由。
+- CI 在每个 PR 上输出体积报告，超出预算直接失败。提高预算需要单独的 PR 并说明理由。上限说的是用户装到手的程序：macOS 上先照打包那样签一次名再量（链接器自己的签名长约 0.24 MiB，2026-12-30 以前算在里面）。
 - **单个 PR 让可执行文件增加超过 0.3 MiB 时**（任一平台，以 CI 的体积报告为准，和目标分支比），PR 描述里要写明为什么需要这么多，以及已经做过哪些去浪费的措施（去掉重复依赖和没用到的 feature、冷路径 crate 用 `opt-level = "s"`、数据压缩后嵌入、用系统已有的库代替新依赖等）。
 - **2026-11-21 的临时放宽（30 → 32 MB）**：体积清理（#89）、改用系统字体（#149）都已做完，这一轮的 PR 也都用了冷路径 `opt-level = "s"`、压缩嵌入数据、不加依赖。剩下的增长来自真实的新功能：AE 一致性 P0（首选项、工具、图表编辑器、菜单、对话框、蒙版）和效果库接入，预计合完约 30.3–31 MB。当时计划只在 M1 和 0.0.1 期间有效，0.0.1 之后做 `panic = "abort"` 回到 30 MB 以下；这个计划已被下面 2026-11-23 的决定取代。
 - **2026-11-23 的放宽（Windows 32 → 50 MB，macOS 32 → 38 MB）**：用户原话：“可以进一步放宽，放进 50M 先，但是也不代表你们可以浪费体积”。macOS 的可执行文件一直约是 Windows 的 0.75 倍（MSVC 的 unwind 表更大；0.0.1：macOS 23.31 MB，Windows 31.07 MB），按这个比例给 38 MB，免得 macOS 先于 Windows 卡住，同时仍在 macOS 应用包 40 MB 以内。这是上限，不是目标，不浪费的规矩照旧：单个 PR 增加超过 0.3 MiB 要写明理由和去掉了哪些浪费（上一条）；PR 照常报 `cargo xtask size` 的结果；`panic = "abort"`（Windows 约 -7.1 MB，macOS 约 -3.2 MB，前提见 `docs/spec/dependencies.md` 第 9 节）和按 `cargo bloat` 清理大块仍在 0.0.1 之后的队列里，做完后按实测重新评估预算。
@@ -283,6 +283,9 @@ Stage ──► bae-anim 在时间 t 求值 ──► EvaluatedComp（这一帧�
 - **2026-12-20 体积清理**（macOS 离 38 MiB 上限只剩约 0.5 MiB；上限不变，分几个 PR，每个一类措施，数字以 CI 的 `packages_only` 运行为准）。第一批，没有取舍的：脚本宿主 JS 和效果着色器共用的 WGSL 文件只嵌一份；bae-cep 改用已经链接的 sha1 / sha2 0.11；冷路径（ExtendScript 引擎、版本历史面板、winit、AccessKit、symphonia）用 `opt-level = "s"`（bae-interop-ai 和 bae-interop-psd 用 `"s"` 反而变大，没加）。同一基线上 macOS 39,389,408 → 38,663,216 字节（37.56 → 36.87 MiB），Windows 46,117,376 → 45,299,200 字节（43.98 → 43.20 MiB）。后面三批（#1153、#1157、#1162）：嵌入的 WGSL 去掉注释和缩进（vello 的着色器一起）；`apps/bae` 本身用 `opt-level = "s"`，覆盖表里另写 `strip = true`（给可执行文件自己的包写覆盖会把 strip 复位）；嵌入的 JS 压缩后存放，`bae_ui::dialog` 的布局只编译一份。四批合入后，dev `92e6b809c` 上 macOS 35,774,816 字节（34.12 MiB），Windows 42,172,416 字节（40.22 MiB）；比清理开始时的 dev `781a4dccb`（macOS 39,174,144 字节 37.36 MiB，Windows 45,888,512 字节 43.76 MiB）分别少 3.24 MiB 和 3.54 MiB，其间 dev 还合入了新功能。量过的取舍写在 `docs/perf.md`：`apps/bae` 用 `"s"` 后界面帧时间多 0–5%，symphonia 用 `"s"` 后整段解码 AAC 慢约 8%。没做的：exr 的两张零表（只能改第三方源码，已提给上游）、release 去掉 debug 日志、命令参数 schema 改成构建时生成。以后每个 PR 的体积仍按上面的规则看：以 CI 的体积报告为准，单个 PR 增加超过 0.3 MiB 要写理由和已经去掉的浪费。
 - **2026-12-22 macOS 38 → 40 MiB**（应用包 40 → 42 MiB，只在报告里提示；Windows 上限不变）：0.2 的功能合完后 macOS 是 37.73 MiB（本机 `cargo xtask size`），离上限 0.27 MiB，发布前的修复可能让打包直接失败。从 12-20 清理完的 34.12 MiB 起多了 3.6 MiB。其间合进来的大功能（没有逐项量过各占多少）：操控、绘画、基本图形、摄像机跟踪和 Roto 重写、自绘插件控件、`.aep` 的 71 种素材格式等；没有加新的运行时。38 MiB 当时是按“macOS 约为 Windows 的 0.75 倍”折算的，现在实际是 0.85 倍（37.73 / 44.45 MiB）；40 MiB 仍在用户给的 50 MB 以内。这仍是上限，不是目标：0.2 之后按 `cargo bloat` 再清一轮（12-20 那轮四批省了 3.24 MiB），新加的冷路径 crate 用 `opt-level = "s"`。
 - **2026-12-23 macOS 40 → 42 MiB**（应用包 42 → 44 MiB，只在报告里提示；Windows 上限不变）：`apps/bae` 从 `opt-level = "s"` 改成 2。`lto = "fat"` 时，各个 crate 先不做循环的向量化，留到链接时把整个程序一起优化，用的是可执行文件自己那个包的级别。12-20 改成 `"s"` 以后，**所有** crate 的热点循环都没有用上向量指令，不只是界面；0.2.0 也是这样发布的。当时只量了界面的帧时间（多 0–5%），没有量导出和解码。改成 2 以后约多 1.4 MiB，每帧的处理器用时：4K EXR 序列少 17%，200 个文字图层少 10%，200 个预合成少 12%（和 0.2.0 比，M6）。3 和 2 一样快，再大 1 MiB。标了 `"s"` 的冷路径 crate 不变，它们的函数仍按体积优化。以后调这个级别，要同时量导出、解码和播放。
+- **2026-12-29 Windows 50 → 51 MiB**（解压后的程序 52 → 53 MiB，只在报告里提示；macOS 上限不变）：用户定的，只放这 1 MiB，不许滥用。0.2.7 收到 FX Console 这类常驻插件和 ProRes 导出时，`bae.exe` 是 49.50 MiB。不为此收新功能，每个 PR 照旧按上面的规则看体积。
+- **2026-12-31 Windows 51 → 52 MiB**。以 0.2.15 为基线，批量设置轨道遮罩、复制图层样式、关联器和多选文件夹四项合测后，`bae.exe` 为 53,459,456 字节，距原上限只剩 17,920 字节。经用户同意，0.2.16 的 Windows 主程序上限调至 54,525,952 字节。macOS 主程序上限仍为 42 MiB，安装包的报告阈值不变。
+- **2027-01-02 0.2.19 沿用上版主程序上限**。Windows 主程序在合并时间轴修正后为 55,572,480 字节，距 53 MiB 仅余 2,048 字节。为保留修正和现有优化，经用户同意，本版 Windows 和 Intel Mac 各 53 MiB、Apple 芯片 Mac 44 MiB，Linux 仍为 60 MiB。0.2.20 起按常规上限检查。
 
 ### 性能基准（由 `render/compositor` 建立，CI 记录趋势）
 
@@ -294,7 +297,8 @@ Stage ──► bae-anim 在时间 t 求值 ──► EvaluatedComp（这一帧�
 ## 12. 平台
 
 - macOS 12 及以上，Apple Silicon 优先，兼容 Intel。按架构分别打包，不做 universal 包（体积会翻倍）。
-- Windows 10 21H2 及以上 / Windows 11，x64，D3D12。D3D12 的着色器编译器固定用 FXC（Windows 自带的 `d3dcompiler_47.dll`，`bae_gpu::dx12_compiler`），不用 wgpu 默认的 `Auto`：`Auto` 会加载 `PATH` 上第一个 `dxcompiler.dll`，别的软件装的旧版 DXC 会在编译时让进程崩溃（0xc000001d）。`WGPU_DX12_COMPILER` 仍可覆盖，用于测试。随应用发布 DXC 会增加安装包体积，以后按着色器性能需要再评估。
+- Windows 10 21H2 及以上 / Windows 11，x64，D3D12。D3D12 的着色器编译器固定用 FXC（Windows 自带的 `d3dcompiler_47.dll`，`bae_gpu::dx12_compiler`），不用 wgpu 默认的 `Auto`：`Auto` 会加载 `PATH` 上第一个 `dxcompiler.dll`，别的软件装的旧版 DXC 会在编译时让进程崩溃（0xc000001d）。`WGPU_DX12_COMPILER` 仍可覆盖，用于测试。随应用发布 DXC 会增加安装包体积，以后按着色器性能需要再评估。FXC 会把循环里用 `&=` 累计比较结果的写法编错，见 `docs/plugins/wgsl.md`“循环里累计真假”。
+- Linux，x64，Vulkan，X11 和 Wayland；glibc 2.35 及以上（Ubuntu 22.04 起）。菜单栏画在窗口里（`bae_ui::menu_bar`），文件窗口走 xdg-desktop-portal，不依赖 GTK。没有 AE 插件和 CEP 面板：Adobe 没有 Linux 版的 AE。Windows 和 macOS 仍是主力，Linux 包在本机生成，上传到草稿发布后手动验收（`docs/spec/ci.md`）。
 - 将来的 iOS/Android：`bae-model`、`bae-anim`、`bae-sync`、`bae-render`、`bae-color` 不能依赖桌面专属 API。平台相关代码只能放在 `bae-platform`、`bae-gpu` 和 `bae-media` 的平台模块里。
 
 ## 13. 目录结构
@@ -319,6 +323,8 @@ crates/
   bae-edit/              剪辑领域命令
   bae-catalog/           AE 的菜单命令、快捷键和效果清单，各对应哪个动作
   bae-host/              打开和存盘、出错时怎么说；有没有窗口的程序都用它
+  bae-update/            自己更新：查新版、下载、验签名、换文件、退回旧版
+  bae-delta/             差分包：从装着的旧版拼出新版，逐个文件核对；做差分包的部分只给 xtask 用
   bae-import/            认素材：一个文件是什么、多大、多长、有没有 Alpha
   bae-actions/           请求应用做的事：执行命令、选文件；有没有界面都用它
   bae-i18n/              中英文对照表，有没有界面都用它
@@ -329,6 +335,7 @@ crates/
   bae-agent/             MCP 服务器与 Agent 会话
   bae-plugin/            插件宿主：清单、发现、加载、注册、能力协商
   bae-plugin-sdk/        给插件作者的 Rust SDK（封装稳定 C ABI）
+  bae-market/            装插件、插件市场：包、权限、装了哪些、目录、`bae plugin`
   bae-package/           工程打包、素材收集、视频裁片
   bae-aex-host/          （预留）AE 插件兼容层，现阶段只有设计和接口
 sdk/c/                   插件 C ABI 头文件 bae_plugin.h 与示例
@@ -371,9 +378,9 @@ WASM 作为沙箱化的跨平台 CPU 插件形态，后续再评估。
 - **ABI 稳定**：C ABI 采用"套件（suite）+ 版本号 + 能力协商"的方式（与 AE 的 PICA suite、OpenFX 的思路一致）。新功能加新套件，旧插件不需要重新编译。
 - **内置功能也是插件**：内置效果、导入导出器通过同一注册接口注册，保证接口够用。
 - **渲染调度**：效果插件在渲染图里与内置节点同等调度。参数控制类效果可声明没有像素输出，保留表达式和界面所需的注册信息，渲染图跳过该节点。图层参数可在当前合成帧请求同一合成的源图层纹理，取样在图层空间进行。路径类效果可声明读取图层原始蒙版路径，依赖历史参数的效果可声明求值时间。渲染图用对应输入生成缓存键。插件要声明：需要的输入区域（ROI）、是否线程安全、是否支持 GPU、支持哪些位深。不线程安全的插件由宿主串行调用。
-- **稳定性**：betterAfterEffects 默认在独立的 `bae plugin runner` 进程运行原生插件，通过共享内存传帧。随应用安装或来自系统目录的插件可在清单中指定 `in-process`。用户也可显式信任某个插件并允许它在进程内运行。进程内插件崩溃会影响主程序。见插件规格决策 D16。
+- **稳定性**：BetterEffects 默认在独立的 `bae plugin runner` 进程运行原生插件，通过共享内存传帧。随应用安装或来自系统目录的插件可在清单中指定 `in-process`。用户也可显式信任某个插件并允许它在进程内运行。进程内插件崩溃会影响主程序。见插件规格决策 D16。
 - **运行时加载**：注册表支持在启动后加载和卸载插件，不需要重启应用。
-- **分发**：`.baeplugin`（zip）包；插件目录分用户级、系统级、工程内三级。签名、插件市场以后再定。
+- **分发**：`.baeplugin`（zip）包；插件目录分用户级、系统级、工程内三级。安装、卸载、市场见 `docs/spec/plugin-market.md`；原生插件的签名以后再定。
 - **文档**：`docs/plugins/`（开发指南、API 参考、示例插件）。
 - **许可**：插件是否开源、采用什么许可、接口规范的最终形式，暂未确定。
 
@@ -393,7 +400,7 @@ WASM 作为沙箱化的跨平台 CPU 插件形态，后续再评估。
 | 多帧渲染（MFR）的线程安全声明 | 插件声明线程安全性，不安全的插件串行调用 |
 | GPU 渲染（Metal、DirectX 12、CUDA、OpenCL） | 通过 wgpu-hal 暴露原生 Metal / D3D12 设备和纹理句柄 |
 | 自定义界面（效果控件面板里的自绘控件、合成查看器里的手柄，Drawbot） | 效果控件面板预留"自定义绘制区域"接口；合成查看器预留插件叠加层和鼠标事件 |
-| AEGP 通用插件（菜单、面板、访问和修改工程） | 映射到命令系统和脚本 API。范围最大，最后考虑 |
+| AEGP 通用插件（菜单、面板、访问和修改工程） | 映射到命令系统和脚本 API。只要空闲时间的（FX Console 这类）已经常驻，见 `docs/spec/aex-compat.md` 3.14；菜单和面板最后考虑 |
 | 平台：Windows 的 .aex 是 DLL；macOS 的 .plugin 是 bundle，Apple Silicon 上需要原生 arm64 版本 | 兼容层按平台分别实现 |
 
 原则：

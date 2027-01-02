@@ -21,12 +21,15 @@ use bae_motion::query;
 use bae_ui::PanelContext;
 use egui::{Color32, CursorIcon, Painter, Pos2, Rect, Response, Stroke, Ui};
 
+use crate::args;
 use crate::render::View;
 use crate::session::{Scrub, Session, SharedSession};
 use crate::tools::Tool;
 
 /// Pointer distance (points) that grabs a pin.
-const HIT: f32 = 6.0;
+const HIT: f32 = 9.0;
+/// The scale square must leave the rotation ring easy to grab.
+const SCALE_HIT: f32 = 6.0;
 /// Radius (points) of a Bend / Advanced pin's rotation ring.
 const RING: f32 = 24.0;
 
@@ -125,6 +128,18 @@ pub(crate) fn selected_pins(stage: &Stage, s: &Session) -> Vec<PrimPath> {
         .collect()
 }
 
+/// A selected Position row also highlights its pin. Keep such pins out of
+/// the whole-pin selection used by Delete and Select All.
+pub(super) fn highlighted_pins(stage: &Stage, s: &Session) -> Vec<PrimPath> {
+    let mut pins = selected_pins(stage, s);
+    for (p, attr) in &s.selected_props {
+        if attr == "position" && !pins.contains(p) && is_pin(stage, p) {
+            pins.push(p.clone());
+        }
+    }
+    pins
+}
+
 /// Selects `pins` and no other group, property or keyframe.
 fn select(stage: &Stage, s: &mut Session, pins: &[PrimPath]) {
     s.selected_groups = pins
@@ -176,7 +191,7 @@ pub(crate) fn delete_selected(cx: &mut PanelContext<'_>, session: &SharedSession
         return false;
     }
     select(cx.stage, &mut session.lock(), &[]);
-    cx.invoke_with("puppet.delete_pins", serde_json::json!({ "pins": pins }));
+    cx.invoke_with("puppet.delete_pins", args!({ "pins": pins }));
     true
 }
 
@@ -193,9 +208,11 @@ struct Handle {
 
 fn color(kind: &str) -> Color32 {
     match kind {
-        "starch" => Color32::from_rgb(235, 70, 60),
-        "overlap" => Color32::from_rgb(70, 140, 255),
-        _ => Color32::from_rgb(250, 215, 40),
+        "starch" => Color32::RED,
+        "overlap" => Color32::BLUE,
+        "bend" => Color32::from_rgb(159, 103, 20),
+        "advanced" => Color32::from_rgb(127, 209, 119),
+        _ => Color32::YELLOW,
     }
 }
 
@@ -270,7 +287,7 @@ pub(crate) fn edit_pins(
         let edits: Vec<serde_json::Value> = values
             .iter()
             .map(|(p, v)| {
-                serde_json::json!({
+                args!({
                     "path": p,
                     "attr": attr,
                     "time": query::to_key_time(cx.stage, p, now),
@@ -278,7 +295,7 @@ pub(crate) fn edit_pins(
                 })
             })
             .collect();
-        cx.invoke_with("attr.set_many", serde_json::json!({ "edits": edits }));
+        cx.invoke_with("attr.set_many", args!({ "edits": edits }));
     }
 }
 
@@ -301,7 +318,7 @@ fn store_traces(ui: &Ui, cx: &mut PanelContext<'_>, comp: &EvaluatedComp) {
         };
         if !stored && let Some(outlines) = take_trace(&e.path) {
             // No step of its own: undoing the pin takes it along.
-            let mut params = serde_json::json!({ "effect": e.path, "outlines": outlines });
+            let mut params = args!({ "effect": e.path, "outlines": outlines });
             params[bae_model::BY_ITSELF] = true.into();
             cx.invoke_with("puppet.set_mesh", params);
         }
@@ -528,7 +545,11 @@ pub(crate) fn frame(
         });
     }
     let handles = handles;
-    let mut picked = selected_pins(cx.stage, &session.lock());
+    let mut picked = if handles.is_empty() {
+        Vec::new()
+    } else {
+        highlighted_pins(cx.stage, &session.lock())
+    };
     picked.retain(|p| handles.iter().any(|h| h.pin == *p));
     let before = picked.clone();
     for h in &handles {
@@ -537,8 +558,9 @@ pub(crate) fn frame(
         } else {
             Color32::TRANSPARENT
         };
-        painter.circle(h.pos, 4.0, Color32::from_black_alpha(90), Stroke::NONE);
-        painter.circle(h.pos, 3.5, fill, Stroke::new(1.5, h.color));
+        // AE 26.2.1: ten screen pixels across at both 50% and 100%.
+        super::overlay::handle_dot(painter, h.pos, 5.0, Color32::TRANSPARENT);
+        painter.circle(h.pos, 4.0, fill, Stroke::new(2.0, h.color));
     }
     // The ring of the one selected Bend / Advanced pin, its square at the
     // pin's rotation.
@@ -553,9 +575,9 @@ pub(crate) fn frame(
     });
     if let (Some(h), Some(sq)) = (ringed, square) {
         painter.circle_stroke(h.pos, RING, Stroke::new(1.0, h.color));
-        painter.rect_filled(
+        super::overlay::handle_square(
+            painter,
             egui::Rect::from_center_size(sq, egui::vec2(6.0, 6.0)),
-            0.0,
             h.color,
         );
     }
@@ -563,13 +585,21 @@ pub(crate) fn frame(
         owns: state.drag.is_some() || state.turn.is_some() || state.record.is_some(),
         cursor: None,
     };
-    let Some(kind) = pin_type(tool) else {
+    let kind = pin_type(tool);
+    let selecting = kind.is_none() && tool == Tool::Selection;
+    if kind.is_none() && !selecting {
         state.drag = None;
         state.turn = None;
         state.record = None;
+        state.marquee = None;
         return out;
-    };
-    out.owns = true;
+    }
+    if kind.is_some() {
+        out.owns = true;
+    } else {
+        state.record = None;
+        state.marquee = None;
+    }
     let near = |p: Pos2| {
         handles
             .iter()
@@ -578,7 +608,7 @@ pub(crate) fn frame(
     };
     let pressed = ui.input(|i| i.pointer.primary_pressed()) && resp.hovered();
     let origin = ui.input(|i| i.pointer.press_origin());
-    let marquee = ui.input(|i| i.modifiers.alt && !i.modifiers.command);
+    let marquee = kind.is_some() && ui.input(|i| i.modifiers.alt && !i.modifiers.command);
     // Alt/Option: a marquee from anywhere (AE).
     if pressed
         && marquee
@@ -595,7 +625,7 @@ pub(crate) fn frame(
     {
         let (rotation, scale) = h.turn.unwrap_or((0.0, 100.0));
         let d = p - h.pos;
-        if p.distance(sq) <= HIT {
+        if p.distance(sq) <= SCALE_HIT {
             state.turn = Some(Turn {
                 pin: h.pin.clone(),
                 centre: h.pos,
@@ -603,6 +633,7 @@ pub(crate) fn frame(
                 start: scale,
                 from: d.length().max(1.0),
             });
+            out.owns = true;
         } else if (d.length() - RING).abs() <= 4.0 {
             state.turn = Some(Turn {
                 pin: h.pin.clone(),
@@ -611,10 +642,12 @@ pub(crate) fn frame(
                 start: rotation,
                 from: d.y.atan2(d.x),
             });
+            out.owns = true;
         }
     }
     // Cmd/Ctrl-drag a pin: record its motion (AE).
-    if state.drag.is_none()
+    if kind.is_some()
+        && state.drag.is_none()
         && state.turn.is_none()
         && state.record.is_none()
         && pressed
@@ -648,6 +681,7 @@ pub(crate) fn frame(
     {
         let shift = ui.input(|i| i.modifiers.shift);
         if let Some(h) = near(p) {
+            out.owns = true;
             let on = picked.contains(&h.pin);
             if shift && on {
                 picked.retain(|s| *s != h.pin);
@@ -659,42 +693,58 @@ pub(crate) fn frame(
             if picked.contains(&h.pin) {
                 state.drag = Some(Drag::new(view.to_comp(p), h, &handles, &picked));
             }
-        } else if let Some((layer, at, rest)) = target(cx, comp, view, p, kind, selected) {
-            // A new pin where the click is on the layer.
-            session.lock().selected_layers = vec![layer.clone()];
-            picked.clear();
-            let o = {
-                let tools = crate::tools::shared(cx.resources);
-                tools.lock().options.clone()
-            };
-            let extent = match kind {
-                "overlap" => o.puppet_overlap_extent,
-                _ => o.puppet_starch_extent,
-            };
-            cx.invoke_with(
-                "puppet.add_pin",
-                serde_json::json!({
-                    "layer": layer,
-                    "pin_type": kind,
-                    "at": [at.x, at.y],
-                    "rest": [rest.x, rest.y],
-                    "time": query::to_key_time(cx.stage, &layer, now),
-                    "expansion": o.puppet_expansion,
-                    "density": o.puppet_density,
-                    "in_front": o.puppet_in_front,
-                    "amount": o.puppet_starch_amount,
-                    "extent": extent,
-                }),
-            );
-        } else {
-            // Off the layer: a click deselects, a drag selects the pins in
-            // its marquee (AE; Shift adds).
-            state.marquee = Some((p, picked.clone()));
-            if !shift {
+        } else if let Some(kind) = kind {
+            if let Some((layer, at, rest)) = target(cx, comp, view, p, kind, selected) {
+                // A new pin where the click is on the layer.
+                {
+                    let first =
+                        bae_motion::puppet::effect_on(cx.stage, &layer).and_then(|effect| {
+                            bae_motion::puppet::pins_of(cx.stage, &effect)
+                                .into_iter()
+                                .next()
+                        });
+                    let mut s = session.lock();
+                    s.selected_layers = vec![layer.clone()];
+                    s.expect(crate::session::Pending::NewPin {
+                        layer: layer.clone(),
+                        first,
+                    });
+                }
                 picked.clear();
+                let o = {
+                    let tools = crate::tools::shared(cx.resources);
+                    tools.lock().options.clone()
+                };
+                let extent = match kind {
+                    "overlap" => o.puppet_overlap_extent,
+                    _ => o.puppet_starch_extent,
+                };
+                cx.invoke_with(
+                    "puppet.add_pin",
+                    serde_json::json!({
+                        "layer": layer,
+                        "pin_type": kind,
+                        "at": [at.x, at.y],
+                        "rest": [rest.x, rest.y],
+                        "time": query::to_key_time(cx.stage, &layer, now),
+                        "expansion": o.puppet_expansion,
+                        "density": o.puppet_density,
+                        "in_front": o.puppet_in_front,
+                        "amount": o.puppet_starch_amount,
+                        "extent": extent,
+                    }),
+                );
+            } else {
+                // Off the layer: a click deselects, a drag selects the pins in
+                // its marquee (AE; Shift adds).
+                state.marquee = Some((p, picked.clone()));
+                if !shift {
+                    picked.clear();
+                }
             }
         }
     }
+    let mut boxed = false;
     if let Some((from, base)) = &state.marquee
         && let Some(to) = resp.interact_pointer_pos().or(resp.hover_pos())
     {
@@ -707,14 +757,23 @@ pub(crate) fn frame(
             }
         }
         if r.area() > 0.0 {
+            boxed = !ui.input(|i| i.pointer.primary_down());
             super::transform::paint_marquee(painter, r);
         }
         if !ui.input(|i| i.pointer.primary_down()) {
             state.marquee = None;
         }
     }
-    if picked != before {
-        select(cx.stage, &mut session.lock(), &picked);
+    if picked != before || boxed {
+        let mut s = session.lock();
+        select(cx.stage, &mut s, &picked);
+        // AE's marquee selects the position properties too, unlike a click.
+        if boxed {
+            s.selected_props = picked
+                .iter()
+                .map(|p| (p.clone(), "position".to_owned()))
+                .collect();
+        }
     }
     if let Some(r) = state.record.as_mut() {
         out.cursor = Some(CursorIcon::Grabbing);
@@ -745,7 +804,7 @@ pub(crate) fn frame(
                         r.pins.moved(c).into_iter().map(move |pin| (t, pin))
                     })
                     .map(|(t, (pin, value))| {
-                        serde_json::json!({
+                        args!({
                             "time": query::to_key_time(cx.stage, &pin, t),
                             "path": pin,
                             "attr": "position",
@@ -754,7 +813,7 @@ pub(crate) fn frame(
                     })
                     .collect();
             if !edits.is_empty() {
-                cx.invoke_with("attr.set_many", serde_json::json!({ "edits": edits }));
+                cx.invoke_with("attr.set_many", args!({ "edits": edits }));
             }
         }
     }

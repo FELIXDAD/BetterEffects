@@ -6,11 +6,12 @@
 
 | 检查名（GitHub check run 的 `name`） | 工作流 | 什么时候跑 |
 |---|---|---|
-| `fast / Windows x64`（macOS 只在 full 里跑） | `.github/workflows/ci-fast.yml` | PR 的 opened、synchronize（推送、update-branch）、reopened。加标签不触发 |
-| `full / macOS arm64`、`full / Windows x64` | `.github/workflows/ci.yml` | 推送到 dev、main 或 `v*` 标签，或手动运行完整检查 |
-| `package / macOS arm64`、`package / Windows x64` | `.github/workflows/ci.yml` | 手动运行并选择 `packages_only`，或推送 `v*` 标签（标签打在全量通过的提交上，不再跑一遍测试）。生成 DMG 与 Windows ZIP |
-| `window / paste_keys`、`window / press_keys`、`window / use_mouse` | `.github/workflows/ci.yml` | 出安装包的那两种运行，安装包编好以后。拿包里的 `bae.exe` 开真窗口，真的按键、真的用鼠标（`tools/windows/README.md`）：粘贴，最常用的 25 个快捷键，最常用的 23 件鼠标操作。三台机器同时跑，约 10 分钟 |
-| `window-full / us`、`window-full / pinyin` | `.github/workflows/window-full.yml` | 只有手动运行，大版本前跑一次。填出安装包那次运行的编号，按全部快捷键：美式键盘在时间轴和合成面板各一遍，微软拼音开着一遍，约 40 分钟 |
+| `fast / Windows x64`（macOS 只在 full 里跑） | `.github/workflows/ci-fast.yml` | PR 的 opened、synchronize（推送、update-branch）、reopened、ready_for_review（草稿转正）。草稿不跑，加标签不触发 |
+| `full / macOS arm64`、`full / Windows x64` | `.github/workflows/ci.yml` | 推送到 dev、main 或手动运行完整检查 |
+| `test / macOS x86_64` | `.github/workflows/ci.yml` | 仅手动勾选 `intel_tests` 时运行，只查 Intel Mac 的架构识别、更新、GPU 预算、插件和 Rosetta 提示 |
+| `window / …` | `.github/workflows/ci.yml` | 手动运行完整检查时勾选 `window_tests`，用本次构建的 Windows 测试程序检查按键、鼠标和窗口 |
+| `window-full / us`、`window-full / pinyin` | `.github/workflows/window-full.yml` | 只有手动运行。填写勾选过 `window_tests` 的完整检查编号，用同一套程序检查美式键盘和微软拼音 |
+| `Linux desktop check / start / ubuntu-…` | `.github/workflows/linux.yml` | 仅手动运行，填草稿发布的标签（如 `v0.2.18`）。下载本机制作的 tar.gz 和 AppImage，核对两个文件的 SHA-256，依次在 Ubuntu 22.04、24.04 用 `tools/linux/start_check.sh` 检查安装、开窗、菜单、MCP 建工程、文件关联、视频回放、导出和 .aep 回读。此工作流不编译、不打包、不发布。 |
 
 - 快检查每次都会出结论：没有改到任何 crate 的 PR（纯文档等）也会跑这个 job，只是跳过编译，结论是 success，不会是 skipped。
 - 合并脚本以 PR 当前 head 的最新快检查为准，只有 success 才进入合并队列。新推送或 update-branch 会触发新的快检查，取代上一次运行。
@@ -26,7 +27,7 @@
    - `full`：改了根 `Cargo.toml`、`Cargo.lock`、`rust-toolchain.toml` 等根目录的配置，或者 `.github/`、`.cargo/`、`xtask/`、`vendor/`，或者 `crates/`、`apps/`、`services/` 下不属于现有成员的路径（新增、删除、改名 crate），就测整个工作区。
 2. 整个工作区的 `clippy --all-targets`、第 1 步算出的测试。测试不跑验收套件（`crates/bae-shell/src/acceptance`，测试名以 `acceptance::` 开头，在 macOS runner 上约 3 分钟），验收套件在全量里跑。Windows 上测试不开 D3D12 调试层（全量里另有一遍开调试层的）。
 
-**测试里有 `bae-effects` 时拆成三份同时跑。** 一台机器跑完整个工作区要 69 分钟，只测受影响的 21 个 crate 也要 59 分钟（2026-12-23），时限是 60 分钟；其中 `bae-effects` 的测试占 34 分钟。三份是：效果测试里最慢的几个程序、其余的效果测试、别的要测的 crate 加整个工作区的 `clippy`。名单在 `tools/ci/affected.py` 的 `SLOW_EFFECT_TESTS`，不在名单里的归第二份，不会漏。三份的检查名后面带 “effects 1 of 2” 这类字样，都通过后由 `whole` 报出合并脚本等的 `fast / Windows x64`；有一份被取消（GitHub 没有机器）时 `whole` 不跑，合并脚本过 10 分钟会让检查重新开始。不测 `bae-effects` 的 PR 还是一份。
+**涉及 `bae-effects` 的快速检查最多分六份并行。** 集成测试分成四份，两份分摊耗时长的程序，一份单独跑使用图层样式的两个程序，其他程序和新加的测试都归第四份。名单见 `tools/ci/affected.py`。第五份运行效果库的单元测试和文档测试。Windows 的软件显卡上，全库预热和图层样式可能长时间等待，效果库单元测试和 `kept_pictures` 这两个程序默认在各自进程内逐条执行，预热内部仍用两个线程。效果测试遇到失败会继续运行同组其他目标并保留失败状态。第六份跑其他 crate 的测试和工作区 `clippy`。各份都通过后，由 `whole` 汇总为 `fast / Windows x64`。有一份被取消时，合并脚本会在 10 分钟后重新启动检查。没有涉及 `bae-effects` 的 PR 仍只用一份。
 
 **代码读的文档不算纯文档。** crate 源码里的字符串字面量提到的仓库路径（`include_str!("../../../../docs/reference/ae/menus.json")`、`concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/ui/ae-commands.md")`）改了，就当作那个 crate 改了。例如改 `docs/agent-guide/mcp-instructions/` 会测 `bae-agent` 和它的下游，改 `tools/size-budget/budget.toml` 会测 `xtask`。只认字符串里带 `/` 的路径，单独的 `"tools"`、`"docs"` 这种词不算。
 
@@ -36,9 +37,42 @@
 
 ## 全量
 
-`ci.yml` 里原来的全部检查：fmt、clippy、工作区测试、Windows 上开 D3D12 调试层再跑一遍（WARP，单独一台机器同时跑）、几个界面 crate 逐个单独测、只有一个 wgpu、只有一套字体栈、release 体积预算（`cargo xtask size`）、无窗口冒烟、打包、macOS 签名检查、上传安装包和体积报告。
+`ci.yml` 里原来的全部检查：fmt、clippy、工作区测试、Windows 上开 D3D12 调试层再跑一遍（WARP，单独一台机器同时跑）、几个界面 crate 逐个单独测、只有一个 wgpu、只有一套字体栈、release 体积预算（`cargo xtask size`）、无窗口冒烟、崩溃恢复、上传符号和测试报告。
 
 macOS 上测试步骤失败时，另把测试开始后系统写下的崩溃报告（`~/Library/Logs/DiagnosticReports/*.ips`，含被信号杀掉的测试进程每个线程的栈）上传为产物 `crash-reports-<target>-attempt-<n>`。这两步不改变任何步骤的成败。
+
+## 发布包
+
+从 0.2.18 起，五个发布包都在本机和 Windows 主机上打。Mac 上分别生成 Apple 芯片和 Intel 的 DMG，还有 Linux 的 AppImage 和压缩包。Windows 主机生成 Windows x64 ZIP。GitHub Actions 只跑测试，推送版本标签不会触发构建。
+
+本机打包时使用 `--official`，检查程序清单和包名。两个 Mac 包都要核对主程序和插件进程的架构、最低系统版本以及签名。每个架构只从本架构的旧包生成增量。发布前在本机启动安装后的应用，核对更新与回滚。Intel 核显和 AMD 独显的画面与速度仍需真机验证。
+
+## 先在 Linux 上过 clippy
+
+Windows 和 macOS 的机器少，排队久。改完先在 `ubuntu-latest` 上跑一遍，过了再占它们：
+
+```
+sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev
+cargo clippy --workspace --exclude bae-aex-runner --all-targets --locked -- -D warnings
+```
+
+`bae-aex-runner` 只能在 Windows 和 macOS 上编译，它的 clippy 仍在那边查；`#[cfg(windows)]`、`#[cfg(target_os = "macos")]` 里的代码也一样。只在这两个系统上用到的函数要加条件编译，不然 Linux 上会报没用到。
+
+### 只给 Windows、macOS 的代码，也能在 Linux 上查
+
+clippy 只查不链接，所以换个目标就行，不需要苹果的开发包，也不需要 Windows 的。有些依赖的编译脚本要编 C 或 Objective-C，让它们用 `tools/ci/no_cc.sh`：它什么都不编，只生成空的输出文件。
+
+```
+rustup target add aarch64-apple-darwin x86_64-pc-windows-msvc
+for t in aarch64_apple_darwin x86_64_pc_windows_msvc; do for v in CC CXX AR RANLIB; do export "${v}_$t=$PWD/tools/ci/no_cc.sh"; done; done
+mkdir -p /tmp/no-sdk; export SDKROOT=/tmp/no-sdk MACOSX_DEPLOYMENT_TARGET=11.0
+cargo clippy --keep-going --locked --target aarch64-apple-darwin -p bae-shell --all-targets --no-deps -- -D warnings
+cargo clippy --keep-going --locked --target x86_64-pc-windows-msvc -p bae-shell --all-targets --no-deps -- -D warnings
+```
+
+- 能查出：类型、调用、借用、条件编译和 clippy 的全部规则，测试代码也在内。
+- 查不出：链接错误、系统里有没有那个函数、运行起来对不对。测试跑不了，画面和鼠标要在真机上看。
+- 改了好几个 crate 时把它们都写上（`-p`）。去掉 `-D warnings` 先跑一遍，能一次列出所有问题：带着它时，前一个 crate 有一句警告就停，后面的都查不到。
 
 ## 改 CI 的规矩
 

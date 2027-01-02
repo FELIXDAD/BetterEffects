@@ -8,7 +8,6 @@ use bae_motion::query;
 use bae_ui::tr;
 
 use crate::common::{self, attr_label};
-use crate::session::Reveal;
 
 #[derive(Clone, Debug)]
 pub(crate) enum Node {
@@ -319,23 +318,21 @@ fn shape_nodes(stage: &Stage, parent: &PrimPath, layer: &PrimPath, out: &mut Vec
         let Some(view) = stage.prim(&c) else {
             continue;
         };
-        let Some(ty) = view.prim_type().cloned() else {
-            continue;
-        };
-        if ty == PrimType::FOLDER {
+        let ty = view.prim_type().cloned();
+        // Containers holding a shape layer's or group's items are untyped when
+        // imported from an .aep, Folder when BAE created them, and a ShapeGroup
+        // on "contents" in some saved projects. Only the layer has a row
+        // Contents (AE 26.2.1), so walk through all of them.
+        if c.name() == query::CONTENTS || ty.is_none() || ty.as_ref() == Some(&PrimType::FOLDER) {
             shape_nodes(stage, &c, layer, out);
             continue;
         }
+        let Some(ty) = ty else { continue };
         let id = format!("{}#{}", layer, c);
         let mut children = Vec::new();
         if ty == PrimType::SHAPE_GROUP {
-            let mut inner = Vec::new();
-            shape_nodes(stage, &c, layer, &mut inner);
-            children.push(Node::Group {
-                id: format!("{id}#contents"),
-                label: tr("Contents").to_owned(),
-                children: inner,
-            });
+            // (Only the layer has a row Contents, AE 26.2.1.)
+            shape_nodes(stage, &c, layer, &mut children);
             children.push(Node::Group {
                 id: format!("{id}#transform"),
                 label: format!("{}: {}", tr("Transform"), group_label(stage, &c)),
@@ -379,6 +376,21 @@ fn shape_nodes(stage: &Stage, parent: &PrimPath, layer: &PrimPath, out: &mut Vec
     }
 }
 
+/// Audio > Waveform: open, it is followed by the drawing
+/// ([`is_waveform`]), which is no property.
+pub(crate) fn waveform(layer: &PrimPath) -> Node {
+    Node::Group {
+        id: format!("{layer}#waveform"),
+        label: tr("Waveform").to_owned(),
+        children: Vec::new(),
+    }
+}
+
+/// Whether the group `id` is a layer's [`waveform`].
+pub(crate) fn is_waveform(id: &str) -> bool {
+    id.ends_with("#waveform")
+}
+
 /// The full property tree under a layer.
 pub(crate) fn layer_tree(stage: &Stage, layer: &PrimPath) -> Vec<Node> {
     let kind = query::layer_kind(stage, layer).unwrap_or_default();
@@ -413,8 +425,9 @@ pub(crate) fn layer_tree(stage: &Stage, layer: &PrimPath) -> Vec<Node> {
             children,
         });
     }
-    if let Ok(contents) = layer.child(query::CONTENTS)
-        && stage.has_prim(&contents)
+    // Contents is part of every shape layer. Only the first Add creates its folder.
+    if kind == "shape"
+        && let Ok(contents) = layer.child(query::CONTENTS)
     {
         let mut children = Vec::new();
         shape_nodes(stage, &contents, layer, &mut children);
@@ -511,12 +524,17 @@ pub(crate) fn layer_tree(stage: &Stage, layer: &PrimPath) -> Vec<Node> {
         out.push(Node::Group {
             id: format!("{layer}#audio"),
             label: tr("Audio").to_owned(),
-            children: vec![prop(stage, layer, "audio:levels", false)],
+            children: vec![prop(stage, layer, "audio:levels", false), waveform(layer)],
         });
     }
     // A data layer (JSON, CSV, TSV, mgJSON footage): its values (AE: after
     // Audio).
     out.extend(data_node(stage, layer));
+    // Sound alone has no place in the picture (AE). What a project set there
+    // before stays in it.
+    if kind == "audio" {
+        return out;
+    }
     out.push(Node::Group {
         id: format!("{layer}#transform"),
         label: tr("Transform").to_owned(),
@@ -863,8 +881,27 @@ fn animator_node(stage: &Stage, animator: &PrimPath, n: usize) -> Node {
             .filter(|a| query::attr_spec(stage, animator, a).is_some())
             .map(|a| prop(stage, animator, a, per_char_3d)),
     );
-    // Variable Font Axes come last (AE's Font Axis properties).
+    // Variable Font Axes come last (AE's Font Axis properties), in the order they were added in.
     if let Some(view) = stage.prim(animator) {
+        children.extend(
+            bae_model::font_axis::all(&view)
+                .into_iter()
+                .map(|(tag, axis)| {
+                    let mut node = prop(
+                        stage,
+                        animator,
+                        &format!("{}{tag}", bae_model::font_axis::PREFIX),
+                        false,
+                    );
+                    // An axis without a name of OpenType's has the font's.
+                    let named =
+                        axis.filter(|a| common::font_axis_name(&tag) == tag && !a.name.is_empty());
+                    if let (Node::Prop { label, .. }, Some(axis)) = (&mut node, named) {
+                        *label = tr("Font Axis @0").replace("@0", &axis.name);
+                    }
+                    node
+                }),
+        );
         children.extend(
             view.attr_names()
                 .into_iter()
@@ -883,6 +920,25 @@ fn animator_node(stage: &Stage, animator: &PrimPath, n: usize) -> Node {
         label: name,
         children,
     }
+}
+
+/// Names supplied by an individual plug-in instance take precedence over
+/// the registered parameter label in the timeline and expression errors.
+pub(crate) fn effect_param_label(
+    match_name: &str,
+    attr: &str,
+    controls: Option<&bae_aex::effect::dialog::ParamControls>,
+) -> String {
+    bae_model::effect::param_id(attr)
+        .and_then(|id| {
+            controls
+                .and_then(|c| c.get(&id))
+                .map(|u| u.name.clone())
+                .filter(|name| !name.trim().is_empty())
+                .map(|name| crate::effects::plugin_caption(match_name, id, &name).unwrap_or(name))
+                .or_else(|| crate::effects::param_label_of(match_name, id))
+        })
+        .unwrap_or_else(|| format!("{} {}", tr("Param"), attr.trim_start_matches("param:")))
 }
 
 /// One group per effect with its parameters (`param:NNNN`).
@@ -911,6 +967,8 @@ pub(crate) fn effect_nodes(stage: &Stage, layer: &PrimPath) -> Vec<Node> {
                     let data = ("param:0004"..="param:0007").contains(n);
                     !(match_name_of == bae_motion::puppet::PUPPET && data)
                 })
+                // Nor is how much of a layer parameter's layer is read.
+                .filter(|n| !crate::effects::is_layer_stage(stage, &e, n))
                 .collect();
             params.sort_unstable();
             let match_name = query::static_value(&v, "match_name")
@@ -918,6 +976,7 @@ pub(crate) fn effect_nodes(stage: &Stage, layer: &PrimPath) -> Vec<Node> {
                 .unwrap_or_default();
             let controls = crate::effects::instance_controls(stage, &e);
             let control = |id: u32| controls.as_ref()?.get(&id);
+            let fixed = crate::effects::dictionary::fixed_labels(&match_name);
             let mut children: Vec<Node> = params
                 .into_iter()
                 .filter(|a| {
@@ -928,15 +987,16 @@ pub(crate) fn effect_nodes(stage: &Stage, layer: &PrimPath) -> Vec<Node> {
                 .map(|a| Node::Prop {
                     path: e.clone(),
                     attr: a.to_owned(),
-                    label: bae_model::effect::param_id(a)
-                        .and_then(|id| {
-                            control(id)
-                                .map(|u| u.name.clone())
-                                .or_else(|| crate::effects::param_label_of(&match_name, id))
+                    label: fixed
+                        .as_ref()
+                        .and_then(|labels| {
+                            let id = bae_model::effect::param_id(a)?;
+                            if control(id).is_some_and(|p| !p.name.trim().is_empty()) {
+                                return None;
+                            }
+                            labels.get(&id).cloned()
                         })
-                        .unwrap_or_else(|| {
-                            format!("{} {}", tr("Param"), a.trim_start_matches("param:"))
-                        }),
+                        .unwrap_or_else(|| effect_param_label(&match_name, a, controls.as_deref())),
                 })
                 .collect();
             if match_name == bae_motion::puppet::PUPPET {
@@ -945,6 +1005,17 @@ pub(crate) fn effect_nodes(stage: &Stage, layer: &PrimPath) -> Vec<Node> {
             if match_name == bae_motion::paint::PAINT {
                 children.extend(paint_strokes(stage, layer, &e));
             }
+            // After the parameters, as in AE.
+            let opacity = bae_model::effect::OPACITY_ATTR;
+            children.push(Node::Group {
+                id: format!("{layer}#{e}#compositing"),
+                label: tr("Compositing Options").to_owned(),
+                children: vec![Node::Prop {
+                    path: e.clone(),
+                    attr: opacity.to_owned(),
+                    label: attr_label(v.prim_type(), opacity, false),
+                }],
+            });
             Some(Node::Group {
                 id: format!("{layer}#{e}"),
                 label: crate::effects::shown_name(stage, &e),
@@ -1017,8 +1088,16 @@ fn puppet_mesh(
     let number = |id: u32| Node::Prop {
         path: effect.clone(),
         attr: bae_model::effect::param_attr(id),
-        label: crate::effects::param_label_of(bae_motion::puppet::PUPPET, id)
-            .unwrap_or_else(|| tr(["Expansion", "Density"][id as usize - 4]).to_owned()),
+        label: crate::effects::param_label_of(bae_motion::puppet::PUPPET, id).unwrap_or_else(
+            || {
+                tr(match id {
+                    4 => "Expansion",
+                    5 => "Density",
+                    _ => "Triangles",
+                })
+                .to_owned()
+            },
+        ),
     };
     let legacy = bae_motion::puppet::is_legacy(stage, effect);
     let kind = |p: &PrimPath| {
@@ -1064,7 +1143,7 @@ fn puppet_mesh(
         })
     };
     let shared = match index {
-        0 => vec![number(5), number(4)],
+        0 => vec![number(if legacy { 8 } else { 5 }), number(4)],
         _ => Vec::new(),
     };
     let children = shared.into_iter().chain(
@@ -1233,88 +1312,6 @@ fn flatten_props(nodes: &[Node], out: &mut Vec<Node>) {
             p @ Node::Prop { .. } => out.push(p.clone()),
         }
     }
-}
-
-/// The properties a reveal filter shows directly under the layer.
-/// The masks of `layer`, in order.
-pub(crate) fn masks_of(stage: &Stage, layer: &PrimPath) -> Vec<PrimPath> {
-    layer.child("masks").map_or_else(
-        |_| Vec::new(),
-        |masks| {
-            stage
-                .children(&masks)
-                .into_iter()
-                .filter(|m| stage.prim(m).is_some_and(|v| v.is_a(&PrimType::MASK)))
-                .collect()
-        },
-    )
-}
-
-/// The mask attributes a reveal list asks for (M: Mask Path, F: Mask Feather,
-/// MM: all), as the masks' own attribute names (`*` = all).
-pub(crate) fn revealed_mask_attrs(list: &[String]) -> Vec<&'static str> {
-    list.iter()
-        .filter_map(|a| match a.as_str() {
-            "mask_path" => Some("path"),
-            "mask_feather" => Some("feather"),
-            "masks" => Some("*"),
-            _ => None,
-        })
-        .collect()
-}
-
-pub(crate) fn revealed(stage: &Stage, layer: &PrimPath, reveal: &Reveal) -> Vec<Node> {
-    // Groups the timeline opens itself (E, M, MM, F, LL): no layer property.
-    if let Reveal::Attrs(list) = reveal
-        && list.iter().all(|a| {
-            matches!(
-                a.as_str(),
-                "effects"
-                    | "missing_effects"
-                    | "masks"
-                    | "mask_path"
-                    | "mask_feather"
-                    | "audio:waveform"
-            )
-        })
-    {
-        return Vec::new();
-    }
-    // R on a 3D layer, camera or light: Orientation and X / Y / Z Rotation;
-    // A on a camera or light: Point of Interest (AE keeps it where other
-    // layers keep the anchor point).
-    let kind = query::layer_kind(stage, layer).unwrap_or_default();
-    let aims = matches!(kind.as_str(), "camera" | "light");
-    let three_d = aims || common::is_3d(stage, layer);
-    let shown_by = |a: &str, attr: &str| match a {
-        "transform:position" => bae_motion::dimensions::COMPONENTS.contains(&attr),
-        "transform:rotation" if three_d => matches!(
-            attr,
-            "transform:orientation" | "transform:rotation_x" | "transform:rotation_y"
-        ),
-        "transform:anchor_point" if aims => attr == "transform:point_of_interest",
-        _ => false,
-    };
-    let mut all = Vec::new();
-    flatten_props(&layer_tree(stage, layer), &mut all);
-    all.into_iter()
-        .filter(|n| {
-            let Node::Prop { path, attr, .. } = n else {
-                return false;
-            };
-            let spec = || query::attr_spec(stage, path, attr);
-            match reveal {
-                Reveal::Animated => {
-                    spec().is_some_and(|s| s.is_animated() || s.expression.is_some())
-                }
-                Reveal::Modified => spec().is_some_and(|s| !s.is_empty()),
-                Reveal::Props(list) => list.iter().any(|(p, a)| p == path && a == attr),
-                Reveal::Attrs(list) => {
-                    path == layer && list.iter().any(|a| a == attr || shown_by(a, attr))
-                }
-            }
-        })
-        .collect()
 }
 
 /// A data layer's Data group: Number of Rows (CSV / TSV), then Outline with

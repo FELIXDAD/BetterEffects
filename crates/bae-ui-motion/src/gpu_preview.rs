@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use crate::common::StageChanges;
 use crate::comp_effects::{self, CompEffects};
+use crate::live_preview::PreviewCamera;
 use bae_anim::EvaluatedComp;
 use bae_app::{Registry, Resources};
 use bae_gpu::GpuContext;
@@ -127,6 +128,13 @@ pub(super) struct PlaybackGraph {
     pub(super) key: Option<u64>,
 }
 
+impl PlaybackGraph {
+    pub(super) fn retimed_key(&self) -> Option<u64> {
+        self.key
+            .filter(|_| !self.temporal && self.frame.can_retime())
+    }
+}
+
 pub(super) struct RenderEngine {
     files: Option<u64>,
     pub(super) channels: Option<Arc<ChannelFrame>>,
@@ -147,6 +155,8 @@ pub(super) struct RenderEngine {
     pub(super) extended: bool,
     /// The last frame's content key ([`bae_render::RenderedFrame::content_key`]).
     pub(super) content_key: Option<u64>,
+    /// A frame shown without an effect is only for this pass.
+    pub(super) effect_failed: bool,
     /// The display transform set on the renderer (its key).
     color: u64,
     /// The comp times rendered after this frame, in order (RAM preview,
@@ -172,11 +182,14 @@ impl RenderEngine {
                     batch: false,
                 },
             ),
-            anim: AnimEvaluator::new(None).with_purpose(RenderPurpose::Preview),
+            anim: AnimEvaluator::new(None)
+                .with_purpose(RenderPurpose::Preview)
+                .only_seen(),
             layer_times: None,
             render_time: None,
             extended: false,
             content_key: None,
+            effect_failed: false,
             color: 0,
             ahead: Vec::new(),
             soon: Vec::new(),
@@ -327,10 +340,13 @@ impl RenderEngine {
         if !frame.from_cache {
             self.render_time = Some(started.elapsed());
         }
-        self.content_key = frame.content_key;
+        self.effect_failed = frame.retry_effect;
+        self.content_key = (frame.content_key).filter(|_| !self.renderer.display_waits());
         self.layer_times = (!frame.from_cache).then(|| (frame.comp.clone(), frame.layer_times));
         self.channels = ChannelFrame::from_comp(&self.renderer, rc);
-        let source = (!frame.incomplete).then_some(frame.image);
+        // (Show Channel and Exposure convert the frame after it is drawn.)
+        let incomplete = frame.incomplete || self.renderer.display_waits();
+        let source = (!incomplete).then_some(frame.image);
         Ok((target, source, frames.sampled))
     }
 
@@ -400,6 +416,10 @@ struct SampledFrames<'a> {
 }
 
 impl bae_render::graph::CompFrames for SampledFrames<'_> {
+    fn fixed_layer(&self, layer: &bae_model::PrimPath, solid: bool) -> bool {
+        self.inner.fixed_layer(layer, solid)
+    }
+
     // Control samples and integrals for effects that ask for them
     // (`Effect::parameter_times`, `integrated_parameters`), as in export.
     fn animated_controls(&self, effect: &bae_model::PrimPath, ids: &[u32]) -> bool {
@@ -622,6 +642,7 @@ pub(crate) struct GpuPreview {
     /// had input, so the edit may have changed. Set before each
     /// [`Self::frame`].
     pub live_edit: Option<bool>,
+    pub draft_mask: Option<crate::live_preview::DraftMask>,
     /// The values a drag in the viewer has reached, when the comp shown was
     /// evaluated with them ([`crate::viewer`]): samples of other times are,
     /// too. Set before each [`Self::frame`].
@@ -642,6 +663,8 @@ pub(crate) struct GpuPreview {
     /// another (playback through this renderer: Render Time column, region
     /// of interest, Show Channel) reuse them instead of making new ones.
     last_render: Option<std::time::Instant>,
+    /// The renderer gave back what that used ([`Renderer::rest`]).
+    rested: bool,
     continuous: bool,
     /// Asks for a repaint, so the continuous mode ends once frames stop.
     repaint: Option<egui::Context>,
@@ -658,10 +681,11 @@ const HEAVY: std::time::Duration = std::time::Duration::from_millis(50);
 /// the viewer edits).
 #[derive(PartialEq)]
 struct LiveRequest {
+    draft_mask: Option<crate::live_preview::DraftMask>,
     revision: u64,
     time: Time,
     resolution: [u32; 2],
-    camera: Option<bae_render::Camera>,
+    camera: Option<PreviewCamera>,
     view: (bae_render::Display, Option<IRect>),
     overrides: Vec<bae_anim::AttrOverride>,
 }
@@ -744,6 +768,7 @@ impl GpuPreview {
             live_sent: None,
             alone: None,
             live_edit: None,
+            draft_mask: None,
             edit_overrides: Vec::new(),
             live_texture: None,
             live_generation: 0,
@@ -751,6 +776,7 @@ impl GpuPreview {
             waiting: false,
             cost: Default::default(),
             last_render: None,
+            rested: true,
             continuous: false,
             repaint: None,
             files: Arc::default(),
@@ -765,8 +791,20 @@ impl GpuPreview {
 
     /// Ends the continuous mode once no frame was drawn for
     /// [`RENDERS_STOPPED`]: the textures kept for the next frame go back to
-    /// the memory budgets (the viewer calls it every UI frame).
+    /// the memory budgets (the viewer calls it every UI frame). Later most of what stayed
+    /// of the last frame, too.
     pub fn end_continuous_if_idle(&mut self) {
+        if !self.rested
+            && let Some(t) = self.last_render
+        {
+            let left = Renderer::RESTS.saturating_sub(t.elapsed());
+            if left.is_zero() {
+                self.rested = true;
+                self.engine.renderer.rest();
+            } else if let Some(ui) = &self.repaint {
+                ui.request_repaint_after(left);
+            }
+        }
         if self.continuous
             && self
                 .last_render
@@ -786,6 +824,7 @@ impl GpuPreview {
             .last_render
             .is_some_and(|t| now.duration_since(t) < RENDERS_STOPPED);
         self.last_render = Some(now);
+        self.rested = false;
         if following != self.continuous {
             self.continuous = following;
             self.engine.renderer.set_continuous_preview(following);
@@ -952,7 +991,7 @@ impl GpuPreview {
             stage,
             CompRef::Borrowed(comp),
             resolution,
-            camera,
+            camera.map(PreviewCamera::view),
             measure_layer_times,
         )
     }
@@ -981,7 +1020,7 @@ impl GpuPreview {
         stage: &Stage,
         comp: &Arc<EvaluatedComp>,
         resolution: [u32; 2],
-        camera: Option<bae_render::Camera>,
+        camera: Option<PreviewCamera>,
         measure_layer_times: bool,
     ) -> Option<PreviewImage> {
         self.frame_of(
@@ -1000,7 +1039,7 @@ impl GpuPreview {
         stage: &Stage,
         comp: CompRef<'_>,
         resolution: [u32; 2],
-        camera: Option<bae_render::Camera>,
+        camera: Option<PreviewCamera>,
         measure_layer_times: bool,
     ) -> Option<PreviewImage> {
         self.end_continuous_if_idle();
@@ -1039,6 +1078,7 @@ impl GpuPreview {
             let arrived = self.engine.renderer.poll_samples(&self.samples);
             self.waiting = arrived || self.samples.is_waiting();
             let request = LiveRequest {
+                draft_mask: self.draft_mask.take(),
                 revision: stage.revision(),
                 time: comp.get().time,
                 resolution,
@@ -1070,7 +1110,7 @@ impl GpuPreview {
         if self.engine.anim.audio_preparation_pending() {
             return self.earlier();
         }
-        let rc = crate::live_preview::with_camera(rc, camera);
+        let rc = crate::live_preview::with_camera(rc, camera.as_ref());
         // sampleImage: the layers expressions sampled are drawn and read back
         // without waiting (during a value drag on the live renderer's thread).
         // A frame evaluated before its samples arrived is not shown: the
@@ -1211,13 +1251,14 @@ impl GpuPreview {
         (key, view, camera, measure_layer_times): (
             FrameId,
             (bae_render::Display, Option<IRect>),
-            Option<bae_render::Camera>,
+            Option<PreviewCamera>,
             bool,
         ),
         sent: Option<LiveRequest>,
     ) -> Option<PreviewImage> {
         self.live_sent = sent;
         let request = LiveRequest {
+            draft_mask: None,
             revision: stage.revision(),
             time: key.1,
             resolution: key.2,
@@ -1300,7 +1341,7 @@ impl GpuPreview {
         comp: &Arc<EvaluatedComp>,
         of: crate::live_preview::HistogramOf,
         resolution: [u32; 2],
-        camera: Option<bae_render::Camera>,
+        camera: Option<PreviewCamera>,
     ) {
         if self.histogram_asked.as_ref() == Some(&of) {
             return;
@@ -1317,6 +1358,7 @@ impl GpuPreview {
         }
         let scene = self.live_scene(resources, stage);
         self.live.probe(crate::live_preview::LiveJob {
+            draft_mask: None,
             scene,
             comp: comp.clone(),
             camera,
@@ -1425,6 +1467,13 @@ impl GpuPreview {
     /// [`Self::poll`] and `try_finish`.
     pub fn read_frame(&self) -> Option<bae_gpu::transfer::PendingReadback> {
         let (texture, _) = self.output()?;
+        Self::read_texture(&self.gpu, &texture)
+    }
+
+    pub(super) fn read_texture(
+        gpu: &GpuContext,
+        texture: &wgpu::Texture,
+    ) -> Option<bae_gpu::transfer::PendingReadback> {
         let region = bae_gpu::transfer::TextureRegion {
             mip_level: 0,
             origin: wgpu::Origin3d::ZERO,
@@ -1434,16 +1483,14 @@ impl GpuPreview {
                 depth_or_array_layers: 1,
             },
         };
-        let mut encoder =
-            self.gpu
-                .device()
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("bae-ui-motion.copy-frame"),
-                });
+        let mut encoder = gpu
+            .device()
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("bae-ui-motion.copy-frame"),
+            });
         let readback =
-            bae_gpu::transfer::TextureReadback::record(&self.gpu, &mut encoder, &texture, region)
-                .ok()?;
-        self.gpu.queue().submit([encoder.finish()]);
+            bae_gpu::transfer::TextureReadback::record(gpu, &mut encoder, texture, region).ok()?;
+        gpu.queue().submit([encoder.finish()]);
         Some(readback.map())
     }
 
@@ -1656,6 +1703,7 @@ impl GpuPreview {
         let frame = Some((comp.path.clone(), resolution));
         let render = self.live_warm_frame != frame;
         self.live.warm(crate::live_preview::LiveJob {
+            draft_mask: None,
             scene: scene.clone(),
             comp: comp.clone(),
             camera: None,
@@ -1663,7 +1711,7 @@ impl GpuPreview {
             resolution,
             display: self.display,
             roi: self.roi,
-            keep_shown: false,
+            keep_shown: self.keep_shown,
             plays: false,
             measure: false,
             samples: None,
@@ -1729,7 +1777,7 @@ impl GpuPreview {
             names.len()
         );
         for effect in names {
-            if let Some(e) = effects.0.get(&bae_render::effect::registry_id(&effect)) {
+            if let Some(e) = bae_render::effect::registered(&effects.0, &effect) {
                 e.prepare();
             }
         }
@@ -1807,6 +1855,7 @@ impl GpuPreview {
             if reading {
                 let scene = self.live_scene(resources, stage);
                 self.live.submit(LiveJob {
+                    draft_mask: request.draft_mask.clone(),
                     scene,
                     comp: comp.shared(),
                     camera: request.camera,
@@ -1828,9 +1877,10 @@ impl GpuPreview {
         if input || self.live_sent.as_ref() != Some(&request) {
             let scene = self.live_scene(resources, stage);
             self.live.submit(LiveJob {
+                draft_mask: request.draft_mask.clone(),
                 scene,
                 comp: comp.shared(),
-                camera: request.camera,
+                camera: request.camera.clone(),
                 overrides,
                 resolution,
                 display: self.display,
@@ -2148,7 +2198,7 @@ fn copy_of(gpu: &GpuContext, texture: &wgpu::Texture) -> wgpu::Texture {
     copy
 }
 
-fn tracing_warn(message: &str) {
+pub(super) fn tracing_warn(message: &str) {
     // Once per distinct message: the viewer calls this every frame.
     thread_local! {
         static LAST: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
@@ -2405,8 +2455,14 @@ mod hdr_tests {
         pause();
         preview.end_continuous_if_idle();
         assert!(!preview.continuous(), "frames stopped");
+        assert!(!preview.rested, "most frames come within seconds");
+        preview.last_render = Some(std::time::Instant::now() - Renderer::RESTS);
+        preview.end_continuous_if_idle();
+        assert!(preview.rested, "none came");
+        preview.last_render = Some(std::time::Instant::now() - RENDERS_STOPPED * 2);
         preview.starting_render();
         assert!(!preview.continuous(), "the first frame of the next run");
+        assert!(!preview.rested);
         preview.starting_render();
         assert!(preview.continuous());
 

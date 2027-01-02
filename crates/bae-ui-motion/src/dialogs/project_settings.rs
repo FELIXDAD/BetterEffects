@@ -2,7 +2,7 @@
 //! its tabs — Video Rendering and Effects, Time Display Style, Color, Audio,
 //! Expressions. What the project stores (GPU acceleration or software only,
 //! time display style, color depth, working space, linearize, 1.0 gamma
-//! blending, expression engine) is editable; OK runs one
+//! blending, audio sample rate, expression engine) is editable; OK runs one
 //! `project.set_settings`. AE's other settings are shown at their values,
 //! greyed.
 
@@ -44,8 +44,10 @@ const GAMMAS: [(f64, &str); 2] = [(2.2, "2.2 (sRGB)"), (2.4, "2.4 (Rec. 709)")];
 #[derive(Clone, Debug)]
 pub struct ProjectSettings {
     tab: usize,
+    pub(super) history: Option<super::retention::Editor>,
     software: bool,
-    frames: bool,
+    audio_rate: u32,
+    time: crate::common::TimeStyle,
     depth: String,
     space: String,
     linearize: bool,
@@ -65,7 +67,7 @@ pub struct ProjectSettings {
 }
 
 /// What a menu offers.
-struct Entry {
+pub(super) struct Entry {
     /// `None`: as [`Self::name`].
     shown: Option<String>,
     /// What a project calls it; empty: None.
@@ -84,11 +86,22 @@ impl Entry {
     }
 }
 
-/// The working spaces and the displays with their views.
-type Offered = Arc<[Vec<Entry>; 2]>;
+/// What the menus of a configuration's spaces offer.
+pub(super) struct Offers {
+    /// Working spaces.
+    spaces: Vec<Entry>,
+    /// Displays with their views.
+    views: Vec<Entry>,
+    /// Spaces of files.
+    pub(super) files: Vec<Entry>,
+    /// What an output module writes: the working space, displays with their views, spaces.
+    pub(super) outputs: Vec<Entry>,
+}
+
+type Offered = Arc<Offers>;
 
 /// What `config` offers a project that works in `working`; `all`: Show All.
-fn offered(config: &Config, all: bool, working: &str) -> Offered {
+pub(super) fn offered(config: &Config, all: bool, working: &str) -> Offered {
     type Asked = (String, u64, bool, String);
     static LAST: Mutex<Vec<(Asked, Offered)>> = Mutex::new(Vec::new());
     let asked = (
@@ -103,7 +116,12 @@ fn offered(config: &Config, all: bool, working: &str) -> Offered {
     }
     // (The dialog's and the viewer's.)
     last.truncate(1);
-    let offered = Arc::new([spaces(config, all), views(config, working)]);
+    let offered = Arc::new(Offers {
+        spaces: spaces(config, all, |s| config.can_work_in(s)),
+        views: views(config, working),
+        files: spaces(config, all, |s| config.can_read(s)).split_off(1),
+        outputs: outputs(config, all, working),
+    });
     last.insert(0, (asked, offered.clone()));
     offered
 }
@@ -124,8 +142,10 @@ impl ProjectSettings {
         let colors = bae_motion::project_settings::management(stage);
         ProjectSettings {
             tab: 0,
+            history: None,
+            audio_rate: bae_model::project::audio_rate(stage),
             software: bae_motion::project_settings::software_only(stage),
-            frames: text("time_display", "timecode") == "frames",
+            time: crate::common::TimeStyle::read(stage),
             depth: text("bit_depth", "16"),
             space: text("working_space", ""),
             linearize: flag("linearize"),
@@ -145,7 +165,11 @@ impl ProjectSettings {
     pub(crate) fn ui(&mut self, ctx: &egui::Context, cx: &mut PanelContext<'_>) -> bool {
         let id = Id::new("bae-ui-motion.project-settings");
         // Over the dialog: drawn first, it takes Enter and Esc before the dialog does.
-        let answer = self.asked(ctx, id);
+        let answer = self.asked(ctx, id)
+            || self
+                .history
+                .as_mut()
+                .is_some_and(|h| h.confirmation(ctx, id));
         let shown = dialog::window(ctx, id, tr("Project Settings"), |ui| self.body(ui, cx));
         if answer {
             return true;
@@ -159,26 +183,44 @@ impl ProjectSettings {
             Outcome::None => true,
             Outcome::Cancel => false,
             Outcome::Ok => {
-                let mut settings = json!({
-                    "gpu_acceleration": !self.software,
-                    "time_display": if self.frames { "frames" } else { "timecode" },
-                    "bit_depth": self.depth,
-                    "color_engine": if self.colors.is_ocio() { "ocio" } else { "adobe" },
-                    "working_space": self.space,
-                    "expression_engine": self.engine,
-                });
-                if self.colors.is_ocio() {
-                    settings["ocio_configuration"] = json!(self.colors.configuration());
-                    settings["display_color_space"] = json!(self.view);
-                } else {
-                    settings["working_gamma"] = json!(self.gamma);
-                    settings["linearize"] = json!(self.linearize);
-                    settings["blend_colors_using_gamma_1"] = json!(self.gamma_1);
+                let settings = self.settings(cx);
+                let changed = self.history.as_mut().is_some_and(|h| h.submit(cx));
+                if changed && settings == Self::new(cx.stage).settings(cx) {
+                    // A retention-only change must not create project properties or an undo step.
+                    return false;
                 }
                 cx.invoke_with("project.set_settings", settings);
                 false
             }
         }
+    }
+
+    fn settings(&self, cx: &PanelContext<'_>) -> serde_json::Value {
+        let mut settings = json!({
+            "gpu_acceleration": !self.software,
+            "time_display": if self.time.frames { "frames" } else { "timecode" },
+            "footage_start": if self.time.zero_media { "start_0" } else { "use_source_media" },
+            "default_base": self.time.base,
+            "feet_frames": self.time.feet,
+            "film_type": if self.time.mm16 { "mm16" } else { "mm35" },
+            "frame_count": (["timecode_conversion", "start_0", "start_1"][self.time.count]),
+            "bit_depth": self.depth,
+            "color_engine": if self.colors.is_ocio() { "ocio" } else { "adobe" },
+            "working_space": self.space,
+            "expression_engine": self.engine,
+        });
+        if self.audio_rate != bae_model::project::audio_rate(cx.stage) {
+            settings["audio_sample_rate"] = json!(self.audio_rate);
+        }
+        if self.colors.is_ocio() {
+            settings["ocio_configuration"] = json!(self.colors.configuration());
+            settings["display_color_space"] = json!(self.view);
+        } else {
+            settings["working_gamma"] = json!(self.gamma);
+            settings["linearize"] = json!(self.linearize);
+            settings["blend_colors_using_gamma_1"] = json!(self.gamma_1);
+        }
+        settings
     }
 
     fn body(&mut self, ui: &mut Ui, cx: &PanelContext<'_>) -> Outcome {
@@ -200,10 +242,30 @@ impl ProjectSettings {
                     if let Some(i) = choose(ui, 71.0, "Use:", Some(current), &names) {
                         self.software = i == 1;
                     }
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(71.0 + 8.0);
+                        let note = egui::RichText::new(tr(RENDERS_WITH))
+                            .color(bae_ui::theme::color::TEXT_DIM);
+                        ui.add(egui::Label::new(note).wrap());
+                    });
                 }
                 1 => self.time_display(ui),
                 2 => self.color(ui, cx),
-                3 => fixed(ui, 71.0, "Sample Rate:", "48.000 kHz"),
+                3 => {
+                    let mut rates = bae_model::project::AUDIO_RATES.to_vec();
+                    let current = rates.iter().position(|&r| r == self.audio_rate);
+                    let labels = |r: u32| format!("{}.{:03} kHz", r / 1000, r % 1000);
+                    if current.is_none() {
+                        rates.push(self.audio_rate);
+                    }
+                    let names: Vec<_> = rates.iter().copied().map(labels).collect();
+                    let names: Vec<_> = names.iter().map(String::as_str).collect();
+                    let selected = Some(current.unwrap_or(rates.len() - 1));
+                    if let Some(i) = choose(ui, 71.0, "Sample Rate:", selected, &names) {
+                        self.audio_rate = rates[i];
+                    }
+                }
                 _ => {
                     let current = ENGINES.iter().position(|(v, _)| *v == self.engine);
                     let names = ENGINES.map(|(_, n)| tr(n));
@@ -213,6 +275,11 @@ impl ProjectSettings {
                 }
             }
         });
+        if let Some(history) = &mut self.history {
+            ui.separator();
+            let status = super::shared(cx.resources).lock().history.status.clone();
+            history.fields(ui, &status);
+        }
         // (A custom configuration is not chosen yet.)
         let chosen = self.colors.configuration() != NO_FILE;
         fields::buttons(ui, !self.colors.is_ocio() || chosen)
@@ -221,23 +288,66 @@ impl ProjectSettings {
     fn time_display(&mut self, ui: &mut Ui) {
         let labels = ["Footage Start Time:", "Default Base:", "Frame Count:"].map(tr);
         let column = 42.0 + dialog::widest(ui, &labels);
-        let mut choice = |ui: &mut Ui, frames: bool, label: &str| {
+        let t = &mut self.time;
+        let choice = |ui: &mut Ui, current: &mut bool, frames: bool, label: &str| {
             dialog::line(ui, dialog::CONTROL_H, |ui| {
                 dialog::at_x(ui, 20.0);
-                if bae_ui::widgets::radio(ui, self.frames == frames, tr(label)).clicked() {
-                    self.frames = frames;
+                if bae_ui::widgets::radio(ui, *current == frames, tr(label)).clicked() {
+                    *current = frames;
                 }
             });
         };
-        choice(ui, false, "Timecode");
-        fixed(ui, column, "Footage Start Time:", "Use Media Source");
-        fixed(ui, column, "Default Base:", "30");
-        choice(ui, true, "Frames");
-        dialog::line(ui, dialog::CONTROL_H, |ui| {
-            dialog::at_x(ui, 42.0);
-            dialog::fixed_check(ui, false, tr("Use Feet + Frames:"));
+        choice(ui, &mut t.frames, false, "Timecode");
+        if let Some(i) = choose(
+            ui,
+            column,
+            "Footage Start Time:",
+            Some(usize::from(t.zero_media)),
+            &[tr("Use Media Source"), "00:00:00:000"],
+        ) {
+            t.zero_media = i == 1;
+        }
+        dialog::row(ui, column, labels[1], |ui| {
+            let mut base = f64::from(t.base);
+            fields::value(
+                ui,
+                &mut base,
+                1.0..=999.0,
+                0,
+                "",
+                labels[1],
+                &mut false,
+                62.,
+            );
+            t.base = base.round() as u16;
         });
-        fixed(ui, column, "Frame Count:", "Timecode Conversion");
+        choice(ui, &mut t.frames, true, "Frames");
+        dialog::line(ui, dialog::CONTROL_H, |ui| {
+            dialog::at_x(ui, 42.);
+            if bae_ui::widgets::checkbox(ui, &mut t.feet, tr("Use Feet + Frames:")).clicked() {
+                t.frames = true;
+            }
+            let film = [tr("35 mm"), tr("16 mm")];
+            if let Some(i) = bae_ui::widgets::menu_dropdown(
+                ui,
+                ui.id().with("film"),
+                film[usize::from(t.mm16)],
+                &film.map(Some),
+                100.,
+                tr("Use Feet + Frames:"),
+            ) {
+                t.mm16 = i == 1;
+            }
+        });
+        if let Some(i) = choose(
+            ui,
+            column,
+            "Frame Count:",
+            Some(t.count),
+            &["Timecode Conversion", "Start at 0", "Start at 1"].map(tr),
+        ) {
+            t.count = i;
+        }
     }
 
     /// The configuration, where OCIO manages the colors and there is one.
@@ -318,8 +428,8 @@ impl ProjectSettings {
         let config = self.config();
         let offered = config.map(|c| offered(&c, self.show_all, &self.space));
         let none: &[Entry] = &[];
-        let list = |i: usize| offered.as_ref().map_or(none, |o| &o[i]);
-        let (spaces, views) = (list(0), list(1));
+        let spaces = offered.as_ref().map_or(none, |o| &o.spaces);
+        let views = offered.as_ref().map_or(none, |o| &o.views);
         if ocio {
             pick(ui, column, "Working Color Space:", spaces, &mut self.space);
         } else {
@@ -442,7 +552,7 @@ const NO_FILE: &str = " ";
 
 /// The working spaces After Effects lists: the configuration's roles and its family ACES, or
 /// (`all`) every space.
-fn spaces(config: &Config, all: bool) -> Vec<Entry> {
+fn spaces(config: &Config, all: bool, can: impl Fn(&str) -> bool) -> Vec<Entry> {
     let mut out = vec![Entry {
         shown: None,
         name: String::new(),
@@ -451,15 +561,25 @@ fn spaces(config: &Config, all: bool) -> Vec<Entry> {
     out.extend(config.roles.iter().map(|(role, space)| Entry {
         shown: Some(format!("{role}: {space}")),
         name: space.clone(),
-        can: config.can_work_in(space),
+        can: can(space),
     }));
     let listed = config.colorspaces.iter();
     let listed = listed.filter(|space| all || space.family == "ACES");
     out.extend(listed.map(|space| Entry {
         shown: None,
         name: config.label(&space.name),
-        can: config.can_work_in(&space.name),
+        can: can(&space.name),
     }));
+    out
+}
+
+/// What an output module can write of `working`.
+fn outputs(config: &Config, all: bool, working: &str) -> Vec<Entry> {
+    let mut out = views(config, working);
+    let from = config.labelled(working).map(|s| s.name.as_str());
+    let can = |to: &str| from.is_some_and(|from| config.can_output(from, to));
+    out.extend(spaces(config, all, can).split_off(1));
+    out[0].shown = Some(format!("{} - {working}", tr("Working Color Space")));
     out
 }
 
@@ -480,7 +600,13 @@ fn views(config: &Config, working: &str) -> Vec<Entry> {
 }
 
 /// A menu of `entries`; what was chosen. One the menu does not have is shown all the same.
-fn menu(ui: &mut Ui, label: &str, entries: &[Entry], chosen: &str, width: f32) -> Option<String> {
+pub(super) fn menu(
+    ui: &mut Ui,
+    label: &str,
+    entries: &[Entry],
+    chosen: &str,
+    width: f32,
+) -> Option<String> {
     let current = entries.iter().position(|e| e.name == chosen);
     let shown = current.map_or(chosen, |i| entries[i].shown());
     let items: Vec<Option<&str>> = entries.iter().map(|e| Some(e.shown())).collect();
@@ -518,7 +644,7 @@ pub(crate) fn display_menu(ui: &mut Ui, cx: &mut PanelContext<'_>, width: f32) {
     let picked = menu(
         ui,
         "Display Color Space:",
-        &offered[1],
+        &offered.views,
         &settings.view,
         width,
     );
@@ -575,6 +701,9 @@ fn choose(
 
 const MENU_W: f32 = 260.0;
 
+/// Under the choice of the GPU: many take the second for rendering with the processor (#2658).
+const RENDERS_WITH: &str = "BAE always renders with the graphics card. In 8 and 16 bits per channel, Mercury Software Only rounds the result of every effect, as After Effects does.";
+
 /// English strings of Project Settings (i18n completeness test).
 #[cfg(test)]
 pub(crate) const STRINGS: &[&str] = &[
@@ -593,6 +722,10 @@ pub(crate) const STRINGS: &[&str] = &[
     "Use Feet + Frames:",
     "Frame Count:",
     "Timecode Conversion",
+    "Start at 0",
+    "Start at 1",
+    "35 mm",
+    "16 mm",
     "Color Engine:",
     "Bit Depth:",
     "8 bits per channel",
@@ -621,6 +754,7 @@ pub(crate) const STRINGS: &[&str] = &[
     "Display Color Space:",
     "Color management is on, by OCIO.",
     "Color management is on.",
+    "Working Color Space",
     "Color management is off.",
     "Change of Color Engine",
     "Another color engine changes the look of the whole project: its working color space is set to the engine's own, and color spaces chosen for footage are no longer used.",
@@ -631,11 +765,29 @@ pub(crate) const STRINGS: &[&str] = &[
     "Mercury GPU Acceleration (Metal)",
     "Mercury GPU Acceleration (DirectX)",
     "Mercury Software Only",
+    RENDERS_WITH,
 ];
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_audio_tab_reads_the_stored_rate() {
+        let mut stage = Stage::new();
+        assert_eq!(ProjectSettings::new(&stage).audio_rate, 48_000);
+        let mut reg = bae_model::CommandRegistry::with_builtins();
+        bae_motion::register_commands(&mut reg);
+        let author = bae_model::AuthorId::new("user:test").unwrap();
+        reg.execute(
+            &mut stage,
+            &author,
+            "project.set_settings",
+            json!({"audio_sample_rate": 44100}),
+        )
+        .unwrap();
+        assert_eq!(ProjectSettings::new(&stage).audio_rate, 44_100);
+    }
 
     /// The menus of ACES 1.2 as After Effects 26 has them, entry by entry
     /// (docs/reference/ae/ui/dialogs/project-settings.json).
@@ -664,7 +816,8 @@ mod tests {
         let shown = |entries: &[Entry]| -> Vec<String> {
             entries.iter().map(|e| e.shown().to_owned()).collect()
         };
-        assert_eq!(shown(&spaces(&config, false)), working);
+        let spaces = |all| spaces(&config, all, |s| config.can_work_in(s));
+        assert_eq!(shown(&spaces(false)), working);
         let seen = [
             "None",
             "ACES/sRGB",
@@ -696,10 +849,10 @@ mod tests {
         ];
         assert_eq!(shown(&views(&config, "ACES - ACEScg")), seen);
         // Show All: every space of the configuration besides.
-        assert_eq!(spaces(&config, true).len(), 12 + config.colorspaces.len());
+        assert_eq!(spaces(true).len(), 12 + config.colorspaces.len());
         // What a new project has is in the menus, and BAE can do it.
         for (entries, name) in [
-            (spaces(&config, false), "ACES - ACEScg"),
+            (spaces(false), "ACES - ACEScg"),
             (views(&config, "ACES - ACEScg"), "ACES/sRGB"),
         ] {
             assert!(entries.iter().any(|e| e.name == name && e.can), "{name}");

@@ -24,13 +24,15 @@ mod distortion;
 mod dynamics;
 mod eq;
 mod modulation;
+pub(crate) mod outside;
 mod tone;
 pub use eq::eq_band_response_db;
 mod filter;
+#[cfg(test)]
+mod reference;
 mod reverb;
 mod reverse;
 mod stereo;
-mod svf;
 const DEFINITIONS: &[Definition] = &[
     Definition {
         name: "ADBE Aud Compressor",
@@ -49,12 +51,6 @@ const DEFINITIONS: &[Definition] = &[
         defaults: &[-60., 10., 40., 220.],
         reverse: false,
         create: || Box::new(dynamics::Gate::default()),
-    },
-    Definition {
-        name: "ADBE Aud Modulator",
-        defaults: &[1., 10., 2., 50.],
-        reverse: false,
-        create: || Box::new(modulation::Modulator::default()),
     },
     Definition {
         name: "ADBE Aud Tone",
@@ -138,7 +134,56 @@ impl Instance {
 }
 /// Whether `match_name` is an effect on sound.
 pub(super) fn is_audio(match_name: &str) -> bool {
-    DEFINITIONS.iter().any(|d| d.name == match_name)
+    match_name == modulation::NAME
+        || DEFINITIONS.iter().any(|d| d.name == match_name)
+        || outside::is_one(match_name)
+}
+
+/// A layer that needs block processing, in effect order.
+pub(crate) enum Step {
+    /// BAE's own, one or several in a row.
+    Own(Rack),
+    /// A plug-in or an effect that needs lookahead.
+    Block {
+        effect: Box<dyn outside::SoundEffect>,
+        /// It failed: the sound goes past it.
+        failed: bool,
+    },
+}
+
+/// The effects on a layer's sound.
+#[derive(Default)]
+pub(super) struct Stack {
+    /// What is done to it as it is mixed: all of them, unless there are `steps`.
+    pub rack: Rack,
+    /// What is done to it before that, when an effect requests blocks.
+    pub steps: Vec<Step>,
+    /// Changes when the sound of the steps does.
+    pub content: String,
+    /// A plug-in makes sound where the layer has none.
+    pub makes_sound: bool,
+}
+
+impl Stack {
+    fn close(&mut self) {
+        if !self.rack.effects.is_empty() {
+            self.content += &self.rack.content();
+            let reverse = self.rack.reverse;
+            let rack = std::mem::take(&mut self.rack);
+            (self.rack.reverse, self.rack.generates) = (reverse, rack.generates);
+            self.steps.push(Step::Own(rack));
+        }
+    }
+
+    fn add(&mut self, found: outside::Found) {
+        self.close();
+        self.content += &found.content;
+        self.makes_sound |= found.makes_sound;
+        self.steps.push(Step::Block {
+            effect: found.effect,
+            failed: false,
+        });
+    }
 }
 
 #[derive(Default)]
@@ -151,31 +196,37 @@ pub(super) struct Rack {
     seek_origin: Option<(f64, f64)>,
     until_update: u8,
 }
-impl Rack {
+impl Stack {
     pub fn read(stage: &Stage, layer: &PrimPath) -> Self {
-        let mut rack = Self::default();
+        let mut stack = Self::default();
         if stage
             .prim(layer)
             .and_then(|v| v.value("effects_enabled"))
             .and_then(Value::as_bool)
             == Some(false)
         {
-            return rack;
+            return stack;
         }
         for path in stage.children(&layer.child("effects").expect("valid name")) {
             let Some(view) = stage.prim(&path) else {
                 continue;
             };
-            let Some(def) = DEFINITIONS
-                .iter()
-                .find(|d| view.value("match_name").and_then(Value::as_str) == Some(d.name))
-            else {
-                continue;
-            };
             if view.value("enabled").and_then(Value::as_bool) == Some(false) {
                 continue;
             }
-            let mut values = def.defaults.to_vec();
+            let name = view.value("match_name").and_then(Value::as_str);
+            let def = DEFINITIONS.iter().find(|d| name == Some(d.name));
+            let defaults = if let Some(def) = def {
+                def.defaults
+            } else if name == Some(modulation::NAME) {
+                &[1., 10., 2., 50.]
+            } else {
+                if let Some(found) = outside::open(stage, &path) {
+                    stack.add(found);
+                }
+                continue;
+            };
+            let mut values = defaults.to_vec();
             let mut animated = Vec::new();
             for (index, value) in values.iter_mut().enumerate() {
                 let attr = param_attr(index as u32 + 1);
@@ -189,11 +240,16 @@ impl Rack {
                     animated.push((index, c));
                 }
             }
+            let Some(def) = def else {
+                stack.add(modulation::modulator(values, animated));
+                continue;
+            };
             if def.name == "ADBE Aud Tone" {
-                rack.generates = true;
-                rack.effects.clear();
-                rack.reverse = false;
+                // (Nothing of what there was is left.)
+                stack = Self::default();
+                stack.rack.generates = true;
             }
+            let rack = &mut stack.rack;
             rack.reverse ^= def.reverse;
             rack.effects.push(Instance {
                 def,
@@ -202,8 +258,13 @@ impl Rack {
                 animated,
             });
         }
-        rack
+        if !stack.steps.is_empty() {
+            stack.close();
+        }
+        stack
     }
+}
+impl Rack {
     /// What it is, for [`crate::mix::AudioMix::content`]: as it was read.
     pub fn content(&self) -> String {
         let one = |i: &Instance| format!("{} {:?} {:?}", i.def.name, i.values, i.animated);

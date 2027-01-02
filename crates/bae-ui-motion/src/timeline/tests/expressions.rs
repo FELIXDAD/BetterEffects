@@ -99,7 +99,7 @@ fn expressions_add_pick_whip_switch_and_multiline_edit() {
                 repeat: false,
                 modifiers: cmd(),
             },
-            Event::Text("time".into()),
+            Event::Text("30".into()),
         ],
         Modifiers::NONE,
     );
@@ -110,13 +110,13 @@ fn expressions_add_pick_whip_switch_and_multiline_edit() {
     );
     let r = h.frame(&mut tl, vec![pad_enter()], Modifiers::NONE);
     h.apply(&r);
-    assert_eq!(expr(&h), Some(("time\n+ 1".into(), false)));
+    assert_eq!(expr(&h), Some(("30\n+ 1".into(), false)));
     // Alt+Shift+= again removes it; undo brings it back.
     let r = h.action(&mut tl, Invocation::new(ids::ADD_EXPRESSION));
     h.apply(&r);
     assert_eq!(expr(&h), None);
     h.undo();
-    assert_eq!(expr(&h), Some(("time\n+ 1".into(), false)));
+    assert_eq!(expr(&h), Some(("30\n+ 1".into(), false)));
 }
 
 #[test]
@@ -180,6 +180,343 @@ fn typing_and_accepting_an_expression_completion_edits_the_draft() {
     );
 }
 
+/// The keys alone, as in AE: the list opens with its first line chosen, Enter
+/// writes it, the arrows choose another, Escape closes the list and not the
+/// field, and without a list Enter is a new line.
+#[test]
+fn the_completion_of_an_expression_needs_no_mouse() {
+    use egui::Key;
+    let mut h = H::new();
+    let layer = h.layer.clone();
+    h.session().lock().selected_props = vec![(layer.clone(), POS.to_owned())];
+    let mut tl = h.bars();
+    let action = h.action(
+        &mut tl,
+        Invocation::new(crate::actions::ids::ADD_EXPRESSION),
+    );
+    h.apply(&action);
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let all = || Event::Key {
+        key: Key::A,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: cmd(),
+    };
+    let draft = |tl: &TimelinePanel| tl.expr_edit.as_ref().unwrap().2.clone();
+    // Each step a frame of its own, as a hand is slower than a frame.
+    let mut write = |tl: &mut TimelinePanel, steps: Vec<Event>| {
+        h.frame(tl, vec![all()], Modifiers::NONE);
+        for step in steps {
+            let r = h.frame(tl, vec![step], Modifiers::NONE);
+            assert!(r.invocations.is_empty(), "still writing");
+            h.time += 0.05;
+        }
+        h.frame(tl, vec![], Modifiers::NONE);
+        draft(tl)
+    };
+    let text = |t: &str| Event::Text(t.into());
+    let undo = || Event::Key {
+        key: Key::Z,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: cmd(),
+    };
+    let enter = || press(Key::Enter);
+    assert_eq!(
+        write(&mut tl, vec![text("wig"), enter(), text("2, 10")]),
+        "wiggle(2, 10)"
+    );
+    assert_eq!(
+        write(&mut tl, vec![text("loop"), press(Key::ArrowDown), enter()]),
+        "loopInDuration()"
+    );
+    assert_eq!(
+        write(&mut tl, vec![text("thisC"), enter(), text(".width")]),
+        "thisComp.width"
+    );
+    // One Ctrl+Z takes back what the list wrote, and only that.
+    assert_eq!(
+        write(&mut tl, vec![text("loopO"), enter(), undo()]),
+        "loopO"
+    );
+    // Escape: the list is gone, the field is not.
+    assert_eq!(
+        write(
+            &mut tl,
+            vec![text("wig"), press(Key::Escape), enter(), text("1")]
+        ),
+        "wig\n1"
+    );
+    // A cursor that was moved finds no list.
+    assert_eq!(
+        write(
+            &mut tl,
+            vec![
+                text("wig"),
+                press(Key::ArrowLeft),
+                press(Key::ArrowRight),
+                enter(),
+                text("1")
+            ]
+        ),
+        "wig\n1"
+    );
+    // The whole word: Enter closes the list, the next is a new line.
+    assert_eq!(
+        write(&mut tl, vec![text("time"), enter(), enter(), text("1")]),
+        "time\n1"
+    );
+    // The keypad's Enter is the list's while there is one.
+    assert_eq!(write(&mut tl, vec![text("wig"), pad_enter()]), "wiggle()");
+    // No list after a number, nor in a comment.
+    assert_eq!(
+        write(&mut tl, vec![text("1 +"), enter(), text("2")]),
+        "1 +\n2"
+    );
+    assert_eq!(
+        write(&mut tl, vec![text("// wig"), enter(), text("2")]),
+        "// wig\n2"
+    );
+    // An input method at work has the keys to itself.
+    let preedit = |t: &str| {
+        Event::Ime(egui::ImeEvent::Preedit {
+            text: t.into(),
+            active_range_chars: None,
+        })
+    };
+    let commit = Event::Ime(egui::ImeEvent::Commit("wig".into()));
+    assert_eq!(
+        write(
+            &mut tl,
+            vec![preedit("wi"), preedit("wig"), commit, enter()]
+        ),
+        "wiggle()"
+    );
+}
+
+/// The list goes along with the choice, and leaves the line that is written free.
+#[test]
+fn the_list_of_a_completion_follows_the_choice_and_covers_no_line() {
+    let mut h = H::new();
+    let layer = h.layer.clone();
+    h.session().lock().selected_props = vec![(layer.clone(), POS.to_owned())];
+    let mut tl = h.bars();
+    let action = h.action(
+        &mut tl,
+        Invocation::new(crate::actions::ids::ADD_EXPRESSION),
+    );
+    h.apply(&action);
+    h.painted_text = Some(Vec::new());
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    h.frame(&mut tl, vec![Event::Text("t".into())], Modifiers::NONE);
+    for _ in 0..4 {
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+    }
+    let at = |h: &H, what: &str| {
+        let text = h.painted_text.as_ref().unwrap();
+        text.iter().find(|(t, _)| t == what).map(|(_, r)| *r)
+    };
+    let line = at(&h, "t").expect("what is written");
+    let first = at(&h, "tan").expect("the first line of the list");
+    assert!(!first.intersects(line), "{first:?} {line:?}");
+    for _ in 0..12 {
+        h.frame(&mut tl, vec![press(egui::Key::ArrowDown)], Modifiers::NONE);
+    }
+    for _ in 0..30 {
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+    }
+    let moved = at(&h, "tan").is_none_or(|r| r.top() < first.top() - 20.0);
+    assert!(moved, "the list has scrolled");
+}
+
+/// An expression that is emptied is gone, one of white space alone too, and one undo step brings
+/// it back; Ctrl/Cmd+D in the field repeats the line of the caret (AE 26.2.1).
+#[test]
+fn an_emptied_expression_is_gone_and_cmd_d_repeats_a_line() {
+    let mut h = H::new();
+    let layer = h.layer.clone();
+    h.run(
+        "attr.set_expression",
+        json!({"path": layer, "attr": POS, "source": "value"}),
+    );
+    h.session().lock().selected_props = vec![(layer.clone(), POS.to_owned())];
+    let mut tl = h.bars();
+    let source = |h: &H| {
+        let spec = query::attr_spec(&h.stage, &layer, POS);
+        spec.and_then(|s| s.expression.as_ref().map(|e| e.source.clone()))
+    };
+    let key = |key| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: cmd(),
+    };
+    let edit = |h: &mut H, tl: &mut TimelinePanel, typed: &str| {
+        let property = (layer.clone(), POS.to_owned());
+        h.session().lock().open_expressions.insert(property);
+        h.frame(tl, vec![], Modifiers::NONE);
+        let row = tl.last_expr.iter().find(|e| e.1 == POS).unwrap().2;
+        let at = pos2(tl.last_axis.unwrap().left + 50.0, row.y);
+        h.click(tl, at, Modifiers::NONE);
+        let typed = match typed {
+            "" => press(egui::Key::Backspace),
+            typed => Event::Text(typed.into()),
+        };
+        h.frame(tl, vec![key(egui::Key::A), typed], Modifiers::NONE);
+        at
+    };
+    let leave = |h: &mut H, tl: &mut TimelinePanel, at: Pos2| {
+        let r = h.click(tl, at + vec2(0.0, 300.0), Modifiers::NONE);
+        h.apply(&r);
+    };
+    for blank in ["", "  \n "] {
+        let at = edit(&mut h, &mut tl, blank);
+        leave(&mut h, &mut tl, at);
+        assert_eq!(source(&h), None, "{blank:?}");
+        h.undo();
+        assert_eq!(source(&h).as_deref(), Some("value"));
+    }
+    let at = edit(&mut h, &mut tl, "a = 1;\nvalue");
+    let draft = |tl: &TimelinePanel| tl.expr_edit.as_ref().map(|e| e.2.clone());
+    assert!(
+        bae_ui::keymap::repeats_lines(&h.ctx),
+        "no shortcut takes it"
+    );
+    let r = h.frame(&mut tl, vec![key(egui::Key::D)], cmd());
+    assert!(r.invocations.is_empty(), "{:?}", r.invocations);
+    assert_eq!(draft(&tl).as_deref(), Some("a = 1;\nvalue\nvalue"));
+    // The caret went down with it, at the end of the last line.
+    h.frame(&mut tl, vec![Event::Text("+a".into())], Modifiers::NONE);
+    assert_eq!(draft(&tl).as_deref(), Some("a = 1;\nvalue\nvalue+a"));
+    leave(&mut h, &mut tl, at);
+    assert_eq!(source(&h).as_deref(), Some("a = 1;\nvalue\nvalue+a"));
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    assert!(!bae_ui::keymap::repeats_lines(&h.ctx), "Duplicate again");
+}
+
+#[test]
+fn duplicate_with_the_timeline_hidden_copies_immediately_and_only_once() {
+    let mut h = H::new();
+    let mut tl = h.bars();
+    let layer = h.layer.clone();
+    h.run(
+        "attr.set_expression",
+        json!({"path":layer,"attr":ROT,"source":"value"}),
+    );
+    h.session()
+        .lock()
+        .open_expressions
+        .insert((layer.clone(), ROT.into()));
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let row = tl.last_expr.iter().find(|e| e.1 == ROT).unwrap().2;
+    let at = pos2(tl.last_axis.unwrap().left + 50., row.y);
+    h.click(&mut tl, at, Modifiers::NONE);
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    assert!(bae_ui::keymap::repeats_lines(&h.ctx));
+    h.session().lock().selected_layers = vec![layer];
+    h.session().lock().selected_props.clear();
+
+    // A different tab is drawn in the next pass.
+    h.ctx
+        .run_ui(
+            egui::RawInput {
+                time: Some(h.time),
+                ..Default::default()
+            },
+            |_| {},
+        )
+        .textures_delta
+        .clear();
+    h.time += 1. / 60.;
+    assert!(tl.expr_edit.is_some());
+    let action = crate::menus::clicked(Invocation::new("motion.duplicate"), Some(&h.ctx));
+    let requests = h.action(&mut tl, action);
+    assert_eq!(requests.invocations.len(), 1);
+    assert_eq!(requests.invocations[0].id, "layer.duplicate");
+    h.apply(&requests);
+    assert_eq!(query::comp_layers(&h.stage, &h.comp).len(), 2);
+    assert!(
+        h.frame(&mut tl, vec![], Modifiers::NONE)
+            .invocations
+            .is_empty()
+    );
+}
+
+#[test]
+fn edit_menu_duplicate_ends_expression_editing_before_copying_the_layer() {
+    for selected in [false, true] {
+        let mut h = H::new();
+        let layer = h.layer.clone();
+        let source = "var b=17;\nb+2";
+        h.run(
+            "attr.set_expression",
+            json!({"path":layer, "attr":ROT, "source":if selected { "value" } else { source }}),
+        );
+        let mut tl = h.bars();
+        h.session()
+            .lock()
+            .open_expressions
+            .insert((layer.clone(), ROT.into()));
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        let row = tl.last_expr.iter().find(|e| e.1 == ROT).unwrap().2;
+        let at = pos2(tl.last_axis.unwrap().left + 50., row.y);
+        h.click(&mut tl, at, Modifiers::NONE);
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        assert!(h.ctx.text_edit_focused());
+        if selected {
+            let all = Event::Key {
+                key: egui::Key::A,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: cmd(),
+            };
+            h.frame(
+                &mut tl,
+                vec![all, Event::Text(source.into())],
+                Modifiers::NONE,
+            );
+        }
+        {
+            let session = h.session();
+            let mut s = session.lock();
+            s.selected_props.clear();
+            s.selected_layers = if selected {
+                vec![layer.clone()]
+            } else {
+                Vec::new()
+            };
+        }
+        let rev = h.stage.revision();
+        let action = crate::menus::clicked(Invocation::new("motion.duplicate"), Some(&h.ctx));
+        let r = h.action(&mut tl, action);
+        assert!(r.invocations.is_empty());
+        let r = h.frame(&mut tl, vec![], Modifiers::NONE);
+        assert!(!h.ctx.text_edit_focused());
+        assert!(tl.expr_edit.is_none());
+        assert_eq!(r.invocations.len(), 2 * usize::from(selected));
+        if selected {
+            assert_eq!(r.invocations[0].id, "attr.set_expression");
+            assert_eq!(r.invocations[1].id, "layer.duplicate");
+            h.apply(&r);
+        } else {
+            assert_eq!(h.stage.revision(), rev);
+        }
+        let layers = query::comp_layers(&h.stage, &h.comp);
+        assert_eq!(layers.len(), 1 + usize::from(selected));
+        for layer in layers {
+            let spec = query::attr_spec(&h.stage, &layer, ROT).unwrap();
+            assert_eq!(spec.expression.as_ref().unwrap().source, source);
+        }
+    }
+}
+
 #[test]
 fn escape_cancels_graph_expression_but_clicking_away_commits() {
     let mut h = H::new();
@@ -214,6 +551,54 @@ fn escape_cancels_graph_expression_but_clicking_away_commits() {
     edit(&mut h, &mut tl);
     let r = h.click(&mut tl, field - vec2(0.0, 60.0), Modifiers::NONE);
     assert!(r.invocations.iter().any(|i| i.id == "attr.set_expression"));
+}
+
+/// AE has a pick whip in the Parent & Link column of every property, with an expression or without:
+/// dropped on a slider, the property follows the slider from then on.
+#[test]
+fn a_property_is_linked_to_a_slider_by_its_own_pick_whip() {
+    let mut h = H::new();
+    super::reveal::with_effects(&mut h);
+    let layer = h.layer.clone();
+    h.keys(ROT, &[(0.0, float(0.0)), (1.0, float(90.0))]);
+    h.keys(
+        POS,
+        &[(0.0, json!({"type": "vec3", "value": [10.0, 10.0, 0.0]}))],
+    );
+    let slider = h.effect(&layer, "ADBE Slider Control");
+    h.run(
+        "attr.set_animated",
+        json!({"path": slider, "attr": "param:0001", "animated": true, "time": Time::ZERO}),
+    );
+    let mut tl = h.bars();
+    let whip = |tl: &TimelinePanel, attr: &str| {
+        let found = tl.last_links.iter().find(|l| l.1 == attr);
+        found.unwrap_or_else(|| panic!("no pick whip for {attr}")).2
+    };
+    let source = |h: &H, attr: &str| h.spec(attr).expression.map(|e| e.source);
+    for (attr, wanted) in [
+        (ROT, "effect(\"Slider Control\")(1)"),
+        (POS, "temp = effect(\"Slider Control\")(1);\n[temp, temp]"),
+    ] {
+        assert_eq!(source(&h, attr), None);
+        let (from, to) = (whip(&tl, attr), whip(&tl, "param:0001"));
+        // (Anywhere in the slider's row.)
+        let r = h.drag(&mut tl, from, to - vec2(120.0, 0.0), Modifiers::NONE);
+        h.apply(&r);
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        assert_eq!(source(&h, attr).as_deref(), Some(wanted));
+    }
+    // One with an expression has it still, and another target takes the place of the first.
+    let (from, to) = (whip(&tl, POS), whip(&tl, ROT));
+    let r = h.drag(&mut tl, from, to - vec2(120.0, 0.0), Modifiers::NONE);
+    h.apply(&r);
+    let text = "temp = transform.rotation;\n[temp, temp]";
+    assert_eq!(source(&h, POS).as_deref(), Some(text));
+    // On itself, nothing.
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let at = whip(&tl, ROT);
+    let r = h.drag(&mut tl, at, at - vec2(120.0, 0.0), Modifiers::NONE);
+    assert!(r.invocations.is_empty());
 }
 
 #[test]
@@ -305,6 +690,10 @@ fn expression_language_menu_groups_follow_ae() {
         "attr.set_expression",
         json!({"path": layer, "attr": POS, "source": "value"}),
     );
+    h.session()
+        .lock()
+        .open_expressions
+        .insert((layer.clone(), POS.to_owned()));
     let mut tl = h.bars();
     h.frame(&mut tl, Vec::new(), Modifiers::NONE);
     let (_, _, eq, _) = tl.last_expr[0].clone();
@@ -675,14 +1064,15 @@ fn expression_and_wiggly_text_selectors() {
         &mut tl,
         Invocation::with_params(ids::ANIMATE_TEXT, json!({"property": "opacity"})),
     ));
-    // Expression and Wiggly from the Animation menu.
+    let animator = bae_motion::text_animators::animators_of(&h.stage, &text)[0].clone();
+    // Expression and Wiggly from the Animation menu: into the selected animator.
     for kind in ["expression", "wiggly"] {
+        h.session().lock().selected_groups = vec![crate::session::group_id(&animator).unwrap()];
         h.apply(&h.action(
             &mut tl,
             Invocation::with_params(ids::ADD_TEXT_SELECTOR, json!({"selector": kind})),
         ));
     }
-    let animator = bae_motion::text_animators::animators_of(&h.stage, &text)[0].clone();
     let selectors = bae_motion::text_animators::selectors_of(&h.stage, &animator);
     assert_eq!(selectors.len(), 3);
     let labels: Vec<String> = match crate::props::layer_tree(&h.stage, &text)
@@ -1028,4 +1418,473 @@ fn a_text_effect_point_follows_a_null_in_composition_space() {
     let mut evaluator = bae_anim::Evaluator::new();
     let point = crate::common::current_value(&mut evaluator, &h.stage, &fx, attr, Time::ZERO);
     assert_eq!(point, Some(Value::Vec2([213., 118.])));
+}
+
+/// The error that is asked for in the viewer by a click, and the Timeline in the same frame.
+struct Magnifier(bae_anim::AttrError, TimelinePanel);
+
+impl bae_ui::Panel for Magnifier {
+    fn ui(&mut self, ui: &mut egui::Ui, cx: &mut bae_ui::PanelContext<'_>) {
+        let session = crate::common::session(cx.resources);
+        assert!(ui.input(|i| i.pointer.any_click()));
+        crate::reveal::go_to_error(cx, &session, &self.0);
+        self.1.ui(ui, cx);
+    }
+}
+
+/// The magnifier of the error bar gets to a property wherever it is: of a shy layer while those
+/// are hidden, folded, left out by a search; the cursor is on the line of the error. The layer is
+/// hidden again with the next one that is selected.
+#[test]
+fn an_error_is_found_wherever_it_is() {
+    for locked in [false, true] {
+        let mut h = H::new();
+        let layer = h.layer.clone();
+        let other = path(&h.run("layer.create", json!({"comp": h.comp, "kind": "null"}))["path"]);
+        let source = "var a = 1;\nnope * a;\na";
+        h.run(
+            "attr.set_expression",
+            json!({"path": layer, "attr": ROT, "source": source}),
+        );
+        let on = |h: &mut H, path: &PrimPath, attr: &str| {
+            let value = json!({"type": "bool", "value": true});
+            h.run(
+                "attr.set",
+                json!({"path": path, "attr": attr, "value": value}),
+            );
+        };
+        let comp = h.comp.clone();
+        on(&mut h, &layer, "shy");
+        on(&mut h, &comp, "hide_shy_layers");
+        if locked {
+            on(&mut h, &layer, "locked");
+        }
+        let mut tl = TimelinePanel::default();
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        let shown = |tl: &TimelinePanel| {
+            let rows = &tl.rows.as_ref().unwrap().rows;
+            let mut rows_of = rows.iter().map(|r| &r.kind);
+            let text = rows_of.any(|r| matches!(r, crate::timeline::RowKind::Expression { .. }));
+            (rows.len(), text)
+        };
+        assert_eq!(shown(&tl), (1, false));
+        let only = crate::session::Reveal::Props(vec![(layer.clone(), ROT.to_owned())]);
+        tl.folded.insert(layer.clone(), only);
+        tl.search = "nothing has this name".into();
+
+        let error = bae_anim::AttrError {
+            prim: layer.clone(),
+            attr: ROT.into(),
+            message: "ReferenceError: nope is not defined".into(),
+            line: Some(2),
+        };
+        // (With a button nothing in the Timeline answers to.)
+        let button = |pressed| Event::PointerButton {
+            pos: pos2(900.0, 5.0),
+            button: egui::PointerButton::Extra1,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let mut both = Magnifier(error, tl);
+        h.frame(
+            &mut both,
+            vec![button(true), button(false)],
+            Modifiers::NONE,
+        );
+        let mut tl = both.1;
+        for _ in 0..3 {
+            h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        }
+        assert!(shown(&tl).1, "locked: {locked}");
+        let (_, _, text, at) = tl.expr_caret.clone().expect("it is being edited");
+        assert_eq!((&text[..], at), (source, 11..11));
+        let selected = h.session().lock().selected_layers.clone();
+        assert_eq!(selected.is_empty(), locked);
+
+        h.session().lock().selected_layers = vec![other];
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        assert_eq!(shown(&tl), (1, false));
+    }
+}
+
+fn diagnostic_panel(source: &str) -> (H, TimelinePanel) {
+    let mut h = H::new();
+    h.run(
+        "attr.set_expression",
+        json!({"path":h.layer,"attr":POS,"source":source}),
+    );
+    h.session()
+        .lock()
+        .open_expressions
+        .insert((h.layer.clone(), POS.to_owned()));
+    h.painted_text = Some(Vec::new());
+    let tl = h.bars();
+    (h, tl)
+}
+
+#[test]
+fn expression_diagnostic_sits_below_the_faulty_line() {
+    let source = "var x = 1;\nvar y = Math.sin(x;\n[x,y]";
+    let (mut h, mut tl) = diagnostic_panel(source);
+    // Line numbers are visible only while editing.
+    let row = tl.last_expr.iter().find(|e| e.1 == POS).unwrap().2;
+    let at = pos2(tl.last_axis.unwrap().left + 50.0, row.y);
+    h.click(&mut tl, at, Modifiers::NONE);
+    h.session().lock().expr_errors = bae_anim::evaluate_comp(&h.stage, &h.comp, Time::ZERO)
+        .unwrap()
+        .all_errors();
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let text = h.painted_text.as_ref().unwrap();
+    let line = |part: &str| {
+        text.iter()
+            .find(|(t, _)| t.starts_with(part))
+            .map(|(_, r)| r.top())
+    };
+    let at = line("Line 2:").unwrap_or_else(|| panic!("missing line 2: {text:?}"));
+    let number = |n: &str| {
+        text.iter()
+            .find(|(t, r)| {
+                t == n
+                    && r.left() > tl.last_axis.unwrap().left
+                    && r.top() < at + 50.
+                    && r.top() > at - 50.
+            })
+            .unwrap()
+            .1
+    };
+    assert!(number("2").bottom() <= at + 1.0 && number("3").top() > at);
+    let mut prefs = bae_prefs::Preferences::default();
+    prefs.set("scripting_expressions.expr_inline_errors", false);
+    h.resources
+        .insert(std::sync::Arc::new(bae_prefs::PrefsStore::new(prefs)));
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    assert!(
+        !h.painted_text
+            .unwrap()
+            .iter()
+            .any(|(t, _)| t.contains("Line 2:"))
+    );
+}
+
+#[test]
+fn expression_diagnostic_without_viewer() {
+    let (mut h, mut tl) = diagnostic_panel("value");
+    let row = tl.last_expr.iter().find(|e| e.1 == POS).unwrap().2;
+    let at = pos2(tl.last_axis.unwrap().left + 50.0, row.y);
+    h.click(&mut tl, at, Modifiers::NONE);
+    let all = Event::Key {
+        key: egui::Key::A,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: cmd(),
+    };
+    h.frame(
+        &mut tl,
+        vec![all, Event::Text("42".into())],
+        Modifiers::NONE,
+    );
+    let r = h.click(&mut tl, at + vec2(0., 300.), Modifiers::NONE);
+    h.apply(&r);
+    assert_eq!(h.spec(POS).expression.as_ref().unwrap().source, "42");
+    let start = std::time::Instant::now();
+    loop {
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        let text = h.painted_text.as_ref().unwrap();
+        if text
+            .iter()
+            .any(|(t, _)| t.contains("Line 1:") && t.contains("dimension 2, not 1"))
+        {
+            break;
+        }
+        assert!(start.elapsed().as_secs() < 2, "{text:?}");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let warned = |h: &mut H, tl: &mut TimelinePanel| {
+        h.labels(tl)
+            .iter()
+            .any(|s| s.contains("Indicates there is an error"))
+    };
+    assert!(warned(&mut h, &mut tl));
+    h.undo();
+    assert!(!warned(&mut h, &mut tl));
+}
+
+/// CPU cost, including the text, line markers and tessellation.
+#[test]
+#[ignore = "manual timing on the same machine before and after the edit"]
+fn expression_editor_frame_cost() {
+    for source in ["value", "var x = 1;\nvar y = Math.sin(x;\n[x,y]"] {
+        let (mut h, mut tl) = diagnostic_panel(source);
+        h.session().lock().expr_errors = bae_anim::evaluate_comp(&h.stage, &h.comp, Time::ZERO)
+            .unwrap()
+            .all_errors();
+        h.tessellate = true;
+        h.painted_text = None;
+        for _ in 0..10 {
+            h.frame(&mut tl, vec![], Modifiers::NONE);
+        }
+        let start = std::time::Instant::now();
+        for i in 0..500 {
+            h.frame(
+                &mut tl,
+                vec![Event::PointerMoved(pos2(800. + (i % 80) as f32, 500.))],
+                Modifiers::NONE,
+            );
+        }
+        eprintln!(
+            "PERF valid={} {:.3}ms/frame",
+            source == "value",
+            start.elapsed().as_secs_f64() * 2.
+        );
+    }
+}
+
+#[test]
+fn whip_target_highlights_only_the_name_and_line_draws_last() {
+    let mut h = H::new();
+    h.keys(ROT, &[(0.0, float(0.0)), (1.0, float(90.0))]);
+    h.keys(
+        POS,
+        &[(0.0, json!({"type":"vec3","value":[10.0,10.0,0.0]}))],
+    );
+    let mut tl = h.bars();
+    let link = |name| tl.last_links.iter().find(|e| e.1 == name).unwrap().2;
+    let a = link(POS);
+    let b = link(ROT) - vec2(185., 0.);
+    let m = Modifiers::NONE;
+    h.painted_text = Some(Vec::new());
+    h.frame(&mut tl, vec![Event::PointerMoved(a)], m);
+    h.frame(&mut tl, vec![button(a, true, m)], m);
+    h.frame(&mut tl, vec![Event::PointerMoved(b)], m);
+    h.frame(&mut tl, vec![Event::PointerMoved(b)], m);
+    let frame = h.painted_shapes.iter().any(|s| {
+        matches!(&s.shape,egui::Shape::Rect(r)
+        if r.rect.contains(b) && r.stroke.width==2. && r.rect.right()<a.x-100.)
+    });
+    assert!(frame, "only the name cell gets a border");
+    let line = h
+        .painted_shapes
+        .iter()
+        .rposition(|s| {
+            matches!(&s.shape,
+        egui::Shape::LineSegment{points,..} if *points==[a,b])
+        })
+        .unwrap();
+    assert!(
+        h.painted_shapes[line + 1..]
+            .iter()
+            .all(|s| matches!(s.shape, egui::Shape::Noop))
+    );
+}
+
+#[test]
+fn whip_dropdown_leaves_the_arrow_clear_with_long_labels() {
+    let mut h = H::new();
+    super::reveal::with_effects(&mut h);
+    let layer = h.layer.clone();
+    let popup = h.effect(&layer, "ADBE Dropdown Control");
+    h.run("attr.set",json!({"path":popup,"attr":"menu_items",
+        "value":{"type":"string","value":r#"["A menu item much wider than the column","Second"]"#}}));
+    let mut state = TimelinePanel::default().save_state().unwrap();
+    state["columns"]["widths"][crate::timeline::Column::Switches as usize] = json!(120.);
+    let mut tl = TimelinePanel::from_state(Some(&state));
+    tl.expanded.extend([
+        layer.to_string(),
+        format!("{layer}#effects"),
+        format!("{layer}#{popup}"),
+    ]);
+    h.painted_text = Some(Vec::new());
+    h.width = 820.;
+    for scale in [1.25, 1.5] {
+        h.ctx.set_pixels_per_point(scale);
+        for _ in 0..3 {
+            h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        }
+        let whip = tl
+            .last_links
+            .iter()
+            .find(|e| e.0 == popup && e.1 == "param:0001")
+            .unwrap()
+            .2;
+        let field = h
+            .painted_fills
+            .iter()
+            .map(|(r, _)| r)
+            .find(|r| {
+                (r.center().y - whip.y).abs() < 1.
+                    && (80.0..=161.0).contains(&r.width())
+                    && r.left() < whip.x - 80.
+                    && r.right() > whip.x - 35.
+            })
+            .unwrap();
+        assert!(field.right() <= whip.x - 10., "{scale}: {field:?} {whip:?}");
+    }
+}
+
+/// The expression graph colors the evaluated result. All controls remain on
+/// the original curve, including a non-zero outgoing speed at a key.
+#[test]
+fn post_expression_graph_shows_scale_and_speed_without_moving_the_keys() {
+    use crate::graph::GraphType;
+    const SCALE: &str = "transform:scale";
+    let mut h = H::new();
+    h.keys(SCALE, &[(1., vec3(50., 50.)), (4., vec3(350., 350.))]);
+    let first = h.key(SCALE, 1.);
+    for (time, speed) in [(1., 200.), (4., 0.)] {
+        let ease = vec![
+            bae_model::Ease {
+                speed,
+                influence: 100. / 3.
+            };
+            3
+        ];
+        h.run(
+            "key.edit",
+            json!({"edits":[{"key":h.key(SCALE, time), "interp_in":"bezier", "interp_out":"bezier",
+            "ease_in":ease, "ease_out":ease}]}),
+        );
+    }
+    h.run(
+        "attr.set_expression",
+        json!({"path":h.layer,"attr":SCALE,"source":"value*2"}),
+    );
+    let mut tl = h.graph();
+    {
+        let session = h.session();
+        let mut s = session.lock();
+        s.selected_keys = vec![first.clone()];
+        s.selected_props = vec![(h.layer.clone(), SCALE.into())];
+        s.reveal
+            .insert(h.layer.clone(), crate::session::Reveal::Animated);
+        s.open_expressions.insert((h.layer.clone(), SCALE.into()));
+    }
+    h.painted_text = Some(Vec::new());
+    tl.graph.settings.show_reference = false;
+    tl.graph.settings.graph_type = GraphType::Speed;
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let at = |h: &H, target: Pos2| {
+        h.painted_shapes
+            .iter()
+            .filter_map(|s| {
+                let egui::Shape::Path(path) = &s.shape else {
+                    return None;
+                };
+                if path.points.len() < 5 || !path.points.iter().any(|pt| pt.distance(target) < 0.6)
+                {
+                    return None;
+                }
+                match path.stroke.color {
+                    egui::epaint::ColorMode::Solid(c) => Some(c.a()),
+                    _ => None,
+                }
+            })
+            .max()
+    };
+    let x = x_of(&tl, 1.);
+    assert_eq!(at(&h, pos2(x, vaxis(&mut tl, SCALE).y(200.))), Some(255));
+    let switch = tl.last_expr.iter().find(|e| e.1 == SCALE).unwrap().2 + vec2(50., 0.);
+    h.click(&mut tl, switch, Modifiers::NONE);
+    for (kind, base) in [(GraphType::Speed, 200.), (GraphType::Value, 50.)] {
+        tl.graph.settings.graph_type = kind;
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        let va = vaxis(&mut tl, SCALE);
+        let raw = pos2(x, va.y(base));
+        assert!(key_pos(&mut tl, &first, 0).distance(raw) < 0.5);
+        assert!(
+            at(&h, raw).is_some_and(|alpha| alpha < 255),
+            "{kind:?} base"
+        );
+        assert_eq!(
+            at(&h, pos2(x, va.y(base * 2.))),
+            Some(255),
+            "{kind:?} result"
+        );
+        if kind == GraphType::Speed {
+            assert!((handle_pos(&mut tl, &first, true).y - raw.y).abs() < 0.5);
+        }
+    }
+    h.click(&mut tl, switch, Modifiers::NONE);
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    assert_eq!(at(&h, pos2(x, vaxis(&mut tl, SCALE).y(50.))), Some(255));
+}
+
+#[test]
+fn post_expression_graph_can_animate_a_constant_without_inventing_keys() {
+    use crate::graph::GraphType;
+    let mut h = H::new();
+    h.run(
+        "attr.set_expression",
+        json!({"path":h.layer,"attr":ROT,"source":"time*10"}),
+    );
+    let mut tl = h.graph();
+    let pair = (h.layer.clone(), ROT.to_owned());
+    h.session().lock().selected_props = vec![pair.clone()];
+    tl.graph.settings.post_expressions.insert(pair);
+    for (kind, expected) in [(GraphType::Value, 10.), (GraphType::Speed, 10.)] {
+        tl.graph.settings.graph_type = kind;
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        let va = vaxis(&mut tl, ROT);
+        assert!(
+            va.lo <= 0. && va.hi >= expected,
+            "{kind:?}: {} .. {}",
+            va.lo,
+            va.hi
+        );
+        assert!(tl.graph.last.keys.is_empty());
+        assert!(tl.graph.last.handles.is_empty());
+    }
+}
+
+/// Measure the visible line while a deliberately expensive expression is active.
+#[test]
+#[ignore = "benchmark"]
+fn graph_expression_budget_under_repeated_value_at_time() {
+    use std::time::Instant;
+    let mut h = H::new();
+    h.keys(ROT, &[(1., float(10.)), (4., float(100.))]);
+    h.run("attr.set_expression", json!({
+        "path":h.layer,"attr":ROT,
+        "source":"var sum=0; for(var i=0;i<2400;i++) sum += valueAtTime(time-i*0.00001); sum/2400;"
+    }));
+    let mut tl = h.graph();
+    let pair = (h.layer.clone(), ROT.to_owned());
+    h.session().lock().selected_props = vec![pair.clone()];
+    tl.graph.settings.post_expressions.insert(pair);
+    let render = |h: &mut H, tl: &mut TimelinePanel, events| {
+        let start = Instant::now();
+        let r = h.frame(tl, events, Modifiers::NONE);
+        let ms = start.elapsed().as_secs_f64() * 1000.;
+        let (done, total, sparse) = tl.graph.expression_progress();
+        eprintln!("EXPR BUDGET {done}/{total} points, sparse={sparse}, {ms:.3} ms");
+        (r, done, total, sparse)
+    };
+    let finish = |h: &mut H, tl: &mut TimelinePanel| {
+        for frames in 1..=250 {
+            let (_, done, total, sparse) = render(h, tl, vec![]);
+            assert!(!sparse);
+            if done == total {
+                return (frames, total);
+            }
+        }
+        panic!("expression overlay did not finish")
+    };
+    let (frames, full) = finish(&mut h, &mut tl);
+    assert!(frames > 1 && full > 20);
+    let start = key_pos(&mut tl, &h.key(ROT, 1.), 0);
+    render(&mut h, &mut tl, vec![Event::PointerMoved(start)]);
+    render(&mut h, &mut tl, vec![button(start, true, Modifiers::NONE)]);
+    let end = start - vec2(0., 32.);
+    render(
+        &mut h,
+        &mut tl,
+        vec![Event::PointerMoved(start - vec2(0., 8.))],
+    );
+    let (_, done, coarse, sparse) = render(&mut h, &mut tl, vec![Event::PointerMoved(end)]);
+    assert!(sparse && done > 0 && coarse < full);
+    let (r, _, total, sparse) = render(&mut h, &mut tl, vec![button(end, false, Modifiers::NONE)]);
+    assert!(!sparse && total == full);
+    h.apply(&r);
+    let (_, final_points) = finish(&mut h, &mut tl);
+    assert_eq!(final_points, full);
 }

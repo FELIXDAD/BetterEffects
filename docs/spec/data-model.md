@@ -35,6 +35,8 @@
   被引用的内容会递归合成（它自己的层叠和引用），所以引用可以嵌套。
 - **Prim 是否存在：** 父 Prim 存在，并且至少有一条意见是 `def`。只有 `over` 的路径不算存在（不会出现在遍历里）。
 - **属性：** 第一条对该属性有意见的生效，整条意见（值 + 关键帧 + 表达式）一起生效。`PrimView::attr_origin` 返回生效的意见：来自哪个工程、哪一层、层里的哪个路径，以及是不是经过引用来的。界面上"这个值来自哪一层"就用它。
+- **只改一个属性的一部分：** 因为意见整条生效，往上面的层里只写一个表达式、一个关键帧，下面的值和别的关键帧就看不到了。所以 `set_value`、`set_keyframe`、`remove_keyframe`、`set_expression` 写进一个还没说到这个属性的层时，先把下面那条意见整条抄进来，再改（`Transaction::apply_edit_to`，和改动在同一个撤销步骤里）：Agent 和人用同一条命令，看到的结果一样。把最后一样东西也去掉了（比如下面只有一个表达式，Agent 删掉它），层里留一条 `AttrSpec::nothing()`：这个属性什么都没有，下面的不再露出来；组合时按“没有意见”算。`set_attr` 给的是整条，不抄。
+  - **旧版本留下的：** 0.2.6 和更早的版本没有这一步，Agent 的层里会有“只有表达式”的意见，盖住下面的值和关键帧。`Stage::made_whole` 给出补齐以后的样子（表达式是它的，值和关键帧是下面的）。打开工程后补一次（`Stage::join_left_twins`，和别的“留下没拼好的”一起；只读成员不补），接受提案、把意见移到别的层、用户接手、Agent 接着改这一项时也都先补齐。“只有关键帧”的不补：看不出别的关键帧是没写上还是有意删掉的。
 - **类型、引用：** 取最强的非空意见。同一个 Prim 在多层都写了引用列表时，最强的那份生效（暂不做列表合并）。
 - **子 Prim 顺序**由各来源的 Loro 树从弱到强合成。先列被引用的内容和弱层的子项，再追加强层新出现的子项。同名子项只占第一次出现的位置（包括 `over`），没有定义的项不显示。
 - 接受提案、用户接手属性或合并工程层时，按树中同级顺序迁移，目标树按迁移前的可见顺序排列。若分属不同工程层的子项需要交错显示，目标层为父路径保存 `child_order`。合成时从弱到强应用这些记录，只重排仍存在的同名子项，未列入的项留在原位。显式排序会更新记录，树本身可以表达顺序时移除记录。没有记录的旧工程沿用原顺序。
@@ -129,7 +131,7 @@ Op（JSON 里 `"op"` 字段区分）：`create_prim`、`delete_prim`、`restore_
 - **关掉一项**（时间重映射、3D、虚线、父级……，`Transaction::clear_attr`）：看到的就要没有，所以编辑目标和提案里的意见一起清掉，也算接手。`attr.clear` 在用户自己没有意见时同样：只能是指提案里的那一条。
 - **移动、改名、预合成**（`move_everywhere`）：每个工程层里的意见都跟着走，提案仍是提案；提案记的指纹和 `kept` 项改到新路径，接受时和移动前一样判断。替换和删除则从每个工程层里去掉。
 - **只读：** 只读成员的命令在写之前就被拒绝（写入保护），走不到这一步。写入保护不允许写提案层时，按“被盖住”处理。
-- **拒绝提案：** `proposal.reject` 删掉提案定义（`def`）的 Prim 时，用户在自己的层里留下的、已经没有 Prim 的 `over`（接手时补的）也一起删掉（其他 Agent 的提案层除外）。
+- **拒绝提案：** `proposal.reject` 只去掉没人碰过的。提案建的合成、图层、素材，里面有用户（或别的人）做的、改过的东西，或者用户的东西拿它当源、父级、遮罩、图层参数，就留下来归用户：它自己的内容（合成的大小、图层的文字和形状）和它要用的东西一起移到 `root`，外面的合成和夹子也留；用户改过的属性以用户的为准。被用着的合成连里面的图层一起留，只是装着用户的东西的合成，里面 Agent 做的、没人碰过的图层照样去掉（`crates/bae-agent/src/stays.rs`）。事件里有一条 `EditNote::Stayed`，状态栏说一句。只按表达式里的名字用到的不算。其余的 Prim 删掉时，用户层里留下的空 `over` 也一起删（其他 Agent 的提案层除外）。
 
 ### 提案的指纹（接受时不盖掉提议之后的修改）
 
@@ -187,9 +189,14 @@ Op（JSON 里 `"op"` 字段区分）：`create_prim`、`delete_prim`、`restore_
 `Stage::subscribe` 的回调在修改所在线程同步执行，要保持轻量。事件是保守的：弱层被强层遮住的修改也会报告。
 
 `StageEvent::notes`：本地事务要告诉作者的事（不是修改本身）：
+- `Adjusted`：给的数不能照样写，写了最接近的那个（见下）；
 - `taken_over`：用户接手了 Agent 提案里的一个属性；
 - `hidden`：用户的修改被不是提案的更强层盖住；
 - `kept`：接受提案时保留了提议之后被改过的值。
+
+**给的数超过范围**（`crates/bae-model/src/limits.rs`）：命令的每次修改都经过 `Transaction::apply_edit_to`，在那里统一夹到 `AttrDef::range`（AE 允许的范围）、关键帧的影响 0.1–100（正好是 0 表示这一侧没有自己的缓动，照存）、标签 0–16、文字面板各项的范围；位置、锚点这类沿路径走的属性，速度小于 0 按 0（AE 26.2.1 也是这样，不报错）。改了的记一条 `EditNote::Adjusted`，`bae mcp` 的返回里写成 `adjusted`，窗口里不提示。所以命令里不要自己 `clamp` 属性的值；不写进属性的参数（层的次序、滑动的距离）用 `Transaction::within`，说法一样。打开、导入、协作合并进来的内容不经过这里。
+
+效果参数的范围不在工程里，在效果的定义里（`ParamKind::range`，插件的就是它自己报的；没报的不查）。agent 的工具在执行命令之前查（`crates/bae-agent/src/limits.rs`），找定义的办法和脚本一样，说法也一样；脚本设到范围外时报错，和 AE 一样。
 
 见第 5 节“用户接手”和“提案的指纹”。序列化时为空就不写，旧的读取方忽略它。
 
@@ -227,6 +234,7 @@ Op（JSON 里 `"op"` 字段区分）：`create_prim`、`delete_prim`、`restore_
 - **属性命名**：图层变换是 `transform:anchor_point`、`transform:position`（vec3；`transform:separate_dimensions` 打开时用 `transform:position_x/_y/_z`）、`transform:scale`（vec3，百分比）、`transform:orientation`、`transform:rotation_x`、`transform:rotation_y`、`transform:rotation`、`transform:opacity`、`transform:point_of_interest`（摄像机、灯光）。图层设置是 `name`、`kind`、`source`、`start_time`、`in_point`、`out_point`、`stretch`、`parent`、`blend_mode`、`track_matte`、`track_matte_layer`、`three_d`、`adjustment_layer`、`effects_enabled`（效果开关 fx，默认 true；旧工程没有这个属性时按 true 读）、`motion_blur`……。按图层种类区分的属性带前缀：`text:source`、`camera:*`、`light:*`、`audio:levels`、`material:*`。遮罩是单独的 `Mask` Prim，属性不加前缀：`path`、`mode`、`inverted`、`feather`、`opacity`、`expansion`。完整列表以 `schema.rs` 为准。
 - **AE 专有、BAE 不认识的属性**以 `ae:` 开头原样保存（编码规则见 15 的交换格式文档 4.8），导回 AE 时不丢。
 - 文字图层的动画器组位于 `<layer>/animators/<name>`。`text.create_animator` 在一个撤销步骤里创建组及其 `range` 子选择器。只有已写入的 `animator:*` 属性参与组求值。多个 `TextSelector` 是组的有序直接子项。
+- 文字动画器的字体轴：`animator:font_axis:<轴>`（数，可动画）是轴的目标值，字符从自己字体所在的位置走过去，走多少看选中多少；`font_axis_of:<轴>`（JSON 文字：`min`、`max`、`name`、`title`、`slot`）是它的范围、名字、AE 文件里的显示名和在 AE 里排第几，加的时候定下，换字体不变（`bae_model::font_axis`）。0.2.11 和更早写的 `animator:axis:<轴>` 是偏移，照旧能画、能改，不再新写；那时从 `.aep` 原样留下的 `ae:…:ADBE_Text_VF_Axis_N`（值和轴名一对数）照新的画，存 `.aep` 时写成新的。
 - 新增 Prim 类型：`Marker`（`time`、`duration`、`comment`、`chapter`、`url`……，图层标记用图层时间）、`TextAnimator`（`animator:*` 属性）、`TextSelector`（范围、摆动、表达式选择器）。
 - **剪辑**：`Sequence`、`Track`、`Clip`、`Transition` 的含义和规则在 [pr/edit-model.md](pr/edit-model.md)。片段的开始、结束、源时间要由 `anchor`、`anchor_source`、`head`、`tail`、`speed`、`reverse` 一起算，只用 `bae_edit::query`，不要自己算；片段上的关键帧用**源时间**。
 

@@ -17,13 +17,19 @@ bae-actions.workspace = true
 bae-app.workspace = true
 bae-i18n.workspace = true
 bae-model.workspace = true
-bae-prefs.workspace = true
+bae-prefs = { workspace = true, features = ["skin"] }
 egui.workspace = true
+# The same archive and content identifier libraries as the project container.
+zip.workspace = true
+blake3.workspace = true
 # Inflates the embedded icon data (icons/vector.rs); already linked through bae-model's zip.
 flate2.workspace = true
 # System UI fonts (theme::system_ui_fonts): the font database bae-text / parley use,
 # already linked, so the app bundles no fonts.
 fontique.workspace = true
+# Reuse the PNG and JPEG decoders already linked by bae-render.
+image = { workspace = true, features = ["png", "jpeg"] }
+skrifa.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -42,6 +48,11 @@ tracing.workspace = true
 egui_kittest.workspace = true
 eframe = { version = "0.36.2", default-features = false, features = ["wgpu_no_default_features"] }
 wgpu.workspace = true
+
+# eframe leaves it to the program to say which window system winit is for on Linux, where
+# only clippy and the tests run.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+winit = { workspace = true, features = ["x11"] }
 
 [lints]
 workspace = true

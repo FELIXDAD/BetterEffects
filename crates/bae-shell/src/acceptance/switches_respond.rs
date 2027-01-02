@@ -304,6 +304,12 @@ fn switches_and_text_answer_in_a_project_that_just_opened() {
     for how in EVERY_WAY {
         let mut gui = Gui::new();
         gui.with_gpu();
+        // The text layer defaults to ArialMT, which is absent on Linux.
+        // Exercise the first click on an uncovered timeline. The missing
+        // font dialog itself is covered in type_preferences.
+        let mut prefs = (*gui.prefs.current()).clone();
+        prefs.set("type.do_not_warn_missing_fonts", true);
+        gui.prefs.set(prefs).unwrap();
         let mut h = gui_with(gui);
         h.state_mut().dispatch(Invocation::with_params(
             ids::OPEN_PROJECT,
@@ -320,6 +326,7 @@ fn switches_and_text_answer_in_a_project_that_just_opened() {
             found.cloned().unwrap()
         };
         let (solid, text) = (layer("A"), layer("Title"));
+        assert!(!dialog_open(&h), "a modal dialog covers the first click");
         let at = switch(&h, "A", "Video");
         match how {
             How::Spread => click_at(&mut h, at),

@@ -16,7 +16,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -49,6 +49,8 @@ pub(super) struct ClosingLinks {
     links: Vec<Link>,
     /// Projects closed, to be put away once the links are done.
     leaving: Vec<(PathBuf, HowToLeave, Option<super::blocks::Leaving>)>,
+    compact: Vec<PathBuf>,
+    exiting: Arc<AtomicBool>,
     /// Being put away; the sender goes when done.
     away: Vec<Away>,
     /// Where projects still to be put away are noted, for the next launch.
@@ -65,12 +67,15 @@ pub(super) enum HowToLeave {
     /// The user gave them up: this client's go, unless somebody else has the
     /// project open or edited it too.
     GiveUp(ClientId),
+    /// No outstanding edits. Never replay a discard after a crash.
+    Compact,
 }
 
 /// A project being put away.
 struct Away {
     place: PathBuf,
     rx: mpsc::Receiver<PutAway>,
+    saved: bool,
     progress: Arc<Progress>,
     /// Somebody else seemed to have it open, or it could not be written; tried
     /// again in a while.
@@ -136,13 +141,32 @@ impl ClosingLinks {
 
     /// Projects closed are still being put away.
     pub fn putting_away(&self) -> bool {
-        !self.leaving.is_empty() || self.away.iter().any(|a| !a.waiting)
+        !self.compact.is_empty() || !self.leaving.is_empty() || self.away.iter().any(|a| !a.waiting)
     }
 
     /// The project at `place` is still being put away: opening it again waits.
     pub fn is_leaving(&self, place: &Path) -> bool {
-        self.leaving.iter().any(|(p, ..)| p == place)
-            || self.away.iter().any(|a| !a.waiting && a.place == place)
+        self.compact.iter().any(|p| p == place)
+            || self.leaving.iter().any(|(p, ..)| p == place)
+            || self
+                .away
+                .iter()
+                .any(|a| !a.waiting && !a.saved && a.place == place)
+    }
+
+    /// Opening a file never waits for optional work. Its journal fold,
+    /// if still required, remains scheduled.
+    pub fn reopened(&mut self, place: &Path) {
+        bae_sync::history::Cleanup::cancel(place);
+        self.compact.retain(|p| p != place);
+        self.leaving
+            .retain(|(p, how, _)| p != place || *how != HowToLeave::Compact);
+    }
+
+    /// Request a final cut only after all writers have released the project.
+    pub fn compact_after_close(&mut self, place: PathBuf) {
+        bae_sync::history::Cleanup::cancel(&place);
+        self.compact.push(place);
     }
 
     /// The project at `place` was closed. `blocks`: the pixels its edits need.
@@ -170,7 +194,25 @@ impl ClosingLinks {
         if !self.links.is_empty() {
             return;
         }
-        for (place, how, blocks) in std::mem::take(&mut self.leaving) {
+        let mut jobs: Vec<_> = std::mem::take(&mut self.leaving)
+            .into_iter()
+            .map(|(p, h, blocks)| (p, Some(h), blocks))
+            .collect();
+        let compact = std::mem::take(&mut self.compact);
+        for p in &compact {
+            if !jobs.iter().any(|(path, ..)| path == p) {
+                jobs.push((p.clone(), None, None));
+            }
+        }
+        for (place, how, blocks) in jobs {
+            let how = how.unwrap_or(HowToLeave::Compact);
+            let final_cut = compact.contains(&place) || how == HowToLeave::Compact;
+            let cleanup = final_cut.then(|| bae_sync::history::Cleanup::new(&place));
+            let idle = how == HowToLeave::Compact && self.wake.is_some();
+            if how == HowToLeave::Compact && compact.contains(&place) {
+                self.pending.note(&place, &how);
+            }
+            let exiting = self.exiting.clone();
             let (done, rx) = mpsc::channel();
             let progress = Arc::<Progress>::default();
             let wake = self.wake.clone();
@@ -188,12 +230,34 @@ impl ClosingLinks {
                     if let Some(blocks) = blocks {
                         blocks.write();
                     }
-                    run(&to, &how, &job, &pending, tell);
+                    if run(&to, &how, &job, &pending, final_cut, tell)
+                        && let Some(cleanup) = cleanup
+                    {
+                        let quit = || exiting.load(Ordering::Acquire) || cleanup.cancelled();
+                        let start = Instant::now();
+                        while idle
+                            && !quit()
+                            && (start.elapsed() < Duration::from_secs(2)
+                                || bae_gpu::warm_up::user_is_busy())
+                        {
+                            std::thread::sleep(Duration::from_millis(100));
+                        }
+                        if !quit() && !bae_sync::is_open(&to) {
+                            finish_compaction(&cleanup);
+                        }
+                        if !quit() {
+                            pending.finish_cleanup(&to);
+                        }
+                        if let Some(wake) = &wake {
+                            wake();
+                        }
+                    }
                 });
             match spawned {
                 Ok(_) => self.away.push(Away {
                     place,
                     rx,
+                    saved: false,
                     progress,
                     waiting: false,
                 }),
@@ -210,6 +274,7 @@ impl ClosingLinks {
                 match away.rx.try_recv() {
                     Ok(result) => {
                         away.waiting = result.waiting;
+                        away.saved = !result.waiting && result.failed.is_none();
                         results.push(result);
                     }
                     Err(mpsc::TryRecvError::Empty) => return true,
@@ -223,6 +288,10 @@ impl ClosingLinks {
     /// The projects being put away, to wait for; also those whose link did
     /// not finish closing. `blocks`: the open project's, closed after them.
     pub fn take_put_away(&mut self, blocks: super::blocks::Closing) -> PuttingAway {
+        self.exiting.store(true, Ordering::Release);
+        for away in &self.away {
+            bae_sync::history::Cleanup::cancel(&away.place);
+        }
         self.links.clear();
         self.start_putting_away();
         PuttingAway(std::mem::take(&mut self.away), blocks)
@@ -304,7 +373,7 @@ impl PuttingAway {
     /// the file ([`super::put_away`]).
     pub fn wait(self) {
         let started = Instant::now();
-        for away in self.0.iter().filter(|a| !a.waiting) {
+        for away in self.0.iter().filter(|a| !a.waiting && !a.saved) {
             let size = std::fs::metadata(&away.place).map_or(0, |m| m.len());
             let deadline = started + STAY.max(Duration::from_secs(size / SLOWEST));
             if away.is_done_by(deadline) {
@@ -328,6 +397,16 @@ impl Away {
     }
 }
 
+fn finish_compaction(cleanup: &bae_sync::history::Cleanup) {
+    let limit = bae_sync::history::folder_baseline().min(bae_sync::history::HUB_BASELINE);
+    let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else {
+        return;
+    };
+    if let Err(e) = cleanup.finish(now.as_secs() as i64, limit) {
+        tracing::warn!("kept the full editing history: {e}");
+    }
+}
+
 /// A computer that crashed with the project open counts as having it open for
 /// up to 40 seconds; then this one is the last. Until then a share may be back,
 /// too, or whoever read footage in the file is done.
@@ -336,13 +415,15 @@ const LOOKS: u32 = 3;
 
 /// Puts the project at `place` away. `tell` hears how it went, more than once
 /// if somebody else has the project open; it says whether anybody listens.
+/// A true return asks the worker to compact after signalling that quitting is safe.
 fn run(
     place: &Path,
     how: &HowToLeave,
     progress: &Progress,
     pending: &Pending,
+    final_cut: bool,
     tell: impl Fn(PutAway) -> bool,
-) {
+) -> bool {
     let copied = |copied: u64, total: u64, _: &str| progress.report(copied, total);
     let job = WriteJob {
         progress: Some(&copied),
@@ -350,9 +431,11 @@ fn run(
     };
     for look in 1.. {
         let result = match how {
+            HowToLeave::Compact => Ok(Folded::Nothing),
             HowToLeave::Keep => bae_sync::fold_with(place, job),
             HowToLeave::GiveUp(client) => bae_sync::discard(place, client, job),
         };
+        let compact = final_cut && matches!(result, Ok(Folded::Done { .. } | Folded::Nothing));
         let open = matches!(result, Ok(Folded::Open));
         let failed = match result {
             Ok(Folded::Nothing | Folded::Done { .. } | Folded::Open) => None,
@@ -370,7 +453,9 @@ fn run(
         // What may pass is tried again: in a while, and by the next launch.
         // Another try at the rest would find the same.
         let again = open || failed == Some(NotPutAway::Failed);
-        if !again || (open && look >= LOOKS) {
+        if compact && *how != HowToLeave::Compact {
+            pending.note(place, &HowToLeave::Compact);
+        } else if !compact && (!again || (open && look >= LOOKS)) {
             pending.forget(place);
         }
         let listening = tell(PutAway {
@@ -380,8 +465,69 @@ fn run(
             waiting: again && look < LOOKS,
         });
         if !again || look >= LOOKS || !listening {
-            return;
+            return compact;
         }
         std::thread::sleep(LOOK_AGAIN);
     }
+    unreachable!()
+}
+
+#[test]
+fn exit_leaves_only_the_optional_history_job_for_the_next_launch() {
+    let dir = tempfile::tempdir().unwrap();
+    let place = dir.path().join("Film.bae");
+    let note = Pending::in_file(dir.path().join("put-away.json"));
+    let mut links = ClosingLinks {
+        pending: note.clone(),
+        ..Default::default()
+    };
+    // Closing a link first waits for the log. Simulate a quit before
+    // starting the fold; the previous "give up" must never be replayed.
+    links.compact_after_close(place.clone());
+    links
+        .leaving
+        .push((place.clone(), HowToLeave::GiveUp(ClientId::random())));
+    links.take_put_away().wait();
+    let todo = note.read();
+    assert_eq!(todo.len(), 1);
+    assert_eq!(todo[0].place, place);
+    assert_eq!(todo[0].how, HowToLeave::Compact);
+    let mut next = ClosingLinks {
+        pending: note.clone(),
+        ..Default::default()
+    };
+    next.put_away_pending();
+    let until = Instant::now() + Duration::from_secs(5);
+    while next.putting_away() {
+        next.take_put_away_results();
+        assert!(Instant::now() < until);
+        std::thread::yield_now();
+    }
+    assert!(note.read().is_empty());
+}
+
+#[test]
+fn reopening_cancels_the_cleanup_without_cancelling_a_fold() {
+    let dir = tempfile::tempdir().unwrap();
+    let place = dir.path().join("Film.bae");
+    bae_model::Project::new().save_as(&place).unwrap();
+    let pending = Pending::in_file(dir.path().join("put-away.json"));
+    let mut links = ClosingLinks {
+        pending: pending.clone(),
+        ..Default::default()
+    };
+    let background = bae_sync::history::Cleanup::new(&place);
+    links.compact.push(place.clone());
+    links.leaving.push((place.clone(), HowToLeave::Keep));
+    let before = std::fs::read(&place).unwrap();
+    let _opened = super::Document::load(&place).unwrap();
+    assert!(background.cancelled());
+    links.reopened(&place);
+    assert!(links.is_leaving(&place));
+    assert!(links.compact.is_empty());
+    assert!(!background.finish(i64::MAX / 2, usize::MAX).unwrap().written);
+    assert_eq!(std::fs::read(&place).unwrap(), before);
+    pending.note(&place, &HowToLeave::Keep);
+    pending.finish_cleanup(&place);
+    assert_eq!(pending.read()[0].how, HowToLeave::Keep);
 }

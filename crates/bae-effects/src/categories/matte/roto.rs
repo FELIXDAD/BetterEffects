@@ -314,6 +314,7 @@ impl Roto {
         let mut frames = Vec::with_capacity(plan.frames.len());
         for &t in &plan.frames {
             let image = picture(cutter.target, t)?;
+            cutter.retention = route.retention(t);
             let seeds = route.seeds(t, grid);
             let selects = seeds
                 .iter()
@@ -321,17 +322,18 @@ impl Roto {
             if let Some(image) = image.filter(|_| last.is_some() || !seeds.is_empty()) {
                 let strokes = cutter.seeds(&seeds);
                 let count = seeds.len() as u32;
-                if let Some((matte, ..)) = &last {
+                if let Some((matte, _, previous)) = &last {
                     cutter.look(&image, 1)?;
                     let field = cutter.motion(matte)?;
+                    cutter.advance(
+                        matte,
+                        route.retention(*previous) != 0,
+                        &field,
+                        &strokes,
+                        if selects { 0 } else { count },
+                    )?;
                     if selects {
-                        // Without them first: only what they touch changes.
-                        cutter.advance(matte, &field, &strokes, 0)?;
-                        cutter.hold()?;
-                    }
-                    cutter.advance(matte, &field, &strokes, count)?;
-                    if selects {
-                        cutter.correct(&image)?;
+                        cutter.correct(&image, &strokes, count)?;
                     }
                 } else {
                     cutter.look(&image, 2)?;
@@ -351,6 +353,7 @@ impl Roto {
         if plan.whole
             && let Some((matte, ..)) = &last
         {
+            cutter.retention = route.retention(shown);
             // The strokes with exact outlines.
             let mut seeds = route.seeds(p.time, grid);
             if seeds
@@ -497,7 +500,9 @@ impl TargetEffect for Roto {
             Some(bae_model::Value::Color(c)) => c.map(|v| v as f32),
             _ => [1., 0., 1., 0.5],
         };
-        u.f32s(160, &[mode, f32::from(u8::from(xray)), 0., 0.])
+        // (The outline's distance in `scores` goes over 32 layer pixels.)
+        let refined = if edge_tuning { v.f(24) / 32. } else { 0. };
+        u.f32s(160, &[mode, f32::from(u8::from(xray)), refined as f32, 0.])
             .f32s(176, &color);
         dispatch(target, &u, [input, &scores], roi, grid)
     }

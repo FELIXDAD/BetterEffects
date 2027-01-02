@@ -5,11 +5,12 @@
 use std::fmt;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use bae_gpu::GpuError;
+use bae_model::ColdSort;
 
-use crate::compact::Compact;
+use crate::compact::{Compact, Part};
 use crate::frame::{CpuFrame, FrameRequest, GpuFrame};
 use crate::gpu::MediaGpu;
 use crate::meta::{MediaInfo, MediaKind};
@@ -42,6 +43,17 @@ pub enum MediaError {
         /// The file, without its end.
         path: PathBuf,
     },
+    /// The header could not be verified. Keep the rendered file for recovery.
+    #[error("could not verify the movie header. The file was kept at {path}")]
+    UnverifiedMovie {
+        /// Actual path, possibly next to the previous export.
+        path: PathBuf,
+    },
+    /// The system encoder closed the file but produced no playable video.
+    #[error(
+        "The encoder could not write a movie at this bit rate. Choose a lower bit rate or another codec."
+    )]
+    RejectedBitRate,
     /// The system's encoder failed on frames of a size it may not take.
     #[error(
         "{codec} could not be encoded at {width}×{height}; choose another codec or a smaller size"
@@ -57,12 +69,23 @@ pub enum MediaError {
     /// No registered format recognizes the file.
     #[error("unsupported media format: {0}")]
     UnsupportedFormat(String),
+    /// The external file reader supplied a localized recovery action.
+    #[error("{0}")]
+    Reader(String),
     /// The file is recognized but broken or uses an unsupported variant.
     #[error("cannot decode {path}: {message}")]
     Decode {
         /// The file.
         path: PathBuf,
         /// What went wrong.
+        message: String,
+    },
+    /// The Photoshop file is read, and has no such layer.
+    #[error("cannot decode {path}: {message}")]
+    NoLayer {
+        /// The file.
+        path: PathBuf,
+        /// Which.
         message: String,
     },
     /// The requested frame index is outside the source.
@@ -89,9 +112,12 @@ pub enum MediaError {
     Unsupported(String),
     /// The Windows H.264 decoder cannot read 10-bit 4:2:2 video.
     #[error(
-        "BAE cannot yet decode H.264 4:2:2 10-bit on Windows. Convert the footage to ProRes or H.264 4:2:0 first."
+        "H.264 4:2:2 10-bit requires the optional decoder component on Windows. Download it or convert to ProRes or H.264 4:2:0."
     )]
     UnsupportedH264422TenBit,
+    /// A system photo codec could not open this still. The message names the relevant extensions.
+    #[error("{0}")]
+    Photo(&'static str),
     /// A camera raw format needs a dedicated reader.
     #[error("Unsupported camera codec: {0}")]
     UnsupportedRaw(&'static str),
@@ -99,10 +125,13 @@ pub enum MediaError {
     #[error("This media requires the optional FFmpeg decoder component.")]
     DecoderComponentRequired,
     /// The system cannot decode the requested HEVC video.
-    #[error(
-        "HEVC decoding is unsupported. Check that Windows HEVC Video Extensions are installed."
-    )]
+    #[error("This H.265 (HEVC) video needs a decoder that this computer does not have.")]
     HevcDecoderUnavailable,
+    /// The movie cannot be written on this computer: why, and what to do about
+    /// it (English; the UI has it in the user's language).
+    #[cfg(target_os = "linux")]
+    #[error("{0}")]
+    NoEncoder(&'static str),
     /// The operation was cancelled (render queue).
     #[error("cancelled")]
     Canceled,
@@ -118,6 +147,31 @@ pub enum MediaError {
 }
 
 impl MediaError {
+    /// Whether the decoder component ([`crate::component`]) would read it.
+    pub fn needs_component(&self) -> bool {
+        matches!(
+            self,
+            Self::HevcDecoderUnavailable
+                | Self::DecoderComponentRequired
+                | Self::UnsupportedH264422TenBit
+        )
+    }
+
+    /// Whether the file is only held by another program now: it is being saved, or put in the
+    /// place of the one before.
+    pub fn is_held(&self) -> bool {
+        /// `ERROR_SHARING_VIOLATION`, `ERROR_LOCK_VIOLATION`.
+        const HELD: [i32; 2] = [32, 33];
+        let Self::Io { source, .. } = self else {
+            return false;
+        };
+        cfg!(windows)
+            && source
+                .raw_os_error()
+                .is_some_and(|code| HELD.contains(&code))
+            || source.kind() == std::io::ErrorKind::NotFound
+    }
+
     /// A [`MediaError::Decode`] for `path`.
     pub fn decode(path: &Path, message: impl fmt::Display) -> Self {
         MediaError::Decode {
@@ -152,6 +206,12 @@ pub trait MediaSource: Send {
     /// Metadata, available immediately after opening.
     fn info(&self) -> &MediaInfo;
 
+    /// Opening for metadata alone already holds a live decoder. Include it
+    /// in the library's idle and memory limits before the first frame.
+    fn has_open_decoder(&self) -> bool {
+        false
+    }
+
     /// Signals an obsolete in-flight read without acquiring the decoder lock.
     fn interrupt_handle(&self) -> Option<Arc<std::sync::atomic::AtomicBool>> {
         None
@@ -181,6 +241,14 @@ pub trait MediaSource: Send {
     /// The still picture as [`MediaGpu::upload`] takes it, for a source whose
     /// [`Self::decode_gpu`] does just that: it can be uploaded again without decoding it.
     fn decode_picture(&mut self, full: bool) -> Option<Result<CpuFrame, MediaError>> {
+        let _ = full;
+        None
+    }
+
+    /// [`Self::decode_picture`] of only a part of the picture: outside that there is nothing,
+    /// nor in its outermost pixels, unless the picture ends there. `None`: the source has no
+    /// such part to tell of. (These are drawn from half floats, as deeper pictures are.)
+    fn decode_part(&mut self, full: bool) -> Option<Result<(CpuFrame, Part), MediaError>> {
         let _ = full;
         None
     }
@@ -306,8 +374,17 @@ pub trait MediaFormat: Send + Sync {
         true
     }
 
+    /// The user explicitly requested another attempt after a reader crash.
+    fn retry_after_crash(&self, _path: &Path) {}
+
     /// Opens `path` as a single file (the caller handles sequences).
     fn open(&self, path: &Path) -> Result<Box<dyn MediaSource>, MediaError>;
+
+    /// Open an independent sound stream for a registered movie reader.
+    /// Return `None` if this reader has no sound for this file.
+    fn open_audio(&self, _path: &Path) -> Result<Option<crate::audio::AudioReader>, MediaError> {
+        Ok(None)
+    }
 
     /// Opens a source for metadata. Movie formats defer allocating decoder
     /// surfaces until the first frame request, after budget admission.
@@ -335,6 +412,41 @@ impl fmt::Debug for dyn MediaFormat {
 #[derive(Clone, Default)]
 pub struct MediaFormats {
     formats: Vec<Arc<dyn MediaFormat>>,
+    // Explicit lists stay closed. Import, playback and the file picker can be
+    // created before the background scan has finished.
+    installed: bool,
+}
+
+static INSTALLED: OnceLock<Vec<Arc<dyn MediaFormat>>> = OnceLock::new();
+
+/// Called only after the native, system and optional audio readers declined.
+pub(crate) fn installed_audio(
+    path: &Path,
+) -> Result<Option<crate::audio::AudioReader>, MediaError> {
+    let Some(readers) = INSTALLED.get() else {
+        return Ok(None);
+    };
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return Ok(None);
+    };
+    let mut failure = None;
+    for reader in readers {
+        if reader
+            .extensions()
+            .iter()
+            .any(|e| ext.eq_ignore_ascii_case(e))
+            && reader.accepts(path)
+        {
+            match reader.open_audio(path) {
+                Ok(Some(stream)) => return Ok(Some(stream)),
+                Ok(None) => {}
+                Err(e) => {
+                    failure.get_or_insert(e);
+                }
+            }
+        }
+    }
+    failure.map_or(Ok(None), Err)
 }
 
 impl fmt::Debug for MediaFormats {
@@ -353,20 +465,62 @@ type OpenedSource = (Box<dyn MediaSource>, Option<ImageSequenceSource>);
 impl MediaFormats {
     /// The formats compiled into this crate for the current platform.
     pub fn builtin() -> Self {
-        Self::from_formats(crate::builtin_formats())
+        let mut formats = Self::from_formats(crate::builtin_formats());
+        formats.installed = true;
+        formats
+    }
+
+    /// Publish the results of the application's startup scan once. These
+    /// readers are tried by suffix only, after all built-in decoders.
+    pub fn install_readers(readers: Vec<Arc<dyn MediaFormat>>) {
+        if !readers.is_empty() {
+            let _ = INSTALLED.set(readers);
+        }
+    }
+
+    /// Only Reload Footage releases a crashed reader's file. Changes on
+    /// disk, background probes and frame cache invalidation do not.
+    pub fn retry_readers(path: &Path) {
+        if let Some(readers) = INSTALLED.get() {
+            for reader in readers {
+                reader.retry_after_crash(path);
+            }
+        }
+    }
+
+    pub(crate) fn installed(&self) -> &[Arc<dyn MediaFormat>] {
+        match (self.installed, INSTALLED.get()) {
+            (true, Some(readers)) => readers,
+            _ => &[],
+        }
+    }
+
+    pub(crate) fn added_for(&self, path: &Path) -> bool {
+        let Some(ext) = path.extension().and_then(|ext| ext.to_str()) else {
+            return false;
+        };
+        self.installed().iter().any(|reader| {
+            reader
+                .extensions()
+                .iter()
+                .any(|e| ext.eq_ignore_ascii_case(e))
+        })
     }
 
     /// A set from explicit formats.
     pub fn from_formats(formats: impl IntoIterator<Item = Arc<dyn MediaFormat>>) -> Self {
         let mut formats: Vec<_> = formats.into_iter().collect();
         // Stable: equal priorities keep registration order.
-        formats.sort_by_key(|format| std::cmp::Reverse(format.priority()));
-        MediaFormats { formats }
+        formats.cold_sort_by_key(|format| std::cmp::Reverse(format.priority()));
+        MediaFormats {
+            formats,
+            installed: false,
+        }
     }
 
     /// The formats, highest priority first.
     pub fn iter(&self) -> impl Iterator<Item = &Arc<dyn MediaFormat>> + '_ {
-        self.formats.iter()
+        self.formats.iter().chain(self.installed())
     }
 
     /// The format for `path`: by content (magic bytes) first, then by extension.
@@ -386,8 +540,7 @@ impl MediaFormats {
             .and_then(|ext| ext.to_str())
             .map(str::to_ascii_lowercase)
             .unwrap_or_default();
-        self.formats
-            .iter()
+        self.iter()
             .find(|format| format.extensions().contains(&ext.as_str()) && format.accepts(path))
             .cloned()
             .ok_or_else(|| MediaError::UnsupportedFormat(path.display().to_string()))

@@ -1,5 +1,6 @@
 //! Preferences ▸ Plug-in & Script Folders: where BAE looks for plug-ins and scripts and how many
-//! are in each folder, the folders the user adds, and searching again while BAE runs.
+//! are in each folder, the folders the user adds,
+//! and searching again while BAE runs.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -127,8 +128,10 @@ pub fn begin(
     menus: Option<ScriptMenus>,
     dirs: AppDirs,
     added: Vec<PathBuf>,
+    version: &str,
 ) -> Option<std::thread::JoinHandle<()>> {
-    if added.is_empty() {
+    let changed = bae_aex::prefer_ae(version);
+    if !changed && added.is_empty() {
         return None;
     }
     bae_aex::set_added_folders(added.clone());
@@ -173,6 +176,96 @@ pub fn rows(folders: &[Folder]) -> Vec<TableRow> {
         },
     };
     folders.iter().map(row).collect()
+}
+
+/// Connect the native window to the same registries that populate the menus.
+/// Runs only on the market's background thread, never as a public invocation.
+pub fn connect(app: &bae_app::App, market: &Arc<bae_ui_market::Service>) {
+    use bae_platform::discovered::{CEP, Discoveries, NATIVE, PANEL, SCRIPT};
+    use bae_ui_market::{Request, Sources};
+    let Some(list) = app.resource::<Discoveries>().cloned() else {
+        return;
+    };
+    let Some(dirs) = app.resource::<AppDirs>().cloned() else {
+        return;
+    };
+    let scripts = app.resource::<ScriptMenus>().cloned();
+    let extensions = app.resource::<Arc<crate::cep::Finder>>().cloned();
+    let native = app.resource::<bae_aex::Again>().cloned();
+    if let Some(scanner) = &native {
+        let market = Arc::downgrade(market);
+        scanner.watch_busy(move || market.upgrade().is_some_and(|s| s.busy()));
+    }
+    market.connect_ae(Sources {
+        list: list.clone(),
+        turn: Default::default(),
+        reason: |why| {
+            let Some(detail) = why.strip_prefix("New version could not be opened. ") else {
+                return crate::plugin_failures::reason(why);
+            };
+            tr("The new version could not be opened. {reason}")
+                .replace("{reason}", &crate::plugin_failures::reason(detail))
+        },
+        change: Box::new(move |request| {
+            let before = list.get();
+            let ids = match request {
+                Request::Check => return native.as_ref().is_some_and(|n| n.check_versions()),
+                Request::Search => None,
+                Request::Restore(ids) => {
+                    if !list.set_removed(&ids, false) {
+                        return false;
+                    }
+                    Some(ids)
+                }
+                Request::Remove(ids) => {
+                    if !list.set_removed(&ids, true) {
+                        return false;
+                    }
+                    let paths = before
+                        .active
+                        .iter()
+                        .filter(|p| p.kind == NATIVE && ids.contains(&p.id))
+                        .flat_map(|p| p.files.iter().cloned())
+                        .collect::<Vec<_>>();
+                    if !paths.is_empty() {
+                        bae_aex::stay::unload(&paths);
+                    }
+                    Some(ids)
+                }
+                Request::Update(ids) => {
+                    if let Some(native) = &native {
+                        native.apply_versions(&ids);
+                    }
+                    return true;
+                }
+            };
+            let touched = |kind| {
+                ids.as_ref().is_none_or(|ids| {
+                    before
+                        .active
+                        .iter()
+                        .chain(&before.removed)
+                        .any(|p| p.kind == kind && ids.contains(&p.id))
+                })
+            };
+            if (touched(SCRIPT) || touched(PANEL))
+                && let Some(scripts) = &scripts
+            {
+                scripts.search(|| bae_aex::script_folders(&dirs, &bae_aex::added_folders()));
+            }
+            if touched(CEP)
+                && let Some(finder) = &extensions
+            {
+                finder.search();
+            }
+            if touched(NATIVE)
+                && let Some(native) = &native
+            {
+                native.search();
+            }
+            true
+        }),
+    });
 }
 
 /// What a worker says.

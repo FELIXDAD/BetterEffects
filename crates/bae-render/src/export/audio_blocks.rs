@@ -1,6 +1,7 @@
 //! Mix once per requested audio block; deliver the samples in video timestamp order.
 use super::{CompEvaluator, ExportJob, RenderError, media_error};
-use bae_media::{audio::time_to_sample, mix::AudioMix};
+use bae_media::audio::time_to_sample;
+use bae_media::mix::{AudioMix, Switches};
 use bae_model::Time;
 
 pub(super) struct ExportAudio {
@@ -29,11 +30,14 @@ impl ExportAudio {
         };
         let rate = job.settings.audio.rate.max(1);
         Self {
-            mix: AudioMix::with_solo(
+            mix: AudioMix::with_switches(
                 job.stage,
                 job.comp,
                 &|a| evaluator.footage_file(a),
-                evaluator.solo_counts(),
+                Switches {
+                    solo: evaluator.solo_counts(),
+                    guides: evaluator.guides_count(),
+                },
             ),
             times: job.times.iter().map(|&(_, t)| t).collect(),
             frame_duration: job.rate.frame_duration(),
@@ -58,7 +62,13 @@ impl ExportAudio {
         index: usize,
         encoder: &mut dyn bae_media::Encoder,
     ) -> Result<(), RenderError> {
-        let lead = (1.0 / self.frame_duration.as_seconds().max(1e-6)).ceil() as usize;
+        // AVI pairs exactly one frame's audio (including all mix blocks)
+        // with each DIB. Preserve the sample boundaries even across edits.
+        let lead = if encoder.settings().codec == bae_media::VideoCodec::Avi {
+            1
+        } else {
+            (1.0 / self.frame_duration.as_seconds().max(1e-6)).ceil() as usize
+        };
         let end = index.saturating_add(lead.max(1)).min(self.times.len());
         if self.next_movie_frame >= end {
             return Ok(());

@@ -2,10 +2,11 @@
 //!
 //! ```text
 //! bae render <PROJECT> --comp <PATH|NAME> [--frame N | --time S | --frames A-B|all]
-//!            [-o FILE|PATTERN] [--format png|tiff|exr|h264|hevc|mov-h264|mov-hevc|mov-animation|prores|prores4444]
+//!            [-o FILE|PATTERN] [--format png|tiff|jpeg|tga|exr|h264|hevc|mov-h264|mov-hevc|mov-animation|prores|prores4444]
 //!            [--compression LEVEL] [--bits 8|16|32] [--threads N]
 //!            [--resolution full|half|third|quarter|N] [--depth 8|16|32]
-//!            [--alpha straight|premultiplied|background] [--roi X,Y,W,H] [--json]
+//!            [--alpha straight|premultiplied|background] [--roi X,Y,W,H]
+//!            [--motion-blur current|checked|off] [--json]
 //! ```
 //!
 //! Without a window, on the shared GPU context; for CI, agents and render farms.
@@ -29,11 +30,12 @@ use bae_model::{FrameRate, PrimPath, PrimType, Project, Stage, Time, Value};
 use bae_platform::cli::{self, CliSubcommand};
 use clap::{Arg, ArgAction, ArgMatches};
 
-use crate::anim::AnimEvaluator;
+use crate::anim::{AnimEvaluator, SwitchUse};
 use crate::assets::AssetFiles;
 use crate::eval::sample;
 use crate::export::{
-    Encoders, ExportAlpha, ExportFormat, ExportJob, ExportSettings, ExportedFrame, export_frames,
+    BitRateLimit, Encoders, ExportAlpha, ExportFormat, ExportJob, ExportSettings, ExportedFrame,
+    export_frames,
 };
 use crate::geom::IRect;
 use crate::renderer::{Renderer, RendererConfig};
@@ -95,10 +97,11 @@ impl AppModule for RenderModule {
         let registry = app.registry::<CliSubcommand>();
         let render = CliSubcommand::new(
             "render",
-            "Render a composition without a window (PNG / TIFF / EXR sequences, movies)",
+            "Render a composition without a window (PNG / TIFF / Targa / EXR sequences, movies)",
         )
         .with_args(args)
         .uses_plugins()
+        .asks_for_plugins()
         .with_run(|ctx| {
             let desc = ctx
                 .app
@@ -136,15 +139,21 @@ impl AppModule for RenderModule {
             let wording = Wording {
                 open_error: ctx.app.resource::<cli::ProjectOpenError>().cloned(),
                 opener: ctx.app.resource::<ProjectOpener>().cloned(),
+                fonts: ctx.app.resource::<FontCheck>().cloned(),
                 translate: ctx
                     .app
                     .resource::<cli::Translator>()
                     .cloned()
                     .unwrap_or_default(),
             };
-            // Effects (07's built-ins, plugin effects).
-            let mut effects = crate::EffectLibrary::new();
-            effects.sync(&ctx.app.registry::<dyn crate::Effect>());
+            // Effects (07's built-ins, plugin effects): once the project is open, which brings
+            // those of the installed AE plug-ins it uses ([`ProjectOpener`]).
+            let registry = ctx.app.registry::<dyn crate::Effect>();
+            let effects = move || {
+                let mut effects = crate::EffectLibrary::new();
+                effects.sync(&registry);
+                effects
+            };
             run(
                 ctx.matches,
                 move || GpuContext::new_headless(desc),
@@ -217,8 +226,8 @@ fn args(cmd: clap::Command) -> clap::Command {
             .value_name("FORMAT")
             .value_parser(ExportFormat::NAMES)
             .help(
-                "png | tiff | jpeg | exr image sequences, wav, h264 | hevc | mov-h264 | mov-hevc | mov-animation movies, or prores (422 HQ) | \
-                 prores4444 on macOS. Default: from the -o extension, else png",
+                "png | tiff | jpeg | tga | exr image sequences, gif, wav | aiff | m4a | mp3, h264 | hevc | mov-h264 | mov-hevc | mov-animation | \
+                 prores-proxy | prores-lt | prores422 | prores (422 HQ) | prores4444 | prores4444-xq movies. Default: from the -o extension, else png",
             ),
     )
     .arg(
@@ -227,7 +236,8 @@ fn args(cmd: clap::Command) -> clap::Command {
             .value_name("LEVEL")
             .help(
                 "png: none | fastest | fast (default) | balanced | high | 0-9; \
-                 tiff: none (default) | lzw | deflate; jpeg: quality 1-100 (default 90); exr: none | rle | zips | zip (default) | piz",
+                 gif: dither:plays or plain:plays (0 loops forever); tiff: none (default) | lzw | deflate; jpeg: quality 1-100 (default 90); tga: none (default) | rle; exr: none | rle | zips | zip (default) | piz; \
+                 m4a: 96 | 128 | 160 | 192 (default); mp3: 128 | 192 | 256 | 320 (default), in kbps",
             ),
     )
     .arg(
@@ -246,8 +256,19 @@ fn args(cmd: clap::Command) -> clap::Command {
             .value_name("MBPS")
             .value_parser(parse_bitrate)
             .help(
-                "Movies (h264, hevc, mov-h264, mov-hevc): target bit rate in Mbps, 0.1–800 \
+                "Movies (h264, hevc, mov-h264, mov-hevc): target bit rate in Mbps, 0.1–240 \
                  (default: the encoder's)",
+            ),
+    )
+    .arg(
+        Arg::new("bitrate-mode")
+            .long("bitrate-mode")
+            .value_name("MODE")
+            .value_parser(["vbr", "cbr"])
+            .requires("bitrate")
+            .help(
+                "With --bitrate: vbr (default), the rate on average, or cbr, the rate held all \
+                 the time",
             ),
     )
     .arg(
@@ -256,6 +277,16 @@ fn args(cmd: clap::Command) -> clap::Command {
             .value_name("N")
             .value_parser(clap::value_parser!(u32).range(1..))
             .help("Encoder threads for image sequences (default: one per core)"),
+    )
+    .arg(
+        Arg::new("memory")
+            .long("memory")
+            .value_name("SIZE")
+            .value_parser(parse_memory)
+            .help(
+                "The most memory to take, such as 3G or 800M (default: what Preferences leave \
+                 BAE). A frame that needs more is rendered all the same",
+            ),
     )
     .arg(
         Arg::new("resolution")
@@ -292,14 +323,27 @@ fn args(cmd: clap::Command) -> clap::Command {
             .help("Render only this region (comp pixels)"),
     )
     .arg(
+        Arg::new("motion-blur")
+            .long("motion-blur")
+            .value_name("MODE")
+            .default_value("current")
+            .value_parser(["current", "checked", "off"])
+            .help(
+                "Motion blur for this render (and nested comps): current (default, Current \
+                 Settings), checked (On for Checked Layers), or off (Off for All Layers)",
+            ),
+    )
+    .arg(
         Arg::new("json")
             .long("json")
             .action(ArgAction::SetTrue)
             .help(
                 "Print a machine-readable JSON report (with per-stage timings). The exit \
                  code is 2 when an effect could not render some frames (they show the layer \
-                 without it; `failed_effects` lists them) or footage could not be read \
-                 (colour bars were drawn; `failed_footage` lists it)",
+                 without it; `failed_effects` lists them), footage could not be read \
+                 (colour bars were drawn; `failed_footage` lists it) or characters are missing \
+                 in a text (`undrawn_text` lists them). `missing_fonts` lists \
+                 fonts this computer does not have (text was drawn in others)",
             ),
     )
 }
@@ -320,13 +364,30 @@ fn project_depth(stage: &Stage) -> Option<String> {
 struct Wording {
     open_error: Option<cli::ProjectOpenError>,
     opener: Option<ProjectOpener>,
+    fonts: Option<FontCheck>,
     translate: cli::Translator,
+}
+
+/// Which fonts of a comp this computer does not have, installed by the app as a
+/// resource: it knows the fonts.
+#[derive(Clone)]
+pub struct FontCheck(pub FindMissingFonts);
+
+/// The fonts missing in a comp, with their layers: [`FontCheck`]'s function.
+pub type FindMissingFonts =
+    Arc<dyn Fn(&Stage, &PrimPath) -> Vec<bae_package::FontUse> + Send + Sync>;
+
+impl std::fmt::Debug for FontCheck {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FontCheck")
+    }
 }
 
 /// How `bae render` opens its project, installed by the app as a resource:
 /// a project folder being shared was last saved when sharing started, and
 /// everyone's edits since are in its logs, which the app reads too (sync
-/// spec 4.9). Without it (no app), `Project::open`.
+/// spec 4.9). It also has the installed plug-ins read whose effects the project
+/// uses, for which nobody waited until then. Without it (no app), `Project::open`.
 #[derive(Clone)]
 pub struct ProjectOpener(pub OpenProject);
 
@@ -360,6 +421,12 @@ pub const ZH: &[(&str, &str)] = &[
     // One composition of a list, and the list joined one item at a time.
     ("\"{name}\" ({path})", "“{name}”（{path}）"),
     ("{list}, {item}", "{list}、{item}"),
+    BitRateLimit::WARNING,
+    // `--bitrate-mode cbr` on an encoder without it.
+    (
+        crate::NO_CONSTANT_BIT_RATE,
+        "这台电脑的编码器没有固定码率，已按 VBR 导出",
+    ),
 ];
 
 /// `template` with each `{placeholder}` replaced by its value, left to right in
@@ -464,12 +531,33 @@ fn parse_resolution(s: &str) -> anyhow::Result<Resolution> {
     })
 }
 
-/// `--bitrate`: Mbps (0.1–800) in bits per second.
+/// `--bitrate`: Mbps (0.1–240) in bits per second.
 fn parse_bitrate(s: &str) -> Result<u64, String> {
+    #[cfg(feature = "media")]
+    use bae_media::export::MAX_BIT_RATE_MBPS as MAX;
+    #[cfg(not(feature = "media"))]
+    const MAX: u64 = 240;
     match s.trim().parse::<f64>() {
-        Ok(mbps) if (0.1..=800.0).contains(&mbps) => Ok((mbps * 1e6).round() as u64),
-        _ => Err(format!("`{s}`: a bit rate in Mbps from 0.1 to 800")),
+        Ok(mbps) if (0.1..=MAX as f64).contains(&mbps) => Ok((mbps * 1e6).round() as u64),
+        _ => Err(format!(
+            "`{s}`: --bitrate must be between 0.1 and {MAX} Mbps"
+        )),
     }
+}
+
+/// `--memory`: `3G`, `2.5GB`, `800M` in bytes.
+fn parse_memory(s: &str) -> Result<u64, String> {
+    let wrong = || format!("`{s}`: a size such as 3G or 800M, from 512M on");
+    let size = s.trim().to_ascii_uppercase();
+    let size = size.strip_suffix('B').unwrap_or(&size);
+    let (number, unit) = match (size.strip_suffix('G'), size.strip_suffix('M')) {
+        (Some(number), _) => (number, 30),
+        (_, Some(number)) => (number, 20),
+        _ => return Err(wrong()),
+    };
+    let number: f64 = number.trim().parse().map_err(|_| wrong())?;
+    let bytes = (number * f64::from(1 << unit)) as u64;
+    (bytes >= 512 << 20).then_some(bytes).ok_or_else(wrong)
 }
 
 fn parse_roi(s: &str) -> anyhow::Result<IRect> {
@@ -515,10 +603,11 @@ fn run(
     media: Option<MediaHandle>,
     encoders: Option<Encoders>,
     providers: &[std::sync::Arc<dyn SourceProvider>],
-    effects: crate::EffectLibrary,
+    effects: impl FnOnce() -> crate::EffectLibrary,
     wording: &Wording,
 ) -> anyhow::Result<ExitCode> {
     let entered = Instant::now();
+    let _exporting = bae_gpu::level::exporting();
     let project_path = m.get_one::<PathBuf>("project").expect("required");
     let comp_arg = m.get_one::<String>("comp").expect("required");
     let json = m.get_flag("json");
@@ -582,13 +671,12 @@ fn run(
             format.name()
         );
     }
-    let needs_avfoundation = match format {
-        ExportFormat::QuickTimeAnimation => false,
-        ExportFormat::QuickTimeH264 | ExportFormat::QuickTimeHevc => !cfg!(windows),
-        _ => format.is_quicktime(),
-    };
-    if needs_avfoundation && !cfg!(target_os = "macos") {
-        anyhow::bail!("{} export needs macOS", format.name());
+    if matches!(
+        format,
+        ExportFormat::QuickTimeH264 | ExportFormat::QuickTimeHevc
+    ) && !cfg!(any(windows, target_os = "macos", target_os = "linux"))
+    {
+        anyhow::bail!("{} export needs macOS or Windows", format.name());
     }
     let out_pattern = m.get_one::<PathBuf>("out").cloned().unwrap_or_else(|| {
         PathBuf::from(if sequence && format.is_image() {
@@ -621,6 +709,9 @@ fn run(
             .get_one::<String>("bits")
             .map(|b| b.parse().expect("checked by clap")),
         bit_rate: m.get_one::<u64>("bitrate").copied(),
+        constant_bit_rate: m
+            .get_one::<String>("bitrate-mode")
+            .is_some_and(|m| m == "cbr"),
         threads: m.get_one::<u32>("threads").map(|n| *n as usize),
         alpha: match m.get_one::<String>("alpha").map(String::as_str) {
             Some("premultiplied") => ExportAlpha::Premultiplied,
@@ -643,6 +734,11 @@ fn run(
     );
     settings.validate(rate, &request)?;
 
+    #[cfg(feature = "media")]
+    if let Some(bytes) = m.get_one::<u64>("memory") {
+        bae_media::memory::set_most(*bytes);
+        bae_media::memory::watch();
+    }
     let gpu = gpu()?;
     let mut renderer = Renderer::with_config(
         gpu.clone(),
@@ -659,13 +755,19 @@ fn run(
     }
     #[cfg(not(feature = "media"))]
     let _ = media;
-    *renderer.effects_mut() = effects;
+    *renderer.effects_mut() = effects();
     for provider in providers {
         renderer.providers_mut().register(provider.clone());
     }
     // Footage on disk or inside the .baez the project was opened from.
     let assets = AssetFiles::for_project(&project)?;
-    let mut evaluator = AnimEvaluator::new(None).with_assets(assets);
+    let mut evaluator = AnimEvaluator::new(None).with_assets(assets).only_seen();
+    let motion_blur = match m.get_one::<String>("motion-blur").map(String::as_str) {
+        Some("checked") => SwitchUse::Checked,
+        Some("off") => SwitchUse::Off,
+        _ => SwitchUse::Current,
+    };
+    evaluator.set_motion_blur(motion_blur);
 
     let setup = entered.elapsed();
     let ms = |d: Duration| d.as_secs_f64() * 1e3;
@@ -687,7 +789,11 @@ fn run(
         }
     };
     let _awake = bae_platform::KeepAwake::new("BAE renders a composition");
-    let report = export_frames(
+    let missing_fonts = match &wording.fonts {
+        Some(check) => (check.0)(stage, &comp),
+        None => Vec::new(),
+    };
+    let mut report = export_frames(
         &mut renderer,
         &mut evaluator,
         &ExportJob {
@@ -703,6 +809,20 @@ fn run(
         None,
         &mut print_frame,
     )?;
+    // (Not a failed render, as in AE: the text is there, in another font.)
+    if let Some(limit) = report.bit_rate_limit {
+        report
+            .warnings
+            .push(limit.message(&wording.translate.tr(BitRateLimit::WARNING.0)));
+    }
+    report.warnings.extend(missing_fonts.iter().map(|font| {
+        let layers: Vec<&str> = font.users.iter().map(PrimPath::as_str).collect();
+        format!(
+            "the font \u{201c}{}\u{201d} (layer {}) is not on this computer: another one was drawn",
+            font.name,
+            layers.join(", ")
+        )
+    }));
     let s = report.stats;
     let fps = s.frames as f64 / s.wall.as_secs_f64().max(1e-9);
     let compression = settings
@@ -729,14 +849,19 @@ fn run(
             .collect();
         println!(
             "{}",
-            serde_json::to_string_pretty(&serde_json::json!({
+            bae_model::pretty_json_value(&serde_json::json!({
                 "comp": comp.as_str(),
                 "gpu": gpu.summary(),
                 "output": {
                     "format": format.name(),
                     "compression": compression,
                     "bits": settings.bits,
-                    "bit_rate": settings.bit_rate,
+                    "bit_rate": report.bit_rate_limit.map(|l| l.target).or(settings.bit_rate),
+                    "requested_bit_rate": settings.bit_rate,
+                    // What was written (the warnings say when it is not what
+                    // was asked for).
+                    "constant_bit_rate": settings.constant_bit_rate
+                        && !report.no_constant_bit_rate,
                     "pattern": out_pattern.to_string_lossy(),
                     "files": s.files,
                     "bytes": s.bytes,
@@ -760,6 +885,13 @@ fn run(
                 },
                 "total_ms": ms(s.wall),
                 "warnings": report.warnings,
+                "missing_fonts": missing_fonts
+                    .iter()
+                    .map(|f| serde_json::json!({
+                        "font": f.name,
+                        "layers": f.users.iter().map(PrimPath::as_str).collect::<Vec<_>>(),
+                    }))
+                    .collect::<Vec<_>>(),
                 "failed_effects": report
                     .failed_effects
                     .iter()
@@ -776,6 +908,7 @@ fn run(
                         "effect": e.shortage.name,
                         "used": e.shortage.used,
                         "asked": e.shortage.asked,
+                        "without_own_motion_blur": e.shortage.own_blur,
                         "frames": e.frames,
                     }))
                     .collect::<Vec<_>>(),
@@ -789,11 +922,20 @@ fn run(
                         "frames": f.frames,
                     }))
                     .collect::<Vec<_>>(),
+                "undrawn_text": report
+                    .undrawn_text
+                    .iter()
+                    .map(|t| serde_json::json!({
+                        "layer": t.layer.as_str(),
+                        "font": t.font,
+                        "characters": t.characters,
+                    }))
+                    .collect::<Vec<_>>(),
             }))?
         );
     } else {
         for w in &report.warnings {
-            eprintln!("warning: {w}");
+            eprintln!("warning: {}", wording.translate.tr(w));
         }
         if sequence {
             println!(
@@ -823,10 +965,13 @@ fn run(
             );
         }
     }
-    // Frames written without an effect that failed, or with colour bars for
-    // footage that could not be read, are not a clean render: a batch tells
-    // it from the exit code.
-    if report.failed_effects.is_empty() && report.failed_footage.is_empty() {
+    // Frames written without an effect that failed, with colour bars for
+    // footage that could not be read, or without some characters of a text,
+    // are not a clean render: a batch tells it from the exit code.
+    let clean = report.failed_effects.is_empty()
+        && report.failed_footage.is_empty()
+        && report.undrawn_text.is_empty();
+    if clean {
         Ok(ExitCode::SUCCESS)
     } else {
         Ok(ExitCode::from(2))
@@ -895,6 +1040,62 @@ mod tests {
     }
 
     #[test]
+    fn memory_is_a_size() {
+        assert_eq!(parse_memory("3G"), Ok(3 << 30));
+        assert_eq!(parse_memory(" 2.5 gb"), Ok(5 << 29));
+        assert_eq!(parse_memory("800M"), Ok(800 << 20));
+        for wrong in ["3", "G", "100M", "-3G", "3T", "nanG"] {
+            assert!(parse_memory(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_movie_that_is_not_cbr_is_said_in_chinese() {
+        assert_eq!(
+            chinese().tr(crate::NO_CONSTANT_BIT_RATE),
+            "这台电脑的编码器没有固定码率，已按 VBR 导出"
+        );
+    }
+
+    #[test]
+    fn movie_bit_rate_limits_are_reported() {
+        assert_eq!(parse_bitrate("240"), Ok(240_000_000));
+        assert!(parse_bitrate("240.01").unwrap_err().contains("240 Mbps"));
+        let limit = BitRateLimit {
+            rate: FrameRate::FPS_25,
+            target: 83_000_000,
+        };
+        let en = BitRateLimit::WARNING.0;
+        assert!(limit.message(en).ends_with("83 Mbps at 25 fps"));
+        let computer = if cfg!(target_os = "macos") {
+            "这台 Mac "
+        } else {
+            "这台电脑"
+        };
+        assert_eq!(
+            limit.message(&chinese().tr(en)),
+            format!("{computer}的编码器在 25 帧下最高按 83 Mbps 导出")
+        );
+    }
+
+    #[test]
+    fn bitrate_mode_goes_with_a_bitrate() {
+        let parse = |options: &[&str]| {
+            let mut line = vec!["render", "p.bae", "--comp", "main", "-o", "out.mp4"];
+            line.extend(options);
+            args(clap::Command::new("render")).try_get_matches_from(line)
+        };
+        let m = parse(&["--bitrate", "8", "--bitrate-mode", "cbr"]).unwrap();
+        assert_eq!(
+            m.get_one::<String>("bitrate-mode").map(String::as_str),
+            Some("cbr")
+        );
+        assert!(parse(&["--bitrate", "8"]).is_ok());
+        assert!(parse(&["--bitrate-mode", "cbr"]).is_err());
+        assert!(parse(&["--bitrate", "8", "--bitrate-mode", "2pass"]).is_err());
+    }
+
+    #[test]
     fn bitrate_is_mbps() {
         assert_eq!(parse_bitrate("70"), Ok(70_000_000));
         assert_eq!(parse_bitrate(" 12.5 "), Ok(12_500_000));
@@ -902,6 +1103,122 @@ mod tests {
         for bad in ["0", "801", "-5", "70M", ""] {
             assert!(parse_bitrate(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn motion_blur_arg_parses_three_modes_and_defaults_to_current() {
+        let parse = |options: &[&str]| {
+            let mut line = vec!["render", "p.bae", "--comp", "main", "-o", "out.png"];
+            line.extend(options);
+            args(clap::Command::new("render")).try_get_matches_from(line)
+        };
+        let default_m = parse(&[]).unwrap();
+        assert_eq!(
+            default_m
+                .get_one::<String>("motion-blur")
+                .map(String::as_str),
+            Some("current")
+        );
+        for mode in ["current", "checked", "off"] {
+            let m = parse(&["--motion-blur", mode]).unwrap();
+            assert_eq!(
+                m.get_one::<String>("motion-blur").map(String::as_str),
+                Some(mode)
+            );
+        }
+        assert!(parse(&["--motion-blur", "invalid"]).is_err());
+    }
+
+    #[test]
+    fn motion_blur_flag_overrides_nested_comp_switch_for_this_render_only() {
+        if bae_gpu::testing::shared_context().is_none() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut b = crate::fixture::SceneBuilder::new();
+        let inner = b
+            .comp("inner", 200, 40, FrameRate::FPS_30, Time::ONE_SECOND)
+            .unwrap();
+        b.set(&inner, "shutter_angle", Value::Float(180.0)).unwrap();
+        b.set(&inner, "shutter_phase", Value::Float(-90.0)).unwrap();
+        // Inner pre-comp master motion blur switch is OFF, while its moving
+        // layer has layer-level motion blur ON (#2832).
+        b.set(&inner, "motion_blur", Value::Bool(false)).unwrap();
+        let solid = b
+            .solid_layer(&inner, "mover", [1.0; 4], [20, 20], [10.0, 10.0])
+            .unwrap();
+        b.set(&solid, "motion_blur", Value::Bool(true)).unwrap();
+        for (frame, x) in [(0, 40.0), (2, 120.0)] {
+            b.key(
+                &solid,
+                "transform:position",
+                FrameRate::FPS_30.frame_to_time(frame),
+                Value::Vec3([x, 20.0, 0.0]),
+            )
+            .unwrap();
+        }
+        let outer = b
+            .comp("outer", 200, 40, FrameRate::FPS_30, Time::ONE_SECOND)
+            .unwrap();
+        b.set(&outer, "shutter_angle", Value::Float(180.0)).unwrap();
+        b.set(&outer, "shutter_phase", Value::Float(-90.0)).unwrap();
+        b.set(&outer, "motion_blur", Value::Bool(true)).unwrap();
+        let pre = b.layer(&outer, "pre", "pre_comp", Some(&inner)).unwrap();
+        b.set(&pre, "motion_blur", Value::Bool(true)).unwrap();
+
+        let project_dir = dir.path().join("mb.bae");
+        let mut project = Project::from_stage(b.into_stage());
+        project.save_as(&project_dir).unwrap();
+
+        let render_width = |mode: Option<&str>, name: &str| {
+            let out = dir.path().join(name);
+            let mut argv = vec![
+                "render".to_owned(),
+                project_dir.to_str().unwrap().to_owned(),
+                "--comp".to_owned(),
+                "outer".to_owned(),
+                "--frame".to_owned(),
+                "1".to_owned(),
+                "-o".to_owned(),
+                out.to_str().unwrap().to_owned(),
+            ];
+            if let Some(m) = mode {
+                argv.push("--motion-blur".to_owned());
+                argv.push(m.to_owned());
+            }
+            let m = args(clap::Command::new("render"))
+                .try_get_matches_from(argv)
+                .unwrap();
+            assert_eq!(
+                run(
+                    &m,
+                    test_gpu,
+                    None,
+                    None,
+                    &[],
+                    crate::EffectLibrary::new,
+                    &Wording::default()
+                )
+                .unwrap(),
+                ExitCode::SUCCESS
+            );
+            let (w, _, data) = crate::png_out::read_rgba8(&out).unwrap();
+            let row = &data[(20 * w * 4) as usize..((21 * w) * 4) as usize];
+            row.as_chunks::<4>().0.iter().filter(|p| p[3] > 0).count()
+        };
+
+        let default_w = render_width(None, "default.png");
+        let current_w = render_width(Some("current"), "current.png");
+        let checked_w = render_width(Some("checked"), "checked.png");
+        let off_w = render_width(Some("off"), "off.png");
+
+        assert_eq!(default_w, 20, "default follows current comp switches");
+        assert_eq!(current_w, 20, "current respects inner comp switch off");
+        assert_eq!(off_w, 20, "off disables motion blur for all layers");
+        assert!(
+            checked_w > 20,
+            "checked must override inner comp switch for checked layers (got width {checked_w})"
+        );
     }
 
     #[test]
@@ -1001,7 +1318,7 @@ mod tests {
                 None,
                 None,
                 &[],
-                Default::default(),
+                crate::EffectLibrary::new,
                 &Wording::default()
             )
             .unwrap(),
@@ -1082,7 +1399,7 @@ mod tests {
                 None,
                 None,
                 &[],
-                Default::default(),
+                crate::EffectLibrary::new,
                 &Wording::default(),
             )
             .unwrap()
@@ -1155,7 +1472,7 @@ mod tests {
                 None,
                 None,
                 &[],
-                Default::default(),
+                crate::EffectLibrary::new,
                 &Wording::default()
             )
             .unwrap(),
@@ -1320,7 +1637,7 @@ mod tests {
             None,
             None,
             &[],
-            Default::default(),
+            crate::EffectLibrary::new,
             &Wording::default(),
         )
     }
@@ -1386,7 +1703,15 @@ mod tests {
             ];
             argv.extend_from_slice(extra);
             assert_eq!(render_cli(&argv).unwrap(), ExitCode::SUCCESS);
-            let expected = serial_frames(&project, 2..=13, *alpha);
+            // The media encoder always stores straight colour in a PNG,
+            // even when premultiplied working pixels were requested. The
+            // standalone PNG writer stores the requested readback directly.
+            let stored = if cfg!(feature = "media") && *alpha == ExportAlpha::Premultiplied {
+                ExportAlpha::Straight
+            } else {
+                *alpha
+            };
+            let expected = serial_frames(&project, 2..=13, stored);
             for (i, want) in expected.iter().enumerate() {
                 let file = frame_file(&out, 2 + i as i64);
                 let (w, h, got) = crate::png_out::read_rgba8(&file).unwrap();
@@ -1394,6 +1719,44 @@ mod tests {
                 assert!(
                     got == *want,
                     "case {case} ({alpha_arg} {extra:?}): {} differs from the serial render",
+                    file.display()
+                );
+            }
+        }
+        // TIFF can carry associated alpha. Check the actual premultiplied
+        // samples independently of the PNG expectation and encoder policy.
+        #[cfg(feature = "media")]
+        {
+            use bae_media::{AlphaMode, FrameRequest, MediaFormats, OpenOptions, PixelFormat};
+            let out = dir.path().join("associated/f_####.tif");
+            assert_eq!(
+                render_cli(&[
+                    project.to_str().unwrap(),
+                    "--comp",
+                    "main",
+                    "--frames",
+                    "2-13",
+                    "-o",
+                    out.to_str().unwrap(),
+                    "--alpha",
+                    "premultiplied",
+                    "--json",
+                ])
+                .unwrap(),
+                ExitCode::SUCCESS
+            );
+            let expected = serial_frames(&project, 2..=13, ExportAlpha::Premultiplied);
+            let formats = MediaFormats::builtin();
+            for (i, want) in expected.iter().enumerate() {
+                let file = frame_file(&out, 2 + i as i64);
+                let mut reader = formats.open(&file, &OpenOptions::default()).unwrap();
+                let got = reader.decode_cpu(&FrameRequest::new(0)).unwrap();
+                assert_eq!((got.width, got.height), (37, 23));
+                assert_eq!(got.format, PixelFormat::Rgba8);
+                assert_eq!(got.alpha, AlphaMode::Premultiplied);
+                assert!(
+                    got.data == *want,
+                    "{} differs from the serial render",
                     file.display()
                 );
             }
@@ -1823,7 +2186,11 @@ mod tests {
             ExportFormat::from_path(Path::new("a.jpg")),
             Some(ExportFormat::Jpeg)
         );
-        assert_eq!(ExportFormat::from_path(Path::new("a.gif")), None);
+        assert_eq!(
+            ExportFormat::from_path(Path::new("a.gif")),
+            Some(ExportFormat::Gif)
+        );
+        assert_eq!(ExportFormat::from_path(Path::new("a.unknown")), None);
         assert_eq!(
             parse_roi("10,20,30,40").unwrap(),
             IRect::new(10, 20, 40, 60)

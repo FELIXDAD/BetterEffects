@@ -16,36 +16,85 @@ mod decoder;
 pub(crate) mod locate;
 mod saved;
 pub(crate) use auto_reload::{asset_files, located};
+mod recent;
+pub(crate) mod svg;
 mod verify;
+pub(crate) use decoder::Decoder;
 pub use decoder::DecoderDialog;
+pub use recent::RecentFootage;
 pub(crate) use verify::FrameChecks;
 
 use crate::actions::ids;
+use crate::args;
 pub use bae_import::{ImportDefaults, Probed, UnlabeledAlpha, probe, sequence_name};
 use bae_import::{
     file_name, is_photoshop, is_vector, probe_file, probe_selected, settle_unlabeled,
 };
 pub(crate) use bae_import::{footage as script_footage, formats, guess_alpha};
+
+/// What is in the file at `path`, or in the image sequence it is of, for
+/// `item.import` and the like: for agents, who only name it. As
+/// `importFile` of a script reads it.
+pub fn read_footage(path: &Path, sequence: bool) -> Result<serde_json::Value, String> {
+    let file = script_footage(path, sequence, false, None)?;
+    serde_json::to_value(file).map_err(|e| e.to_string())
+}
 use bae_media::SequenceMode;
 use bae_model::PrimPath;
 use bae_motion::query;
-use bae_ui::files::{OpenRequest, SharedFilePicker};
+use bae_ui::files::{ImportSelection, OpenRequest, SharedFilePicker};
 use bae_ui::{PanelContext, tr};
 use serde_json::json;
 
 use crate::session::SharedSession;
 use crate::why;
 
+/// Animation presets dropped on a panel from the Finder or the Explorer: they
+/// go on the layer under the pointer, as those dragged from Effects & Presets.
+/// Whether there were any.
+pub(crate) fn drop_presets(ui: &egui::Ui) -> bool {
+    let over = ui.rect_contains_pointer(ui.available_rect_before_wrap());
+    let dropped = ui.input(|i| {
+        let mut files = i.raw.dropped_files.iter().map(|f| f.path().to_owned());
+        files.find(|f| over && crate::presets::is_preset_file(f))
+    });
+    let Some(path) = dropped else {
+        return false;
+    };
+    take_drop(ui.ctx());
+    let source = crate::presets::PresetSource::File(path);
+    let parts = source.parts();
+    let drag = crate::effects::EffectDrag::Preset(source, parts);
+    crate::drag_feedback::dropped(ui.ctx(), drag);
+    true
+}
+
 /// Route external drops on the Composition and Timeline panels through the same
-/// import command as the Project panel, including folders and image sequences;
+/// import command as the Project panel, including folders;
 /// the files also become layers of the open comp (AE), in the same undo step.
 pub(crate) fn drop_on_panel(ui: &egui::Ui, cx: &mut PanelContext<'_>) {
+    drop_files(ui, cx, None);
+}
+
+pub(crate) fn drop_files(
+    ui: &egui::Ui,
+    cx: &mut PanelContext<'_>,
+    empty_panel: Option<&SharedSession>,
+) {
+    if drop_presets(ui) {
+        return;
+    }
     if ui.rect_contains_pointer(ui.available_rect_before_wrap()) {
+        if crate::footage_data::drop_on(ui, cx, || None, true, empty_panel.is_some()) {
+            return;
+        }
         let paths = ui.input(|i| {
             i.raw
                 .dropped_files
                 .iter()
                 .map(|f| f.path().to_owned())
+                // (Plug-ins are installed, `bae-ui-market`.)
+                .filter(|p| p.extension().is_none_or(|e| e != "baeplugin"))
                 .collect::<Vec<_>>()
         });
         if paths.is_empty() {
@@ -59,10 +108,23 @@ pub(crate) fn drop_on_panel(ui: &egui::Ui, cx: &mut PanelContext<'_>) {
         if let Some(project) = projects.first() {
             cx.invoke_with(
                 bae_ui::action::ids::OPEN_PROJECT,
-                serde_json::json!({ "path": project }),
+                args!({ "path": project }),
             );
         }
         if paths.is_empty() {
+            return;
+        }
+        if let Some(session) = empty_panel {
+            import_into(
+                cx,
+                &paths,
+                None,
+                None,
+                GIVEN,
+                true,
+                bae_motion::photoshop::ImportKind::Footage,
+            );
+            open_imported_comp(cx, session);
             return;
         }
         let comp = cx
@@ -93,18 +155,40 @@ pub fn opens_on_drop(path: &std::path::Path) -> bool {
     is_aep(path) || bae_interop_ae::mogrt::is_template(path) || is_bae_project(path)
 }
 
+const DROP_TAKEN: &str = "bae-ui-motion.drop-taken";
+
+/// A panel took this frame's dropped files (the Project panel imports them,
+/// a comp or the timeline imports or opens them).
+pub(crate) fn take_drop(ctx: &egui::Context) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(DROP_TAKEN), pass));
+}
+
+/// A project dropped this frame where no panel took it (the window's other
+/// parts): the window opens it (`file.open_project`).
+pub fn untaken_project_drop(ctx: &egui::Context) -> Option<PathBuf> {
+    let pass = ctx.cumulative_pass_nr();
+    if ctx.data(|d| d.get_temp::<u64>(egui::Id::new(DROP_TAKEN))) == Some(pass) {
+        return None;
+    }
+    ctx.input(|i| {
+        i.raw
+            .dropped_files
+            .iter()
+            .map(|f| f.path().to_owned())
+            .find(|p| opens_on_drop(p))
+    })
+}
+
+/// How files that were not chosen in the import panel are read: a picture with a number in its
+/// name (`IMG_001.jpg`) is that picture, a still, and not a film of all those it is numbered
+/// with (AE). A sequence is asked for in the panel, or comes with its folder.
+const GIVEN: SequenceMode = SequenceMode::Single;
+
 /// Import `paths` into `parent` (default the assets folder): one
 /// `item.import`; unreadable files are reported in an alert.
 pub(crate) fn import_paths(cx: &mut PanelContext<'_>, paths: &[PathBuf], parent: Option<PrimPath>) {
-    import_into(
-        cx,
-        paths,
-        parent,
-        None,
-        SequenceMode::Sequence,
-        false,
-        Default::default(),
-    );
+    import_into(cx, paths, parent, None, GIVEN, false, Default::default());
 }
 
 pub(crate) fn drop_paths(
@@ -147,15 +231,7 @@ pub(crate) fn drop_paths(
                 )
             })
         });
-    import_into(
-        cx,
-        &models,
-        parent,
-        comp,
-        SequenceMode::Sequence,
-        create,
-        kind,
-    );
+    import_into(cx, &models, parent, comp, GIVEN, create, kind);
 }
 
 fn import_into(
@@ -182,6 +258,10 @@ fn import_into(
     for timeline in timelines {
         crate::dialogs::timeline_import::import_path(cx, timeline);
     }
+    let (svgs, paths): (Vec<_>, Vec<_>) = paths
+        .into_iter()
+        .partition(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg")));
+    svg::import(cx, svgs, None, None);
     let paths: Vec<PathBuf> = paths.into_iter().cloned().collect();
     if paths.is_empty() {
         return;
@@ -197,13 +277,41 @@ fn import_into(
         create_comp,
         photoshop_kind,
     };
-    if probed.needs_decoder {
+    submit(cx, job, probed);
+}
+
+fn submit(cx: &mut PanelContext<'_>, job: decoder::ImportJob, probed: Probed) {
+    if !probed.need_decoder.is_empty() {
         crate::dialogs::shared(cx.resources)
             .lock()
             .decoder_queue
             .push_back(DecoderDialog::new(job, probed));
     } else {
         finish_import(cx, &job, probed);
+    }
+}
+
+pub(crate) fn from_extension(
+    cx: &mut PanelContext<'_>,
+    path: PathBuf,
+    defaults: ImportDefaults,
+    probed: Probed,
+    parent: Option<PrimPath>,
+    comp: Option<PrimPath>,
+    create_comp: bool,
+) {
+    let job = decoder::ImportJob {
+        paths: vec![path],
+        defaults,
+        sequence: GIVEN,
+        parent,
+        comp,
+        create_comp,
+        photoshop_kind: Default::default(),
+    };
+    submit(cx, job, probed);
+    if create_comp {
+        open_imported_comp(cx, &crate::common::session(cx.resources));
     }
 }
 
@@ -250,9 +358,12 @@ fn finish_import(cx: &mut PanelContext<'_>, job: &decoder::ImportJob, mut probed
         && !probed.unlabeled.is_empty())
     .then(|| crate::media_library::for_reading(cx.resources));
     let asks = settle_unlabeled(library.as_deref(), defaults.unlabeled_alpha, &mut probed);
-    let mut params = json!({ "folder_label": crate::prefs::current(cx.resources).int("labels.label_default_folder") });
+    let mut params = args!({ "folder_label": crate::prefs::current(cx.resources).int("labels.label_default_folder") });
     if create_comp {
+        let (fps, duration) = crate::dialogs::new_comp_timing(cx.resources);
         params["create_comp"] = json!(true);
+        params["comp_fps"] = json!(fps);
+        params["comp_duration"] = json!(duration);
     }
     if let Some(p) = parent {
         params["parent"] = json!(p);
@@ -275,6 +386,11 @@ fn finish_import(cx: &mut PanelContext<'_>, job: &decoder::ImportJob, mut probed
     verify::report(cx, tr("Import File"), probed);
 }
 
+/// The extensions of what File > Import takes beside pictures, films and sounds.
+pub fn other_extensions() -> impl Iterator<Item = &'static str> {
+    bae_import::other_extensions().chain([bae_interop_ae::AEP_EXTENSION, "svg"])
+}
+
 /// Where File > Import puts the items: the folder selected in the Project
 /// panel, else the default (the assets folder).
 fn import_folder(cx: &PanelContext<'_>, session: &SharedSession) -> Option<PrimPath> {
@@ -291,6 +407,21 @@ fn import_folder(cx: &PanelContext<'_>, session: &SharedSession) -> Option<PrimP
         }
         _ => None,
     }
+}
+
+/// Choosing a recent file is the same import into the selected folder. Keep
+/// missing paths in the list (a removable volume may come back).
+pub(crate) fn import_recent(cx: &mut PanelContext<'_>, session: &SharedSession, path: &Path) {
+    if !path.is_file() {
+        crate::dialogs::alert(
+            cx,
+            tr("Import Recent Footage"),
+            format!("{}\n{}", tr("File not found."), path.display()),
+        );
+        return;
+    }
+    let folder = import_folder(cx, session);
+    import_paths(cx, &[path.to_owned()], folder);
 }
 
 /// The open panel of File > Import > File.
@@ -313,15 +444,19 @@ pub(crate) fn import_file(cx: &mut PanelContext<'_>, session: &SharedSession) {
 /// Import File panel, then a composition matching the first file, with the
 /// files as its layers, opens.
 pub(crate) fn new_comp_from_footage(cx: &mut PanelContext<'_>, session: &SharedSession) {
-    let before = query::comps(cx.stage);
     if choose_import(cx, &request(), None, true) {
-        session.lock().expect(crate::session::Pending::NewComps {
-            before,
-            queue: false,
-        });
-        cx.open_panel("timeline");
-        cx.open_panel("composition");
+        open_imported_comp(cx, session);
     }
+}
+
+// The queued import has not run yet. Only open a comp created by that request.
+pub(crate) fn open_imported_comp(cx: &mut PanelContext<'_>, session: &SharedSession) {
+    session.lock().expect(crate::session::Pending::NewComps {
+        before: query::comps(cx.stage),
+        queue: false,
+    });
+    cx.open_panel("timeline");
+    cx.open_panel("composition");
 }
 
 /// The open panel, then the chosen files come in; `create_comp` makes a
@@ -344,17 +479,37 @@ fn choose_import(
         &selection.paths,
         folder,
         None,
-        if !selection.sequences {
-            SequenceMode::Single
-        } else if selection.alphabetical {
-            SequenceMode::Alphabetical
-        } else {
-            SequenceMode::Sequence
-        },
+        chosen_mode(&selection),
         create_comp || selection.create_comp,
         selection.photoshop_kind,
     );
     true
+}
+
+/// How the panel's check boxes say the chosen pictures are read.
+fn chosen_mode(selection: &ImportSelection) -> SequenceMode {
+    if !selection.sequences {
+        SequenceMode::Single
+    } else if selection.alphabetical {
+        SequenceMode::Alphabetical
+    } else {
+        SequenceMode::Sequence
+    }
+}
+
+/// One file for an item that is there already, and how it is read: a numbered
+/// picture as its sequence or alone, as File > Import asks it (AE).
+fn choose_one(cx: &PanelContext<'_>, title: String) -> Option<(PathBuf, SequenceMode)> {
+    let request = OpenRequest {
+        title,
+        filters: Vec::new(),
+        multiple: false,
+        folders: false,
+    };
+    let picker = cx.resources.get::<SharedFilePicker>()?;
+    let selection = picker.0.import(&request);
+    let mode = chosen_mode(&selection);
+    Some((selection.paths.into_iter().next()?, mode))
 }
 
 /// The footage item File > Replace Footage acts on: the one selected in the
@@ -430,7 +585,7 @@ fn apply_reloads(cx: &mut PanelContext<'_>, items: Vec<bae_motion::ReloadItem>, 
     for r in &items {
         auto_reload::invalidate(cx.resources, &r.file.path);
     }
-    let mut params = json!({ "items": items });
+    let mut params = args!({ "items": items });
     if by_itself {
         params[bae_model::BY_ITSELF] = json!(true);
     }
@@ -451,7 +606,7 @@ pub(crate) fn reload_footage(cx: &mut PanelContext<'_>, session: &SharedSession)
         let Some(path) = footage_file(cx.stage, &item) else {
             continue;
         };
-        if is_photoshop(&path) {
+        if is_photoshop(&path) || is_vector(&path) {
             layered.push(item);
             continue;
         }
@@ -464,6 +619,7 @@ pub(crate) fn reload_footage(cx: &mut PanelContext<'_>, session: &SharedSession)
             model_pictures: crate::model_layers::pictures(&view),
             ..defaults.clone()
         };
+        bae_media::MediaFormats::retry_readers(&path);
         let mut probed = probe_selected(&[path], &defaults, sequence);
         if let Some(file) = probed.files.pop() {
             reloads.push(bae_motion::ReloadItem { item, file });
@@ -567,22 +723,13 @@ pub(crate) fn set_proxy_file(cx: &mut PanelContext<'_>, session: &SharedSession)
         why::say(cx, ids::SET_PROXY_FILE, why::NO_FOOTAGE);
         return;
     }
-    let request = OpenRequest {
-        title: tr("Set Proxy File").to_owned(),
-        filters: Vec::new(),
-        multiple: false,
-        folders: false,
-    };
-    let Some(path) = SharedFilePicker::open(cx.resources, &request)
-        .into_iter()
-        .next()
-    else {
+    let Some((path, mode)) = choose_one(cx, tr("Set Proxy File").to_owned()) else {
         return;
     };
     let defaults = ImportDefaults::of(&crate::prefs::current(cx.resources));
-    let mut probed = probe(&[path], &defaults);
+    let mut probed = probe_selected(&[path], &defaults, mode);
     if let Some(file) = probed.files.pop() {
-        cx.invoke_with("item.set_proxy", json!({"items": items, "file": file}));
+        cx.invoke_with("item.set_proxy", args!({"items": items, "file": file}));
     }
     verify::report(cx, tr("Set Proxy File"), probed);
 }
@@ -635,7 +782,7 @@ pub(crate) fn import_rendered(
         match replace {
             Some(item) => cx.invoke_with(
                 "item.import_replace_usage",
-                json!({ "file": file, "item": item }),
+                args!({ "file": file, "item": item }),
             ),
             None => cx.invoke_with("item.import", json!({ "files": [file] })),
         }
@@ -656,22 +803,14 @@ pub(crate) fn choose_replacement(cx: &mut PanelContext<'_>, item: PrimPath) {
     // Which file is asked for, of several that are missing.
     let name = cx.stage.prim(&item).map(|v| query::display_name(&v));
     let title = tr("Replace Footage File");
-    let request = OpenRequest {
-        title: name.map_or_else(|| title.to_owned(), |name| format!("{title} ({name})")),
-        filters: Vec::new(),
-        multiple: false,
-        folders: false,
-    };
-    let Some(path) = SharedFilePicker::open(cx.resources, &request)
-        .into_iter()
-        .next()
-    else {
+    let title = name.map_or_else(|| title.to_owned(), |name| format!("{title} ({name})"));
+    let Some((path, mode)) = choose_one(cx, title) else {
         return;
     };
-    if locate::start(cx, &item, &path) {
+    if locate::start(cx, &item, &path, mode) {
         return;
     }
-    replace_individual(cx, item, path, None);
+    replace_individual(cx, item, path, mode, None);
 }
 
 /// Another file for `item`, in one undo step with the rest of `group`.
@@ -679,19 +818,28 @@ fn replace_individual(
     cx: &mut PanelContext<'_>,
     item: PrimPath,
     path: PathBuf,
+    sequence: SequenceMode,
     group: Option<bae_model::UndoGroup>,
 ) {
     let defaults = ImportDefaults::of(&crate::prefs::current(cx.resources));
     if queue_psd_replace(cx, &path, &item, &defaults) {
         return;
     }
-    let mut probed = probe(&[path], &defaults);
-    if let Some(file) = probed.files.pop() {
+    let mut probed = probe_selected(&[path], &defaults, sequence);
+    if let Some(mut file) = probed.files.pop() {
+        if let Some(view) = cx.stage.prim(&item)
+            && !bae_import::become_layer(&view, &mut file, &probed)
+        {
+            let why = tr("Matching layer could not be identified.");
+            let text = format!("{}\n{why}", file.path);
+            crate::dialogs::file_error(cx, tr("Replace Footage File"), text);
+            return;
+        }
         auto_reload::invalidate(cx.resources, &file.path);
         let keep = crate::prefs::current(cx.resources)
             .str("import.footage_interpretation_on_replace")
             == "remember";
-        let mut params = json!({ "item": item, "file": file, "keep_interpretation": keep });
+        let mut params = args!({ "item": item, "file": file, "keep_interpretation": keep });
         if let Some(group) = group {
             params[bae_model::UNDO_GROUP] = json!(group);
         }
@@ -773,24 +921,56 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "This media requires the optional FFmpeg decoder component.",
         "素材需要安装可选的 FFmpeg 解码组件。",
     ),
+    ("Decoder Needed", "需要解码组件"),
     (
-        "Some files require the optional FFmpeg decoder component.",
-        "部分素材需要安装可选的 FFmpeg 解码组件。",
+        "This computer has no decoder for these files:",
+        "这台电脑缺少解码器，下面的文件还读不出来：",
     ),
-    ("Download decoder component", "下载解码组件"),
-    ("Downloading the decoder component…", "正在下载解码组件…"),
+    ("and {n} more", "还有 {n} 个"),
     (
-        "Download the Windows x64 LGPL shared build from BtbN (82 MB). BAE will retry the import automatically.",
-        "从 BtbN 下载 Windows x64 LGPL 动态库（82 MB）。安装后 BAE 会自动重试导入。",
-    ),
-    (
-        "BAE could not install the decoder. Check the network or install it offline.",
-        "解码组件安装失败。请检查网络或离线安装。",
+        "Download the Decoder ({size} MB)",
+        "下载解码组件（{size} MB）",
     ),
     (
-        "For offline installation, place the FFmpeg 8.1 shared libraries in this folder, then retry.",
-        "离线安装时，请将 FFmpeg 8.1 动态库放入下方目录，再点“重试”。",
+        "Free: FFmpeg, from the FFmpeg-Builds project on GitHub. The files appear by themselves when it is there.",
+        "免费。这是 FFmpeg-Builds 编译的 FFmpeg，从 GitHub 下载。装好以后画面自己出来，不用重开工程。",
     ),
+    (
+        "Downloading: {have} of {total} MB",
+        "正在下载：{have} / {total} MB",
+    ),
+    ("Installing…", "正在安装…"),
+    ("Stop the Download", "停止下载"),
+    ("Continue in Background", "在后台继续"),
+    ("Not Now", "以后再说"),
+    (
+        "That did not work. Try again: a download goes on where it stopped.",
+        "没有成功。可以再试一次，下载会从断开的地方接着来。",
+    ),
+    (
+        "For H.265 alone, the “HEVC Video Extensions” from the Microsoft Store work too.",
+        "只缺 H.265 的话，也可以在微软商店里装“HEVC 视频扩展”。",
+    ),
+    (
+        "Without internet: put these four files of FFmpeg 8.1 into the folder below, then click Retry. {files}",
+        "没有网络时：把 FFmpeg 8.1 的这四个文件放进下面的文件夹，再点“重试”：{files}",
+    ),
+    (
+        "Download the decoder ZIP from rimlight.studio",
+        "从官网下载解码器压缩包",
+    ),
+    ("The decoder is installed.", "解码组件装好了。"),
+    (
+        "The decoder is downloading. You can go on working.",
+        "解码组件在后台下载，可以接着做别的。",
+    ),
+    #[cfg(target_os = "linux")]
+    (
+        "Download the decoder archive from rimlight.studio",
+        "从 rimlight.studio 下载解码包",
+    ),
+    #[cfg(target_os = "linux")]
+    ("Choose downloaded file…", "选择下载好的文件…"),
     ("Retry", "重试"),
     ("Skip unavailable files", "跳过无法读取的文件"),
     ("Relink Assets", "批量重新链接素材"),
@@ -812,6 +992,16 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Import As:", "导入为："),
     ("Create Composition", "创建合成"),
     ("Render Queue Complete", "渲染队列已完成"),
+    ("Import SVG", "导入 SVG"),
+    ("Invalid or unsupported SVG.", "SVG 文件无效或不支持。"),
+    (
+        "SVG is too large or deeply nested.",
+        "SVG 文件过大或嵌套过深。",
+    ),
+    (
+        "Skipped SVG elements or attributes",
+        "已跳过的 SVG 元素或属性",
+    ),
     ("Import File", "导入文件"),
     ("After Effects Project...", "After Effects 项目..."),
     ("Import Multiple Files", "导入多个文件"),
@@ -840,7 +1030,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
 
 /// Registers this module's Chinese strings (`MotionUiModule::build`).
 pub(crate) fn register(app: &mut bae_app::AppBuilder) {
-    bae_ui::i18n::register(ZH);
+    bae_ui::i18n::register_table!(ZH);
+    bae_ui::i18n::register_table!(bae_import::ZH);
     bae_ui::i18n::register(crate::artwork::follow::ZH);
     app.insert_resource(Arc::new(crate::artwork::follow::Followers::default()));
     bae_ui::i18n::register(bae_import::ZH);
@@ -851,6 +1042,11 @@ pub(crate) fn register(app: &mut bae_app::AppBuilder) {
         "bae.media/import-formats",
         Arc::new(verify::FormatWarmUp),
     );
+}
+
+#[test]
+fn svg_available_for_shape_import() {
+    assert!(other_extensions().any(|e| e == "svg"));
 }
 
 #[cfg(all(test, windows))]
@@ -864,10 +1060,10 @@ mod tests {
         let result = probe(&[path], &ImportDefaults::default());
         if bae_media::component::installed() {
             assert_eq!(result.files.len(), 1);
-            assert!(!result.needs_decoder);
+            assert!(result.need_decoder.is_empty());
             return;
         }
-        assert!(result.needs_decoder);
+        assert_eq!(result.need_decoder, ["h264-422-10.mp4"]);
         let message = bae_media::MediaError::UnsupportedH264422TenBit.to_string();
         assert!(result.files.is_empty());
         assert_eq!(
@@ -876,6 +1072,7 @@ mod tests {
         );
         assert!(crate::render_queue::ZH.iter().any(|(en, zh)| *en == message
             && zh.contains("H.264 4:2:2 10 位")
+            && zh.contains("下载解码组件")
             && zh.contains("ProRes")));
     }
 }

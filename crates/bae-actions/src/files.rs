@@ -35,6 +35,27 @@ pub struct SaveRequest {
     pub file_name: String,
 }
 
+impl SaveRequest {
+    /// The chosen `path`, with the first of the offered extensions if it has none of them. The
+    /// panels of macOS and Windows add it themselves, a Linux desktop's and Android's do not.
+    #[must_use]
+    pub fn with_extension(&self, path: PathBuf) -> PathBuf {
+        let offered = || self.filters.iter().flat_map(|(_, extensions)| extensions);
+        let has = path.extension().and_then(|has| has.to_str());
+        let fits = |e: &String| e == "*" || has.is_some_and(|has| has.eq_ignore_ascii_case(e));
+        match offered().next() {
+            Some(first) if !offered().any(fits) => {
+                // (`Path::with_extension` would take the ".2" of "take 1.2" for one.)
+                let mut path = path.into_os_string();
+                path.push(".");
+                path.push(first);
+                path.into()
+            }
+            _ => path,
+        }
+    }
+}
+
 /// Files and footage options confirmed together in the import panel.
 pub struct ImportSelection {
     pub paths: Vec<PathBuf>,
@@ -53,6 +74,9 @@ pub trait FilePicker: Send + Sync {
     /// The chosen files (and folders, when allowed); empty when cancelled.
     fn open(&self, request: &OpenRequest) -> Vec<PathBuf>;
 
+    /// Footage files, with how they are read. Not `multiple`: one file for
+    /// an item that is there already (Replace Footage), so only the options
+    /// for a picture's sequence are offered.
     fn import(&self, request: &OpenRequest) -> ImportSelection {
         ImportSelection {
             paths: self.open(request),
@@ -61,6 +85,19 @@ pub trait FilePicker: Send + Sync {
             create_comp: false,
             photoshop_kind: Default::default(),
         }
+    }
+
+    /// Render Queue > Output To. The path chosen in the save panel and,
+    /// when enabled, the name of a single folder under that path's parent.
+    /// The save panel's overwrite prompt covers only the original path.
+    fn save_output(
+        &self,
+        request: &SaveRequest,
+        folder: &str,
+        checked: bool,
+    ) -> Option<(PathBuf, Option<String>)> {
+        self.save(request)
+            .map(|path| (path, checked.then(|| folder.to_owned())))
     }
 
     /// A native save panel: the chosen path, `None` when cancelled (or when
@@ -76,6 +113,7 @@ pub trait FilePicker: Send + Sync {
 pub struct ProjectFile(
     Arc<std::sync::Mutex<Option<PathBuf>>>,
     Arc<std::sync::atomic::AtomicBool>,
+    Arc<std::sync::Mutex<Option<PathBuf>>>,
 );
 
 impl ProjectFile {
@@ -94,6 +132,18 @@ impl ProjectFile {
 
     pub fn set(&self, path: Option<PathBuf>) {
         *self.0.lock().unwrap() = path;
+        *self.2.lock().unwrap() = None;
+    }
+
+    /// What the project is called: its file, or the name alone of one that has
+    /// none and yet a name (one of an older After Effects, "Film (converted).aep").
+    pub fn named(&self) -> Option<PathBuf> {
+        self.get().or_else(|| self.2.lock().unwrap().clone())
+    }
+
+    /// The name of a project without a file ([`Self::named`]), after [`Self::set`].
+    pub fn set_name(&self, name: Option<PathBuf>) {
+        *self.2.lock().unwrap() = name;
     }
 }
 
@@ -124,5 +174,28 @@ impl SharedFilePicker {
 impl std::fmt::Debug for SharedFilePicker {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("SharedFilePicker")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_file_has_one_of_the_offered_extensions() {
+        let named = |extensions: &[&str], name: &str| {
+            let filter = |e: &&str| (String::new(), vec![(*e).to_owned()]);
+            let request = SaveRequest {
+                filters: extensions.iter().map(filter).collect(),
+                ..Default::default()
+            };
+            request.with_extension(name.into())
+        };
+        let movies = ["mov", "mp4"];
+        assert_eq!(named(&movies, "film"), PathBuf::from("film.mov"));
+        assert_eq!(named(&movies, "take 1.2"), PathBuf::from("take 1.2.mov"));
+        assert_eq!(named(&movies, "film.MP4"), PathBuf::from("film.MP4"));
+        assert_eq!(named(&["*"], "film"), PathBuf::from("film"));
+        assert_eq!(named(&[], "film"), PathBuf::from("film"));
     }
 }

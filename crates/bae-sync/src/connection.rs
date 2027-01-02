@@ -83,47 +83,14 @@ pub enum Target {
 
 impl std::fmt::Debug for Target {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Target::Folder(path) => f.debug_tuple("Folder").field(path).finish(),
+        // A panic report must never reveal an address, share path, query,
+        // invitation or credential.
+        f.write_str(match self {
+            Self::Folder(_) => "Folder(..)",
             #[cfg(feature = "hub")]
-            Target::Hub { url, token } => f
-                .debug_struct("Hub")
-                // Never print the secret, also not the `?token=` form.
-                .field("url", &redact_token(url))
-                .field("token", &token.as_ref().map(|_| "…"))
-                .finish(),
-        }
+            Self::Hub { .. } => "Hub(..)",
+        })
     }
-}
-
-/// `url` with the value of a `token` query parameter (the hub's alternative to
-/// the header) replaced by `…`.
-#[cfg(feature = "hub")]
-fn redact_token(url: &str) -> std::borrow::Cow<'_, str> {
-    let Some((base, rest)) = url.split_once('?') else {
-        return url.into();
-    };
-    let (query, fragment) = match rest.split_once('#') {
-        Some((q, f)) => (q, Some(f)),
-        None => (rest, None),
-    };
-    let is_token = |pair: &str| {
-        let key = pair.split_once('=').map_or(pair, |(k, _)| k);
-        key.eq_ignore_ascii_case("token")
-    };
-    if !query.split('&').any(is_token) {
-        return url.into();
-    }
-    let query: Vec<&str> = query
-        .split('&')
-        .map(|pair| if is_token(pair) { "token=…" } else { pair })
-        .collect();
-    let mut out = format!("{base}?{}", query.join("&"));
-    if let Some(f) = fragment {
-        out.push('#');
-        out.push_str(f);
-    }
-    out.into()
 }
 
 impl Target {
@@ -180,7 +147,7 @@ impl Default for Backoff {
     fn default() -> Self {
         Backoff {
             first: Duration::from_millis(500),
-            max: Duration::from_secs(30),
+            max: Duration::from_secs(8),
             jitter: 0.25,
             stable_after: Duration::from_secs(10),
             failed_retry: Some(Duration::from_secs(60)),
@@ -196,6 +163,12 @@ impl Backoff {
         self.first.saturating_mul(factor).min(self.max)
     }
 }
+
+/// The application supplies this for pinned invitations. It owns the
+/// platform TLS session and chooses an approved address on each attempt.
+#[cfg(feature = "hub")]
+pub type HubDialer =
+    Arc<dyn Fn(Option<&str>, HubLimits) -> Result<HubTransport, SyncError> + Send + Sync>;
 
 /// Settings of a [`Connection`]. Start from [`ConnectionConfig::new`].
 #[derive(Clone)]
@@ -244,6 +217,9 @@ pub struct ConnectionConfig {
     /// Hubs: timeout of each connect step (TCP connect, handshake).
     #[cfg(feature = "hub")]
     pub hub_timeout: Duration,
+    /// Never fall back to an unpinned socket if this is set.
+    #[cfg(feature = "hub")]
+    pub hub_dialer: Option<HubDialer>,
     /// Hubs: message size, write-buffer and stall limits of the link
     /// ([`HubLimits::default`]: 256 MiB messages both ways; a hub that says
     /// in the handshake it takes less is sent at most that,
@@ -274,6 +250,8 @@ impl ConnectionConfig {
             unresponsive_after: Duration::from_secs(10),
             #[cfg(feature = "hub")]
             hub_timeout: Duration::from_secs(10),
+            #[cfg(feature = "hub")]
+            hub_dialer: None,
             #[cfg(feature = "hub")]
             hub_limits: HubLimits::default(),
             #[cfg(feature = "hub")]
@@ -498,6 +476,7 @@ impl Drop for Releasing {
 
 /// What a connect worker needs (everything but the target).
 struct Worker {
+    resume: crate::dir::Resume,
     client: ClientId,
     folder: DirConfig,
     /// Shared folders: join read-only when our lock file is denied, even if
@@ -507,6 +486,8 @@ struct Worker {
     io_tick: Option<Duration>,
     #[cfg(feature = "hub")]
     hub_timeout: Duration,
+    #[cfg(feature = "hub")]
+    hub_dialer: Option<HubDialer>,
     #[cfg(feature = "hub")]
     hub_limits: HubLimits,
     #[cfg(feature = "hub")]
@@ -640,7 +621,7 @@ impl Worker {
                 // there either; otherwise it was the lock file (one being
                 // deleted), and a later attempt gets it. Unless it was
                 // denied a few times in a row already: then it stays so.
-                let (dir, access) = match open_folder(path, &client, &self.folder) {
+                let (mut dir, access) = match open_folder(path, &client, &self.folder) {
                     Ok(dir) => (dir, Access::Write),
                     Err(e) => {
                         let denied =
@@ -655,6 +636,7 @@ impl Worker {
                         (dir, Access::Read)
                     }
                 };
+                dir.resume_from(self.resume.clone());
                 let tick = self.io_tick.unwrap_or(FOLDER_TICK);
                 let has_updates = dir.has_updates();
                 Ok(Link {
@@ -671,14 +653,21 @@ impl Worker {
             }
             #[cfg(feature = "hub")]
             Target::Hub { url, token } => {
-                let mut hub = HubTransport::connect_with(
-                    url,
-                    token.as_deref(),
-                    self.hub_timeout,
-                    self.hub_limits,
-                )?;
+                let mut hub = if let Some(dial) = &self.hub_dialer {
+                    dial(token.as_deref(), self.hub_limits)?
+                } else {
+                    HubTransport::connect_with(
+                        url,
+                        token.as_deref(),
+                        self.hub_timeout,
+                        self.hub_limits,
+                    )?
+                };
                 hub.set_idle_timeout(self.hub_idle_timeout);
                 let mut access = hub.access();
+                if access == Access::Unknown && self.hub_dialer.is_some() {
+                    return Err(SyncError::Hub("missing project access".into()));
+                }
                 if access == Access::Unknown {
                     // A hub that does not say in the handshake (bae-hub
                     // 0.0.1): ask its status endpoint, still on this thread.
@@ -687,7 +676,7 @@ impl Worker {
                 let tick = self.io_tick.unwrap_or(HUB_TICK);
                 Ok(Link {
                     transport: ThreadedTransport::try_spawn(hub, tick, wake)
-                        .map_err(SyncError::io(std::path::Path::new(url)))?,
+                        .map_err(SyncError::io(std::path::Path::new("hub")))?,
                     access,
                     has_updates: false,
                     _releasing: Releasing(None),
@@ -844,6 +833,7 @@ impl Alarm {
 /// Remote changes are imported with `Stage::import_updates` and never enter
 /// an undo stack (spec §1).
 pub struct Connection {
+    resume: crate::dir::Resume,
     target: Target,
     config: ConnectionConfig,
     session: SyncSession,
@@ -914,7 +904,7 @@ impl std::fmt::Debug for Connection {
         f.debug_struct("Connection")
             .field("target", &self.target)
             .field("client", &self.config.client)
-            .field("status", &self.status())
+            .field("online", &self.is_online())
             .finish_non_exhaustive()
     }
 }
@@ -929,12 +919,14 @@ impl Connection {
         session_config.client = config.client.clone();
         let send_data = session_config.send_data;
         let mut session = SyncSession::new(session_config);
+        session.export_in_background(config.wake.clone());
         if let Some(p) = config.presence.clone() {
             session.set_presence(p);
         }
         let alarm = Alarm::spawn(config.wake.clone());
         let rng = RandomState::new().hash_one(config.client.as_str()) | 1;
         let mut c = Connection {
+            resume: Default::default(),
             target,
             config,
             session,
@@ -1044,6 +1036,17 @@ impl Connection {
         &self.link_notes
     }
 
+    /// Folder links do not exchange periodic Hello messages. After retrying
+    /// a failed append, only clear its warning once the worker has finished
+    /// writing and we have seen the notes it published before draining.
+    pub fn folder_writes_finished(&self) -> bool {
+        matches!(self.target, Target::Folder(_))
+            && self.access == Access::Write
+            && !self.unsynced
+            && matches!(&self.phase, Phase::Linked { transport, since: Some(_), .. }
+                if transport.backlog() == 0 && transport.notes_seq() == self.notes_seen)
+    }
+
     /// Copy the current link's notes if they changed.
     fn take_notes(&mut self) {
         let fresh = match &self.phase {
@@ -1071,6 +1074,13 @@ impl Connection {
     /// deleted branch listed either.
     fn show_notes(&mut self, held: &BTreeSet<DocKey>) {
         let shown = LinkNotes {
+            missing_logs: self
+                .raw_notes
+                .missing_logs
+                .iter()
+                .filter(|(doc, _, _)| held.contains(doc))
+                .cloned()
+                .collect(),
             last_error: self.raw_notes.last_error.clone(),
             not_written: (self.raw_notes.not_written.iter())
                 .filter(|(doc, _)| held.contains(doc))
@@ -1207,7 +1217,7 @@ impl Connection {
                         *since = Some(now);
                     }
                     if o.received >= self.session.config().max_messages_per_pump
-                        || self.session.pending_snapshot_requests() > 0
+                        || self.session.snapshot_needs_pump()
                         || self.session.is_importing()
                     {
                         // More may be waiting (messages, or snapshot requests
@@ -1249,12 +1259,12 @@ impl Connection {
             .connecting_since()
             .is_some_and(|t| now.saturating_duration_since(t) >= self.unresponsive_after());
         let unsynced = self.session.unsynced(docs);
-        // Branch documents a remote too old for them never gets: no pump
-        // sends them, so they are not held back (an alarm for them would
-        // wake the app every `min_send_interval` for nothing), but their
-        // edits are unsynced.
+        // Withheld branches and rejected updates stay unsynced. Neither
+        // can make progress on a timer alone, but other documents still can.
         let withheld = self.session.withholds_branches();
-        self.held_back = unsynced.iter().any(|d| !(withheld && d.is_branch()));
+        self.held_back = unsynced
+            .iter()
+            .any(|d| !(withheld && d.is_branch() || self.session.update_blocked(docs, d)));
         self.branches_withheld = withheld && held.iter().any(DocKey::is_branch);
         self.unsynced = stuck || !unsynced.is_empty() || !self.not_written(docs).is_empty();
         let (changed, presence) = self.refresh(out.presence_changed);
@@ -1507,12 +1517,15 @@ impl Connection {
         folder.rejoin |= self.rejoin;
         folder.first &= !self.rejoin;
         let worker = Worker {
+            resume: self.resume.clone(),
             client: self.config.client.clone(),
             folder,
             read_only_if_denied: self.lock_denied >= LOCK_DENIED_ATTEMPTS,
             io_tick: self.config.io_tick,
             #[cfg(feature = "hub")]
             hub_timeout: self.config.hub_timeout,
+            #[cfg(feature = "hub")]
+            hub_dialer: self.config.hub_dialer.clone(),
             #[cfg(feature = "hub")]
             hub_limits: self.config.hub_limits,
             #[cfg(feature = "hub")]
@@ -1939,6 +1952,7 @@ fn classify(e: &SyncError) -> Option<Failure> {
 struct Collect {
     msgs: Vec<Collected>,
     max_message: Option<usize>,
+    max_update: Option<usize>,
 }
 
 #[derive(Debug)]
@@ -1953,6 +1967,7 @@ impl Collect {
         Collect {
             msgs: Vec::new(),
             max_message: link.max_message_size(),
+            max_update: link.max_update_size(),
         }
     }
 }
@@ -1979,6 +1994,10 @@ impl Transport for Collect {
 
     fn max_message_size(&self) -> Option<usize> {
         self.max_message
+    }
+
+    fn max_update_size(&self) -> Option<usize> {
+        self.max_update
     }
 }
 
@@ -2647,11 +2666,10 @@ mod tests {
             &mut c,
             ThreadedTransport::spawn(link, Duration::from_millis(1), || {}),
         );
-        wait_for("online", || {
+        wait_for("an upload held back by flow control", || {
             c.pump(&mut docs);
-            c.is_online()
+            c.is_online() && c.session.stats().held_back > 0
         });
-        assert!(c.session.stats().held_back > 0, "{:?}", c.session.stats());
         let mut closing = c.close(&mut docs);
         assert!(closing.unsynced().is_empty(), "{:?}", closing.unsynced());
         let result = closing
@@ -2725,10 +2743,10 @@ mod tests {
             ThreadedTransport::spawn(link, Duration::from_millis(1), || {}),
         );
         let mut errors = Vec::new();
-        wait_for("a to be sent", || {
+        wait_for("a to be sent and b to be rejected", || {
             let out = c.pump(&mut docs);
             errors.extend(out.errors);
-            took.lock().unwrap().contains(&"a".to_owned())
+            !errors.is_empty() && took.lock().unwrap().contains(&"a".to_owned())
         });
         for _ in 0..5 {
             errors.extend(c.pump(&mut docs).errors);
@@ -2958,8 +2976,10 @@ mod tests {
             c.is_online()
         });
         edit(&mut docs, &DocKey::sublayer(&SublayerId::root()), 1);
-        c.pump(&mut docs);
-        assert!(c.session.unsynced(&docs).is_empty(), "handed to the link");
+        wait_for("the edit to reach the stuck link", || {
+            c.pump(&mut docs);
+            c.session.unsynced(&docs).is_empty()
+        });
         wait_for("unsynced", || {
             c.pump(&mut docs);
             c.status().unsynced
@@ -3458,7 +3478,8 @@ mod tests {
             .expect("the requests arrived");
         c.pump(&mut docs);
         assert_eq!(c.session.stats().messages_received, 6);
-        assert_eq!(c.session.pending_snapshot_requests(), 3);
+        // Both requests tried on this pump wait for their first export.
+        assert_eq!(c.session.pending_snapshot_requests(), names.len());
 
         let mut closing = c.close(&mut docs);
         let result = closing
@@ -3479,7 +3500,7 @@ mod tests {
     fn backoff_doubles_up_to_the_cap() {
         let b = Backoff::default();
         let d: Vec<u128> = (0..9).map(|n| b.delay(n).as_millis()).collect();
-        assert_eq!(d, [500, 1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000]);
+        assert_eq!(d, [500, 1000, 2000, 4000, 8000, 8000, 8000, 8000, 8000]);
         assert_eq!(b.delay(u32::MAX), b.max);
     }
 
@@ -3646,46 +3667,25 @@ mod tests {
     }
 
     #[test]
-    fn the_token_is_not_printed() {
-        let t = Target::Folder(PathBuf::from("x"));
-        assert!(format!("{t:?}").contains('x'));
+    fn connection_debug_output_has_no_address_or_token() {
+        let folder = Target::Folder(PathBuf::from("private-share"));
+        assert!(!format!("{folder:?}").contains("private-share"));
         #[cfg(feature = "hub")]
         {
-            let t = Target::Hub {
-                url: "ws://nas/projects/a".into(),
-                token: Some("very-secret-token".into()),
+            let hub = Target::Hub {
+                url: "ws://private-host/projects/a?token=private-query#private-invite".into(),
+                token: Some("private-token".into()),
             };
-            assert!(!format!("{t:?}").contains("very-secret"));
-            // The query parameter form (spec 3.1), also in a connection.
-            for url in [
-                "ws://nas/projects/a?token=very-secret-token",
-                "ws://nas/projects/a?x=1&TOKEN=very-secret-token#top",
-                "ws://nas/projects/a?token",
-            ] {
-                let t = Target::Hub {
-                    url: url.into(),
-                    token: None,
-                };
-                let shown = format!("{t:?}");
-                assert!(!shown.contains("very-secret"), "{shown}");
-                assert!(shown.contains("token=…"), "{shown}");
-            }
-            assert!(
-                format!("{:?}", redact_token("ws://nas/projects/a?x=1&y=2#f"))
-                    .contains("x=1&y=2#f")
-            );
+            assert!(!format!("{hub:?}").contains("private"));
             let c = Connection::start(
                 Target::Hub {
-                    url: "ws://127.0.0.1:9/projects/a?token=very-secret-token&x=1".into(),
+                    url: "ws://127.0.0.1:9/projects/a?token=private-token&x=1".into(),
                     token: None,
                 },
                 ConnectionConfig::new(ClientId::new("u").unwrap(), quiet()),
             );
             let shown = format!("{c:?}");
-            assert!(
-                !shown.contains("very-secret") && shown.contains("x=1"),
-                "{shown}"
-            );
+            assert!(!shown.contains("private") && !shown.contains("127.0.0.1"));
         }
     }
 

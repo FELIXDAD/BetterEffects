@@ -1,11 +1,13 @@
 //! Font files the system does not list. On Windows a font that was only copied into the folder of
 //! the user's fonts, and never registered, is unknown to DirectWrite; After Effects uses it all the
-//! same. The folders of [`FOLDERS`] are looked through on every system.
+//! same. The folders of [`FOLDERS`] are looked through on every system, and the fonts that plug-ins
+//! bring are used as if they were installed.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use bae_model::ColdSort;
 use fontique::{Collection, CollectionOptions, FamilyInfo, SourceCache, SourceKind};
 use rustc_hash::{FxHashMap, FxHashSet};
 use skrifa::{MetadataProvider, string::StringId};
@@ -18,6 +20,9 @@ pub const FOLDERS: &str = "BAE_FONTS";
 
 /// How deep the fonts can be in those folders.
 const DEEPEST: u32 = 8;
+
+/// The font files that plug-ins bring ([`super::set_plugged_fonts`]).
+pub(super) static PLUGGED: parking_lot::Mutex<Vec<PathBuf>> = parking_lot::Mutex::new(Vec::new());
 
 /// A scan of the system's fonts with the ones it does not list.
 pub(super) struct Whole {
@@ -58,6 +63,7 @@ fn files() -> Vec<PathBuf> {
             fonts_in(&folder, DEEPEST, &mut files);
         }
     }
+    files.extend(PLUGGED.lock().iter().cloned());
     let mut seen = FxHashSet::default();
     files.retain(|f| seen.insert(f.canonicalize().unwrap_or_else(|_| f.clone())));
     files
@@ -69,7 +75,7 @@ fn fonts_in(folder: &Path, deeper: u32, out: &mut Vec<PathBuf>) {
         return;
     };
     let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
-    paths.sort();
+    paths.cold_sort();
     for path in paths {
         let kind = path.extension().map(std::ffi::OsStr::to_ascii_lowercase);
         let font = kind.is_some_and(|k| ["ttf", "otf", "ttc", "otc"].iter().any(|f| k == *f));
@@ -149,7 +155,7 @@ fn read_all(paths: &[PathBuf]) -> Vec<File> {
         let done = threads.into_iter().filter_map(|t| t.join().ok());
         done.flatten().collect()
     });
-    files.sort_by_key(|(i, _)| *i);
+    files.cold_sort_by_key(|(i, _)| *i);
     files.into_iter().map(|(_, f)| f).collect()
 }
 

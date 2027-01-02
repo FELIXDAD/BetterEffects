@@ -3,6 +3,12 @@
 //! random edits.
 #![allow(dead_code)]
 
+#[cfg(feature = "standalone")]
+use bae_hub::probe;
+#[cfg(not(feature = "standalone"))]
+#[path = "../../src/probe.rs"]
+mod probe;
+
 use std::net::SocketAddr;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -305,6 +311,6 @@ pub fn fingerprint(stage: &Stage) -> String {
 }
 
 /// `GET path` on the hub.
-pub fn http_get(addr: SocketAddr, path: &str, token: Option<&str>) -> bae_hub::probe::Response {
-    bae_hub::probe::get(addr, path, token, Duration::from_secs(5)).expect("http")
+pub fn http_get(addr: SocketAddr, path: &str, token: Option<&str>) -> probe::Response {
+    probe::get(addr, path, token, Duration::from_secs(5)).expect("http")
 }

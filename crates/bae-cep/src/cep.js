@@ -94,6 +94,9 @@
       ascii_to_b64: function (ascii) {
         return window.btoa(ascii);
       },
+      b64_to_ascii: function (base64) {
+        return window.atob(base64);
+      },
     },
   };
   cep.fs = {
@@ -109,7 +112,12 @@
     ERR_NOT_DIRECTORY: 9,
     ERR_FILE_EXISTS: 10,
     readFile: function (path, encoding) {
-      return fs("readFile", { path: String(path), encoding: encoding });
+      // CEP consumes one UTF-8 signature. Node and Base64 read the original bytes.
+      var result = fs("readFile", { path: String(path), encoding: encoding });
+      if (result.err === 0 && encoding !== "Base64" && result.data.charCodeAt(0) === 0xfeff) {
+        result.data = result.data.slice(1);
+      }
+      return result;
     },
     writeFile: function (path, data, encoding) {
       return fs("writeFile", { path: String(path), data: String(data), encoding: encoding });
@@ -181,6 +189,7 @@
     ERR_UNKNOWN: 1,
     ERR_INVALID_PARAMS: 2,
     ERR_INVALID_URL: 201,
+    DEPRECATED_API: 202,
     openURLInDefaultBrowser: function (url) {
       return host("util/openURL", { url: String(url) });
     },
@@ -211,6 +220,10 @@
       p.queue.push([kind, data]);
     }
   };
+  // (node_more.js waits for it.)
+  window.__bae_cep.processClosed = function (pid, callback) {
+    listen(pid, "closed", callback);
+  };
   function listen(pid, kind, callback) {
     var p = program(pid);
     p[kind] = callback;
@@ -224,6 +237,7 @@
     return { err: 0 };
   }
   cep.process = {
+    ERR_EXCEED_MAX_NUM_PROCESS: 101,
     createProcess: function () {
       return host("process/create", { args: Array.prototype.map.call(arguments, String) });
     },

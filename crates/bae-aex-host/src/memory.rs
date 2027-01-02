@@ -4,7 +4,6 @@
 //! While a runner works on something its memory is looked at every [`EVERY`], by the
 //! thread that waits for it: what answers sooner is never looked at.
 
-use std::process::Child;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
@@ -77,6 +76,11 @@ fn short() -> bool {
     pressure(free, reserve) == Pressure::Critical || free.is_some_and(|free| free < reserve / 2)
 }
 
+/// [`short`], for who would start more processes.
+pub fn is_short() -> bool {
+    short()
+}
+
 /// Whether no other runner that works holds more than `pid`, which holds `bytes`.
 fn largest(working: &mut Vec<(u32, u64, Instant)>, pid: u32, bytes: u64, now: Instant) -> bool {
     // (One that is done is not looked at any more.)
@@ -97,7 +101,7 @@ pub(crate) struct Watch {
 impl Watch {
     /// What `runner` holds if that is too much: over [`too_much`], or the most of all
     /// that work, and over a quarter of the computer's, while that has none left.
-    pub(crate) fn look(&mut self, runner: &Child) -> Option<u64> {
+    pub(crate) fn look(&mut self, runner: &process::Helper) -> Option<u64> {
         let own = process::memory(runner)?;
         let now = Instant::now();
         let known = self

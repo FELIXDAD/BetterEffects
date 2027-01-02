@@ -629,6 +629,95 @@ fn roto_layer() -> (
     (h, layer, serde_json::from_value(fx).unwrap(), info)
 }
 
+/// A press where nothing can be drawn says why, at once and in the panel: a
+/// background stroke before any foreground, a locked layer, a time the layer
+/// does not show at.
+#[test]
+fn a_press_that_draws_nothing_says_why() {
+    let (mut h, layer, _, info) = roto_layer();
+    let other = h.comp_with_layers().1;
+    let comp = query::owning_comp(&h.stage, &other).unwrap();
+    let mut panel = LayerPanel::new(None);
+    let press = |h: &mut Harness, panel: &mut LayerPanel, modifiers: egui::Modifiers| {
+        let button = |pressed| Event::PointerButton {
+            pos: pos2(640.0, 300.0),
+            button: PointerButton::Primary,
+            pressed,
+            modifiers,
+        };
+        let moved = vec![Event::PointerMoved(pos2(640.0, 300.0))];
+        h.frame_mods("layer", panel, moved, modifiers);
+        let mut ids = Vec::new();
+        for pressed in [true, false] {
+            let r = h.frame_mods("layer", panel, vec![button(pressed)], modifiers);
+            ids.extend(r.invocations.into_iter().map(|i| i.id));
+        }
+        ids
+    };
+    // Another comp's layer, without a matte yet: Alt first.
+    h.session().lock().open_comp(&info.path);
+    h.session().lock().layer_panel = Some(other.clone());
+    let sent = press(&mut h, &mut panel, egui::Modifiers::ALT);
+    assert!(sent.is_empty(), "{sent:?}");
+    let why = panel.roto.refused().expect("no reason").to_owned();
+    assert!(why.starts_with("Mark foreground first"), "{why}");
+    // The panel shows that layer although its comp was not the active one, and
+    // pressing in it makes it so.
+    assert_eq!(h.session().lock().active_comp.as_ref(), Some(&comp));
+    let sent = press(&mut h, &mut panel, egui::Modifiers::NONE);
+    assert_eq!(sent, ["roto.stroke"]);
+    assert_eq!(panel.roto.refused(), None, "a stroke clears it");
+
+    h.session().lock().layer_panel = Some(layer.clone());
+    h.run(
+        "attr.set",
+        serde_json::json!({"path": layer, "attr": "locked", "value": {"type": "bool", "value": true}}),
+    );
+    let sent = press(&mut h, &mut panel, egui::Modifiers::NONE);
+    assert!(sent.is_empty(), "{sent:?}");
+    let why = panel.roto.refused().expect("no reason").to_owned();
+    assert!(why.contains("is locked"), "{why}");
+    h.stage.undo(&h.author).unwrap();
+
+    let out = Time(info.frame_duration().0 * 2);
+    h.run(
+        "layer.trim",
+        serde_json::json!({"layers": [layer], "out_point": out}),
+    );
+    let sent = press(&mut h, &mut panel, egui::Modifiers::NONE);
+    assert!(sent.is_empty(), "{sent:?}");
+    let why = panel.roto.refused().expect("no reason").to_owned();
+    assert!(why.contains("does not show at the current time"), "{why}");
+}
+
+/// A quick bent stroke whose press, way and release come together, as they do
+/// while a frame takes long: it is drawn, with its bend.
+#[test]
+fn a_quick_stroke_in_a_slow_frame_is_drawn_with_its_bend() {
+    let (h, ..) = roto_layer();
+    bae_ui::clicks::split_passes(&h.ctx);
+    let mut panel = LayerPanel::new(None);
+    let way = [(600., 300.), (640., 270.), (680., 300.), (640., 340.)].map(|(x, y)| pos2(x, y));
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    h.frame("layer", &mut panel, vec![Event::PointerMoved(way[0])]);
+    let mut events = vec![button(way[0], true)];
+    events.extend(way[1..].iter().map(|p| Event::PointerMoved(*p)));
+    events.push(button(way[3], false));
+    let mut strokes = Vec::new();
+    for _ in 0..5 {
+        let r = h.frame("layer", &mut panel, std::mem::take(&mut events));
+        strokes.extend(r.invocations.into_iter().filter(|i| i.id == "roto.stroke"));
+    }
+    assert_eq!(strokes.len(), 1, "{strokes:?}");
+    let points = strokes[0].params["points"].as_array().unwrap();
+    assert_eq!(points.len(), way.len(), "{points:?}");
+}
+
 fn write_matte(matte: &std::path::Path) {
     let file = std::fs::File::create(matte).unwrap();
     let mut encoder = png::Encoder::new(file, 16, 16);
@@ -668,14 +757,23 @@ fn roto_spans_roundtrip_with_undo_and_frozen_strokes_stay_locked() {
     let a = read(&h.stage);
     assert_eq!((a[0].start, a[0].base, a[0].end), (t(2), t(4), t(7)));
     assert!(a[0].reaches(t(6), t(7)) && !a[0].reaches(t(6), t(5)));
-    h.run("roto.stroke", stroke(10));
+    let mut quick = stroke(10);
+    quick["manual"] = json!(false);
+    quick["quick"] = json!(true);
+    h.run("roto.stroke", quick);
     let b = read(&h.stage);
     assert_eq!(b.len(), 2);
     assert_eq!(b[1].start, t(8));
     assert_eq!(b[1].base, t(10));
     assert!(!b[1].reaches(t(4), t(8)));
+    let segments = |stage: &Stage| {
+        let prim = stage.prim(&fx).unwrap();
+        bae_vision::segments(prim.value(&param_attr(STROKES))).to_vec()
+    };
+    let before = segments(&h.stage);
     h.run("roto.span", json!({"effect":fx,"base":t(4)}));
     assert_eq!(read(&h.stage), b[1..]);
+    assert_eq!(segments(&h.stage), before[2..]);
     h.stage.undo(&h.author).unwrap();
     assert_eq!(read(&h.stage), b);
     let mut split = stroke(3);
@@ -683,6 +781,22 @@ fn roto_spans_roundtrip_with_undo_and_frozen_strokes_stay_locked() {
     h.run("roto.stroke", split);
     assert_eq!(read(&h.stage).len(), 3);
     h.stage.undo(&h.author).unwrap();
+    assert_eq!(segments(&h.stage), before);
+    let correction = json!({
+        "layer":layer, "time":t(5), "points":[[81.,39.],[82.,44.]],
+        "radius":3., "background":true
+    });
+    h.run("roto.stroke", correction.clone());
+    let corrected = segments(&h.stage);
+    assert_eq!(corrected.len(), before.len() + 2);
+    assert!(
+        corrected[before.len()..]
+            .iter()
+            .all(|s| s[0] == t(5).0 as f64 && s[1] == -3.)
+    );
+    h.stage.undo(&h.author).unwrap();
+    assert_eq!(segments(&h.stage), before);
+    h.run("roto.stroke", correction);
     let dir = tempfile::tempdir().unwrap();
     let matte = dir.path().join("matte.png");
     write_matte(&matte);
@@ -694,11 +808,16 @@ fn roto_spans_roundtrip_with_undo_and_frozen_strokes_stay_locked() {
     Project::from_stage(h.stage).save_as(&path).unwrap();
     h.stage = Project::open(path).unwrap().stage;
     assert_eq!(read(&h.stage), b);
+    assert_eq!(segments(&h.stage), corrected);
     let prim = h.stage.prim(&fx).unwrap();
     assert_eq!(
         prim.value(&param_attr(STROKE_MODES)),
-        Some(&Value::FloatList(vec![0., 1., 1.]))
+        Some(&Value::FloatList(vec![3., 1., 2., 3., 3.]))
     );
+    for (mode, segment) in [1., 2.].into_iter().zip(&corrected[1..3]) {
+        assert!(bae_vision::carries_correction(mode, segment[1]));
+        assert_eq!(segment[1] as f32, 4.);
+    }
     assert!(
         prim.value(&param_attr(FROZEN))
             .and_then(Value::as_prim_ref)
@@ -1002,4 +1121,363 @@ fn roto_gpu_freeze_finishes_inclusive_range_and_keeps_the_seed() {
         prim.value("param:50002"),
         Some(&bae_model::Value::Bool(false))
     );
+}
+
+/// AE: the masks are drawn and their points moved in the Layer panel, on the layer
+/// it shows, selected or not, and where they are on the layer, however it is turned
+/// in its composition.
+#[test]
+fn masks_are_made_and_changed_in_the_layer_panel() {
+    use crate::tools::Tool;
+    let mut h = Harness::new();
+    h.resources.insert(crate::tools::SharedTools::default());
+    let (comp, solid, shape) = h.comp_with_layers();
+    h.run(
+        "attr.set",
+        serde_json::json!({"path": solid, "attr": "transform:rotation", "value": Value::Float(30.0)}),
+    );
+    {
+        let s = h.session();
+        let mut s = s.lock();
+        s.open_comp(&comp);
+        s.layer_panel = Some(solid.clone());
+        s.selected_layers = vec![shape.clone()];
+    }
+    let mut panel = LayerPanel::new(None);
+    h.frame("layer", &mut panel, Vec::new());
+    assert_eq!(
+        panel.show,
+        crate::layer_panel::Show::Masks,
+        "as AE opens it"
+    );
+    let tool = |h: &Harness, tool| crate::tools::shared(&h.resources).lock().set(tool);
+    // The layer at 100 % (`the_shown_effect_is_dragged_by_its_points`).
+    let at = |[x, y]: [f32; 2]| pos2(320.0 + x, 185.0 + y);
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    // A drag and how many undo steps came of it.
+    let drag = |h: &mut Harness, panel: &mut LayerPanel, from, to: [f32; 2]| {
+        h.frame("layer", panel, vec![Event::PointerMoved(at(from))]);
+        h.frame("layer", panel, vec![button(at(from), true)]);
+        for part in [0.5, 1.0] {
+            let to = [0, 1].map(|i| from[i] + (to[i] - from[i]) * part);
+            h.frame("layer", panel, vec![Event::PointerMoved(at(to))]);
+        }
+        let r = h.frame("layer", panel, vec![button(at(to), false)]);
+        let steps = r.invocations.len();
+        h.apply(r);
+        h.frame("layer", panel, Vec::new());
+        steps
+    };
+    let masks = |h: &Harness| h.stage.children(&solid.child("masks").unwrap());
+    let points = |h: &Harness, mask: &PrimPath| {
+        let path = h.stage.prim(mask).unwrap();
+        let Some(Value::Bezier(path)) = path.value("path").cloned() else {
+            panic!("{mask} has no path")
+        };
+        path.vertices.clone()
+    };
+    let near = |points: &[[f64; 2]], [x, y]: [f64; 2]| {
+        let mut all = points.iter();
+        all.any(|p| (p[0] - x).abs() < 1.0 && (p[1] - y).abs() < 1.0)
+    };
+
+    tool(&h, Tool::Rectangle);
+    assert_eq!(drag(&mut h, &mut panel, [100.0, 60.0], [300.0, 200.0]), 1);
+    let [mask] = &masks(&h)[..] else {
+        panic!("one mask on the layer shown: {:?}", masks(&h))
+    };
+    let drawn = points(&h, mask);
+    for corner in [[100.0, 60.0], [300.0, 60.0], [300.0, 200.0], [100.0, 200.0]] {
+        assert!(near(&drawn, corner), "{corner:?} in {drawn:?}");
+    }
+
+    // One of its points, with the Selection tool.
+    tool(&h, Tool::Selection);
+    h.session().lock().selected_groups.clear();
+    h.frame("layer", &mut panel, Vec::new());
+    assert_eq!(drag(&mut h, &mut panel, [300.0, 200.0], [340.0, 230.0]), 1);
+    let moved = points(&h, mask);
+    assert!(near(&moved, [340.0, 230.0]), "{moved:?}");
+    assert!(near(&moved, [100.0, 60.0]), "{moved:?}");
+    // And the arrow keys, one undo step when they come up.
+    let nudge = bae_ui::Invocation::with_params(
+        crate::tools::ids::NUDGE,
+        serde_json::json!({"dx": 10.0, "dy": 0.0}),
+    );
+    let r = h.action(&mut panel, nudge);
+    assert!(r.invocations.is_empty(), "{:?}", r.invocations);
+    let r = h.frame("layer", &mut panel, Vec::new());
+    assert_eq!(r.invocations.len(), 1, "{:?}", r.invocations);
+    h.apply(r);
+    assert!(near(&points(&h, mask), [350.0, 230.0]));
+
+    // The pen: three points and the first again.
+    tool(&h, Tool::Pen);
+    let corners = [[400.0, 60.0], [500.0, 80.0], [450.0, 160.0], [400.0, 60.0]];
+    for p in corners {
+        drag(&mut h, &mut panel, p, p);
+    }
+    let [_, second] = &masks(&h)[..] else {
+        panic!("a second mask: {:?}", masks(&h))
+    };
+    assert_eq!(points(&h, second).len(), 3);
+    // Nothing happened to the layer that was selected.
+    assert!(h.stage.children(&shape.child("masks").unwrap()).is_empty());
+}
+
+#[test]
+fn anchor_path_drag_in_layer_view_only_changes_the_second_anchor_key() {
+    use crate::layer_panel::Show;
+    use serde_json::json;
+    let mut h = Harness::new();
+    h.resources.insert(crate::tools::SharedTools::default());
+    let (comp, solid, _) = h.comp_with_layers();
+    h.session().lock().open_comp(&comp);
+    h.session().lock().layer_panel = Some(solid.clone());
+    let attr = "transform:anchor_point";
+    let end = query::comp_info(&h.stage, &comp)
+        .unwrap()
+        .frame_rate
+        .frame_to_time(20);
+    h.run(
+        "attr.set_animated",
+        json!({"path":solid, "attr":attr, "animated":true, "time":0}),
+    );
+    for (time, value) in [(Time::ZERO, [85.0, 55.0, 0.0]), (end, [235.0, 165.0, 0.0])] {
+        h.run(
+            "attr.set_at",
+            json!({"path":solid,"attr":attr,"time":time,"value":Value::Vec3(value)}),
+        );
+    }
+    let position = |h: &Harness| {
+        h.stage
+            .prim(&solid)
+            .unwrap()
+            .value("transform:position")
+            .cloned()
+    };
+    let before = position(&h);
+    let mut panel = LayerPanel::new(None);
+    let drag = |h: &mut Harness, panel: &mut LayerPanel| {
+        let start = pos2(320.0 + 235.0, 185.0 + 165.0);
+        let finish = start + egui::vec2(30.0, 20.0);
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        h.frame("layer", panel, vec![Event::PointerMoved(start)]);
+        h.frame("layer", panel, vec![button(start, true)]);
+        h.frame(
+            "layer",
+            panel,
+            vec![Event::PointerMoved(start.lerp(finish, 0.5))],
+        );
+        h.frame("layer", panel, vec![Event::PointerMoved(finish)]);
+        let r = h.frame("layer", panel, vec![button(finish, false)]);
+        let count = r.invocations.len();
+        h.apply(r);
+        count
+    };
+    assert_eq!(panel.show, Show::Masks);
+    assert_eq!(drag(&mut h, &mut panel), 0);
+    panel.show = Show::AnchorPath;
+    assert_eq!(drag(&mut h, &mut panel), 1);
+    let at = |h: &Harness, t: Time| {
+        query::attr_spec(&h.stage, &solid, attr).unwrap().keyframes[&t]
+            .value
+            .clone()
+    };
+    assert_eq!(at(&h, Time::ZERO), Value::Vec3([85.0, 55.0, 0.0]));
+    assert_eq!(at(&h, end), Value::Vec3([265.0, 185.0, 0.0]));
+    assert_eq!(position(&h), before);
+    h.stage.undo(&h.author).unwrap();
+    assert_eq!(at(&h, end), Value::Vec3([235.0, 165.0, 0.0]));
+}
+
+#[test]
+fn paint_preview_at_4k_changes_while_held_and_commits_once() {
+    use crate::tools::{SharedTools, Tool};
+    use serde_json::json;
+    use std::time::Instant;
+
+    let mut h = Harness::new();
+    let comp = h.run("comp.create", json!({"width":3840,"height":2160}))["path"].clone();
+    let solid = h.run("layer.create", json!({"comp":comp,"kind":"solid"}))["path"].clone();
+    let solid = PrimPath::new(solid.as_str().unwrap()).unwrap();
+    let tools = SharedTools::default();
+    h.resources.insert(tools.clone());
+    {
+        let session = h.session();
+        let mut s = session.lock();
+        s.open_comp(&PrimPath::new(comp.as_str().unwrap()).unwrap());
+        s.layer_panel = Some(solid.clone());
+    }
+    for (tool, expected) in [
+        (Tool::Brush, "brush"),
+        (Tool::CloneStamp, "clone"),
+        (Tool::Eraser, "eraser"),
+    ] {
+        tools.lock().set(tool);
+        tools.lock().options.paint.clone_offset = [45., -8.];
+        let mut panel = LayerPanel::new(None);
+        h.frame("layer", &mut panel, vec![]);
+        let start = Instant::now();
+        for n in 0..=32 {
+            let mut events = vec![];
+            super::pointer(
+                &mut events,
+                pos2(410. + n as f32 * 10., 320.),
+                match n {
+                    1 => Some(true),
+                    32 => Some(false),
+                    _ => None,
+                },
+            );
+            let r = h.frame("layer", &mut panel, events);
+            let edits = r
+                .invocations
+                .iter()
+                .filter(|i| i.id == "paint.add_stroke")
+                .count();
+            assert_eq!(edits, usize::from(n == 32));
+            if (3..32).contains(&n) {
+                let fx = panel.draft().expect("visible before mouse-up");
+                let strokes = bae_render::paint::strokes(&fx.children, Time::ZERO);
+                assert_eq!(fx.children[0].get("tool").unwrap().as_str(), Some(expected));
+                assert_eq!(strokes.len(), 1);
+                assert!(strokes[0].path.vertices.len() >= n - 1);
+                if tool == Tool::CloneStamp {
+                    assert_eq!(strokes[0].clone_offset.to_array(), [45., -8.]);
+                }
+                assert!(bae_motion::effect::effects_of(&h.stage, &solid).is_empty());
+            }
+        }
+        assert!(panel.draft().is_none());
+        eprintln!(
+            "{expected}: 33 input frames on a 4K layer in {:?}",
+            start.elapsed()
+        );
+    }
+}
+
+/// Check the texture presented to the Layer panel, not just the input path.
+/// The original is blue, the brush red and the Clone Stamp source green.
+#[test]
+fn paint_preview_at_4k_reaches_the_texture_before_release() {
+    use crate::tools::{SharedTools, Tool};
+    use serde_json::json;
+    use std::{sync::Arc, time::Instant};
+
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut h = Harness::new();
+    let registry = Arc::new(bae_gpu::ViewportTextureRegistry::new());
+    h.resources.insert(gpu);
+    h.resources.insert(registry.clone());
+    let mut builder = bae_app::AppBuilder::new();
+    builder.add_module(bae_effects::EffectsModule);
+    let mut app = builder.build();
+    h.resources
+        .insert(crate::gpu_preview::PreviewEffects(app.registry()));
+    h.resources
+        .insert(crate::gpu_preview::PreviewSources(app.registry()));
+    let comp = h.run("comp.create", json!({"width":3840,"height":2160}))["path"].clone();
+    let [blue, green] = [[0., 0., 1., 1.], [0., 1., 0., 1.]].map(|color| {
+        let v = h.run(
+            "layer.create",
+            json!({"comp":comp,"kind":"solid","color":color}),
+        );
+        PrimPath::new(v["path"].as_str().unwrap()).unwrap()
+    });
+    let tools = SharedTools::default();
+    h.resources.insert(tools.clone());
+    {
+        let session = h.session();
+        let mut s = session.lock();
+        s.open_comp(&PrimPath::new(comp.as_str().unwrap()).unwrap());
+        s.layer_panel = Some(blue.clone());
+    }
+    for tool in [Tool::Brush, Tool::CloneStamp, Tool::Eraser] {
+        {
+            let mut t = tools.lock();
+            t.set(tool);
+            t.options.paint.foreground = [1., 0., 0.];
+            t.options.paint.diameter = 128.;
+            t.options.paint.clone_source = Some(green.clone());
+        }
+        let mut panel = LayerPanel::new(None);
+        let mut draw = |x: f32, pressed| {
+            for e in registry.snapshot() {
+                if e.texture.is_some() && e.display_handle.is_none() {
+                    registry.set_display_handle(e.id, Some(e.id.raw()));
+                }
+            }
+            let mut events = Vec::new();
+            super::pointer(&mut events, pos2(x, 320.), pressed);
+            h.frame("layer", &mut panel, events)
+        };
+        draw(480., None);
+        draw(480., Some(true));
+        draw(600., None);
+        draw(740., None);
+        let started = Instant::now();
+        let deadline = super::hang_deadline();
+        let mut last = None;
+        loop {
+            let requests = h.frame("layer", &mut panel, vec![]);
+            assert!(
+                requests
+                    .invocations
+                    .iter()
+                    .all(|i| i.id != "paint.add_stroke")
+            );
+            let Some(Value::Bezier(path)) = panel.draft().unwrap().children[0].get("path") else {
+                panic!()
+            };
+            let at = path.vertices[1];
+            let g = panel.gpu.as_mut().unwrap();
+            assert!(
+                Instant::now() < deadline,
+                "no preview for {tool:?}, {} frames, {last:?}",
+                g.live_frames()
+            );
+            if g.live_frames() > 0
+                && let Some(pixel) = g.sample(at, 1, &h.ctx)
+            {
+                last = Some(pixel);
+                let [r, g, b, a] = pixel;
+                let visible = match tool {
+                    Tool::Brush => r > 200 && b < 40 && a > 200,
+                    Tool::CloneStamp => g > 200 && b < 40 && a > 200,
+                    _ => a < 40,
+                };
+                if visible {
+                    eprintln!(
+                        "4K {tool:?}, before release {pixel:?} in {:?}",
+                        started.elapsed()
+                    );
+                    break;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let mut events = Vec::new();
+        super::pointer(&mut events, pos2(740., 320.), Some(false));
+        let r = h.frame("layer", &mut panel, events);
+        assert_eq!(
+            r.invocations
+                .iter()
+                .filter(|i| i.id == "paint.add_stroke")
+                .count(),
+            1
+        );
+    }
 }

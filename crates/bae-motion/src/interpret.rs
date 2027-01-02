@@ -1,6 +1,6 @@
 //! File ▸ Interpret Footage ▸ Main (AE: Cmd/Ctrl+Alt+G): how footage items are
 //! read — alpha (ignore / straight / premultiplied with a matte color), frame
-//! rate (the file's or an assumed one), pixel aspect ratio, loop count and
+//! rate (the file's or an assumed one), start timecode, pixel aspect ratio, loop count and
 //! whether the pixels are linear light.
 //! `footage.interpret` changes the selected items in one undo step.
 
@@ -13,6 +13,16 @@ use crate::util::{ensure_unlocked, fail, set};
 
 /// The file's own frame rate, kept while an assumed rate is in use.
 pub use bae_model::asset::attrs::FRAME_RATE as FILE_FRAME_RATE;
+
+/// A file imported by path alone has not been probed. Without a time base
+/// it cannot supply a start frame for the dialog or the command.
+pub fn can_set_start(item: &bae_model::PrimView<'_>) -> bool {
+    item.value("frame_rate").is_some()
+        || item.value(FILE_FRAME_RATE).is_some()
+        || item.value("kind").and_then(Value::as_str) == Some("sequence")
+        || item.value("timecode:start_frame").is_some()
+        || item.value("timecode:override").is_some()
+}
 
 /// Layers that were made while the item was longer end where the file does,
 /// where nothing of its interpretation says that they keep their times
@@ -58,10 +68,24 @@ pub struct InterpretFootageParams {
     /// Invert Alpha (AE).
     #[serde(default)]
     pub invert_alpha: Option<bool>,
+    /// Preserve RGB: bypass the input transform without changing its settings.
+    #[serde(default)]
+    pub preserve_rgb: Option<bool>,
     /// Interpret As Linear Light: `off`, `on` or `on_32bpc` (files of float
     /// pixels only: EXR, float TIFF).
     #[serde(default)]
     pub linear_light: Option<String>,
+    /// In a project OCIO manages the colors of: the file's color space, one of the
+    /// configuration's as After Effects lists it (`Utility/Utility - sRGB - Texture`) or its
+    /// name alone; empty: the one the configuration gives the file.
+    #[serde(default)]
+    pub color_space: Option<String>,
+    /// Override the first displayed frame without slipping the picture.
+    #[serde(default)]
+    pub start_frame: Option<u32>,
+    /// Restore the timecode read from the file.
+    #[serde(default)]
+    pub use_file_timecode: bool,
     /// Assume this frame rate (fps); see `use_file_frame_rate`.
     #[serde(default)]
     pub frame_rate: Option<f64>,
@@ -80,7 +104,7 @@ impl Command for InterpretFootage {
     type Output = ();
     const ID: &'static str = "footage.interpret";
     const TITLE: &'static str = "Interpret Footage";
-    const DESCRIPTION: &'static str = "Change how footage items are interpreted (AE File > Interpret Footage > Main): alpha (ignore, straight, premultiplied with a matte color; invert), linear light (off, on, on_32bpc), frame rate (the file's or an assumed one), pixel aspect ratio, loop count. One undo step.";
+    const DESCRIPTION: &'static str = "Change how footage items are interpreted (AE File > Interpret Footage > Main): alpha (ignore, straight, premultiplied with a matte color; invert), linear light (off, on, on_32bpc), color space (OCIO projects), frame rate (the file's or an assumed one), pixel aspect ratio, loop count. One undo step.";
 
     fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<(), CommandError> {
         if p.items.is_empty() {
@@ -105,6 +129,26 @@ impl Command for InterpretFootage {
         if p.loop_count.is_some_and(|n| n < 1) {
             return Err(fail("loop_count must be at least 1"));
         }
+        let colors = crate::project_settings::management(tx.stage());
+        let config = match &p.color_space {
+            Some(space) if !space.is_empty() => {
+                if !colors.is_ocio() {
+                    return Err(fail(
+                        "color_space is for projects OCIO manages the colors of",
+                    ));
+                }
+                let name = colors.configuration();
+                let config = bae_color::ocio::config(name)
+                    .map_err(|e| fail(format!("the OCIO configuration {name}: {e}")))?;
+                if config.labelled(space).is_none() {
+                    return Err(fail(format!(
+                        "the OCIO configuration has no color space {space}"
+                    )));
+                }
+                Some(config)
+            }
+            _ => None,
+        };
         ensure_unlocked(tx.stage(), &p.items)?;
         for item in &p.items {
             let view = tx
@@ -121,6 +165,15 @@ impl Command for InterpretFootage {
             }
             let current_rate = view.value("frame_rate").cloned();
             let file_rate = view.value(FILE_FRAME_RATE).cloned();
+            if can_set_start(&view) {
+                if p.use_file_timecode && view.value("timecode:override").is_some() {
+                    tx.clear_attr(item, "timecode:override")?;
+                } else if !p.use_file_timecode
+                    && let Some(n) = p.start_frame
+                {
+                    set(tx, item, "timecode:override", Value::Int(i64::from(n)))?;
+                }
+            }
             if let Some(a) = &p.alpha_mode {
                 set(tx, item, "alpha_mode", Value::Enum(a.clone()))?;
             }
@@ -130,8 +183,22 @@ impl Command for InterpretFootage {
             if let Some(invert) = p.invert_alpha {
                 set(tx, item, "invert_alpha", Value::Bool(invert))?;
             }
+            if let Some(preserve) = p.preserve_rgb {
+                set(tx, item, "preserve_rgb", Value::Bool(preserve))?;
+            }
             if let Some(l) = &p.linear_light {
                 set(tx, item, "linear_light", Value::Enum(l.clone()))?;
+            }
+            if let Some(space) = &p.color_space {
+                let file = tx.stage().prim(item);
+                let file = file.and_then(|v| bae_model::asset::AssetFile::from_prim(&v));
+                let file = file.map_or_else(String::new, |f| f.original);
+                // (As the configuration has it: it stays so if that has another one day.)
+                let own = config.as_ref().and_then(|c| c.label_of_file(&file));
+                match space.is_empty() || own.as_ref() == Some(space) {
+                    true => tx.clear_attr(item, "color_space")?,
+                    false => set(tx, item, "color_space", Value::String(space.clone()))?,
+                }
             }
             let mut file_rate_again = false;
             if p.use_file_frame_rate {

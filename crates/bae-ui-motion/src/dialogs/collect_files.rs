@@ -75,6 +75,16 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "Reveal generated report in Explorer when finished",
         "完成时在资源管理器中显示生成的报告",
     ),
+    #[cfg(not(any(target_os = "macos", windows)))]
+    (
+        "Show collected project in folder when finished",
+        "完成时在文件夹中显示收集的项目",
+    ),
+    #[cfg(not(any(target_os = "macos", windows)))]
+    (
+        "Show generated report in folder when finished",
+        "完成时在文件夹中显示生成的报告",
+    ),
     ("Comments...", "注释..."),
     ("Comments", "注释"),
     ("Collect...", "收集..."),
@@ -258,12 +268,23 @@ impl CollectFilesDialog {
                     self.reduce = reduce;
                 }
             });
-            let reveal = match (self.report_only, cfg!(windows)) {
-                (false, false) => "Reveal collected project in Finder when finished",
-                (false, true) => "Reveal collected project in Explorer when finished",
-                (true, false) => "Reveal generated report in Finder when finished",
-                (true, true) => "Reveal generated report in Explorer when finished",
+            let [project, report] = if cfg!(target_os = "macos") {
+                [
+                    "Reveal collected project in Finder when finished",
+                    "Reveal generated report in Finder when finished",
+                ]
+            } else if cfg!(windows) {
+                [
+                    "Reveal collected project in Explorer when finished",
+                    "Reveal generated report in Explorer when finished",
+                ]
+            } else {
+                [
+                    "Show collected project in folder when finished",
+                    "Show generated report in folder when finished",
+                ]
             };
+            let reveal = if self.report_only { report } else { project };
             bae_ui::widgets::checkbox(ui, &mut self.reveal, tr(reveal));
             ui.add_space(6.0);
             match self.summary.filter(|(s, _)| *s == self.sources) {
@@ -442,7 +463,7 @@ impl CollectFilesDialog {
             // Cancelled: the worker removed what it wrote.
             Some(Ok(Err(_))) if progress.stop.load(Ordering::Acquire) => return false,
             Some(Ok(Err(message))) => {
-                super::alert(cx, tr(TITLE), format!("{}\n\n{message}", tr(FAILED)));
+                super::file_error(cx, tr(TITLE), format!("{}\n\n{message}", tr(FAILED)));
                 return false;
             }
             Some(Err(mpsc::TryRecvError::Disconnected)) | None => return false,
@@ -720,11 +741,10 @@ pub(crate) fn open(cx: &PanelContext<'_>) {
             queued_comps.push(item.comp.clone());
         }
     }
-    let location = cx
-        .resources
-        .get::<bae_ui::files::ProjectFile>()
-        .and_then(|f| f.get());
-    let name = location.as_deref().and_then(Path::file_stem).map_or_else(
+    let file = cx.resources.get::<bae_ui::files::ProjectFile>();
+    let location = file.and_then(|f| f.get());
+    let named = file.and_then(|f| f.named());
+    let name = named.as_deref().and_then(Path::file_stem).map_or_else(
         || tr("Untitled Project").to_owned(),
         |s| s.to_string_lossy().into_owned(),
     );

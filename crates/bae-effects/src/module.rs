@@ -175,7 +175,11 @@ impl AppModule for EffectsModule {
         // For who asks by name: panels, AE projects, expressions.
         let registries = EffectRegistries { defs, infos };
         registries::publish_first(registries.clone());
+        let defs = registries.defs.clone();
         app.insert_resource(registries);
+        app.insert_resource(bae_app::InstalledEffects::new(move |waiting| {
+            crate::installed::list(&defs, waiting, registries::chinese())
+        }));
     }
 }
 

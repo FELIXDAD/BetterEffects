@@ -335,6 +335,23 @@ impl<T> FrameCache<T> {
         self.entries.get(key).map(|e| e.content_hash)
     }
 
+    /// Index candidates without pinning their images. An entry pending
+    /// revalidation may still be the right picture at a different time.
+    pub fn pictures(&self) -> impl Iterator<Item = (u64, Time)> + '_ {
+        self.entries.iter().filter_map(|(key, entry)| {
+            (entry.content_hash != 0).then_some((entry.content_hash, key.time))
+        })
+    }
+
+    /// Check the full output key again after an edit or eviction. This does
+    /// not confirm a suspect frame for its original time.
+    pub fn matching_picture(&self, key: &FrameKey, hash: u64) -> Option<&T> {
+        self.entries
+            .get(key)
+            .filter(|e| hash != 0 && e.content_hash == hash)
+            .map(|e| &e.value)
+    }
+
     /// Stores the frame's content hash again (the content changed but not
     /// the picture).
     pub fn set_content_hash(&mut self, key: &FrameKey, hash: u64) {
@@ -445,7 +462,7 @@ impl<T> FrameCache<T> {
         event: &StageEvent,
         span: impl Fn(&PrimPath) -> Option<TimeRange>,
     ) -> usize {
-        let hit = self.affected(event, span);
+        let hit = self.affected(event, span, |_| false);
         let mut freed = 0;
         for key in &hit {
             if let Some(entry) = self.entries.remove(key) {
@@ -464,12 +481,16 @@ impl<T> FrameCache<T> {
     /// checked again ([`FrameCache::suspect`], [`FrameCache::confirm`]). An
     /// edit that changed nothing drawn (an empty layer, a hidden one) keeps
     /// every frame. The others are dropped. Returns how many were affected.
+    ///
+    /// `heard` says of a change that it is only heard: it affects the frames alone whose
+    /// expressions read it.
     pub fn suspect_with(
         &mut self,
         event: &StageEvent,
         span: impl Fn(&PrimPath) -> Option<TimeRange>,
+        heard: impl Fn(&Change) -> bool,
     ) -> usize {
-        let hit = self.affected(event, span);
+        let hit = self.affected(event, span, heard);
         self.suspect_keys(&hit);
         hit.len()
     }
@@ -502,6 +523,39 @@ impl<T> FrameCache<T> {
             .get(key)
             .filter(|e| e.suspect)
             .map(|e| e.content_hash)
+    }
+
+    /// Admit a late copy only if it fits or one less useful entry of the
+    /// same view makes room. Repeated pictures can be charged zero bytes.
+    pub fn make_room_near(
+        &mut self,
+        key: &FrameKey,
+        bytes: u64,
+        rank: impl Fn(Time) -> (u64, bool),
+    ) -> bool {
+        let needed = self
+            .stats
+            .bytes
+            .saturating_add(bytes)
+            .saturating_sub(self.capacity());
+        if needed == 0 {
+            return true;
+        }
+        let victim = self
+            .entries
+            .iter()
+            .filter(|(k, e)| k.comp == key.comp && k.request == key.request && e.bytes >= needed)
+            .map(|(k, _)| (rank(k.time), k))
+            .max_by_key(|(distance, _)| *distance);
+        let Some((_, victim)) = victim.filter(|(distance, _)| *distance > rank(key.time)) else {
+            return false;
+        };
+        let victim = victim.clone();
+        let entry = self.entries.remove(&victim).unwrap();
+        self.stats.bytes -= entry.bytes;
+        self.stats.evicted += 1;
+        self.account();
+        true
     }
 
     /// Drops the frame stored under `key`.
@@ -550,6 +604,7 @@ impl<T> FrameCache<T> {
         &self,
         event: &StageEvent,
         span: impl Fn(&PrimPath) -> Option<TimeRange>,
+        heard: impl Fn(&Change) -> bool,
     ) -> Vec<FrameKey> {
         if event.changes.is_empty() {
             return Vec::new();
@@ -579,6 +634,7 @@ impl<T> FrameCache<T> {
         for (i, (path, ..)) in created.iter().enumerate() {
             new.entry(path.as_str()).or_insert(i);
         }
+        let shown: Vec<bool> = event.changes.iter().map(|c| !heard(c)).collect();
         // What each change means to a list of prims, by the list.
         let mut lists: FxHashMap<*const PrimPath, Vec<Touch>> = FxHashMap::default();
         let touches = |paths: &[PrimPath]| -> Vec<Touch> {
@@ -600,7 +656,11 @@ impl<T> FrameCache<T> {
                     },
                 }
             };
-            event.changes.iter().map(on).collect()
+            let shown = shown.iter().zip(&event.changes);
+            shown
+                .filter(|(shown, _)| **shown)
+                .map(|(_, c)| on(c))
+                .collect()
         };
         let mut hit = Vec::new();
         for (key, entry) in &self.entries {
@@ -868,6 +928,22 @@ mod tests {
         PrimPath::new(s).unwrap()
     }
 
+    #[test]
+    fn feedback019_a_retimed_picture_never_confirms_the_source() {
+        let mut frames = FrameCache::new(100);
+        frames.insert(key(1), "A", 20, vec![], 123);
+        frames.insert(key(2), "B", 20, vec![], 0);
+        frames.suspect_all();
+        assert_eq!(frames.pictures().collect::<Vec<_>>(), [(123, Time(1))]);
+        assert_eq!(frames.matching_picture(&key(1), 123), Some(&"A"));
+        assert_eq!(frames.matching_picture(&key(1), 0), None);
+        assert!(frames.get(&key(1)).is_none());
+        frames.insert(key(1), "C", 20, vec![], 321);
+        assert_eq!(frames.matching_picture(&key(1), 123), None);
+        frames.remove(&key(1));
+        assert_eq!(frames.matching_picture(&key(1), 321), None);
+    }
+
     fn key(t: i64) -> FrameKey {
         FrameKey {
             comp: p("/comps/main"),
@@ -971,7 +1047,7 @@ mod tests {
             let start = std::time::Instant::now();
             let mut hit = 0;
             for _ in 0..50 {
-                hit = cache.suspect_with(&edit, |_| None);
+                hit = cache.suspect_with(&edit, |_| None, |_| false);
             }
             eprintln!(
                 "{frames} frames of {layers} layers: {:.3} ms per edit, {hit} frames; {:.4} ms per frame stored",
@@ -1015,6 +1091,26 @@ mod tests {
             cache.insert(key(t), t as u32, 10, deps(t), 0);
         }
         cache
+    }
+
+    /// What is only heard changes no frame, but those whose expressions may read it.
+    #[test]
+    fn what_is_only_heard_leaves_the_frames() {
+        let set = |attr: &str| Change::AttrChanged {
+            path: p("/comps/main/layers/a"),
+            attr: attr.into(),
+            range: TimeRange::ALL,
+        };
+        let heard = |c: &Change| *c == set("audio:levels");
+        let mut cache = filled();
+        let quieter = event(vec![set("audio:levels")]);
+        assert_eq!(cache.suspect_with(&quieter, |_| None, heard), 0);
+        let untracked = bae_anim::FrameReads::untracked();
+        cache.set_reads(&key(100), std::sync::Arc::new(untracked));
+        assert_eq!(cache.suspect_with(&quieter, |_| None, heard), 1);
+        let mut cache = filled();
+        let both = event(vec![set("audio:levels"), set("transform:opacity")]);
+        assert_eq!(cache.suspect_with(&both, |_| None, heard), 5);
     }
 
     #[test]

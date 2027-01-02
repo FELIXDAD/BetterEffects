@@ -177,6 +177,43 @@ fn write_sequence(settings: &EncodeSettings, frames: &[CpuFrame]) -> bae_media::
 }
 
 #[test]
+fn film_and_photoshop_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut frame = rgba8_frame(3, 17, 9);
+    for a in frame.data.iter_mut().skip(3).step_by(4) {
+        *a = 255;
+    }
+    for (ext, codec) in [
+        ("dpx", VideoCodec::Film { cineon: false }),
+        ("cin", VideoCodec::Film { cineon: true }),
+        ("psd", VideoCodec::Psd),
+    ] {
+        let path = dir.path().join(format!("frame.{ext}"));
+        let settings = EncodeSettings::new(&path, codec, 17, 9, FrameRate::FPS_24);
+        bae_media::export::write_image_file(&settings, &path, &frame).unwrap();
+        let data = std::fs::read(&path).unwrap();
+        if ext == "dpx" {
+            assert_eq!(data[796..800], 2.046_f32.to_be_bytes());
+            assert_eq!(data[1948..1952], f32::INFINITY.to_be_bytes());
+            assert_eq!(data[1964..1968], f32::INFINITY.to_be_bytes());
+        } else if ext == "cin" {
+            assert_eq!(data[980..984], 1_f32.to_be_bytes());
+        }
+        let mut source = MediaFormats::builtin()
+            .open(&path, &OpenOptions::default())
+            .unwrap();
+        let got = source.decode_cpu(&FrameRequest::new(0)).unwrap();
+        for y in 0..9 {
+            for x in 0..17 {
+                for (a, b) in got.pixel_f32(x, y).into_iter().zip(frame.pixel_f32(x, y)) {
+                    assert!((a - b).abs() < 0.00051, "{ext} at {x},{y}: {a} != {b}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn tiff_sequences_round_trip() {
     use bae_media::TiffCompression;
     let dir = tempfile::tempdir().unwrap();
@@ -237,6 +274,49 @@ fn tiff_sequences_round_trip() {
             assert_close(decoded.pixel_f32(x, y), expected.pixel_f32(x, y), tolerance);
         }
     }
+}
+
+/// Targa: read back as a series, straight and multiplied, the alpha without a label.
+#[test]
+fn targa_sequences_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let frames: Vec<CpuFrame> = (0..3).map(|n| rgba8_frame(n, 9, 5)).collect();
+    for (name, rle, alpha) in [
+        ("straight", false, AlphaMode::Straight),
+        ("premul", true, AlphaMode::Premultiplied),
+        ("rgb", true, AlphaMode::Opaque),
+    ] {
+        let pattern = dir.path().join(format!("{name}/f_[####].tga"));
+        let codec = VideoCodec::Targa { rle };
+        let settings = EncodeSettings::new(pattern, codec, 9, 5, FrameRate::FPS_24);
+        let output = write_sequence(&settings.with_alpha(alpha), &frames);
+        assert_eq!(
+            output.files[2],
+            dir.path().join(format!("{name}/f_0002.tga"))
+        );
+        let mut source = MediaFormats::builtin()
+            .open(&output.files[0], &OpenOptions::sequence(FrameRate::FPS_24))
+            .unwrap();
+        assert_eq!(source.info().kind, MediaKind::ImageSequence);
+        let video = source.info().video.clone().unwrap();
+        assert_eq!(video.frame_count, Some(3));
+        assert_eq!(video.alpha.has_alpha(), alpha.has_alpha());
+        assert_eq!(video.alpha_unlabeled, alpha.has_alpha());
+        for (i, frame) in frames.iter().enumerate() {
+            let wanted = bae_media::export::convert_frame(frame, PixelFormat::Rgba8, alpha);
+            let read = source.decode_cpu(&FrameRequest::new(i as i64)).unwrap();
+            assert_eq!(read.data, wanted.data, "{name} {i}");
+        }
+    }
+    let mut deep = EncodeSettings::new(
+        dir.path().join("deep_####.tga"),
+        VideoCodec::Targa { rle: false },
+        9,
+        5,
+        FrameRate::FPS_24,
+    );
+    deep.bit_depth = 16;
+    assert!(deep.validate().is_err());
 }
 
 #[test]
@@ -427,5 +507,105 @@ fn sequence_write_error_keeps_earlier_frames() {
     assert!(error.to_string().contains("f_02.png"), "{error}");
     for kept in ["f_00.png", "f_01.png"] {
         assert!(dir.path().join(kept).is_file(), "{kept} kept");
+    }
+}
+
+#[test]
+fn embedded_rgb_profiles_round_trip_without_changing_samples() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut profile = vec![0u8; 256];
+    profile[..4].copy_from_slice(&256_u32.to_be_bytes());
+    profile[36..40].copy_from_slice(b"acsp");
+    let frames = test_frames(1, 8, 4);
+    for (ext, codec, bits) in [
+        ("png", VideoCodec::Png, 8),
+        ("png", VideoCodec::Png, 16),
+        ("jpg", VideoCodec::Jpeg(90), 8),
+        ("tif", VideoCodec::Tiff(bae_media::TiffCompression::None), 8),
+        ("tif", VideoCodec::Tiff(bae_media::TiffCompression::Lzw), 16),
+        (
+            "tif",
+            VideoCodec::Tiff(bae_media::TiffCompression::None),
+            32,
+        ),
+    ] {
+        for alpha in [AlphaMode::Opaque, AlphaMode::Straight] {
+            if ext == "jpg" && alpha != AlphaMode::Opaque {
+                continue;
+            }
+            let mut s = EncodeSettings::new(
+                dir.path().join(format!("test_[####].{ext}")),
+                codec,
+                8,
+                4,
+                FrameRate::FPS_24,
+            )
+            .with_alpha(alpha);
+            s.bit_depth = bits;
+            let read = |s: &EncodeSettings| {
+                let output = write_sequence(s, &frames);
+                let mut src = MediaFormats::builtin()
+                    .open(&output.files[0], &OpenOptions::default())
+                    .unwrap();
+                assert_eq!(
+                    src.info().video.as_ref().unwrap().color.icc_profile,
+                    s.color.icc_profile,
+                    "{ext} {bits} {alpha:?}"
+                );
+                if ext == "png" && s.color.icc_profile.is_some() {
+                    let bytes = std::fs::read(&output.files[0]).unwrap();
+                    assert!(bytes.windows(4).any(|c| c == b"iCCP"));
+                    assert!(!bytes.windows(4).any(|c| c == b"sRGB" || c == b"gAMA"));
+                }
+                src.decode_cpu(&FrameRequest::new(0)).unwrap().data
+            };
+            let baseline = read(&s);
+            s.color.icc_profile = Some(profile.clone().into());
+            assert_eq!(read(&s), baseline);
+        }
+    }
+}
+
+/// A half-covered edge stored as associated RGB in a PNG would be multiplied
+/// by alpha a second time on import. Check raw colour as well as interpretation.
+#[test]
+fn alpha_edges_match_the_file_representation() {
+    let dir = tempfile::tempdir().unwrap();
+    let pre = AlphaMode::Premultiplied;
+    let straight = AlphaMode::Straight;
+    for (ext, codec, bits, fixed) in [
+        ("png", VideoCodec::Png, 8, Some(straight)),
+        ("png", VideoCodec::Png, 16, Some(straight)),
+        ("exr", VideoCodec::Exr(ExrCompression::Piz), 16, Some(pre)),
+        ("exr", VideoCodec::Exr(ExrCompression::Piz), 32, Some(pre)),
+        (
+            "tif",
+            VideoCodec::Tiff(bae_media::TiffCompression::None),
+            8,
+            None,
+        ),
+        (
+            "tif",
+            VideoCodec::Tiff(bae_media::TiffCompression::None),
+            16,
+            None,
+        ),
+    ] {
+        for requested in [pre, straight] {
+            let path = dir.path().join(format!("edge-{bits}-{requested:?}.{ext}"));
+            let mut s = EncodeSettings::new(path.clone(), codec, 8, 4, FrameRate::FPS_24)
+                .with_alpha(requested);
+            s.bit_depth = bits;
+            let stored = fixed.unwrap_or(requested);
+            assert_eq!(bae_media::export::sequence_input_format(&s).1, stored);
+            bae_media::export::write_image_file(&s, &path, &test_frame(3, 8, 4)).unwrap();
+            let mut reader = MediaFormats::builtin()
+                .open(&path, &OpenOptions::default())
+                .unwrap();
+            let f = reader.decode_cpu(&FrameRequest::new(0)).unwrap();
+            assert_eq!(f.alpha, stored, "{path:?}");
+            let k = if stored == pre { 0.5 } else { 1. };
+            assert_close(f.pixel_f32(7, 2), [k, 0.25 * k, 0.3 * k, 0.5], 0.01);
+        }
     }
 }

@@ -19,9 +19,23 @@
 //! the same format: Preferences keeps them, and Import / Export reads and
 //! writes one file.
 
+use bae_model::ColdCollect;
 use bae_model::ColdSort as _;
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
+
+mod archive;
+mod assets;
+mod builtin;
+pub use assets::Resources;
+pub mod background;
+pub(crate) mod chrome;
+pub(crate) mod metrics;
+use bae_prefs::skin::PRESET_FILES;
+pub use bae_prefs::skin::{
+    Background, Bar, Button, Density, Dropdown, Extension, Font, Header, Key, Layout, Motion,
+    Parts, Playhead, Ruler, Shape, SkinStyle, Slider, Switch, Tabs, Timeline,
+};
 
 use egui::Color32;
 use serde::{Deserialize, Serialize};
@@ -152,41 +166,148 @@ pub const LABEL_KEYS: [&str; 16] = [
 ];
 
 /// The preset AE look (the default); Color Theme applies to it only.
-pub const ADOBE: &str = "adobe";
+pub const ADOBE: &str = bae_prefs::skin::CLASSIC;
 /// Ids of custom skins start with this.
 pub const CUSTOM_PREFIX: &str = "custom-";
+/// Ids of skins that plug-ins bring: `market:<plug-in>/<skin>`.
+pub const PLUGGED_PREFIX: &str = "market:";
+/// Wears the skin `{"skin": id}` from now on: the action of a click outside of Preferences.
+pub const USE: &str = "app.use_skin";
 
-/// Compiled-in presets, in menu order.
-const PRESET_FILES: &[(&str, &str)] = &[
-    (ADOBE, include_str!("../../../assets/skins/adobe.toml")),
-    ("bae", include_str!("../../../assets/skins/bae.toml")),
-    (
-        "vscode-dark",
-        include_str!("../../../assets/skins/vscode-dark.toml"),
-    ),
-    (
-        "vscode-light",
-        include_str!("../../../assets/skins/vscode-light.toml"),
-    ),
-    ("codex", include_str!("../../../assets/skins/codex.toml")),
-    ("claude", include_str!("../../../assets/skins/claude.toml")),
-    (
-        "one-dark",
-        include_str!("../../../assets/skins/one-dark.toml"),
-    ),
-    (
-        "dracula",
-        include_str!("../../../assets/skins/dracula.toml"),
-    ),
-    ("nord", include_str!("../../../assets/skins/nord.toml")),
-    (
-        "github-dark",
-        include_str!("../../../assets/skins/github-dark.toml"),
-    ),
-];
+/// Ask the host for the remaining plug-in cards when a picker first opens.
+pub const LOAD_PLUGGED: &str = "appearance.load_plugged_skins";
+
+/// A plug-in refresh replaces these entries, even if an old worker is still
+/// reading its files. The worker can only fill the slots in its own snapshot.
+struct Plugged {
+    file: PluggedFile,
+    ready: OnceLock<Option<Skin>>,
+}
+
+impl Plugged {
+    fn load(&self) -> Option<&Skin> {
+        self.ready
+            .get_or_init(|| match Skin::from_path(&self.file.id, &self.file.path) {
+                Ok(mut skin) => {
+                    skin.name.clone_from(&self.file.name);
+                    skin.name_zh.clear();
+                    Some(skin)
+                }
+                Err(error) => {
+                    tracing::warn!("skin {}: {error}", self.file.id);
+                    None
+                }
+            })
+            .as_ref()
+    }
+}
+
+static PLUGGED: std::sync::RwLock<Vec<Arc<Plugged>>> = std::sync::RwLock::new(Vec::new());
+
+fn register(mut entries: Vec<Arc<Plugged>>) {
+    entries.cold_sort_by_key(|s| s.file.name.to_lowercase());
+    *PLUGGED
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = entries;
+}
+
+/// Metadata available before decoding the background and actor atlas.
+pub struct PluggedFile {
+    pub id: String,
+    pub name: String,
+    pub path: std::path::PathBuf,
+    /// In picker order: color, motion.
+    pub pickers: [bool; 2],
+}
+
+/// Register localized manifest names without opening any of the skin files.
+pub fn set_plugged_files(files: Vec<PluggedFile>) {
+    register(
+        files
+            .into_iter()
+            .map(|file| {
+                Arc::new(Plugged {
+                    file,
+                    ready: OnceLock::new(),
+                })
+            })
+            .collect(),
+    );
+}
+
+/// Install skins that the host has already decoded.
+pub fn set_plugged(skins: Vec<Skin>) {
+    register(
+        skins
+            .into_iter()
+            .map(|skin| {
+                Arc::new(Plugged {
+                    file: PluggedFile {
+                        id: skin.id.clone(),
+                        name: skin.display_name().to_owned(),
+                        path: Default::default(),
+                        pickers: [!skin.motion_only(), skin.has_motion()],
+                    },
+                    ready: OnceLock::from(Some(skin)),
+                })
+            })
+            .collect(),
+    );
+}
+
+fn entries() -> std::sync::RwLockReadGuard<'static, Vec<Arc<Plugged>>> {
+    PLUGGED
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The picker never waits for a decode in progress or offers a broken skin.
+pub fn plugged() -> Vec<Skin> {
+    plugged_cards().0
+}
+
+/// Observe each slot exactly once. An entry finishing in the background
+/// cannot occupy both a card and a placeholder in the same frame.
+pub fn plugged_cards() -> (Vec<Skin>, [usize; 2]) {
+    let mut cards = Vec::new();
+    let mut pending = [0; 2];
+    for entry in entries().iter() {
+        match entry.ready.get() {
+            Some(Some(skin)) => cards.push(skin.clone()),
+            Some(None) => {}
+            None => {
+                for (count, show) in pending.iter_mut().zip(entry.file.pickers) {
+                    *count += usize::from(show);
+                }
+            }
+        }
+    }
+    (cards, pending)
+}
+
+/// Only a direct selection (including first application at launch) loads
+/// synchronously. Release the registry lock before touching the filesystem.
+fn selected_plugin(id: &str) -> Option<Skin> {
+    let entry = entries().iter().find(|s| s.file.id == id)?.clone();
+    entry.load().cloned()
+}
+
+/// Take a snapshot for the existing skin-card worker when the picker opens.
+pub fn pending_plugged() -> Option<impl FnOnce()> {
+    let pending: Vec<_> = entries()
+        .iter()
+        .filter(|s| s.ready.get().is_none())
+        .cloned()
+        .collect();
+    (!pending.is_empty()).then_some(move || {
+        for entry in pending {
+            let _ = entry.load();
+        }
+    })
+}
 
 /// A skin: a preset or one the user made.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Skin {
     /// A preset's id (`bae`, `nord`, …) or `custom-<n>`.
     pub id: String,
@@ -202,6 +323,9 @@ pub struct Skin {
     pub colors: Palette,
     /// Labels 1–16 (Preferences ▸ Labels keeps the user's own colors).
     pub labels: [Color32; 16],
+    /// A v2 skin carries its validated optional tables through edits and copies.
+    pub extension: Option<Arc<Extension>>,
+    pub resources: Arc<Resources>,
 }
 
 /// A skin file that cannot be read.
@@ -246,16 +370,78 @@ pub fn hex(c: Color32) -> String {
 
 impl Skin {
     /// Reads a skin file (TOML). Colors it leaves out come from its `base`
-    /// preset, or BAE's own skin.
+    /// preset, or Indigo Night for an unversioned file.
     pub fn from_toml(id: &str, text: &str) -> Result<Skin, SkinError> {
-        let file: SkinFile =
-            toml::from_str(text).map_err(|e| SkinError::Syntax(e.message().to_owned()))?;
-        let base = preset(&file.base).or_else(|| preset("bae"));
+        Self::read(id, text, false)
+    }
+
+    fn read(id: &str, text: &str, builtin: bool) -> Result<Skin, SkinError> {
+        let table = bae_prefs::skin::parse_table(text).map_err(SkinError::Syntax)?;
+        if table.contains_key("skin_version") {
+            return Self::from_table(id, table);
+        }
+        let file: SkinFile = table
+            .try_into()
+            .map_err(|e: toml::de::Error| SkinError::Syntax(e.message().to_owned()))?;
+        let base = if builtin {
+            None
+        } else {
+            preset(&file.base).or_else(|| preset("bae"))
+        };
         Skin::from_file(id, file, base)
+    }
+
+    fn from_table(id: &str, table: toml::Table) -> Result<Skin, SkinError> {
+        let data = bae_prefs::skin::resolve_table(table).map_err(SkinError::Syntax)?;
+        let mut colors = ADOBE_PALETTE;
+        for (key, [r, g, b]) in data.colors {
+            if let Some(slot) = colors.get_mut(&key) {
+                *slot = rgb(r, g, b);
+            }
+        }
+        let labels = LABEL_KEYS.map(|key| {
+            let [r, g, b] = data.labels[key];
+            rgb(r, g, b)
+        });
+        let mut skin = Self {
+            id: id.to_owned(),
+            name: data.name,
+            name_zh: data.name_zh,
+            light: data.light,
+            base: data.base,
+            colors,
+            labels,
+            resources: Arc::default(),
+            extension: (data.version == 2).then(|| Arc::new(data.extension)),
+        };
+        if id == "bae-slate" {
+            skin.load_resources(builtin::read)
+                .map_err(SkinError::Syntax)?;
+        }
+        Ok(skin)
+    }
+
+    /// The resolved metrics for immediate-mode widgets.
+    pub fn style(&self) -> SkinStyle {
+        self.extension.as_ref().map_or_else(
+            || SkinStyle {
+                custom: self.id != ADOBE,
+                ..SkinStyle::CLASSIC
+            },
+            |e| e.style,
+        )
     }
 
     /// Reads a skin stored as JSON (the preferences file).
     pub fn from_json(id: &str, value: &serde_json::Value) -> Result<Skin, SkinError> {
+        if value.get("skin_version").is_some() {
+            let mut table: toml::Table = serde_json::from_value(value.clone())
+                .map_err(|e| SkinError::Syntax(e.to_string()))?;
+            table.remove(archive::KEY);
+            let mut skin = Self::from_table(id, table)?;
+            skin.restore_resources(value).map_err(SkinError::Syntax)?;
+            return Ok(skin);
+        }
         let file: SkinFile =
             serde_json::from_value(value.clone()).map_err(|e| SkinError::Syntax(e.to_string()))?;
         let base = preset(&file.base).or_else(|| preset("bae"));
@@ -289,6 +475,8 @@ impl Skin {
             name_zh: file.name_zh,
             light,
             base: file.base,
+            extension: None,
+            resources: Arc::default(),
             colors,
             labels,
         })
@@ -303,18 +491,39 @@ impl Skin {
             colors: Palette::NAMES
                 .iter()
                 .filter_map(|n| Some(((*n).to_owned(), hex(self.colors.get(n)?))))
-                .collect(),
+                .cold_map(),
             labels: LABEL_KEYS
                 .iter()
                 .zip(self.labels)
                 .map(|(k, c)| ((*k).to_owned(), hex(c)))
-                .collect(),
+                .cold_map(),
         }
+    }
+
+    pub fn motion_only(&self) -> bool {
+        self.extension.as_ref().is_some_and(|e| e.motion_only)
+    }
+
+    pub fn has_motion(&self) -> bool {
+        self.extension.as_ref().is_some_and(|e| e.has_motion())
     }
 
     /// The skin as JSON, as the preferences file keeps it.
     pub fn to_json(&self) -> serde_json::Value {
-        serde_json::to_value(self.to_file()).unwrap_or_default()
+        let mut file = serde_json::to_value(self.to_file()).unwrap_or_default();
+        if let (Some(extra), Some(map)) = (&self.extension, file.as_object_mut()) {
+            if extra.motion_only {
+                map.retain(|key, _| matches!(key.as_str(), "name" | "name_zh"));
+            }
+            map.insert("skin_version".to_owned(), 2.into());
+            if let Some(key) = self.keep_resources() {
+                map.insert(archive::KEY.to_owned(), key.into());
+            }
+            for (key, value) in &extra.tables {
+                map.insert(key.clone(), serde_json::to_value(value).unwrap_or_default());
+            }
+        }
+        file
     }
 
     /// The skin as a file (Export…), colors in the documented order.
@@ -324,14 +533,28 @@ impl Skin {
             "# A BAE UI skin (Preferences > Appearance > Skin > Import...).\n\
              # Colors are #rrggbb; see docs/ui/skins.md for what each one paints.\n",
         );
-        out += &format!("name = {}\n", quote(&self.name));
+        if !self.name.is_empty() {
+            out += &format!("name = {}\n", quote(&self.name));
+        }
         if !self.name_zh.is_empty() {
             out += &format!("name_zh = {}\n", quote(&self.name_zh));
+        }
+        if let Some(extra) = &self.extension
+            && extra.motion_only
+        {
+            out += "skin_version = 2\n";
+            out += &extra.tables.to_string();
+            return out;
         }
         if !self.base.is_empty() {
             out += &format!("base = {}\n", quote(&self.base));
         }
-        out += &format!("light = {}\n\n[colors]\n", self.light);
+        out += &format!("light = {}\n", self.light);
+        if let Some(extra) = &self.extension {
+            out += "skin_version = 2\n";
+            out += &extra.tables.to_string();
+        }
+        out += "\n[colors]\n";
         for name in Palette::NAMES {
             if let Some(c) = self.colors.get(name) {
                 out += &format!("{name} = \"{}\"\n", hex(c));
@@ -495,7 +718,7 @@ impl KeyColor {
     }
 }
 
-/// AE's own colors, the source of every mapping (and the Adobe preset).
+/// AE's own colors, the source of every mapping (and the Classic preset).
 const ADOBE_PALETTE: Palette = Palette {
     window: rgb(0x00, 0x00, 0x00),
     panel: rgb(0x1d, 0x1d, 0x1d),
@@ -538,16 +761,11 @@ pub fn presets() -> &'static [Skin] {
     PRESETS.get_or_init(|| {
         PRESET_FILES
             .iter()
-            .filter_map(|(id, text)| {
-                match toml::from_str::<SkinFile>(text)
-                    .map_err(|e| SkinError::Syntax(e.message().to_owned()))
-                    .and_then(|file| Skin::from_file(id, file, None))
-                {
-                    Ok(skin) => Some(skin),
-                    Err(error) => {
-                        tracing::error!("built-in skin {id}: {error}");
-                        None
-                    }
+            .filter_map(|(id, text)| match Skin::read(id, text, true) {
+                Ok(skin) => Some(skin),
+                Err(error) => {
+                    tracing::error!("built-in skin {id}: {error}");
+                    None
                 }
             })
             .collect()
@@ -559,15 +777,23 @@ pub fn preset(id: &str) -> Option<&'static Skin> {
     presets().iter().find(|s| s.id == id)
 }
 
-/// The skin Preferences selects: `None` for the Adobe skin (drawn by Color
+/// The skin Preferences selects: `None` for the Classic skin (drawn by Color
 /// Theme as AE draws it), or when the selected custom skin is gone.
 pub fn selected(prefs: &bae_prefs::Preferences) -> Option<Skin> {
-    let id = prefs.str(bae_prefs::keys::SKIN);
+    by_id(prefs, prefs.str(bae_prefs::keys::SKIN)).filter(|skin| !skin.motion_only())
+}
+
+pub const USE_MOTION: &str = "app.use_motion_skin";
+
+pub fn by_id(prefs: &bae_prefs::Preferences, id: &str) -> Option<Skin> {
     if id == ADOBE {
         return None;
     }
     if let Some(p) = preset(id) {
         return Some(p.clone());
+    }
+    if id.starts_with(PLUGGED_PREFIX) {
+        return selected_plugin(id);
     }
     let value = prefs.custom_skin(id)?;
     match Skin::from_json(id, value) {
@@ -579,14 +805,20 @@ pub fn selected(prefs: &bae_prefs::Preferences) -> Option<Skin> {
     }
 }
 
-/// Every skin Preferences offers: the presets, then the user's (by name).
+/// Every skin Preferences offers: the presets, those of plug-ins, then the user's (by name).
 pub fn all(prefs: &bae_prefs::Preferences) -> Vec<Skin> {
+    cards(prefs).0
+}
+
+pub(crate) fn cards(prefs: &bae_prefs::Preferences) -> (Vec<Skin>, [usize; 2]) {
     let mut custom: Vec<Skin> = prefs
         .custom_skins()
         .filter_map(|(id, v)| Skin::from_json(id, v).ok())
         .collect();
     custom.cold_sort_by_key(|s| s.name.to_lowercase());
-    presets().iter().cloned().chain(custom).collect()
+    let (installed, pending) = plugged_cards();
+    let known = presets().iter().cloned().chain(installed);
+    (known.chain(custom).collect(), pending)
 }
 
 /// An id for a new custom skin in `prefs`.
@@ -710,6 +942,15 @@ impl Look {
                 keys.push((key, c(token), near));
             }
         }
+        let parts = skin.style().parts;
+        for (token, ink) in [
+            (crate::theme::color::SKIN_HEADER_FILL, parts.header_fill),
+            (crate::theme::color::SKIN_TAB_INK, parts.tab_ink),
+        ] {
+            if let Some(ink) = ink {
+                keys.push(([token.r(), token.g(), token.b()], ink, true));
+            }
+        }
         Look { ramp, keys }
     }
 
@@ -787,15 +1028,6 @@ fn is_gray(c: [u8; 3]) -> bool {
 
 // ---- color math ---------------------------------------------------------------------
 
-fn to_linear(v: u8) -> f32 {
-    let v = f32::from(v) / 255.0;
-    if v <= 0.04045 {
-        v / 12.92
-    } else {
-        ((v + 0.055) / 1.055).powf(2.4)
-    }
-}
-
 fn from_linear(v: f32) -> u8 {
     let v = v.clamp(0.0, 1.0);
     let s = if v <= 0.003_130_8 {
@@ -808,7 +1040,7 @@ fn from_linear(v: f32) -> u8 {
 
 /// Relative luminance (WCAG 2).
 pub fn luminance(c: Color32) -> f32 {
-    0.2126 * to_linear(c.r()) + 0.7152 * to_linear(c.g()) + 0.0722 * to_linear(c.b())
+    bae_prefs::skin::luminance([c.r(), c.g(), c.b()])
 }
 
 /// WCAG 2 contrast ratio of two opaque colors (1–21; AA body text needs 4.5).
@@ -819,15 +1051,7 @@ pub fn contrast(a: Color32, b: Color32) -> f32 {
 
 /// OKLab (L, a, b) of an sRGB color.
 pub fn oklab(c: Color32) -> (f32, f32, f32) {
-    let (r, g, b) = (to_linear(c.r()), to_linear(c.g()), to_linear(c.b()));
-    let l = (0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
-    let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
-    let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
-    (
-        0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s,
-        1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
-        0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s,
-    )
+    bae_prefs::skin::oklab([c.r(), c.g(), c.b()])
 }
 
 /// The sRGB color of OKLab (L, a, b), clipped to the gamut.

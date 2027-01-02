@@ -101,7 +101,7 @@ fn without(
             let Some(Value::Bytes(data)) = data else {
                 return Err(fail("Camera has not been solved"));
             };
-            let solve: Solution = serde_json::from_slice(data).map_err(|e| fail(e.to_string()))?;
+            let solve: Solution = bae_model::read_json(data).map_err(|e| fail(e.to_string()))?;
             let (first, steps) = Link::grid(solve.frames.iter().map(|f| f.time));
             let now = query::key_timing(stage, fx);
             let then = timing(stage, fx).unwrap_or([now.start_time.0 as f64, now.stretch]);
@@ -221,6 +221,12 @@ fn euler(q: DQuat) -> [f64; 3] {
 pub struct Attach;
 impl Command for Attach {
     type Params = Params;
+    bae_model::read_command_params!(Params {
+        effect,
+        points,
+        time,
+        action
+    });
     type Output = LayersOutput;
     const ID: &'static str = "camera_tracker.attach";
     const TITLE: &'static str = "3D Camera Tracker";

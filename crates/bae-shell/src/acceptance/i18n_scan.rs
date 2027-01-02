@@ -13,6 +13,12 @@ use super::*;
 pub(super) const ALLOWED: &[&str] = &[
     // The Project panel's color depth button ("8 bpc", as in AE's Chinese UI).
     "bpc",
+    // The About page: who makes BAE, what their site is called, the systems it runs on.
+    "LLLL",
+    "RimLight",
+    "Studio",
+    "macOS",
+    "Windows",
     // Product, formats, color models, codecs.
     "BAE",
     "PNG",
@@ -45,8 +51,10 @@ pub(super) const ALLOWED: &[&str] = &[
     // AE's zh_CN keeps the company name ("Adobe Media Encoder 未安装。");
     // the Review workspace's Frame.io panel says "使用 Adobe ID 登录".
     "Adobe",
-    // Settings ▸ Previews ▸ Plug-ins: the plug-in's name and those of its parameters,
-    // which it has in English only. (Shown where it is installed.)
+    // Settings ▸ Previews ▸ Built-in Replacements: the plug-ins' names and those of their parameters,
+    // which they have in English only.
+    "FX",
+    "Console",
     "Deep",
     "Glow",
     "Lens",
@@ -63,6 +71,13 @@ pub(super) const ALLOWED: &[&str] = &[
     "MCP",
     // About: the license (SPDX id) and the platform the build is for.
     "Apache",
+    // And where it is on the web.
+    "GitHub",
+    "FELIXDAD",
+    "BetterEffects",
+    "video",
+    "BV1cbSGz1EgS",
+    "QQ",
     "aarch64",
     "macos",
     "windows",
@@ -262,6 +277,7 @@ fn chinese_ui_has_no_english_words() {
     key(&mut h, Modifiers::NONE, Key::Escape);
     h.state_mut().invoke(Invocation::new(ids::ABOUT));
     scan(&mut h, "about", &mut problems);
+    key(&mut h, Modifiers::NONE, Key::Escape);
     for ws in ["review", "agent"] {
         h.state_mut().invoke(Invocation::with_params(
             ids::SWITCH_WORKSPACE,

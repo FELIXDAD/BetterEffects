@@ -69,6 +69,8 @@ pub enum ModelError {
     NotAnimatable { path: PrimPath, attr: String },
     #[error("invalid attribute name {0:?}")]
     InvalidAttrName(String),
+    #[error("the local edits predate the available history")]
+    OfflineHistory,
     #[error("storage error: {0}")]
     Storage(String),
 }

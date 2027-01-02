@@ -14,13 +14,13 @@ use std::sync::Arc;
 
 use bae_gpu::wgpu;
 use bae_model::{EffectDef, Value};
-use bae_render::effect::{DEEP_GLOW_ID, ParameterKeys};
+use bae_render::effect::{DEEP_GLOW_ID, LayerDependency, ParameterKeys};
 use bae_render::{
     Effect, EffectParams, EncodeContext, GpuImage, IRect, ImageAlpha, RenderEffect, RenderError,
     Store,
 };
 
-use crate::effects::image_grid;
+use crate::effects::{image_grid, layer_input};
 use crate::gpu::{
     self, Binding, Kernel, KernelKey, KernelSource, Resource, Runtime, UniformWriter,
 };
@@ -38,10 +38,15 @@ const TAPS: usize = 24;
 /// The numbers of a picture are light to this power, unless the working space is
 /// linear.
 const GAMMA: f64 = 2.4;
+/// The first Deep Glow's.
+const FIRST_GAMMA: f64 = 2.2;
 /// How far the picture goes around the layer: this for a radius of 1, and pixels
 /// more. (Without Unmult it is opaque up to there, as the plug-in's is.)
 const REACH: f64 = 0.49;
 const MARGIN: f64 = 53.0;
+/// The least exposure: at 0 the plug-in draws what it draws at this, pixel by pixel. (A
+/// shock wave whose exposure had come down to 0 lost its glow without it.)
+const LEAST_EXPOSURE: f64 = 0.001;
 
 /// Deep Glow as BAE draws it: in the registry ([`DEEP_GLOW_ID`]) for no plug-in, and
 /// for an installed one ([`Effect::stand_in`]) the glow with its controls.
@@ -103,8 +108,8 @@ struct Look {
     /// Across and along the angle (degrees), as parts of the width.
     aspect: [f64; 2],
     angle: f64,
-    /// How far the channels are moved, and their widths.
-    moved: [f64; 3],
+    /// How far the channels are moved, right and down, and their widths.
+    moved: [[f64; 2]; 3],
     widths: [f64; 3],
     /// Multiply, Overlay or Soft Light (1-3; 0: none).
     tint: i64,
@@ -112,8 +117,17 @@ struct Look {
     tint_strength: f64,
     tone: i64,
     tone_mix: f64,
-    /// The plug-in's Draft, Low, Medium, Standard, High, Extreme and Custom (0-6).
+    /// The plug-in's Draft, Low, Medium, Standard, High, Extreme and Custom (0-6), and the
+    /// first Deep Glow's (7).
     quality: usize,
+    /// It is the first Deep Glow's: a tint is laid on the glow's numbers, not on its light, and
+    /// what glows is shown with its channels moved.
+    first: bool,
+    /// The first one's mask: only what this layer covers glows; or what is light on it, or what
+    /// it leaves.
+    mask: Option<LayerDependency>,
+    mask_by_light: bool,
+    mask_inverted: bool,
     /// Shows what glows, without the glow.
     input_view: bool,
     /// How the result is written.
@@ -121,10 +135,12 @@ struct Look {
 }
 
 impl Glow {
-    /// A control the plug-in does not have is one that changes nothing.
-    fn look(&self, params: &EffectParams<'_>) -> Look {
+    /// A control the plug-in does not have is one that changes nothing. `input` is what the
+    /// effect gets.
+    fn look(&self, params: &EffectParams<'_>, input: IRect) -> Look {
         use Control as C;
         let controls = self.controls.as_ref();
+        let first = controls.is_some_and(|all| all.first);
         let value = |c| controls.and_then(|all| all.value(c, |id| params.value(id)));
         let choice = |c, default| {
             let chosen = controls.and_then(|all| all.choice(c, |id| params.value(id)));
@@ -143,22 +159,48 @@ impl Glow {
             _ => [1.0; 3],
         };
         let gamma = if on(C::AutoGamma, true) {
-            if params.linear { 1.0 } else { GAMMA }
+            match (params.linear, first) {
+                (true, _) => 1.0,
+                (_, true) => FIRST_GAMMA,
+                _ => GAMMA,
+            }
+        } else if first {
+            if on(C::GammaOn, false) {
+                FIRST_GAMMA
+            } else {
+                1.0
+            }
         } else {
             // (2.2 at 100 %, none at 0 %.)
             1.0 + 1.2 * part(C::Gamma, 100.0)
         };
-        let tint = choice(C::Tint, 1);
+        let tint = match first {
+            true if on(C::Tinted, false) => 3,
+            true => 1,
+            false => choice(C::Tint, 1),
+        };
         let inner = color(C::Color);
         let moved = if on(C::Moved, false) {
-            let by = number(C::MovedBy, 0.0);
+            // (Pixels, or a part of the layer's width and height.)
+            let by = match first {
+                true => {
+                    let all = match params.layer_bounds.is_empty() {
+                        true => params.input_all.unwrap_or(input),
+                        false => image_grid::layer_rect(params),
+                    };
+                    let size = [all.width(), all.height()];
+                    size.map(|v| f64::from(v) / params.scale * part(C::MovedPart, 0.0))
+                }
+                false => [number(C::MovedBy, 0.0); 2],
+            };
+            let back = by.map(|v| -v);
             match choice(C::MovedChannels, 2) {
-                1 => [-by, by, 0.0],
-                3 => [0.0, -by, by],
-                _ => [-by, 0.0, by],
+                1 => [back, by, [0.0; 2]],
+                3 => [[0.0; 2], back, by],
+                _ => [back, [0.0; 2], by],
             }
         } else {
-            [0.0; 3]
+            [[0.0; 2]; 3]
         };
         let widths = if on(C::Widths, false) {
             [C::WidthRed, C::WidthGreen, C::WidthBlue].map(|c| part(c, 100.0).max(0.0))
@@ -166,9 +208,13 @@ impl Glow {
             [1.0; 3]
         };
         let across = number(C::Aspect, 1.0).clamp(0.0, 2.0);
+        let least = match controls.is_none_or(|all| all.glows_at_none) {
+            true => LEAST_EXPOSURE,
+            false => 0.0,
+        };
         Look {
             radius: number(C::Radius, 0.0).clamp(0.0, 2000.0),
-            exposure: number(C::Exposure, 1.0).max(0.0),
+            exposure: number(C::Exposure, 1.0).max(least),
             screen: choice(C::Blend, 1) == 1,
             gamma,
             source: part(C::SourceOpacity, 100.0),
@@ -190,7 +236,16 @@ impl Glow {
             tint_strength: part(C::TintStrength, 100.0),
             tone: choice(C::Tone, 0),
             tone_mix: part(C::ToneMix, 100.0),
-            quality: choice(C::Quality, 2) as usize,
+            quality: if first {
+                weights::FIRST
+            } else {
+                choice(C::Quality, 2) as usize
+            },
+            first,
+            mask: (controls.filter(|_| first))
+                .and_then(|all| layer_input::dependency(params, all.id(C::MaskLayer)?, false)),
+            mask_by_light: choice(C::MaskBy, 1) == 2,
+            mask_inverted: on(C::MaskInverted, false),
             input_view: choice(C::View, 1) == 2,
             store: params.store(),
         }
@@ -297,7 +352,11 @@ fn blurs(sigma: f64, levels: usize, look: &Look) -> Blurs {
     let mut blurs = Vec::with_capacity(levels);
     for l in 1..=levels as u32 {
         let whole = sigma * sigma * four(l) + filters(l);
-        let fixed = whole / (1.0 + whole / FIXED);
+        // (All of the first one's gets narrower.)
+        let fixed = match look.first {
+            true => 0.0,
+            false => whole / (1.0 + whole / FIXED),
+        };
         let variances = sizes.map(|s| s.map(|s| fixed + (whole - fixed) * s));
         let least = variances.map(|v| v.into_iter().fold(f64::MAX, f64::min));
         let most = variances.map(|v| v.into_iter().fold(0.0, f64::max));
@@ -459,6 +518,48 @@ const UNMULT: u32 = 2;
 const CUT: u32 = 8;
 const LUMINANCE: u32 = 16;
 const INPUT: u32 = 32;
+const FIRST: u32 = 64;
+const MASKED: u32 = 128;
+const BY_LIGHT: u32 = 256;
+const INVERTED: u32 = 512;
+
+/// The layer that says what glows, on the picture.
+struct Matte {
+    image: GpuImage,
+    /// Its texels to one of the picture's, and where the picture's first is on it.
+    place: [f32; 4],
+}
+
+impl Matte {
+    /// `texel`: how many pixels of the layer one of the picture's is. Both layers' pixels are
+    /// counted from their first, wherever they are in the comp.
+    fn of(image: &GpuImage, texel: f64) -> Self {
+        let step = texel / image.pixel_scale;
+        let first = |v: i32| (-f64::from(v) / image.pixel_scale) as f32;
+        Self {
+            place: [
+                step as f32,
+                step as f32,
+                first(image.rect.x0),
+                first(image.rect.y0),
+            ],
+            image: image.clone(),
+        }
+    }
+
+    /// Where it is in its texture, and how its alpha is kept, for the shader.
+    fn rows(&self) -> [[f32; 4]; 3] {
+        let [width, height] = self.image.texel_size();
+        let [x, y] = self.image.origin;
+        let straight = f32::from(u8::from(self.image.alpha == ImageAlpha::Straight));
+        let opaque = f32::from(u8::from(self.image.alpha == ImageAlpha::Opaque));
+        [
+            self.place,
+            [x as f32, y as f32, width as f32, height as f32],
+            [straight, opaque, 0.0, 0.0],
+        ]
+    }
+}
 
 impl TargetEffect for Glow {
     fn encode(
@@ -468,7 +569,9 @@ impl TargetEffect for Glow {
         input: &GpuImage,
         output_roi: IRect,
     ) -> Result<GpuImage, RenderError> {
-        let look = self.look(params);
+        let look = self.look(params, input.rect);
+        let mask = look.mask.as_ref();
+        let mask = mask.and_then(|mask| target.effect_layer(mask).cloned());
         let grid = image_grid::grid_scale(params, input);
         // At a lower resolution footage still comes with all its pixels: the light of
         // small bright things is not the light of what is left of them.
@@ -489,13 +592,15 @@ impl TargetEffect for Glow {
             let high = |v: i32| (f64::from(v) * grid / texel).ceil() as i32;
             let r = output_roi;
             let roi = IRect::new(low(r.x0), low(r.y0), high(r.x1), high(r.y1));
-            let mut out = glow(target, &look, 1.0 / texel, &local, roi)?;
+            let mask = mask.map(|image| Matte::of(&image, texel));
+            let mut out = glow(target, &look, 1.0 / texel, &local, mask, roi)?;
             out.rect = image_grid::pixel_rect(out.rect, texel);
             out.pixel_scale = texel;
             return Ok(out);
         }
+        let mask = mask.map(|image| Matte::of(&image, grid));
         in_texel_space(target, params, input, output_roi, |target, input, roi| {
-            glow(target, &look, params.scale, input, roi)
+            glow(target, &look, params.scale, input, mask, roi)
         })
     }
 }
@@ -505,6 +610,7 @@ fn glow(
     look: &Look,
     scale: f64,
     input: &GpuImage,
+    mask: Option<Matte>,
     roi: IRect,
 ) -> Result<GpuImage, RenderError> {
     let rt = gpu::runtime(target.gpu());
@@ -519,6 +625,10 @@ fn glow(
         (CUT, look.threshold > 0.0),
         (LUMINANCE, look.luminance),
         (INPUT, look.input_view),
+        (FIRST, look.first),
+        (MASKED, mask.is_some()),
+        (BY_LIGHT, look.mask_by_light),
+        (INVERTED, look.mask_inverted),
     ] {
         flags |= if on { flag } else { 0 };
     }
@@ -536,8 +646,17 @@ fn glow(
         .map(|v| v as f32),
         ..Step::default()
     };
+    let moved = [0, 1].map(|way| look.moved.map(|by| (by[way] * scale) as f32));
+    let rows = mask.as_ref().map(Matte::rows).unwrap_or_default();
+    let mask = mask.as_ref().map(|mask| &mask.image);
+    let shifted = Step {
+        along: moved[0],
+        outer: moved[1],
+        taps: &rows,
+        ..all
+    };
     if look.input_view {
-        return passes.run(target, "compose", roi, [Some(input), None, None], &all);
+        return passes.run(target, "compose", roi, [Some(input), None, mask], &shifted);
     }
     let plan = weights::plan(look.radius * scale, look.quality);
     let n = plan.own.len();
@@ -581,16 +700,16 @@ fn glow(
     for (below, rect) in lights[1..].iter().enumerate() {
         let (entry, from) = match own.last() {
             Some(finer) => ("reduce", finer),
-            None if look.moved == [0.0; 3] => ("first", input),
+            None if look.moved == [[0.0; 2]; 3] => ("first", input),
             None => ("first_moved", input),
         };
         let step = Step {
             values: [look.gamma as f32, 0.0, 0.0, 0.0],
-            along: look.moved.map(|v| (v * scale) as f32),
             ratio: ratio(below),
-            ..all
+            ..shifted
         };
-        let image = passes.run(target, entry, *rect, [Some(from), None, None], &step)?;
+        let of = if below == 0 { mask } else { None };
+        let image = passes.run(target, entry, *rect, [Some(from), None, of], &step)?;
         own.push(image);
     }
     let mut glow: Option<GpuImage> = None;
@@ -628,14 +747,18 @@ fn glow(
     }
     let [inner, outer] = look.colors;
     let step = Step {
+        weights: [plan.near as f32, 0.0],
         values: [
-            0.0,
+            look.gamma as f32,
             look.exposure as f32,
             (1.0 / look.gamma) as f32,
             look.source as f32,
         ],
         tint: [inner[0], inner[1], inner[2], look.tint_strength as f32],
-        outer,
+        // (The first one's tint has no second colour.)
+        outer: if look.first { shifted.outer } else { outer },
+        along: shifted.along,
+        taps: shifted.taps,
         tone: [
             look.tint as f32,
             look.tone as f32,
@@ -649,7 +772,7 @@ fn glow(
         target,
         "compose",
         roi,
-        [Some(input), glow.as_ref(), None],
+        [Some(input), glow.as_ref(), mask],
         &step,
     )
 }
@@ -657,6 +780,10 @@ fn glow(
 impl Effect for Glow {
     fn def(&self) -> &EffectDef {
         &self.def
+    }
+
+    fn layer_dependencies(&self, params: &EffectParams<'_>) -> Vec<LayerDependency> {
+        self.look(params, IRect::EMPTY).mask.into_iter().collect()
     }
 
     /// Around a shape or text there is nothing that glows.
@@ -668,9 +795,9 @@ impl Effect for Glow {
         if input.is_empty() {
             return input;
         }
-        let look = self.look(params);
+        let look = self.look(params, input);
         let widths = look.widths.into_iter().fold(0.0, f64::max);
-        let moved = look.moved.into_iter().fold(0.0, |a: f64, b| a.max(b.abs()));
+        let moved = (look.moved.iter().flatten()).fold(0.0, |a: f64, b| a.max(b.abs()));
         let [x, y] = match look.turned() {
             true => [look.aspect[0].max(look.aspect[1]); 2],
             false => look.aspect,

@@ -22,6 +22,12 @@ use serde_json::json;
 use crate::common;
 
 impl bae_script::ScriptView for crate::SharedSession {
+    fn set_info(&self, lines: &str) {
+        let mut session = self.lock();
+        let note = (session.selected_layers.clone(), lines.to_owned());
+        session.info.note = (!lines.is_empty()).then_some(note);
+    }
+
     fn time(&self, comp: &bae_model::PrimPath) -> bae_model::Time {
         self.lock().time(comp)
     }
@@ -32,19 +38,30 @@ impl bae_script::ScriptView for crate::SharedSession {
 
     fn selection(&self) -> bae_script::ScriptSelection {
         let session = self.lock();
-        bae_script::ScriptSelection {
+        let mut selection = bae_script::ScriptSelection {
             comp: session.active_comp.clone(),
             layers: session.selected_layers.clone(),
             props: session.selected_props.clone(),
             groups: session
                 .selected_groups
                 .iter()
-                .filter_map(|g| crate::session::group_prim(g))
+                .filter_map(|g| match g.strip_suffix("#marker") {
+                    Some(path) => bae_model::PrimPath::new(path).ok(),
+                    None => crate::session::group_prim(g),
+                })
                 .collect(),
             keys: session.selected_keys.clone(),
             items: session.selected_items.clone(),
             time: session.active_time(),
+        };
+        // Include the owning rows, without treating them as whole
+        // objects for Copy or Delete.
+        for p in session.property_groups() {
+            if !selection.groups.contains(p) {
+                selection.groups.push(p.clone());
+            }
         }
+        selection
     }
 
     fn open_comp(&self, comp: &bae_model::PrimPath) {
@@ -60,7 +77,15 @@ impl bae_script::ScriptView for crate::SharedSession {
             session.selected_groups = selection
                 .groups
                 .iter()
-                .filter_map(crate::session::group_id)
+                .filter_map(|p| {
+                    if p.parent()
+                        .is_some_and(|folder| folder.name() == bae_motion::query::MARKERS)
+                    {
+                        Some(format!("{p}#marker"))
+                    } else {
+                        crate::session::group_id(p)
+                    }
+                })
                 .collect();
             session.selected_keys = selection.keys;
         }
@@ -95,6 +120,12 @@ impl bae_script::ScriptView for crate::SharedSession {
 /// The view `script.run` reads, without keeping the session (and its audio
 /// output) alive: a closed session has no selection and its playheads are 0.
 impl bae_script::ScriptView for crate::session::WeakSession {
+    fn set_info(&self, lines: &str) {
+        if let Some(s) = self.upgrade() {
+            bae_script::ScriptView::set_info(&s, lines);
+        }
+    }
+
     fn time(&self, comp: &bae_model::PrimPath) -> bae_model::Time {
         self.upgrade()
             .map_or(bae_model::Time::ZERO, |s| s.time(comp))
@@ -145,6 +176,8 @@ pub const INSTALL_SCRIPT_FILE: &str = "motion.file.install_script_file";
 pub const INSTALL_SCRIPTUI_PANEL: &str = "motion.file.install_scriptui_panel";
 /// An installed script, `{"path": …}` (catalog action of the Scripts list).
 pub const RUN_INSTALLED: &str = "motion.file.run_script";
+pub(super) const REPEAT_SCRIPT: &str = "motion.file.recent_script";
+pub(super) const REPEAT_TITLE: &str = "Run Most Recent Script";
 /// Shows the report of the script that just ran.
 pub(super) const REPORT: &str = "motion.file.script_report";
 const EDITOR: &str = "motion.file.script_editor";
@@ -156,6 +189,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Script Editor", "脚本编辑器"),
     ("Script Source", "脚本源码"),
     ("Run Script", "运行脚本"),
+    (REPEAT_TITLE, "运行最近的脚本"),
     ("Running Script", "正在运行脚本"),
     ("Scripts", "脚本"),
     ("Script error", "脚本错误"),
@@ -184,7 +218,7 @@ const OUT_OF_MEMORY: &str = "The script uses more memory than a script may (2 GB
 
 /// How AE words an error that stopped a script: "Unable to execute script at
 /// line 3. <message>" (the engine reports `TypeError at line 3: <message>`).
-fn error_text(error: &str) -> String {
+pub fn error_text(error: &str) -> String {
     let error = &error.replace(bae_script::TOO_MANY_TASKS, tr(bae_script::TOO_MANY_TASKS));
     let at_line = error.split_once(": ").and_then(|(head, message)| {
         let (_, line) = head.rsplit_once(" at line ")?;
@@ -237,22 +271,118 @@ pub fn count_scripts(dir: &Path) -> usize {
 /// The scripts and panels in the menus, to look for them again while the app runs.
 #[derive(Clone)]
 pub struct ScriptMenus {
+    pub(crate) discovered: bae_platform::discovered::Discoveries,
+    pub(crate) recent: Arc<Mutex<RecentScripts>>,
     pub(crate) menu: Arc<Registry<MenuItemSpec>>,
     pub(crate) panels: Arc<Registry<bae_ui::PanelKind>>,
     pub(crate) owner: Owner,
     pub(crate) windows: bae_script::ScriptWindows,
     /// One search at a time.
     pub(crate) turn: Arc<parking_lot::Mutex<()>>,
+    /// Those plug-ins bring.
+    pub(crate) plugged: Arc<parking_lot::Mutex<Vec<Plugged>>>,
+}
+
+/// A script made for After Effects that a plug-in brings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Plugged {
+    /// `<plug-in>/<script>`.
+    pub id: String,
+    /// What the menu and the panel call it.
+    pub name: String,
+    pub path: PathBuf,
+    /// It draws a panel, which is in the Window menu.
+    pub panel: bool,
 }
 
 impl ScriptMenus {
+    /// Unregister removed scripts and stop their windows before publishing replacements.
+    pub fn set_plugged(&self, scripts: Vec<Plugged>) {
+        let mut there = self.plugged.lock();
+        for old in there.iter().filter(|old| !scripts.contains(old)) {
+            let key = crate::scriptui::plugged_key(&old.id);
+            if !scripts
+                .iter()
+                .any(|new| new.id == old.id && new.path == old.path && new.panel == old.panel)
+            {
+                self.windows.remove_installed_script(&key, &old.path);
+            }
+            match old.panel {
+                true => crate::scriptui::remove_panel(self, &key),
+                false => _ = self.menu.unregister(&format!("{PLUGGED}{}", old.id)),
+            }
+        }
+        for new in scripts.iter().filter(|new| !there.contains(new)) {
+            if new.panel {
+                crate::scriptui::register_plugged(self, new);
+                continue;
+            }
+            // (After BAE's own, in the same group.)
+            let spec = MenuItemSpec::new(&["File", "Scripts"], &new.name, RUN_INSTALLED)
+                .literal()
+                .params(json!({ "path": new.path }))
+                .workspace(crate::menus::WORKSPACE)
+                .at(vec![
+                    MenuPos::new(i32::MAX, i32::MAX),
+                    MenuPos::new(1, i32::MAX),
+                ]);
+            let id = format!("{PLUGGED}{}", new.id);
+            let _ = self.menu.replace(self.owner.clone(), id, Arc::new(spec));
+        }
+        *there = scripts;
+    }
+
     /// Those in `folders` now; how many there are. Reads the disk, off the UI thread: the menus
     /// have what they had until all is read.
     pub fn search(&self, folders: impl FnOnce() -> Vec<(Whose, PathBuf)>) -> usize {
         let _turn = self.turn.lock();
+        use bae_platform::discovered::{PANEL, Product, SCRIPT};
+        let current = self.discovered.get();
+        let mut hidden = std::collections::HashSet::new();
+        let mut blocked = std::collections::HashSet::new();
+        // End the old instance before I/O, even if its folder is no longer reachable.
+        for product in current
+            .removed
+            .iter()
+            .filter(|p| matches!(p.kind, SCRIPT | PANEL))
+        {
+            for path in &product.files {
+                hidden.insert((product.kind, path.file_name()));
+                blocked.insert(path.clone());
+                let key = (product.kind == PANEL).then(|| crate::scriptui::key(path));
+                let panel = key.as_deref().filter(|k| self.windows.panel_uses(k, path));
+                self.windows
+                    .remove_installed_script(panel.unwrap_or_default(), path);
+                if let Some(key) = panel {
+                    crate::scriptui::remove_panel(self, key);
+                }
+            }
+        }
         let folders = folders();
-        let items = menu_items(&folders);
-        let panels = crate::scriptui::panel_files(&folders);
+        let mut rows = Vec::new();
+        // Both menus resolve duplicate names first. A different AE version, root
+        // or subfolder must not change the identity of that same menu item.
+        let mut keep = |kind, whose, path: &Path| {
+            if whose == Whose::Bae {
+                return true;
+            }
+            if hidden.contains(&(kind, path.file_name())) {
+                blocked.insert(path.to_owned());
+                return false;
+            }
+            rows.push(Product::file(kind, path));
+            true
+        };
+        let items = menu_items(&folders, |whose, p| keep(SCRIPT, whose, p));
+        let panels = crate::scriptui::panel_files(&folders, |whose, p| keep(PANEL, whose, p));
+        {
+            let mut recent = self.recent.lock().unwrap();
+            recent.blocked = blocked;
+            if !recent.entries.is_empty() {
+                recent.publish(&self.menu, &self.owner);
+            }
+        }
+        self.discovered.publish(&[SCRIPT, PANEL], rows);
         let old = self.menu.snapshot();
         let old = old.iter().map(|e| e.id()).filter(|id| id.starts_with(ITEM));
         let old: Vec<String> = old.map(|id| id.to_string()).collect();
@@ -273,6 +403,8 @@ impl ScriptMenus {
 
 /// How the ids of the scripts' menu items begin.
 const ITEM: &str = "motion.file.script.";
+/// Those of the scripts of plug-ins.
+const PLUGGED: &str = "motion.file.plugged_script.";
 
 /// What of a folder of scripts is not for the Scripts menu: panels are in the Window menu, and
 /// what After Effects runs when it starts and ends is its own business.
@@ -317,6 +449,7 @@ fn menu_item(whose: Whose, path: &Path, order: i32) -> (String, MenuItemSpec) {
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let spec = MenuItemSpec::new(&["File", "Scripts"], title.clone(), RUN_INSTALLED)
+        .literal()
         .params(json!({ "path": path }))
         .workspace(crate::menus::WORKSPACE)
         .at(vec![MenuPos::new(i32::MAX, i32::MAX), place]);
@@ -332,7 +465,7 @@ fn menu_item(whose: Whose, path: &Path, order: i32) -> (String, MenuItemSpec) {
 
 /// Registers the scripts in `folders` under File ▸ Scripts.
 pub fn register_menu(menu: &Registry<MenuItemSpec>, owner: &Owner, folders: &[(Whose, PathBuf)]) {
-    let items = menu_items(folders);
+    let items = menu_items(folders, |_, _| true);
     menu.batch(|tx| {
         for (id, spec) in items {
             if !tx.contains(&id) {
@@ -343,18 +476,25 @@ pub fn register_menu(menu: &Registry<MenuItemSpec>, owner: &Owner, folders: &[(W
 }
 
 /// The menu items of the scripts in `folders`, of each name the first. Reads the disk.
-fn menu_items(folders: &[(Whose, PathBuf)]) -> Vec<(String, MenuItemSpec)> {
+fn menu_items(
+    folders: &[(Whose, PathBuf)],
+    mut keep: impl FnMut(Whose, &Path) -> bool,
+) -> Vec<(String, MenuItemSpec)> {
     let all = (folders.iter())
         .flat_map(|(whose, dir)| scripts_below(dir).into_iter().map(|path| (*whose, path)));
     let mut seen = std::collections::HashSet::new();
-    let items = all.enumerate();
-    let items = items.map(|(i, (whose, path))| menu_item(whose, &path, i as i32));
-    items.filter(|(id, _)| seen.insert(id.clone())).collect()
+    all.enumerate()
+        .filter_map(|(i, (whose, path))| {
+            let item = menu_item(whose, &path, i as i32);
+            (seen.insert(item.0.clone()) && keep(whose, &path)).then_some(item)
+        })
+        .collect()
 }
 
 #[derive(Default)]
 pub(crate) struct RecentScripts {
     entries: Vec<RecentScript>,
+    blocked: std::collections::HashSet<PathBuf>,
     file: Option<PathBuf>,
 }
 
@@ -384,15 +524,16 @@ impl RecentScripts {
         paths.truncate(RECENT_LIMIT);
         Self {
             entries: paths.into_iter().map(RecentScript::new).collect(),
+            blocked: Default::default(),
             file,
         }
     }
 
     pub(crate) fn check_files(&self) {
-        if self.entries.is_empty() {
+        let entries: Vec<_> = self.visible().cloned().collect();
+        if entries.is_empty() {
             return;
         }
-        let entries = self.entries.clone();
         if let Err(error) = std::thread::Builder::new()
             .name("bae-recent-scripts".into())
             .spawn(move || {
@@ -408,11 +549,18 @@ impl RecentScripts {
         }
     }
 
+    fn visible(&self) -> impl Iterator<Item = &RecentScript> {
+        self.entries
+            .iter()
+            .filter(|entry| !self.blocked.contains(&entry.path))
+    }
+
     pub(crate) fn publish(&self, menu: &Registry<MenuItemSpec>, owner: &Owner) {
+        let mut visible = self.visible();
         menu.batch(|tx| {
             for i in 0..RECENT_LIMIT {
-                let id = format!("motion.file.recent_script.{i}");
-                if let Some(entry) = self.entries.get(i) {
+                let id = format!("{REPEAT_SCRIPT}.{i}");
+                if let Some(entry) = visible.next() {
                     let path = &entry.path;
                     let available = entry.available.clone();
                     let spec = MenuItemSpec::new(
@@ -420,6 +568,7 @@ impl RecentScripts {
                         path.display().to_string(),
                         RUN_INSTALLED,
                     )
+                    .literal()
                     .params(json!({"path": path}))
                     .enabled_when(move |_| available.load(Ordering::Relaxed))
                     .workspace(crate::menus::WORKSPACE)
@@ -512,7 +661,7 @@ fn run_source(cx: &mut PanelContext<'_>, source: &str, name: &str, file: Option<
 
 /// The File ▸ Scripts actions.
 pub struct ScriptActions {
-    pub(crate) recent: Mutex<RecentScripts>,
+    pub(crate) recent: Arc<Mutex<RecentScripts>>,
     /// `<app data>/Scripts`, when known.
     pub dir: Option<PathBuf>,
     /// For scripts installed while the app runs.
@@ -524,8 +673,15 @@ pub struct ScriptActions {
 }
 
 impl ScriptActions {
+    fn run_from_menu(&self, cx: &mut PanelContext<'_>, path: &Path) {
+        // A native command may already be queued. Explicit file picks still run.
+        if !self.recent.lock().unwrap().blocked.contains(path) {
+            self.run_file(cx, path);
+        }
+    }
+
     fn run_file(&self, cx: &mut PanelContext<'_>, path: &Path) {
-        let source = match std::fs::read_to_string(path) {
+        let source = match bae_script::read_file(path) {
             Ok(s) => s,
             Err(e) => {
                 let message = format!(
@@ -560,7 +716,7 @@ impl ScriptActions {
                 &self.menu,
                 &self.owner,
                 &self.windows,
-                &target,
+                &crate::scriptui::PanelFile::new(target, false),
             ),
             Err(e) => {
                 let message = format!(
@@ -624,6 +780,7 @@ impl ActionHandler for ScriptActions {
             EDITOR.to_owned(),
             RUN_SCRIPT_FILE.to_owned(),
             RUN_INSTALLED.to_owned(),
+            REPEAT_SCRIPT.to_owned(),
             REPORT.to_owned(),
             INSTALL_SCRIPT_FILE.to_owned(),
             INSTALL_SCRIPTUI_PANEL.to_owned(),
@@ -642,9 +799,24 @@ impl ActionHandler for ScriptActions {
                     self.run_file(cx, &path);
                 }
             }
+            REPEAT_SCRIPT => {
+                // A missing first item must never run another script instead.
+                // Drop the lock before run_file records this run.
+                let path = self
+                    .recent
+                    .lock()
+                    .unwrap()
+                    .entries
+                    .first()
+                    .filter(|entry| entry.available.load(Ordering::Relaxed))
+                    .map(|entry| entry.path.clone());
+                if let Some(path) = path {
+                    self.run_from_menu(cx, &path);
+                }
+            }
             RUN_INSTALLED => {
                 if let Some(path) = inv.params.get("path").and_then(|p| p.as_str()) {
-                    self.run_file(cx, Path::new(path));
+                    self.run_from_menu(cx, Path::new(path));
                 }
             }
             INSTALL_SCRIPT_FILE => {
@@ -679,6 +851,50 @@ impl ActionHandler for ScriptActions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recent_script_shortcut_repeats_only_the_first_available_entry() {
+        use bae_ui::{PanelId, PanelRequests};
+        let binding = crate::actions::bindings()
+            .bindings
+            .into_iter()
+            .find(|b| b.action == "motion.file.recent_script")
+            .expect("RecentScript00");
+        let actions = ScriptActions {
+            recent: Default::default(),
+            dir: None,
+            menu: Arc::new(Registry::new()),
+            owner: Owner::Core,
+            panels: Arc::new(Registry::new()),
+            windows: Default::default(),
+        };
+        let mut resources = bae_app::Resources::new();
+        resources.insert(crate::SharedSession::default());
+        let stage = bae_model::Stage::new();
+        let author = bae_model::AuthorId::new("user:test").unwrap();
+        let repeat = || {
+            let mut requests = PanelRequests::default();
+            let id = PanelId::new("timeline");
+            let mut cx =
+                PanelContext::new(&id, "Timeline", &stage, &author, &resources, &mut requests);
+            assert!(actions.handle(&Invocation::new(&binding.action), &mut cx));
+            requests.invocations
+        };
+        assert!(repeat().is_empty());
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["previous.jsx", "latest.jsx"] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, "app.project.items.addFolder('Test');").unwrap();
+            actions.recent.lock().unwrap().record(&path);
+        }
+        let invs = repeat();
+        assert_eq!(invs[0].id, RUN_SCRIPT);
+        assert_eq!(invs[0].params["file"], json!(dir.path().join("latest.jsx")));
+        actions.recent.lock().unwrap().entries[0]
+            .available
+            .store(false, Ordering::Relaxed);
+        assert!(repeat().is_empty());
+    }
 
     #[test]
     fn lists_scripts_sorted_below_the_separator() {
@@ -768,11 +984,14 @@ mod tests {
             std::fs::write(file, "1").unwrap();
         };
         let menus = ScriptMenus {
+            discovered: Default::default(),
+            recent: Default::default(),
             menu: Arc::new(Registry::new()),
             panels: Arc::new(Registry::new()),
             owner: Owner::Core,
             windows: Default::default(),
             turn: Default::default(),
+            plugged: Default::default(),
         };
         let folders = [(Whose::Added, dir.path().to_owned())];
         let before = std::cell::Cell::new(0);
@@ -794,14 +1013,59 @@ mod tests {
         put("ScriptUI Panels/q.jsx");
         assert_eq!(search(), (3, "a.jsx p.jsx q.jsx".to_owned()));
         let kept = |name: &str| menus.panels.get(&crate::scriptui::key(Path::new(name)));
-        let before = kept("p.jsx").unwrap();
+        let there = kept("p.jsx").unwrap();
         for gone in ["a.jsx", "ScriptUI Panels/q.jsx"] {
             std::fs::remove_file(dir.path().join(gone)).unwrap();
         }
         put("b.jsx");
         assert_eq!(search(), (2, "b.jsx p.jsx".to_owned()));
-        assert!(Arc::ptr_eq(&before, &kept("p.jsx").unwrap()) && kept("q.jsx").is_none());
+        assert!(Arc::ptr_eq(&there, &kept("p.jsx").unwrap()) && kept("q.jsx").is_none());
         assert_eq!(count_scripts(dir.path()), 2);
+
+        // Those of plug-ins come and go with them, whatever the folders have.
+        let of_a_plug_in = |id: &str, name: &str, panel: bool| Plugged {
+            id: format!("com.example.t/{id}"),
+            name: name.into(),
+            path: dir.path().join("b.jsx"),
+            panel,
+        };
+        let number = of_a_plug_in("number", "Number Layers", false);
+        let tools = of_a_plug_in("tools", "Tools", true);
+        menus.set_plugged(vec![number.clone(), tools.clone()]);
+        let window = |menus: &ScriptMenus| {
+            let key = crate::scriptui::plugged_key("com.example.t/tools");
+            let item = menus.menu.get(&format!("menu.window.{key}"));
+            let panel = bae_ui::PanelId::new(key);
+            assert_eq!(item.is_some(), menus.panels.contains(panel.kind()));
+            item.map(|item| item.title.clone())
+        };
+        assert_eq!(window(&menus).as_deref(), Some("Tools"));
+        before.set(menus.menu.snapshot().len());
+        assert_eq!(search(), (2, "Number Layers Tools b.jsx p.jsx".to_owned()));
+        menus.set_plugged(vec![number]);
+        assert_eq!(window(&menus), None);
+        assert!(!menus.windows.panel_uses(
+            "scriptui.market.com.example.t/tools",
+            &dir.path().join("b.jsx")
+        ));
+        before.set(menus.menu.snapshot().len());
+        assert_eq!(search(), (2, "Number Layers b.jsx p.jsx".to_owned()));
+        menus.set_plugged(Vec::new());
+        assert_eq!(menus.menu.snapshot().len(), 2);
+
+        // Same panel key in another installation: the next open must use its file.
+        let other = tempfile::tempdir().unwrap();
+        let panel = other.path().join("ScriptUI Panels/p.jsx");
+        std::fs::create_dir_all(panel.parent().unwrap()).unwrap();
+        std::fs::write(&panel, "2").unwrap();
+        let first = (Whose::AfterEffects, other.path().to_owned());
+        menus.search(|| vec![first, folders[0].clone()]);
+        assert!(
+            menus
+                .windows
+                .panel_uses(&crate::scriptui::key(&panel), &panel)
+        );
+        assert!(!Arc::ptr_eq(&there, &kept("p.jsx").unwrap()));
     }
 
     /// Choosing an installed script runs `script.run` with the session's comp,
@@ -873,7 +1137,7 @@ mod tests {
         assert!(handle(&stage, invs[1].clone()).is_empty());
         let dialogs = resources.get::<SharedDialogs>().unwrap().lock();
         match &dialogs.open {
-            Some(Dialog::Alert { title, message }) => {
+            Some(Dialog::Alert { title, message, .. }) => {
                 assert_eq!(title, "hello.jsx");
                 assert!(
                     message.starts_with("Comp 1\n\nUnable to execute script at line 3. "),

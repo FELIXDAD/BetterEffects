@@ -16,7 +16,7 @@
 
 use bae_anim::glam::{DMat4, DVec2, DVec3};
 use bae_anim::{EvaluatedComp, EvaluatedLayer};
-use bae_model::{BezierPath, PrimPath};
+use bae_model::{BezierPath, ColdSort, PrimPath};
 use bae_motion::query::{self, CompInfo};
 use bae_ui::PanelContext;
 use bae_ui::theme;
@@ -31,7 +31,51 @@ use super::path_edit::{self, PathDrag, VertexSelection};
 use super::transform::{self, Kind, TransformDrag};
 use crate::render::{self, Affine, View};
 use crate::session::SharedSession;
+use crate::tools::cursor::Cursor;
 use crate::tools::{AxisMode, Tool};
+
+/// AE 26.2.1: a Timeline key can target all the points of a path, its
+/// outline alone, or the layer's motion. A box across layers shows the
+/// layer controls instead of competing vertex editors.
+#[derive(Default, Debug, PartialEq)]
+pub(crate) enum KeyView {
+    #[default]
+    Normal,
+    Vertices(PrimPath),
+    Outline,
+    Motion,
+    Layers,
+}
+
+impl KeyView {
+    pub(crate) fn of(s: &crate::session::Session) -> Self {
+        // Shift can deselect the last key without changing the controls.
+        if s.selected_props.is_empty() || s.selected_layers.is_empty() {
+            return Self::Normal;
+        }
+        if s.selected_layers.len() > 1
+            && s.selected_props.len() > 1
+            && s.selected_props
+                .iter()
+                .any(|(_, a)| a == bae_motion::path::PATH_ATTR)
+        {
+            return Self::Layers;
+        }
+        let [(p, attr)] = s.selected_props.as_slice() else {
+            return Self::Normal;
+        };
+        match attr.as_str() {
+            bae_motion::path::PATH_ATTR => Self::Vertices(p.clone()),
+            "feather" => Self::Outline,
+            "transform:position" if s.selected_layers.first() == Some(p) => Self::Motion,
+            _ => Self::Normal,
+        }
+    }
+
+    pub(super) fn editing(&self) -> bool {
+        matches!(self, Self::Vertices(_) | Self::Outline)
+    }
+}
 
 /// What a press landed on.
 #[derive(Clone, Debug, PartialEq)]
@@ -92,6 +136,8 @@ pub(crate) struct SelectState {
     marquee: Option<Marquee>,
     points_marquee: Option<PointMarquee>,
     path_drag: Option<PathDrag>,
+    /// Frame in which the physical button came up ahead of the event queue.
+    path_up: Option<u64>,
     /// Free Transform Points box.
     pub(crate) free: Option<FreeTransform>,
     /// The shape groups selected (their Timeline rows) and the last one
@@ -104,9 +150,98 @@ pub(crate) struct SelectState {
     pub(super) group_copy: bool,
     /// A camera's or light's point of interest being dragged.
     target: Option<super::target_drag::TargetDrag>,
+    /// The layer of a Layer panel: only its masks are edited, whichever layers are
+    /// selected, and those stay so.
+    pub(super) masks_of: Option<PrimPath>,
 }
 
 impl SelectState {
+    pub(super) fn check_capture(&mut self, ui: &Ui, session: &SharedSession) {
+        let interrupted =
+            (self.busy() || self.press.is_some()) && bae_ui::dock::gesture::interrupted(ui.ctx());
+        let waiting = self.path_up.take();
+        if self.path_drag.is_some() && (interrupted || waiting.is_some()) {
+            let frame = ui.ctx().cumulative_frame_nr();
+            // The desktop sample is asynchronous. Let the source viewport deliver
+            // the actual release on its next frame. Never synthesize a drop.
+            if waiting.is_none_or(|f| f == frame)
+                && ui.input(|i| {
+                    i.focused
+                        && i.pointer.primary_down()
+                        && !i
+                            .events
+                            .iter()
+                            .any(|e| matches!(e, egui::Event::WindowFocused(false)))
+                })
+            {
+                self.path_up = Some(frame);
+                ui.ctx().request_repaint();
+                return;
+            }
+            if !ui.input(|i| i.pointer.primary_released()) {
+                self.path_drag = None;
+                self.press = None;
+            }
+        }
+        if interrupted {
+            self.press = None;
+            self.drag = None;
+            self.marquee = None;
+            if let Some(points) = self.points_marquee.take() {
+                self.vertices = points.base;
+            }
+            self.path_drag = None;
+            self.group_drags.clear();
+            self.group_copy = false;
+            if self.target.take().is_some() {
+                super::target_drag::end_preview(session, None);
+            }
+            if self.free.as_ref().is_some_and(FreeTransform::dragging) {
+                self.free = None;
+            }
+        }
+    }
+
+    /// What is dragged goes where the hand is now. Called before the picture and its
+    /// handles are made of it: [`frame`] comes after them, and they would be where the
+    /// hand was a picture ago.
+    pub(super) fn follow(&mut self, ui: &Ui, resp: &Response, snapping: bool, view: &View) {
+        let Some(pos) = resp.interact_pointer_pos().or(resp.hover_pos()) else {
+            return;
+        };
+        let (shift, command) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));
+        let p = view.to_comp(pos);
+        if let Some(d) = &mut self.drag {
+            d.update(p, shift, snap_reach(snapping != command, view));
+        }
+        if let Some((lead, others)) = self.group_drags.split_first_mut() {
+            lead.update(p, shift);
+            for d in others {
+                d.follow(lead, p, shift);
+            }
+        }
+        if let Some(d) = &mut self.path_drag {
+            d.update(p, shift);
+        }
+        if let Some(f) = &mut self.free
+            && f.dragging()
+        {
+            f.update(view, pos, shift, command);
+        }
+    }
+
+    /// Points of a mask or shape path are being dragged, or there is the box of Free Transform
+    /// Points.
+    pub(super) fn path_editing(&self) -> bool {
+        self.path_drag.is_some() || self.free.is_some()
+    }
+
+    /// The same, but the box only while it is dragged: open, it stops neither playback nor
+    /// what is cached meanwhile.
+    pub(super) fn path_dragging(&self) -> bool {
+        self.path_drag.is_some() || self.free.as_ref().is_some_and(FreeTransform::dragging)
+    }
+
     /// The masks or shape paths a vertex drag or free transform is changing,
     /// and their previewed values.
     pub(super) fn path_previews(&self) -> Vec<(PrimPath, BezierPath)> {
@@ -208,6 +343,11 @@ fn extended_edges(comp: &EvaluatedComp, moving: &[PrimPath]) -> Vec<(bool, f64)>
     out
 }
 
+/// Both ways of picking use the frame's eye, solo group and in/out points.
+fn visible_layers(comp: &EvaluatedComp) -> impl Iterator<Item = &EvaluatedLayer> {
+    comp.layers.iter().filter(|l| l.visible)
+}
+
 /// The unlocked layers under `pos`, topmost first.
 pub(super) fn layers_at<'a>(
     stage: &'a bae_model::Stage,
@@ -216,11 +356,7 @@ pub(super) fn layers_at<'a>(
     pos: Pos2,
 ) -> impl Iterator<Item = PrimPath> + 'a {
     let outer = Affine::new(DMat4::IDENTITY);
-    comp.layers
-        .iter()
-        .filter(|l| {
-            l.visible && !l.switches.guide || l.kind == bae_model::LayerKind::Null || eye_layer(l)
-        })
+    visible_layers(comp)
         .filter(move |l| {
             render::bounds_quad(l, view, &outer).is_some_and(|q| render::quad_contains(&q, pos))
                 || eye_near(l, view, pos)
@@ -631,11 +767,17 @@ fn handle_cursor(h: transform::Handle) -> CursorIcon {
     }
 }
 
+/// How near a drag snaps, in comp pixels, where it does.
+fn snap_reach(on: bool, view: &View) -> Option<f64> {
+    on.then(|| f64::from(transform::SNAP_DISTANCE / view.scale.max(1e-6)))
+}
+
 /// Input of the Selection, Rotation and Pan Behind tools for one viewer frame.
 /// Returns a cursor to show instead of the tool's own.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn frame(
     state: &mut SelectState,
+    deferred: Option<(Pos2, bae_aex::effect::drawn::Modifiers)>,
     ui: &Ui,
     resp: &Response,
     cx: &mut PanelContext<'_>,
@@ -645,8 +787,8 @@ pub(super) fn frame(
     view: &View,
     tool: Tool,
     painter: &Painter,
-    eval: &mut crate::common::EvalCache,
-) -> Option<CursorIcon> {
+    key_view: &KeyView,
+) -> Option<Cursor> {
     if !matches!(tool, Tool::Selection | Tool::Rotation | Tool::PanBehind) {
         state.press = None;
         state.marquee = None;
@@ -665,7 +807,14 @@ pub(super) fn frame(
             i.pointer.primary_pressed(),
         )
     });
-    let selected = session.lock().selected_layers.clone();
+    let (shift, command, alt) = deferred.map_or((shift, command, alt), |(_, m)| {
+        (m.shift, m.command, m.option)
+    });
+    let alone = state.masks_of.is_some();
+    let selected = match &state.masks_of {
+        Some(layer) => vec![layer.clone()],
+        None => session.lock().selected_layers.clone(),
+    };
     let bounds = |path: &PrimPath| {
         let q = render::bounds_quad(comp.layer(path)?, view, &Affine::new(DMat4::IDENTITY))?;
         let r = Rect::from_points(&q).intersect(resp.rect);
@@ -678,7 +827,7 @@ pub(super) fn frame(
     }
     let prefs = super::prefs::ViewerPrefs::current(cx.resources);
     // The bar's Toggle Mask and Shape Path Visibility off: no paths to edit.
-    let show_paths = session.lock().view_options.paths;
+    let show_paths = alone || (*key_view != KeyView::Layers && session.lock().view_options.paths);
     // AE's three states of a shape layer under the Selection tool: the layer
     // selected (its paths outlined), a group selected (double-click: its
     // paths' vertices show as dots and a click on one edits that path), a
@@ -715,7 +864,9 @@ pub(super) fn frame(
         .collect();
     state.vertices.masks = whole_masks(stage, &session.lock(), &paths);
     let points_mode = tool == Tool::Selection
-        && (targets.iter().any(|t| paths.iter().any(|p| &p.prim == t))
+        && (alone
+            || (show_paths && key_view.editing())
+            || targets.iter().any(|t| paths.iter().any(|p| &p.prim == t))
             || !state.vertices.is_empty()
             || !state.vertices.masks.is_empty());
     // A shape layer's path in Free Transform (double-clicked) stays editable.
@@ -749,7 +900,7 @@ pub(super) fn frame(
             None => state.free = None,
         }
     }
-    let request = std::mem::take(&mut tools.lock().free_transform_request);
+    let request = !alone && std::mem::take(&mut tools.lock().free_transform_request);
     if request && tool == Tool::Selection {
         // The path with selected vertices, else the one selected in the
         // Timeline, else the first.
@@ -810,6 +961,7 @@ pub(super) fn frame(
         state.free = FreeTransform::new(&paths[pi], &sel);
         state.path_drag = None;
     } else if tool == Tool::Selection
+        && !alone
         && bae_ui::clicks::double_clicked(resp)
         && let Some(pos) = hover
     {
@@ -864,7 +1016,6 @@ pub(super) fn frame(
                         layer,
                         ui.input(|i| i.modifiers.alt),
                         tool,
-                        eval,
                     );
                 }
                 None => {}
@@ -877,7 +1028,10 @@ pub(super) fn frame(
     // Read again: a double-click above may have selected a group.
     state.groups = {
         let s = session.lock();
-        selected_shape_groups(stage, &s, &s.selected_layers)
+        match alone {
+            true => Vec::new(),
+            false => selected_shape_groups(stage, &s, &s.selected_layers),
+        }
     };
     if state
         .group
@@ -903,6 +1057,12 @@ pub(super) fn frame(
     };
     // What is under the pointer.
     let style = gizmo_style(tool, options.gizmo);
+    // AE draws a single gizmo at the first selected 3D layer. Use that
+    // same instance for picking, hover and drawing (selection order matters).
+    let gizmo = style.and_then(|style| {
+        crate::common::layers_at(comp, &selected)
+            .find_map(|l| Gizmo::of(l, view, gizmo_axes(style, options.axis_mode)).map(|g| (l, g)))
+    });
     let target = |pos: Pos2, state: &SelectState| -> Press {
         // AE: Alt-clicking a path's segment, vertex or handle selects the
         // whole path (Alt+Shift: adds masks).
@@ -961,13 +1121,12 @@ pub(super) fn frame(
         {
             return Press::Target(l);
         }
+        if let (Some(style), Some((l, g))) = (style, &gizmo)
+            && let Some(part) = g.hit(view, pos, style)
+        {
+            return Press::Gizmo(l.path.clone(), part);
+        }
         for l in crate::common::layers_in(comp, &selected) {
-            if let Some(style) = style
-                && let Some(g) = Gizmo::of(l, view, gizmo_axes(style, options.axis_mode))
-                && let Some(part) = g.hit(view, pos, style)
-            {
-                return Press::Gizmo(l.path.clone(), part);
-            }
             if tool == Tool::PanBehind
                 && transform::anchor_screen(l, view).distance(pos) <= transform::ANCHOR_PICK
             {
@@ -1001,9 +1160,9 @@ pub(super) fn frame(
         }
     };
 
-    if pressed
-        && resp.hovered()
-        && let Some(pos) = hover
+    if let Some(pos) = deferred
+        .map(|(at, _)| at)
+        .or_else(|| hover.filter(|_| pressed && resp.hovered()))
     {
         let on_box = match state.free.as_mut() {
             Some(f) => f.press(view, pos),
@@ -1022,6 +1181,7 @@ pub(super) fn frame(
         // group under the pointer on a shape layer; with a group selected, a
         // click on a group beside it selects that one; Shift adds them.
         if tool == Tool::Selection
+            && !alone
             && matches!(t, Press::Layer(_) | Press::Empty | Press::Points)
             && let Some((layer, g)) =
                 pick_group(stage, comp, view, pos, command, state.group.as_ref())
@@ -1151,12 +1311,10 @@ pub(super) fn frame(
                 s.selected_groups.clear();
                 s.selected_effects.clear();
             }
-            Press::Empty if !shift => {
-                s.selected_layers.clear();
-                s.selected_keys.clear();
-                s.selected_props.clear();
-                s.selected_groups.clear();
-                s.selected_effects.clear();
+            Press::Empty if !shift => s.deselect_all(),
+            Press::Points if alone => {
+                state.vertices.clear();
+                deselect_masks(stage, &mut s);
             }
             Press::Points => {
                 // AE: a click away from the points leaves point editing and
@@ -1180,7 +1338,8 @@ pub(super) fn frame(
     }
 
     // Drags start.
-    if resp.drag_started_by(PointerButton::Primary)
+    if (resp.drag_started_by(PointerButton::Primary)
+        || (deferred.is_some() && resp.dragged_by(PointerButton::Primary)))
         && let Some((press, origin)) = state.press.clone()
     {
         let at = view.to_comp(origin);
@@ -1221,12 +1380,16 @@ pub(super) fn frame(
                 };
                 let (path_edit::Hit::Handle { path: pi, .. }
                 | path_edit::Hit::Vertex { path: pi, .. }) = h;
-                let lines = super::guides::snap_lines(
-                    stage,
-                    info,
-                    &session.lock().view_options,
-                    &bae_ui::settings::GridGuides::current(cx.resources),
-                );
+                // (The composition's guides are not the layer's.)
+                let lines = match alone {
+                    true => Vec::new(),
+                    false => super::guides::snap_lines(
+                        stage,
+                        info,
+                        &session.lock().view_options,
+                        &bae_ui::settings::GridGuides::current(cx.resources),
+                    ),
+                };
                 let reach = f64::from(transform::SNAP_DISTANCE / view.scale.max(1e-6));
                 state.path_drag = Some(
                     PathDrag::new(paths[pi].clone(), h, &state.vertices, at)
@@ -1286,11 +1449,10 @@ pub(super) fn frame(
                         size,
                         depth: camera.view().transform_point3(g.origin).z,
                     };
-                    let mut drag = TransformDrag::new(
-                        stage,
-                        comp,
-                        std::slice::from_ref(&layer),
-                        Kind::Move { start: at },
+                    let layers = gizmo_layers(comp, &selected, &layer);
+                    let mut drag = primary_first(
+                        TransformDrag::new(stage, comp, &layers, Kind::Move { start: at }),
+                        &layer,
                     )
                     .with_plane(Some(plane));
                     drag.knob = true;
@@ -1304,13 +1466,7 @@ pub(super) fn frame(
                     && let Some(kind) =
                         gizmo_drag(&g, l, view, part, at, options.rotation_sets_orientation)
                 {
-                    let mut layers = vec![layer.clone()];
-                    layers.extend(
-                        selected
-                            .iter()
-                            .filter(|p| **p != layer && comp.layer(p).is_some_and(render::is_3d))
-                            .cloned(),
-                    );
+                    let layers = gizmo_layers(comp, &selected, &layer);
                     state.drag = Some(primary_first(
                         TransformDrag::new(stage, comp, &layers, kind),
                         &layer,
@@ -1340,7 +1496,15 @@ pub(super) fn frame(
                         },
                     },
                 );
-                state.drag = Some(drag.with_snapping(comp, &layer, anchor, options.snap_features));
+                let lines = super::guides::snap_lines(
+                    stage,
+                    info,
+                    &session.lock().view_options,
+                    &bae_ui::settings::GridGuides::current(cx.resources),
+                );
+                let reach = f64::from(transform::SNAP_DISTANCE / view.scale.max(1e-6));
+                let drag = drag.with_snapping(comp, &layer, anchor, options.snap_features);
+                state.drag = Some(drag.with_lines(lines, reach));
             }
             Press::Layer(layer) => {
                 let layers = {
@@ -1416,9 +1580,7 @@ pub(super) fn frame(
             Press::Empty if tool == Tool::Selection => {
                 let base = if shift { selected.clone() } else { Vec::new() };
                 if !shift {
-                    let mut s = session.lock();
-                    s.selected_layers.clear();
-                    s.selected_keys.clear();
+                    session.lock().deselect_all();
                 }
                 state.marquee = Some(Marquee {
                     origin,
@@ -1456,11 +1618,13 @@ pub(super) fn frame(
     }
 
     // Drags follow the pointer.
-    let snap = (options.snapping != command)
-        .then(|| f64::from(transform::SNAP_DISTANCE / view.scale.max(1e-6)));
+    let snap = snap_reach(options.snapping != command, view);
     if let Some(d) = state.drag.as_mut()
         && let Some(pos) = pointer
     {
+        // Only pressing Shift during a gizmo move accelerates it.
+        let shift =
+            shift && !(state.shift_at_press && (d.knob || matches!(d.kind, Kind::Axis { .. })));
         d.update(view.to_comp(pos), shift, snap);
         // What others on a shared project see this user editing.
         let props = d.props(stage);
@@ -1469,20 +1633,15 @@ pub(super) fn frame(
             let mut s = session.lock();
             let time = s.time(&info.path);
             let auto_key = s.auto_key;
-            for e in d
-                .edits
-                .iter()
-                .take(64)
-                .filter(|e| e.now.position != e.start.position)
-            {
-                transform::position_edits(stage, &e.path, e.now.position, &mut |attr, value| {
-                    s.moving_layers.push(crate::DragSample {
-                        path: e.path.clone(),
-                        attr: attr.into(),
-                        value,
-                        time,
-                        auto_key,
-                    });
+            let values = d.values(stage, time).into_iter();
+            let moved = values.filter(|(_, attr, _)| attr.starts_with("transform:position"));
+            for (e, attr, value) in moved.take(64) {
+                s.moving_layers.push(crate::DragSample {
+                    path: e.path.clone(),
+                    attr: attr.into(),
+                    value,
+                    time,
+                    auto_key,
                 });
             }
         }
@@ -1552,12 +1711,10 @@ pub(super) fn frame(
         // selected ones among them (`base` is empty without Shift).
         let mut sel = m.base.clone();
         let outer = Affine::new(DMat4::IDENTITY);
-        for l in &comp.layers {
-            if query::is_locked(stage, &l.path) {
-                continue;
-            }
+        for l in visible_layers(comp) {
             if let Some(q) = render::bounds_quad(l, view, &outer)
                 && quad_overlaps(&q, r)
+                && !query::is_locked(stage, &l.path)
             {
                 if let Some(i) = sel.iter().position(|p| *p == l.path) {
                     sel.remove(i);
@@ -1570,7 +1727,7 @@ pub(super) fn frame(
         }
         // Keep the comp's stacking order.
         let order = query::comp_layers(stage, &info.path);
-        sel.sort_by_key(|l| order.iter().position(|x| x == l));
+        sel.cold_sort_by_cached_key(|l| order.iter().position(|x| x == l));
         m.hits = sel;
         transform::paint_marquee(painter, r);
     }
@@ -1602,14 +1759,19 @@ pub(super) fn frame(
         transform::paint_marquee(painter, r);
     }
 
+    if primary_down && state.busy() {
+        bae_ui::dock::gesture::watch(ui.ctx());
+    }
     // Drags end.
     if !primary_down {
         let time = session.lock().time(&info.path);
         if let Some(d) = state.drag.take()
             && d.changed()
         {
-            let edits = d.commit(stage, time);
+            let keys = session.lock().selected_keys.clone();
+            let edits = crate::common::with_selected_keys(stage, &keys, d.commit(stage, time));
             if !edits.is_empty() {
+                crate::common::keep_selected(stage, session, &edits);
                 // Timeline ▸ Enable Auto-keyframe: the moved properties get keys.
                 let auto_key = session.lock().auto_key;
                 cx.invoke_with(
@@ -1707,10 +1869,23 @@ pub(super) fn frame(
             stroke,
         ));
     }
-    let (dots, points): (Vec<EditablePath>, Vec<EditablePath>) =
-        shown.into_iter().partition(|p| dotted.contains(&p.prim));
-    path_edit::paint(painter, view, &points, &state.vertices);
+    let motion = *key_view == KeyView::Motion && state.vertices.is_empty();
+    let (dots, points): (Vec<EditablePath>, Vec<EditablePath>) = shown
+        .into_iter()
+        .partition(|p| motion || dotted.contains(&p.prim));
+    let filled = match key_view {
+        KeyView::Vertices(path) if state.vertices.is_empty() => Some(path),
+        _ => None,
+    };
+    path_edit::paint(painter, view, &points, &state.vertices, filled);
     path_edit::paint_dots(painter, view, &dots);
+    if alone {
+        let on = hover.filter(|_| !state.busy());
+        return match (&state.free, on) {
+            (Some(f), Some(pos)) => f.cursor(view, pos),
+            _ => None,
+        };
+    }
     for (layer, g, q) in group_quads(state) {
         let c = label_color(stage, &layer);
         group_edit::paint(painter, &q, view, c);
@@ -1723,22 +1898,22 @@ pub(super) fn frame(
     if let Some(d) = &state.drag {
         d.paint_guides(painter, view, info);
     }
-    // The 3D gizmo of the selected 3D layers (rings for the Rotation tool).
+    let hovered = hover
+        .filter(|_| !state.busy())
+        .map(|pos| target(pos, state));
+    // The 3D gizmo of the selection.
     if style.is_some() {
         super::target_drag::paint(painter, comp, view, &selected, |l| {
             prefs.handle_color(label_color(stage, l))
         });
     }
-    if let Some(style) = style {
-        let active = match (&state.drag, hover) {
+    if let (Some(style), Some((l, g))) = (style, gizmo) {
+        let active = match (&state.drag, &hovered) {
             (Some(d), _) => d
                 .part()
                 .zip(d.edits.first())
                 .map(|(a, e)| (e.path.clone(), a)),
-            (None, Some(pos)) => match target(pos, state) {
-                Press::Gizmo(l, a) => Some((l, a)),
-                _ => None,
-            },
+            (None, Some(Press::Gizmo(l, a))) => Some((l.clone(), *a)),
             _ => None,
         };
         // Turning a ring shows only that ring, on the layer grabbed (AE).
@@ -1752,39 +1927,30 @@ pub(super) fn frame(
             .as_ref()
             .and_then(|d| d.edits.first().map(|e| (&e.path, d)));
         let pointer = hover.unwrap_or_default();
-        for l in crate::common::layers_in(comp, &selected) {
-            let Some(g) = Gizmo::of(l, view, gizmo_axes(style, options.axis_mode)) else {
-                continue;
-            };
-            if let Some((p, d)) = grabbed
-                && let Some((part, start, now, position)) = d.moved()
+        if let Some((p, d)) = grabbed
+            && let Some((part, start, now, position)) = d.moved()
+        {
+            if *p == l.path
+                && let Some(from) = view.project(start, true)
             {
-                if *p == l.path
-                    && let Some(from) = view.project(start, true)
-                {
-                    let distance = (now - start).length();
-                    gizmo3d::paint_move(painter, &g, view, part, from, pointer, distance, position);
-                }
-                continue;
+                let distance = (now - start).length();
+                gizmo3d::paint_move(painter, &g, view, part, from, distance, position);
             }
-            if let Some((p, d)) = grabbed
-                && let Some((world, position)) = d.knob_moved()
+        } else if let Some((p, d)) = grabbed
+            && let Some((world, position)) = d.knob_moved()
+        {
+            if *p == l.path
+                && let Some(from) = view.project(g.origin - world, true)
             {
-                if *p == l.path
-                    && let Some(from) = view.project(g.origin - world, true)
-                {
-                    gizmo3d::paint_knob_move(painter, &g, view, from, position);
-                }
-                continue;
+                gizmo3d::paint_knob_move(painter, &g, view, from, position);
             }
-            if let Some((p, d)) = grabbed
-                && let Some((part, factor, scale)) = d.scaled()
-            {
-                if *p == l.path {
-                    gizmo3d::paint_scale(painter, &g, view, style, part, pointer, factor, scale);
-                }
-                continue;
+        } else if let Some((p, d)) = grabbed
+            && let Some((part, factor, scale)) = d.scaled()
+        {
+            if *p == l.path {
+                gizmo3d::paint_scale(painter, &g, view, style, part, pointer, factor, scale);
             }
+        } else {
             match turn {
                 Some((p, (axis, pointer, turned))) => {
                     if *p == l.path {
@@ -1808,14 +1974,12 @@ pub(super) fn frame(
     {
         return Some(c);
     }
-    if !state.busy()
-        && let Some(pos) = hover
-    {
-        match target(pos, state) {
-            Press::Handle(_, h) => cursor = Some(handle_cursor(h)),
+    if let Some(hovered) = hovered {
+        match hovered {
+            Press::Handle(_, h) => cursor = Some(Cursor::System(handle_cursor(h))),
             // AE: Alt over a selected group's box shows the duplicate pointer.
             Press::Group(_) | Press::GroupHandle(..) if alt => {
-                cursor = Some(CursorIcon::Copy);
+                cursor = Some(Cursor::System(CursorIcon::Copy));
             }
             // AE: the layer a click would pick shows its corners (Selection
             // and Rotation tools, not with Alt held).
@@ -1858,6 +2022,14 @@ fn gizmo_axes(style: Style, mode: crate::tools::AxisMode) -> crate::tools::AxisM
     }
 }
 
+fn gizmo_layers(comp: &EvaluatedComp, selected: &[PrimPath], primary: &PrimPath) -> Vec<PrimPath> {
+    selected
+        .iter()
+        .filter(|p| *p == primary || comp.layer(p).is_some_and(render::is_3d))
+        .cloned()
+        .collect()
+}
+
 /// The drag a press on gizmo `part` of `l` at comp pixel `at` starts;
 /// `orientation`: rings set Orientation (not X / Y / Z Rotation).
 fn gizmo_drag(
@@ -1871,25 +2043,24 @@ fn gizmo_drag(
     let (camera, size) = view.camera?;
     // Scaling is along the layer's own axes, whatever the gizmo shows.
     let scale = |axes: [bool; 3], dir: DVec3| {
+        let line = gizmo3d::ScaleAxis::of(g, view, dir)?;
         Some(Kind::AxisScale {
             part,
             scale: axes,
-            origin: g.origin,
-            dir,
-            camera: Box::new(camera),
-            size,
-            start: gizmo3d::along(&camera, size, at, g.origin, dir)?,
+            start: line.at(at)?,
+            line,
         })
     };
     let own = || Gizmo::of(l, view, crate::tools::AxisMode::Local).map(|g| g.axes);
     match part {
         Part::Ring(axis) => Some(Kind::Spin {
             axis,
-            center: view.project(g.origin, true).map_or(at, |c| view.to_comp(c)),
+            turn: gizmo3d::Turn::of(g, view, axis)?,
+            world_axis: g.axes[axis],
+            turned: 0.0,
             start: at,
             now: at,
             last: 0.0,
-            sign: gizmo3d::spin_sign(&camera, g.origin, g.axes[axis]),
             orientation,
         }),
         Part::Arrow(axis) => Some(Kind::Axis {
@@ -1898,7 +2069,11 @@ fn gizmo_drag(
             dir: g.axes[axis],
             camera: Box::new(camera),
             size,
-            start: gizmo3d::along(&camera, size, at, g.origin, g.axes[axis]).unwrap_or(0.0),
+            start: if g.end_on(axis) {
+                None
+            } else {
+                Some(gizmo3d::along(&camera, size, at, g.origin, g.axes[axis])?)
+            },
             press: at,
         }),
         Part::Plane(axis) => Some(Kind::PlaneMove {

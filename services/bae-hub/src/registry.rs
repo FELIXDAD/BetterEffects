@@ -146,8 +146,7 @@ impl Registry {
                 continue;
             };
             let expired = guard.as_ref().is_some_and(|p| {
-                p.status()
-                    .idle_since
+                p.idle_since()
                     .is_some_and(|t| now.saturating_duration_since(t) >= idle)
             });
             if expired && let Some(p) = guard.take() {

@@ -375,6 +375,10 @@ fn source_channel_edges_match_ae_32bpc() {
             objects: ids.iter().copied().collect(),
         })
     };
+    let absent = exr_controls::value(&CryptoSelection {
+        layer: "cryptoobject".into(),
+        objects: [ids[0]].into(),
+    });
     let routing = exr_controls::value(&Routing {
         channels: [
             Route::Channel("Pass.X".into()),
@@ -384,6 +388,17 @@ fn source_channel_edges_match_ae_32bpc() {
         ],
     });
     for (name, params, expected) in [
+        // A pass that is not there: the picture as it is.
+        (
+            "Cryptomatte",
+            vec![(1, absent.clone()), (2, Value::Int(1))],
+            [0.1, 0.2, 0.05, 0.5],
+        ),
+        (
+            "Cryptomatte",
+            vec![(1, absent), (2, Value::Int(4))],
+            [0.1, 0.2, 0.05, 0.5],
+        ),
         (
             "Cryptomatte",
             vec![(1, selection(&ids[..1])), (2, Value::Int(3))],
@@ -437,6 +452,8 @@ fn source_channel_edges_match_ae_32bpc() {
         )
         .unwrap();
         let pixel = Pixels::download(&gpu, &out).data[0];
+        let info = &im.channels.as_ref().unwrap().info;
+        assert_eq!(info.pick(&info.crypto[0], [1, 0]), Some(ids[1]));
         for (actual, expected) in pixel.into_iter().zip(expected) {
             assert!((actual - expected).abs() < 0.001, "{name}: {pixel:?}");
         }

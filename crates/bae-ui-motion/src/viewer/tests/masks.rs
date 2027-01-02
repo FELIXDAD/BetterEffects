@@ -87,3 +87,154 @@ fn mask_and_shape_path_menu_edits_the_selected_mask() {
     h.apply(&r);
     assert!(h.bezier(&mask).closed);
 }
+
+#[test]
+fn gaps_alt_delete_targets_mask_points_then_whole_masks_only() {
+    let mut h = H::new();
+    let layer = h.solid([200.0, 100.0], [320.0, 180.0]);
+    h.run(
+        "mask.create",
+        json!({"layer":layer, "kind":"rect", "position":[100.0,50.0], "size":[100.0,50.0]}),
+    );
+    let mask = h.children(&layer.child("masks").unwrap())[0].clone();
+    h.select(&[&layer]);
+    h.tools().lock().set(Tool::Selection);
+    let v = h.bezier(&mask).vertices[2];
+    h.click(v[0] + 220.0, v[1] + 130.0, Modifiers::NONE);
+    assert_eq!(h.viewer.select.vertices.indices, [2]);
+    let clear = "motion.layer.delete_mask_or_vertices";
+    let keys = crate::actions::bindings();
+    for panel in ["composition", "layer"] {
+        for chord in ["Alt+Backspace", "Alt+Delete"] {
+            let chord = bae_ui::Chord::parse(chord).unwrap();
+            assert!(keys.bindings.iter().any(|b| b.action == clear
+                && b.when.as_deref() == Some(panel)
+                && b.chord == chord));
+        }
+    }
+    let r = h.action_with(clear, json!({}));
+    h.apply(&r);
+    assert_eq!(h.bezier(&mask).vertices.len(), 3);
+    h.stage.undo(&h.author).unwrap();
+    assert_eq!(h.bezier(&mask).vertices.len(), 4);
+    h.session().lock().selected_groups = vec![crate::session::group_id(&mask).unwrap()];
+    let r = h.action_with(clear, json!({}));
+    h.apply(&r);
+    assert!(!h.stage.has_prim(&mask));
+    assert!(h.stage.has_prim(&layer));
+    h.stage.undo(&h.author).unwrap();
+    assert!(h.stage.has_prim(&mask));
+    h.session().lock().deselect_all();
+    h.select(&[&layer]);
+    assert!(h.action_with(clear, json!({})).invocations.is_empty());
+}
+
+#[test]
+fn feather_tension_drag_preserves_radius_and_opens_point_menu() {
+    let mut h = H::new();
+    let solid = h.layer("solid");
+    h.run(
+        "mask.create",
+        json!({"layer":solid,"kind":"rect","position":[200.,150.],"size":[200.,100.]}),
+    );
+    let mask = h.children(&solid.child("masks").unwrap())[0].clone();
+    h.select(&[&solid]);
+    h.tools().lock().set(Tool::MaskFeather);
+    let r = h.click_drag((200., 100.), (0., -20.), Modifiers::NONE);
+    h.apply(&r);
+    let initial = h.bezier(&mask);
+    let r = h.click_drag((200., 80.), (-30., 20.), Modifiers::ALT);
+    assert_eq!(r.invocations.len(), 1);
+    h.apply(&r);
+    let point = h.bezier(&mask).feather[0];
+    assert!((point.tension - 0.36447).abs() < 0.01, "{point:?}");
+    assert_eq!(point.radius, initial.feather[0].radius);
+    assert_eq!(point.t, initial.feather[0].t);
+    h.stage.undo(&h.author).unwrap();
+    assert_eq!(initial, h.bezier(&mask));
+    h.right_click(200., 80.);
+    assert!(h.labeled("Edit Radius...").is_some());
+    h.choose("Edit Tension...");
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert!(h.labeled("Feather Tension").is_some());
+}
+
+#[test]
+fn feather_hold_and_angle_target_only_the_right_clicked_point() {
+    let mut h = H::new();
+    let solid = h.layer("solid");
+    h.run(
+        "mask.create",
+        json!({"layer":solid,"kind":"rect","position":[200.,150.],"size":[200.,100.]}),
+    );
+    let mask = h.children(&solid.child("masks").unwrap())[0].clone();
+    h.select(&[&solid]);
+    h.tools().lock().set(Tool::MaskFeather);
+    let r = h.click_drag((200., 100.), (0., -20.), Modifiers::NONE);
+    h.apply(&r);
+    h.right_click(200., 80.);
+    assert!(h.labeled("Edit Corner Angle...").is_some());
+    let r = h.choose("Hold");
+    h.apply(&r);
+    assert!(h.bezier(&mask).feather[0].hold);
+    h.stage.undo(&h.author).unwrap();
+    assert!(!h.bezier(&mask).feather[0].hold);
+    let r = h.click_drag((300., 100.), (-25., 25.), Modifiers::NONE);
+    h.apply(&r);
+    let p = h.bezier(&mask).feather[1];
+    assert!(p.inner && (p.corner_angle - 0.5).abs() < 0.01, "{p:?}");
+    assert!((p.radius - 25. * 2_f64.sqrt()).abs() < 0.5);
+    h.right_click(275., 125.);
+    assert!(h.labeled("Hold").is_some());
+}
+
+/// GetAsyncKeyState may report up before the window receives its button-up.
+/// A genuinely lost release or a change of focus must still cancel the edit.
+#[test]
+fn feedback019_mask_release_can_follow_the_physical_sample() {
+    use bae_ui::dock::{ScreenPointer, gesture};
+    for (release, blur) in [(true, false), (false, false), (true, true)] {
+        let mut h = H::new();
+        let layer = h.solid([200., 100.], [320., 180.]);
+        h.run(
+            "mask.create",
+            json!({"layer":layer, "kind":"rect", "position":[100.,50.], "size":[100.,50.]}),
+        );
+        let mask = h.children(&layer.child("masks").unwrap())[0].clone();
+        let before = h.bezier(&mask).vertices[2];
+        let (x, y) = (before[0] + 220., before[1] + 130.);
+        let to = (x + 25., y + 15.);
+        h.select(&[&layer]);
+        h.tools().lock().set(Tool::Selection);
+        let m = Modifiers::NONE;
+        h.click(x, y, m);
+        h.drag_to((x, y), to, m);
+        assert!(h.viewer.select.path_dragging());
+        let up = Some(ScreenPointer {
+            pos: h.screen(to.0, to.1),
+            down: false,
+        });
+        assert!(gesture::sample(&h.ctx, up, true));
+        let events = if blur {
+            vec![Event::WindowFocused(false)]
+        } else {
+            Vec::new()
+        };
+        assert!(h.frame(events, m).invocations.is_empty());
+        assert!(!gesture::sample(&h.ctx, up, false));
+        if !release {
+            assert!(h.frame(Vec::new(), m).invocations.is_empty());
+        }
+        let r = h.release(to, m);
+        if release && !blur {
+            assert_eq!(r.invocations.len(), 1);
+            h.apply(&r);
+            let after = h.bezier(&mask).vertices[2];
+            assert!((after[0] - before[0] - 25.).abs() < 1e-5);
+            assert!((after[1] - before[1] - 15.).abs() < 1e-5);
+        } else {
+            assert!(r.invocations.is_empty());
+            assert_eq!(h.bezier(&mask).vertices[2], before);
+        }
+    }
+}

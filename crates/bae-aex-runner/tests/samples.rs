@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use bae_aex_host::ipc::{
     Depth, Frame, FrameContext, FrameTime, IDENTITY, LayerInfo, LayerKind, LayerTime, Rect, Runner,
 };
+use bae_aex_host::layers::CompList;
 use bae_aex_host::params::{ParamKind, ParamValue};
 use bae_aex_runner::host::{Module, When, World};
 
@@ -173,7 +174,7 @@ fn simplest_renders_in_the_runner_process() {
                 frame,
                 &input(depth),
                 &[],
-                &[],
+                &CompList::default(),
                 &FrameContext::default(),
             )
             .unwrap();
@@ -443,7 +444,7 @@ fn arbitrary_data_reaches_the_plugin() {
 
 /// EchoTest (a SmartFX test effect) outputs its own layer a frame earlier:
 /// its pre-render asks for that time, and a render given the layer then
-/// draws it; without it the render fails and says why.
+/// draws it; without it the render asks to replan.
 #[test]
 fn smartfx_effects_get_their_layer_at_other_times() {
     let Some(plugin) = sample("EchoTest") else {
@@ -513,9 +514,7 @@ fn smartfx_effects_get_their_layer_at_other_times() {
         &mut world(&mut out),
     );
     assert!(
-        missing
-            .as_ref()
-            .is_err_and(|e| e.to_string().contains("not rendered")),
+        matches!(missing, Err(bae_aex_runner::host::Error::NeedsTimes)),
         "{missing:?}"
     );
     module.forget(instance);

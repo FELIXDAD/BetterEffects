@@ -13,7 +13,7 @@ use crate::util::{ensure_unlocked, fail, set, write_attr};
 pub const DASHES: [&str; 6] = ["dash_1", "gap_1", "dash_2", "gap_2", "dash_3", "gap_3"];
 
 /// A dash or gap as + adds it, in pixels (AE 26.2.1).
-const ADDED: f64 = 10.0;
+pub const ADDED: f64 = 10.0;
 
 /// The dashes and gaps `stroke` has.
 pub fn dashes(stage: &Stage, stroke: &PrimPath) -> Vec<&'static str> {
@@ -69,6 +69,7 @@ pub struct AddDash;
 
 impl Command for AddDash {
     type Params = DashParams;
+    bae_model::read_command_params!(DashParams { strokes });
     type Output = ();
     const ID: &'static str = "shape.add_dash";
     const TITLE: &'static str = "Add a Dash or Gap";
@@ -94,6 +95,7 @@ pub struct RemoveDash;
 
 impl Command for RemoveDash {
     type Params = DashParams;
+    bae_model::read_command_params!(DashParams { strokes });
     type Output = ();
     const ID: &'static str = "shape.remove_dash";
     const TITLE: &'static str = "Remove a Dash or Gap";

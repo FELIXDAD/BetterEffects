@@ -145,17 +145,33 @@ impl Default for HubLimits {
 /// [`HubTransport`] tells a slow peer (bytes keep leaving) from one that
 /// stopped reading, and a peer sending a large message (bytes keep arriving)
 /// from one that went silent.
-#[derive(Debug)]
 struct Counted {
-    stream: TcpStream,
+    stream: Box<dyn HubStream>,
     written: u64,
     read: u64,
 }
 
+impl std::fmt::Debug for Counted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Counted").finish_non_exhaustive()
+    }
+}
+
+/// A plain connection or an authenticated TLS channel supplied by the
+/// platform. Use the socket only to change blocking and timeout modes.
+pub trait HubStream: Read + Write + Send {
+    fn socket(&self) -> &TcpStream;
+}
+impl HubStream for TcpStream {
+    fn socket(&self) -> &TcpStream {
+        self
+    }
+}
+
 impl Counted {
-    fn new(stream: TcpStream) -> Self {
+    fn new(stream: impl HubStream + 'static) -> Self {
         Counted {
-            stream,
+            stream: Box::new(stream),
             written: 0,
             read: 0,
         }
@@ -215,9 +231,7 @@ pub struct HubTransport {
 
 impl std::fmt::Debug for HubTransport {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("HubTransport")
-            .field("peer", &self.ws.get_ref().stream.peer_addr().ok())
-            .finish()
+        f.debug_struct("HubTransport").finish_non_exhaustive()
     }
 }
 
@@ -261,7 +275,9 @@ fn client_request(
     url: &str,
     token: Option<&str>,
 ) -> Result<(ClientRequest, String, u16), SyncError> {
-    let mut request = url.into_client_request().map_err(hub_err)?;
+    let mut request = url
+        .into_client_request()
+        .map_err(|_| SyncError::Hub("invalid hub URL".into()))?;
     match request.uri().scheme_str() {
         Some("ws") => {}
         Some("wss") => {
@@ -269,16 +285,17 @@ fn client_request(
                 "wss:// is not supported yet (LAN hub only)".into(),
             ));
         }
-        other => return Err(SyncError::Hub(format!("unsupported scheme {other:?}"))),
+        _ => return Err(SyncError::Hub("unsupported scheme".into())),
     }
     if let Some(token) = token {
-        let value = HeaderValue::from_str(&format!("Bearer {token}")).map_err(hub_err)?;
+        let value = HeaderValue::from_str(&format!("Bearer {token}"))
+            .map_err(|_| SyncError::Hub("invalid credential".into()))?;
         request.headers_mut().insert(AUTHORIZATION, value);
     }
     let host = request
         .uri()
         .host()
-        .ok_or_else(|| SyncError::Hub(format!("no host in {url}")))?
+        .ok_or_else(|| SyncError::Hub("missing host".into()))?
         .trim_start_matches('[')
         .trim_end_matches(']')
         .to_owned();
@@ -374,16 +391,11 @@ fn content_length(head: &[u8]) -> Option<usize> {
     })
 }
 
-/// A refused handshake: the status, and the hub's `{"error": ...}` text if
-/// the body came with the response head.
+/// Keep the HTTP status but never repeat a peer's response body: it
+/// can contain a reflected Authorization header or a private address.
 fn refused(resp: &tungstenite::http::Response<Option<Vec<u8>>>) -> SyncError {
     let status = resp.status();
-    let message = resp
-        .body()
-        .as_deref()
-        .and_then(|b| bae_model::read_json::<serde_json::Value>(b).ok())
-        .and_then(|v| v.get("error")?.as_str().map(str::to_owned))
-        .unwrap_or_else(|| status.canonical_reason().unwrap_or_default().to_owned());
+    let message = status.canonical_reason().unwrap_or_default().to_owned();
     SyncError::HubRefused {
         status: status.as_u16(),
         message,
@@ -409,25 +421,47 @@ impl HubTransport {
         timeout: Duration,
         limits: HubLimits,
     ) -> Result<Self, SyncError> {
-        let (mut request, host, port) = client_request(url, token)?;
-        request
-            .headers_mut()
-            .insert(MAX_INCOMING_HEADER, max_incoming_value(&limits));
+        let (request, host, port) = client_request(url, token)?;
         let addrs: Vec<SocketAddr> = (host.as_str(), port)
             .to_socket_addrs()
             .map_err(hub_err)?
             .collect();
         if addrs.is_empty() {
-            return Err(SyncError::Hub(format!("cannot resolve {host}")));
+            return Err(SyncError::Hub("cannot resolve hub".into()));
         }
         let stream = connect_any(&addrs, timeout).map_err(hub_err)?;
         stream.set_nodelay(true).map_err(hub_err)?;
         stream.set_read_timeout(Some(timeout)).map_err(hub_err)?;
         stream.set_write_timeout(Some(timeout)).map_err(hub_err)?;
+        Self::handshake(stream, request, limits)
+    }
+
+    /// The socket is already authenticated. Constructing the upgrade request
+    /// here keeps credentials off every other route, including the fallback
+    /// status request used by old unencrypted hubs.
+    pub fn connect_over(
+        stream: impl HubStream + 'static,
+        address: &str,
+        project: &str,
+        token: Option<&str>,
+        limits: HubLimits,
+    ) -> Result<Self, SyncError> {
+        let (request, _, _) = client_request(&format!("ws://{address}/projects/{project}"), token)?;
+        Self::handshake(stream, request, limits)
+    }
+
+    fn handshake(
+        stream: impl HubStream + 'static,
+        mut request: ClientRequest,
+        limits: HubLimits,
+    ) -> Result<Self, SyncError> {
+        request
+            .headers_mut()
+            .insert(MAX_INCOMING_HEADER, max_incoming_value(&limits));
         let (ws, response) =
             tungstenite::client::client(request, Counted::new(stream)).map_err(|e| match e {
                 tungstenite::HandshakeError::Failure(WsError::Http(resp)) => refused(&resp),
-                other => hub_err(other),
+                _ => SyncError::Hub("WebSocket handshake failed".into()),
             })?;
         let access = response
             .headers()
@@ -461,16 +495,17 @@ impl HubTransport {
     /// the client `limits.max_incoming` ([`MAX_INCOMING_HEADER`]) and sends
     /// at most what the client said it takes.
     pub fn accept_granting(
-        stream: TcpStream,
+        stream: impl HubStream + 'static,
         token: Option<&str>,
         limits: HubLimits,
         access: Access,
     ) -> Result<Self, SyncError> {
-        stream.set_nonblocking(false).map_err(hub_err)?;
-        stream
+        let socket = stream.socket();
+        socket.set_nonblocking(false).map_err(hub_err)?;
+        socket
             .set_read_timeout(Some(Duration::from_secs(5)))
             .map_err(hub_err)?;
-        stream.set_nodelay(true).map_err(hub_err)?;
+        socket.set_nodelay(true).map_err(hub_err)?;
         let expected = token.map(|t| format!("Bearer {t}"));
         let mut peer_max_incoming = None;
         // The callback signature (and its large error type) is tungstenite's.
@@ -508,7 +543,7 @@ impl HubTransport {
         access: Access,
         peer_max_incoming: Option<usize>,
     ) -> Result<Self, SyncError> {
-        let s = &ws.get_ref().stream;
+        let s = ws.get_ref().stream.socket();
         s.set_read_timeout(None).map_err(hub_err)?;
         s.set_write_timeout(None).map_err(hub_err)?;
         s.set_nonblocking(true).map_err(hub_err)?;
@@ -840,5 +875,31 @@ mod tests {
         assert_eq!(stream.peer_addr().unwrap(), addr);
         assert!(connect_any(&[refused], Duration::from_secs(20)).is_err());
         assert!(connect_any(&[], Duration::from_secs(1)).is_err());
+    }
+}
+
+#[cfg(test)]
+mod privacy_tests {
+    use super::*;
+
+    #[test]
+    fn handshake_errors_never_repeat_an_address_or_an_echoed_key() {
+        let reply = tungstenite::http::Response::builder()
+            .status(403)
+            .body(Some(
+                br#"{"error":"private.example rejected private-key"}"#.to_vec(),
+            ))
+            .unwrap();
+        let err = refused(&reply);
+        assert!(err.to_string().contains("403"));
+        assert!(!format!("{err:?} {err}").contains("private"));
+        for url in [
+            "private-scheme://private.example/projects/a",
+            "ws:///projects/a?token=private-key",
+            "ws://private.example:invalid port/",
+        ] {
+            let err = check_url(url, Some("private-key")).unwrap_err();
+            assert!(!format!("{err:?} {err}").contains("private"));
+        }
     }
 }

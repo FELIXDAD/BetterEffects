@@ -8,8 +8,11 @@
 //! Apart from the interface (`bae-ui` has its strings in the same table), so that
 //! programs and crates without a window word their messages with it too.
 
+pub mod find;
+pub mod packed;
+
 use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::{OnceLock, RwLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
@@ -28,6 +31,14 @@ impl Lang {
         }
     }
 
+    /// Its BCP 47 tag, as plug-ins and their market name languages: `en`, `zh-CN`.
+    pub fn tag(self) -> &'static str {
+        match self {
+            Lang::En => "en",
+            Lang::Zh => "zh-CN",
+        }
+    }
+
     /// Pick the language from a locale string such as `zh_CN.UTF-8` or `zh-Hans`.
     pub fn from_locale(locale: &str) -> Lang {
         if locale.to_ascii_lowercase().starts_with("zh") {
@@ -38,14 +49,94 @@ impl Lang {
     }
 }
 
+/// Of texts by the BCP 47 tag of their language, the one in the user's: in just that, or in
+/// another of the same (`zh-TW` for `zh-CN`).
+pub fn in_theirs<'a>(texts: impl Iterator<Item = (&'a str, &'a str)>) -> Option<&'a str> {
+    let tag = current_tag();
+    let language = |tag: &str| tag.split('-').next().unwrap_or_default().to_owned();
+    let mut near = None;
+    for (of, text) in texts {
+        if of == tag {
+            return Some(text);
+        }
+        if near.is_none() && language(of) == language(tag) {
+            near = Some(text);
+        }
+    }
+    near
+}
+
 static LANG: AtomicU8 = AtomicU8::new(0);
 static SYSTEM: AtomicU8 = AtomicU8::new(0);
+static PACK_KEY: AtomicUsize = AtomicUsize::new(2);
 
 type Table = HashMap<&'static str, &'static str>;
 
 fn tables() -> &'static RwLock<Table> {
     static TABLE: OnceLock<RwLock<Table>> = OnceLock::new();
     TABLE.get_or_init(Default::default)
+}
+
+type Extra = (&'static str, HashMap<String, &'static str>);
+static EXTRA: OnceLock<RwLock<Extra>> = OnceLock::new();
+
+/// Identity of the displayed translations for cached menus. Packs share the
+/// English fallback, and two packs for the same locale can have different text.
+pub fn language_key() -> usize {
+    match LANG.load(Ordering::Acquire) {
+        2 => PACK_KEY.load(Ordering::Relaxed),
+        builtin => builtin.into(),
+    }
+}
+
+pub fn current_tag() -> &'static str {
+    if LANG.load(Ordering::Relaxed) == 2
+        && let Some(table) = EXTRA.get()
+    {
+        return table.read().unwrap().0;
+    }
+    lang().tag()
+}
+
+pub fn is_english() -> bool {
+    LANG.load(Ordering::Relaxed) == 0
+}
+
+/// Translated labels may outlive the menu that requested them. Intern only selected languages,
+/// deduplicate across updates, and bound the lifetime storage in this process.
+pub fn use_pack(tag: &str, strings: &HashMap<String, String>) -> bool {
+    use std::{collections::HashSet, sync::Mutex};
+    type Pool = (usize, HashSet<&'static str>);
+    static POOL: OnceLock<Mutex<Pool>> = OnceLock::new();
+    let mut pool = POOL.get_or_init(Default::default).lock().unwrap();
+    let mut intern = |s: &str| -> Option<&'static str> {
+        if let Some(value) = pool.1.get(s) {
+            return Some(*value);
+        }
+        let next = pool.0 + s.len() + 32;
+        if next > 32 << 20 {
+            return None;
+        }
+        pool.0 = next;
+        let value: &'static str = Box::leak(s.to_owned().into_boxed_str());
+        pool.1.insert(value);
+        Some(value)
+    };
+    let Some(tag) = intern(tag) else { return false };
+    let mut words = HashMap::new();
+    for (key, value) in strings {
+        let Some(value) = intern(value) else {
+            return false;
+        };
+        words.insert(key.clone(), value);
+    }
+    let mut table = EXTRA.get_or_init(Default::default).write().unwrap();
+    if table.0 != tag || table.1 != words {
+        *table = (tag, words);
+        PACK_KEY.fetch_add(1, Ordering::Relaxed);
+    }
+    LANG.store(2, Ordering::Release);
+    true
 }
 
 pub fn set_lang(lang: Lang) {
@@ -100,9 +191,13 @@ pub fn register_base(pairs: impl IntoIterator<Item = (&'static str, &'static str
 /// Translate `en` into the current UI language. Unknown strings are returned unchanged, but for
 /// the name of the program ([`set_program`]).
 pub fn tr(en: &str) -> &str {
-    let text = match lang() {
-        Lang::En => en,
-        Lang::Zh => tables().read().unwrap().get(en).copied().unwrap_or(en),
+    let text = match LANG.load(Ordering::Relaxed) {
+        0 => en,
+        2 => EXTRA
+            .get()
+            .and_then(|table| table.read().unwrap().1.get(en).copied())
+            .unwrap_or(en),
+        _ => tables().read().unwrap().get(en).copied().unwrap_or(en),
     };
     match PROGRAM.get() {
         Some(name) if text.contains(BAE) => with_name(text, name),

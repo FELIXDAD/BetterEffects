@@ -7,6 +7,32 @@ use after_effects_sys as ae;
 
 use crate::host::unfixed;
 
+/// Enter or leave a sampling block. ZERO is the only published edge
+/// behaviour. Source reads outside the world already return zero alpha.
+/// allow_asynch permits deferral, but our samples finish before returning.
+/// No deferred writes, table allocation or per-pixel dispatch is needed.
+/// The caller keeps its block (including any private pointers) unchanged.
+pub(crate) unsafe extern "C" fn bracket(
+    _: ae::PF_ProgPtr,
+    _: ae::PF_Quality,
+    _: ae::PF_ModeFlags,
+    params: *mut ae::PF_SampPB,
+) -> ae::PF_Err {
+    // SAFETY: the sampling block, if present, is readable for this call.
+    let Some(p) = (unsafe { params.as_ref() }) else {
+        crate::trace::trace!("sampling without a parameter block");
+        return ae::PF_Err_NONE as ae::PF_Err;
+    };
+    // Keep the existing transparent fallback for old callers that pass
+    // unknown edge flags. A permission to defer never requires deferral.
+    crate::trace::trace!(
+        "sampling edge={} allow_asynch={} synchronous zero-alpha border",
+        p.samp_behave,
+        p.allow_asynch
+    );
+    ae::PF_Err_NONE as ae::PF_Err
+}
+
 /// A pixel in a world: straight colour, alpha first.
 pub(crate) trait Pixel: Copy {
     /// White, and opaque.

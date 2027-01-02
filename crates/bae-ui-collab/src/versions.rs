@@ -62,15 +62,14 @@ pub mod ids {
     pub const MERGE_DIALOG: &str = "branch.merge_dialog";
     /// Merge as the dialog's preview shows ([`Versions::merge`]).
     pub const MERGE: &str = "branch.merge";
-    /// File ▸ Collaborate ▸ Share Project to Hub…: the dialog.
+    pub const TEAMS: &str = "collab.teams";
     pub const SHARE_HUB_DIALOG: &str = "collab.share_hub_dialog";
-    /// File ▸ Collaborate ▸ Join Hub Project…: the dialog.
     pub const JOIN_HUB_DIALOG: &str = "collab.join_hub_dialog";
-    /// Share the open project to `{address, project}` on a hub (the token is
-    /// in [`crate::HubLogin`]).
+    /// Only a local request ID goes through an invocation (see HubLogin).
+    pub const STOP_SHARING: &str = "collab.stop";
     pub const SHARE_HUB: &str = "collab.share_hub";
-    /// Join `{address, project}` on a hub in a new project.
     pub const JOIN_HUB: &str = "collab.join_hub";
+    pub const JOIN_FOLDER: &str = "collab.join";
 }
 
 /// Minutes between automatic snapshots unless Preferences say otherwise.
@@ -137,6 +136,28 @@ impl Default for Versions {
             preparing: None,
         }
     }
+}
+
+fn check_memory(bytes: u64, free: Option<u64>) -> Result<(), String> {
+    let Some(free) = free else { return Ok(()) };
+    // The 335 MiB mask project peaked at 6.8 times the replayed log
+    // above the open project. Allow for allocator and platform variation.
+    let need = bytes.saturating_mul(8);
+    if need <= free {
+        return Ok(());
+    }
+    let gb = |value: u64| format!("{:.1}", value as f64 / 1e9);
+    Err(bae_ui::tr("This project is too large to open an older version. About {need} GB is needed, but only {free} GB is available.")
+        .replace("{need}", &gb(need)).replace("{free}", &gb(free)))
+}
+
+pub fn install_history_budget() {
+    bae_sync::history::install_memory_check(|bytes| {
+        if bytes > bae_sync::history::PREPARE_LIMIT {
+            check_memory(bytes, bae_platform::memory::available_bytes())?;
+        }
+        Ok(())
+    });
 }
 
 impl Versions {
@@ -221,4 +242,15 @@ pub fn local_time(created_ms: i64) -> String {
         .timestamp_millis_opt(created_ms)
         .single()
         .map_or_else(String::new, |t| t.format("%Y-%m-%d %H:%M").to_string())
+}
+
+#[test]
+fn old_view_memory_budget_accounts_only_for_replayed_layers() {
+    let bytes = 350_000_000;
+    assert!(check_memory(0, Some(0)).is_ok());
+    assert!(check_memory(bytes, Some(2_800_000_000)).is_ok());
+    assert!(check_memory(bytes, None).is_ok());
+    let warning = check_memory(bytes, Some(1_500_000_000)).unwrap_err();
+    assert!(warning.contains("2.8 GB") && warning.contains("1.5 GB"));
+    assert!(check_memory(u64::MAX, Some(1024)).is_err());
 }

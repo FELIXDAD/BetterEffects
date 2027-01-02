@@ -1,7 +1,7 @@
 //! Layer panel (AE's Layer viewer): one layer on its own, in its own space.
 //! Double-clicking a layer's bar in the Timeline opens it (a pre-comp layer
 //! opens its composition instead); Window ▸ Layer opens the selected layer.
-//! The View popup chooses what the panel shows and edits: nothing, the masks,
+//! The View popup chooses what the panel shows and edits: nothing, the masks, an anchor path,
 //! or one effect. With Render on, the picture includes the effects up to the
 //! chosen one, and its points and handles are there to drag; paint is drawn on
 //! the Paint effect. The time ruler under the
@@ -29,17 +29,20 @@ use bae_ui::theme::{self, color};
 use bae_ui::{Panel, PanelContext, TabInfo, tr, widgets};
 use egui::{Color32, Rect, Sense, Stroke, Ui, pos2, vec2};
 
+use crate::args;
 use crate::common::{self, EvalCache};
 use crate::gpu_preview::{GpuPreview, PreviewImage};
 use crate::render::{self, Affine, View};
 use crate::session::SharedSession;
+use crate::tools::cursor;
 
-/// What the View popup shows (AE: None, Masks, then each effect).
+/// What the View popup shows (AE: None, Masks, Anchor Point Path, then each effect).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Show {
     #[default]
     Nothing,
     Masks,
+    AnchorPath,
     /// The effect at this index (in the layer's effect order).
     Effect(usize),
 }
@@ -50,6 +53,7 @@ struct Drawn {
     points: Vec<DVec2>,
     times: Vec<f64>,
     started: std::time::Instant,
+    preview: Option<bae_anim::EvaluatedEffect>,
 }
 
 impl Drawn {
@@ -58,6 +62,7 @@ impl Drawn {
             points: vec![at],
             times: vec![0.0],
             started: std::time::Instant::now(),
+            preview: None,
         }
     }
 
@@ -87,6 +92,12 @@ pub struct LayerPanel {
     stroke: Option<Drawn>,
     /// Puppet tools: pins added, selected and dragged here too (AE).
     puppet: crate::viewer::puppet_tool::PuppetState,
+    /// The masks: drawn, and their points moved, here too (AE).
+    masks: crate::viewer::layer_masks::LayerMasks,
+    anchor: crate::viewer::motion_path::MotionPathState,
+    /// The layer with all its masks, the view of it and its magnification, as last
+    /// drawn: what a key moves or deletes.
+    masked: Option<(EvaluatedComp, View, f32)>,
     /// The points and the handles of the effect it shows.
     effect_points: crate::viewer::effect_points::EffectPoints,
     plugin_handles: crate::viewer::plugin_handles::PluginHandles,
@@ -131,11 +142,7 @@ pub struct LayerPanel {
 
 /// The newest stroke of `layer`'s Paint effect if it was made with `tool`
 /// (`brush`, `clone`, `eraser`).
-fn last_stroke(
-    stage: &bae_model::Stage,
-    layer: &PrimPath,
-    tool: &serde_json::Value,
-) -> Option<PrimPath> {
+fn last_stroke(stage: &bae_model::Stage, layer: &PrimPath, tool: &str) -> Option<PrimPath> {
     let effect = bae_motion::effect::effects_of(stage, layer)
         .into_iter()
         .find(|e| {
@@ -151,7 +158,7 @@ fn last_stroke(
         .prim(&last)
         .and_then(|v| query::static_value(&v, "tool"))
         .and_then(|t| t.as_str().map(str::to_owned));
-    (made.as_deref() == tool.as_str()).then_some(last)
+    (made.as_deref() == Some(tool)).then_some(last)
 }
 
 /// Asks the Composition viewer to edit `layer`'s text, all of it selected.
@@ -213,7 +220,6 @@ pub(crate) fn open_clicked(
     layer: &PrimPath,
     alt: bool,
     tool: crate::tools::Tool,
-    eval: &mut EvalCache,
 ) {
     // AE: a camera or light has no Layer panel; double-clicking it opens its
     // Camera Settings or Light Settings.
@@ -236,32 +242,8 @@ pub(crate) fn open_clicked(
         if let Some(source) = query::precomp_source(cx.stage, layer) {
             if (prefs.str("composition.double_click_comp_layer") == "source_comp_panel") != alt {
                 let mut s = session.lock();
-                if prefs.bool("composition.synchronize_time_all_related_items")
-                    && let Some(info) = query::comp_info(cx.stage, &source)
-                {
-                    let now = s.active_time();
-                    let remap = cx
-                        .stage
-                        .prim(layer)
-                        .and_then(|p| query::static_value(&p, "time_remap_enabled"))
-                        .and_then(|v| v.as_bool())
-                        == Some(true);
-                    let time = if remap {
-                        eval.get(cx.stage)
-                            .evaluate_attribute(cx.stage, layer, "time_remap", now)
-                            .ok()
-                            .and_then(|v| {
-                                v.as_time().or_else(|| v.as_f64().map(Time::from_seconds))
-                            })
-                    } else {
-                        None
-                    };
-                    s.set_time(
-                        &info,
-                        time.unwrap_or_else(|| {
-                            query::layer_timing(cx.stage, layer).layer_time(now)
-                        }),
-                    );
+                if let Some(info) = query::comp_info(cx.stage, &source) {
+                    s.enter(cx.stage, layer, &info);
                 }
                 // The Composition Navigator's path runs through the comp it
                 // was opened from.
@@ -294,7 +276,32 @@ pub(crate) fn open_clicked(
     cx.open_panel("layer");
 }
 
-fn camera_or_light(stage: &bae_model::Stage, layer: &PrimPath) -> bool {
+/// A paint or Roto Brush drag in the Composition panel on `layer` (or beside
+/// every layer), after AE's warning was shown: such a stroke is drawn in the
+/// Layer panel, so it opens there, and the status bar says so.
+pub(crate) fn open_for_painting(
+    cx: &mut PanelContext<'_>,
+    session: &SharedSession,
+    layer: Option<&PrimPath>,
+) {
+    let Some(layer) = layer else {
+        cx.notice(tr(crate::dialogs::LAYER_PANEL_TOOLS));
+        return;
+    };
+    {
+        let mut s = session.lock();
+        s.selected_layers = vec![layer.clone()];
+        s.layer_panel = Some(layer.clone());
+    }
+    let name = query::display_name_of(cx.stage, layer);
+    cx.notice(tr(OPENED_FOR_PAINTING).replace("{name}", &name));
+    cx.open_panel("layer");
+}
+
+const OPENED_FOR_PAINTING: &str =
+    "Paint and Object Matte strokes are drawn in the Layer panel. “{name}” is open there now.";
+
+pub(crate) fn camera_or_light(stage: &bae_model::Stage, layer: &PrimPath) -> bool {
     matches!(
         query::layer_kind(stage, layer).as_deref(),
         Some("camera" | "light")
@@ -316,6 +323,24 @@ pub(crate) fn alone(
     effects: usize,
 ) -> Option<(EvaluatedComp, DVec2)> {
     isolated(comp, layer, effects, false)
+}
+
+/// `one`, a layer in its own space ([`isolated`]), with the masks of `layer`, which it is of.
+fn with_masks(one: &EvaluatedComp, layer: &bae_anim::EvaluatedLayer) -> EvaluatedComp {
+    let mut one = one.clone();
+    one.layers[0].masks.clone_from(&layer.masks);
+    one
+}
+
+/// `layer` as its effects see it, with its masks and its first `effects` effects, alone in a
+/// comp of its size; and where that begins.
+pub(crate) fn whole(
+    comp: &EvaluatedComp,
+    layer: &PrimPath,
+    effects: usize,
+) -> Option<(EvaluatedComp, DVec2)> {
+    let (one, min) = isolated(comp, layer, effects, true)?;
+    Some((with_masks(&one, comp.layer(layer)?), min))
 }
 
 /// Source analysis and mask editing use local bounds. Effect tools see
@@ -400,7 +425,7 @@ impl Panel for LayerPanel {
         {
             self.roto.stop();
             let session = common::session(cx.resources);
-            if let Some(info) = common::active_comp(cx.stage, &session) {
+            if let Some(info) = self.comp(cx.stage, &session) {
                 let mut s = session.lock();
                 let sign = action
                     .params
@@ -412,6 +437,18 @@ impl Panel for LayerPanel {
                 s.stop();
                 s.set_time(&info, at);
             }
+            return true;
+        }
+        if action.id == crate::masks::ids::CLEAR_MASK {
+            if !bae_ui::read_only::ProjectReadOnly::of(cx.resources) && !self.on_masks(action, cx) {
+                let session = common::session(cx.resources);
+                if let Some(layer) = self.layer(&session) {
+                    crate::masks::clear_whole(cx, &session, &layer);
+                }
+            }
+            return true;
+        }
+        if self.on_masks(action, cx) {
             return true;
         }
         if action.id == crate::viewer::ZOOM_100 {
@@ -432,7 +469,7 @@ impl Panel for LayerPanel {
         let next = action.id == crate::actions::ids::NEXT_KEY;
         if (next || action.id == crate::actions::ids::PREV_KEY) && !self.roto.stops.is_empty() {
             let session = common::session(cx.resources);
-            if let Some(info) = common::active_comp(cx.stage, &session) {
+            if let Some(info) = self.comp(cx.stage, &session) {
                 let mut s = session.lock();
                 crate::actions::jump_to_key_with(cx.stage, &mut s, &info, next, &self.roto.stops);
                 return true;
@@ -461,6 +498,15 @@ impl Panel for LayerPanel {
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let session = common::session(cx.resources);
         session.lock().sync(cx.stage);
+        if self
+            .gpu
+            .as_ref()
+            .is_some_and(|g| !g.is_current(cx.resources))
+        {
+            self.gpu = None;
+            self.gpu_tried = false;
+            self.picture_drawn = None;
+        }
         if !self.locked {
             self.pinned = None;
         } else if self.pinned.is_none() {
@@ -468,13 +514,14 @@ impl Panel for LayerPanel {
         }
         let full = ui.available_rect_before_wrap();
         let bar_h = bar::HEIGHT;
+        let style = crate::common::TimeStyle::read(cx.stage);
         let ruler_h = 22.0;
         use crate::tools::Group;
         let group = crate::tools::shared(cx.resources).current().group();
         let roto_tool = group == Group::Roto;
         self.roto.stops.clear();
         ui.allocate_rect(full, Sense::hover());
-        let info = common::active_comp(cx.stage, &session);
+        let info = self.comp(cx.stage, &session);
         let layer = self.layer(&session).filter(|l| cx.stage.prim(l).is_some());
         let (Some(info), Some(layer)) = (info, layer) else {
             self.roto.stop();
@@ -484,6 +531,11 @@ impl Panel for LayerPanel {
             return;
         };
         crate::tracker::follow(cx);
+        // Working in the panel brings its comp's Timeline to the front.
+        let pressed = ui.input(|i| i.pointer.any_pressed()) && ui.rect_contains_pointer(full);
+        if pressed && session.lock().active_comp.as_ref() != Some(&info.path) {
+            session.lock().open_comp(&info.path);
+        }
         let time = session.lock().time(&info.path);
         let Some(comp) = self.evaluate(cx, &session, &info.path, time) else {
             return;
@@ -535,6 +587,14 @@ impl Panel for LayerPanel {
             self.show = Show::Effect(index);
             self.render = true;
         }
+        if !matches!(group, Group::Brush | Group::CloneStamp | Group::Eraser)
+            || self
+                .pictured
+                .as_ref()
+                .is_some_and(|(_, path)| path != &layer)
+        {
+            self.stroke = None;
+        }
         let effects = match (self.show, self.render) {
             (Show::Effect(i), true) => i + 1,
             _ => 0,
@@ -548,10 +608,45 @@ impl Panel for LayerPanel {
         let matte = roto_index.filter(
             |i| matches!((self.show, self.render), (Show::Effect(shown), true) if shown == *i),
         );
+        let show_masks = self.show == Show::Masks && !effect_view;
         let subject = |panel: &Self, comp: &EvaluatedComp| {
             let (mut one, min) = isolated(comp, &layer, effects, effect_view)?;
+            // Render in Masks view: the picture is cut out.
+            if show_masks && panel.render {
+                one = with_masks(&one, comp.layer(&layer)?);
+                panel.masks.show_edit(&mut one);
+            }
             if let Some(e) = matte.and_then(|i| one.layers[0].effects.get_mut(i)) {
                 panel.roto.view.apply(e);
+            }
+            if let Some(preview) = panel.stroke.as_ref().and_then(|s| s.preview.as_ref()) {
+                let l = &mut one.layers[0];
+                l.effects = comp
+                    .layer(&layer)?
+                    .effects
+                    .iter()
+                    .take_while(|e| e.match_name != bae_motion::paint::PAINT)
+                    .cloned()
+                    .collect();
+                l.effects.push(preview.clone());
+            }
+            // Keep every Clone Stamp source available both during the drag
+            // and after the stroke becomes part of the project.
+            let sources = one.layers[0]
+                .effects
+                .iter()
+                .filter(|e| e.match_name == bae_motion::paint::PAINT)
+                .flat_map(|e| &e.children)
+                .filter_map(|p| p.get("clone:source")?.as_prim_ref().cloned())
+                .collect::<Vec<_>>();
+            for source in sources {
+                if one.layer(&source).is_none()
+                    && let Some(src) = comp.layer(&source)
+                {
+                    let mut src = src.clone();
+                    src.visible = false;
+                    one.layers.push(src);
+                }
             }
             Some((one, min))
         };
@@ -564,12 +659,21 @@ impl Panel for LayerPanel {
             }
             let pictured = Some((session.lock().project, layer.clone()));
             if self.pictured != pictured {
+                self.anchor.clear();
                 self.pictured = pictured;
                 if let Some(g) = &mut self.gpu {
                     g.blank();
                 }
             }
-            let image = self.render_picture(ui, cx, &one);
+            // At Fit, do not shade millions of invisible pixels for each pointer sample.
+            let step = if self.stroke.is_some() {
+                let size = vec2(one.width as f32, one.height as f32);
+                let (_, mag) = self.view(area, size, ui.ctx().pixels_per_point());
+                (1. / mag).floor().clamp(1., 8.) as u32
+            } else {
+                1
+            };
+            let image = self.render_picture(ui, cx, &one, step);
             // While its frame is being decoded the last picture stays, and
             // everything drawn over it belongs to that picture's time.
             let earlier = self.gpu.as_ref().and_then(|g| g.shown_time);
@@ -589,7 +693,7 @@ impl Panel for LayerPanel {
                 .and_then(|l| l.value("source").and_then(|v| v.as_prim_ref()).cloned());
             let aspect = self.display.aspect(cx.stage, source.as_ref());
             let size = vec2(one.width as f32 * aspect, one.height as f32);
-            let panning = self.navigate(ui, cx, area, size);
+            let (panning, picture) = self.navigate(ui, cx, area, size);
             let (mut view, shown_mag) = self.view(area, size, ui.ctx().pixels_per_point());
             mag = shown_mag;
             view.aspect = aspect;
@@ -637,7 +741,7 @@ impl Panel for LayerPanel {
                 &opts,
                 selection && !roto_tool && !panning,
             );
-            self.roto.cursor(ui, area, &view, min);
+            self.roto.cursor(ui, area, &view, min, ready && !late);
             // Space pans whatever the tool (AE); a paint tool paints, a
             // Puppet tool places pins, otherwise a shown Liquify effect brushes.
             if !roto_tool
@@ -656,6 +760,51 @@ impl Panel for LayerPanel {
             if !roto_tool {
                 let busy = panning || guide_busy;
                 self.controls(ui, cx, &session, area, &view, &comp, evaluated, time, busy);
+            }
+            // The masks. A tool that makes one goes to their view.
+            let tool = crate::tools::shared(cx.resources).lock().current();
+            if self.show == Show::AnchorPath && !effect_view && !panning && !guide_busy {
+                let prefs = crate::viewer::prefs::ViewerPrefs::current(cx.resources);
+                crate::viewer::motion_path::frame(
+                    &mut self.anchor,
+                    ui,
+                    &picture,
+                    cx,
+                    &session,
+                    &info,
+                    &one,
+                    &view,
+                    tool,
+                    &clip,
+                    &prefs,
+                    &[],
+                    Some(&layer),
+                );
+            } else {
+                self.anchor.clear();
+            }
+            let makes = tool.is_shape() || tool.is_pen();
+            self.masked = None;
+            if (show_masks || makes)
+                && !panning
+                && !guide_busy
+                && crate::viewer::layer_masks::LayerMasks::takes(tool)
+                && !(tool == crate::tools::Tool::Selection
+                    && crate::tracker::overlay::Overlay::shows(cx, &layer))
+                && let Some((plain, _)) = match show_masks {
+                    true => Some((one.clone(), min)),
+                    false => isolated(&comp, &layer, 0, false),
+                }
+            {
+                let mut masked = with_masks(&plain, evaluated);
+                self.masks.show_edit(&mut masked);
+                (self.masks).frame(
+                    ui, &picture, cx, &session, &info, &masked, &view, &layer, tool,
+                );
+                if makes && self.masks.busy() {
+                    self.show = Show::Masks;
+                }
+                self.masked = Some((masked, view, mag));
             }
         }
         self.liquify.update(ui, cx, &session);
@@ -677,7 +826,7 @@ impl Panel for LayerPanel {
             })
         });
         let drawn = self.bar(
-            ui, bar_rect, &info, time, &names, in_out, &mut opts, mag, freeze,
+            ui, bar_rect, &info, time, &names, in_out, &mut opts, mag, freeze, style,
         );
         if let Some(edit) = drawn.edit {
             trim(cx, &layer, edit);
@@ -701,7 +850,7 @@ impl Panel for LayerPanel {
         } else {
             self.roto.stop();
         }
-        if let Some(edit) = self.time_ruler(ui, &session, &info, ruler, time, in_out) {
+        if let Some(edit) = self.time_ruler(ui, &session, (&info, style), ruler, time, in_out) {
             trim(cx, &layer, edit);
         }
         if opts != before {
@@ -710,7 +859,7 @@ impl Panel for LayerPanel {
     }
 
     fn save_state(&self) -> Option<serde_json::Value> {
-        Some(serde_json::json!({ "render": self.render, "display": self.display }))
+        Some(args!({ "render": self.render, "display": self.display }))
     }
 }
 
@@ -724,10 +873,48 @@ impl LayerPanel {
             .or_else(|| shown_layer(session))
     }
 
+    /// The keys that move, delete or select the masks' points.
+    fn on_masks(&mut self, action: &bae_ui::Invocation, cx: &mut PanelContext<'_>) -> bool {
+        if self.masks.busy() {
+            return true;
+        }
+        let Some((comp, view, mag)) = &self.masked else {
+            return false;
+        };
+        let session = common::session(cx.resources);
+        match action.id.as_str() {
+            crate::tools::ids::NUDGE => {
+                let part = |k: &str| action.params.get(k).and_then(|v| v.as_f64());
+                let [x, y] = ["dx", "dy"].map(|k| part(k).unwrap_or(0.0));
+                let d = DVec2::new(x, y) / f64::from(mag.max(1e-6));
+                self.masks.nudge(cx, &session, comp, view, d)
+            }
+            crate::actions::ids::DELETE | crate::masks::ids::CLEAR_MASK => {
+                let info = self.comp(cx.stage, &session);
+                info.is_some_and(|info| self.masks.delete(cx, &session, &info, comp, view))
+            }
+            id => self.masks.select(id, cx, &session, comp, view),
+        }
+    }
+
+    /// The shown layer's comp: another one may be active by now, and the panel
+    /// goes on showing its layer. Without a layer, the active comp.
+    fn comp(&self, stage: &bae_model::Stage, session: &SharedSession) -> Option<CompInfo> {
+        self.layer(session)
+            .and_then(|l| query::owning_comp(stage, &l))
+            .and_then(|comp| query::comp_info(stage, &comp))
+            .or_else(|| common::active_comp(stage, session))
+    }
+
     /// Whether the picture shown is that of the current time.
     fn ready(&self) -> bool {
         let late = |g: &GpuPreview| g.preparing || g.waiting_for_samples() || g.awaits_picture();
         !self.gpu.as_ref().is_some_and(late)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn draft(&self) -> Option<&bae_anim::EvaluatedEffect> {
+        self.stroke.as_ref()?.preview.as_ref()
     }
 
     /// The picture in the window, if there is one, and where the first track
@@ -747,6 +934,8 @@ impl LayerPanel {
             display: state
                 .and_then(|v| serde_json::from_value(v["display"].clone()).ok())
                 .unwrap_or_default(),
+            // (AE 26.2.1 opens every layer so, with masks or without.)
+            show: Show::Masks,
             render: state
                 .and_then(|s| s.get("render"))
                 .and_then(|v| v.as_bool())
@@ -783,7 +972,13 @@ impl LayerPanel {
     }
 
     /// Return true while a pinch or Space takes the pointer away from the tool.
-    fn navigate(&mut self, ui: &Ui, cx: &PanelContext<'_>, area: Rect, size: egui::Vec2) -> bool {
+    fn navigate(
+        &mut self,
+        ui: &Ui,
+        cx: &PanelContext<'_>,
+        area: Rect,
+        size: egui::Vec2,
+    ) -> (bool, egui::Response) {
         let ppp = ui.ctx().pixels_per_point();
         let resp = ui.interact(
             area,
@@ -794,7 +989,9 @@ impl LayerPanel {
             if touch.zoom_delta != 1.0 {
                 self.zoom_by(touch.zoom_delta, touch.center_pos, area, size, ppp);
             }
-            return true;
+            // The first finger had begun to draw or drag.
+            self.masks.cancel();
+            return (true, resp);
         }
         // The viewer's wheel rules (#571): one shared reading.
         if let Some(pointer) = crate::viewer::wheel_pos(ui, &resp, area) {
@@ -825,7 +1022,10 @@ impl LayerPanel {
             self.pan += w.pan;
         }
         let tool = crate::tools::shared(cx.resources).lock().current();
-        let space = ui.input(|i| i.key_down(egui::Key::Space)) && !ui.ctx().text_edit_focused();
+        // (Space moves the mask being drawn.)
+        let space = ui.input(|i| i.key_down(egui::Key::Space))
+            && !ui.ctx().text_edit_focused()
+            && !self.masks.busy();
         let hand = tool == crate::tools::Tool::Hand || space;
         let middle = crate::viewer::middle_drag(ui, ui.id().with("layer_middle"), area);
         self.pan += crate::viewer::hand_pan(ui, middle);
@@ -845,7 +1045,7 @@ impl LayerPanel {
                 self.zoom_by(m / mag, p, area, size, ppp);
             }
         }
-        space
+        (space, resp)
     }
 
     /// The comp at `time`, sampled images included.
@@ -874,6 +1074,7 @@ impl LayerPanel {
         ui: &Ui,
         cx: &PanelContext<'_>,
         one: &EvaluatedComp,
+        step: u32,
     ) -> Option<PreviewImage> {
         if self.gpu.is_none() && !self.gpu_tried {
             self.gpu_tried = true;
@@ -883,7 +1084,11 @@ impl LayerPanel {
         g.never_waits = true;
         g.keep_shown = true;
         g.plays = common::session(cx.resources).lock().is_playing();
-        let image = g.frame_alone(cx.resources, cx.stage, one, [1; 2]);
+        if self.stroke.is_some() {
+            // frame_alone compares the draft layers. Unchanged drafts do not submit new work.
+            g.live_edit = Some(false);
+        }
+        let image = g.frame_alone(cx.resources, cx.stage, one, [step; 2]);
         if g.waiting_for_samples() {
             ui.ctx().request_repaint();
         }
@@ -905,6 +1110,9 @@ impl LayerPanel {
         view: &View,
         panning: bool,
     ) {
+        if let Some(feed) = cx.resources.get::<crate::transmit::Feed>() {
+            feed.preview(cx, image, [one.width, one.height], view.aspect, None);
+        }
         let frame = render::comp_rect(view, one.width, one.height);
         let painter = ui.painter_at(area);
         if self.display.grid {
@@ -991,7 +1199,9 @@ impl LayerPanel {
         );
         if self.show == Show::Masks {
             let to_panel = crate::viewer::mask_matrix(one, &one.layers[0], None);
-            for m in &layer.masks {
+            let mut edited = with_masks(one, layer);
+            self.masks.show_edit(&mut edited);
+            for m in &edited.layers[0].masks {
                 let stroke = Stroke::new(1.0, crate::viewer::mask_color(cx.stage, &m.path));
                 painter.extend(crate::viewer::path_shapes(
                     &m.shape, &to_panel, view, stroke,
@@ -1179,13 +1389,8 @@ impl LayerPanel {
             shared.lock().options.paint.foreground = [f(c[0]), f(c[1]), f(c[2])];
         }
         if tool == Tool::Brush && alt {
-            if let Some(pos) = resp.hover_pos() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
-                ui.painter_at(area).circle_stroke(
-                    pos,
-                    4.0,
-                    Stroke::new(1.0, Color32::from_gray(220)),
-                );
+            if resp.hovered() {
+                cursor::pick_color(ui);
             }
             return true;
         }
@@ -1257,11 +1462,11 @@ impl LayerPanel {
             }
             return true;
         }
-        if let Some(drawn) = &mut self.stroke
-            && let Some(pos) = resp.interact_pointer_pos()
-        {
-            let q = to_layer(pos);
-            drawn.to(q);
+        let before = self.stroke.as_ref().map_or(0, |s| s.points.len());
+        if let Some(drawn) = &mut self.stroke {
+            for pos in bae_ui::clicks::passed(ui.ctx(), egui::PointerButton::Primary) {
+                drawn.to(to_layer(pos));
+            }
         }
         // The brush outline at the pointer, the stroke so far.
         let painter = ui.painter_at(area);
@@ -1287,11 +1492,7 @@ impl LayerPanel {
             );
         }
         if let Some(pos) = resp.hover_pos() {
-            painter.circle_stroke(
-                pos,
-                radius.max(1.0),
-                Stroke::new(1.0, Color32::from_gray(200)),
-            );
+            cursor::brush(ui, &painter, pos, radius, Color32::WHITE, None);
         }
         if let Some(c) = self.clone_point.filter(|_| tool == Tool::CloneStamp) {
             let s = to_screen(c);
@@ -1304,7 +1505,9 @@ impl LayerPanel {
                 Stroke::new(1.0, color::ACCENT),
             );
         }
-        if let Some(Drawn { points, .. }) = &self.stroke {
+        if self.gpu.is_none()
+            && let Some(Drawn { points, .. }) = &self.stroke
+        {
             let to = |v: f64| (v.clamp(0.0, 1.0) * 255.0) as u8;
             let c = match tool {
                 Tool::Brush if !self.erasing_last => Color32::from_rgb(
@@ -1320,73 +1523,84 @@ impl LayerPanel {
                 Stroke::new((2.0 * radius).max(1.0), c),
             ));
         }
-        if !ui.input(|i| i.pointer.primary_down())
-            && let Some(drawn) = self.stroke.take()
-        {
-            let Drawn {
-                points,
-                times,
-                started,
-            } = drawn;
-            let temporary = std::mem::take(&mut self.erasing_last);
-            let (tool, erase) = if temporary {
+        if let Some(drawn) = self.stroke.as_mut() {
+            use bae_motion::paint::{AddStrokeParams, StrokeDuration};
+            let down = ui.input(|i| i.pointer.primary_down());
+            if down && drawn.preview.is_some() && drawn.points.len() == before {
+                return true;
+            }
+            let (tool, erase) = if self.erasing_last {
                 (Tool::Eraser, "last_stroke")
             } else {
                 (tool, p.erase.as_str())
             };
-            let first = points[0];
-            let offset = match (tool, self.clone_point) {
-                (Tool::CloneStamp, Some(c)) => {
-                    let o = c - first;
-                    // Aligned: later strokes keep this offset.
-                    if p.aligned {
-                        self.clone_point = None;
-                        shared.lock().options.paint.clone_offset = [o.x, o.y];
-                    }
-                    o
-                }
-                _ => DVec2::from_array(p.clone_offset),
+            let offset = if let (Tool::CloneStamp, Some(c)) = (tool, self.clone_point) {
+                (c - drawn.points[0]).to_array()
+            } else {
+                p.clone_offset
             };
-            let flicks = |s: f64| Time::from_seconds(s).0;
-            let params = serde_json::json!({
-                "layer": layer.path,
-                "tool": match tool { Tool::CloneStamp => "clone", Tool::Eraser => "eraser", _ => "brush" },
-                "points": points.iter().map(|q| [q.x, q.y]).collect::<Vec<_>>(),
-                "times": times,
-                "time": layer.layer_time.0,
-                "duration": p.duration,
-                "frames": p.frames,
-                "draw_time": flicks(started.elapsed().as_secs_f64()),
-                "color": [p.foreground[0], p.foreground[1], p.foreground[2], 1.0],
-                "diameter": p.diameter,
-                "angle": p.angle,
-                "hardness": p.hardness,
-                "roundness": p.roundness,
-                "spacing": p.spacing,
-                "opacity": p.opacity,
-                "flow": p.flow,
-                "channels": p.channels,
-                "mode": p.mode,
-                "erase": (tool == Tool::Eraser).then_some(erase),
-                "clone_source": p.clone_source,
-                "clone_offset": [offset.x, offset.y],
-                "clone_time_shift": flicks(p.clone_time_shift),
-                "clone_lock_time": p.lock_source_time,
-                "clone_time": flicks(p.clone_source_time),
-            });
-            // Shift-drag continues the previous stroke of the same tool.
-            match self
+            let params = AddStrokeParams {
+                layer: layer.path.clone(),
+                tool: match tool {
+                    Tool::CloneStamp => "clone",
+                    Tool::Eraser => "eraser",
+                    _ => "brush",
+                }
+                .into(),
+                points: drawn.points.iter().map(|q| q.to_array()).collect(),
+                times: drawn.times.clone(),
+                time: layer.layer_time,
+                duration: match p.duration.as_str() {
+                    "write_on" => StrokeDuration::WriteOn,
+                    "custom" => StrokeDuration::Custom,
+                    "single_frame" => StrokeDuration::SingleFrame,
+                    _ => StrokeDuration::Constant,
+                },
+                frames: p.frames,
+                draw_time: Time::from_seconds(drawn.started.elapsed().as_secs_f64()),
+                color: [p.foreground[0], p.foreground[1], p.foreground[2], 1.],
+                diameter: Some(p.diameter),
+                angle: p.angle,
+                hardness: p.hardness,
+                roundness: p.roundness,
+                spacing: Some(p.spacing),
+                opacity: p.opacity,
+                flow: p.flow,
+                channels: Some(p.channels),
+                mode: Some(p.mode),
+                erase: (tool == Tool::Eraser).then(|| erase.to_owned()),
+                clone_source: p.clone_source,
+                clone_offset: offset,
+                clone_time_shift: Time::from_seconds(p.clone_time_shift),
+                clone_lock_time: p.lock_source_time,
+                clone_time: Time::from_seconds(p.clone_source_time),
+            };
+            let last = self
                 .continuing
-                .then(|| last_stroke(cx.stage, &layer.path, &params["tool"]))
-                .flatten()
-            {
+                .then(|| last_stroke(cx.stage, &layer.path, &params.tool))
+                .flatten();
+            if down {
+                drawn.preview = Some(draft_effect(layer, &params, last.as_ref()));
+                ui.ctx().request_repaint();
+                return true;
+            }
+            if tool == Tool::CloneStamp && p.aligned && self.clone_point.take().is_some() {
+                shared.lock().options.paint.clone_offset = offset;
+            }
+            self.stroke = None;
+            self.erasing_last = false;
+            self.continuing = false;
+            match last {
                 Some(last) => cx.invoke_with(
                     "paint.extend_stroke",
-                    serde_json::json!({ "stroke": last, "points": params["points"] }),
+                    args!({"stroke":last,"points":params.points}),
                 ),
-                None => cx.invoke_with("paint.add_stroke", params),
+                None => cx.invoke_with(
+                    "paint.add_stroke",
+                    serde_json::to_value(params).expect("paint parameters"),
+                ),
             }
-            self.continuing = false;
+            self.render = true;
             // AE shows the Paint effect once there is paint.
             let paint = layer
                 .effects
@@ -1397,6 +1611,49 @@ impl LayerPanel {
         }
         true
     }
+}
+
+/// Only the isolated layer sees this effect. No project edits, readbacks or
+/// per-event history entries. The GPU uses the same dabs and source as on release.
+fn draft_effect(
+    layer: &bae_anim::EvaluatedLayer,
+    p: &bae_motion::paint::AddStrokeParams,
+    last: Option<&PrimPath>,
+) -> bae_anim::EvaluatedEffect {
+    use bae_motion::paint::PAINT;
+    let mut fx = layer
+        .effects
+        .iter()
+        .find(|e| e.match_name == PAINT)
+        .cloned()
+        .unwrap_or_else(|| bae_anim::EvaluatedEffect {
+            path: layer.path.child("PaintPreview").unwrap(),
+            match_name: PAINT.into(),
+            enabled: true,
+            params: Default::default(),
+            children: vec![],
+            mask: None,
+            additional_masks: None,
+            opacity: 1.,
+        });
+    if let Some(previous) = fx.children.last_mut()
+        && Some(&previous.path) == last
+        && let Some(Value::Bezier(path)) = previous.get("path")
+    {
+        let mut path = (**path).clone();
+        path.vertices.extend_from_slice(&p.points);
+        path.in_tangents.resize(path.vertices.len(), [0.; 2]);
+        path.out_tangents.resize(path.vertices.len(), [0.; 2]);
+        previous.attrs.insert("path", Value::Bezier(path.into()));
+        return fx;
+    }
+    fx.children.push(bae_anim::EvaluatedPrim {
+        path: fx.path.child("Draft").unwrap(),
+        prim_type: Some(bae_model::PrimType::PAINT_STROKE),
+        attrs: p.attributes(p.time + Time(1)).into_iter().collect(),
+        children: Default::default(),
+    });
+    fx
 }
 
 /// A trim the ruler or a button asks for (comp time; the out point exclusive).
@@ -1432,14 +1689,21 @@ impl LayerPanel {
         &mut self,
         ui: &Ui,
         session: &SharedSession,
-        info: &CompInfo,
+        (info, style): (&CompInfo, crate::common::TimeStyle),
         rect: Rect,
         time: Time,
         (in_point, out_point): (Time, Time),
     ) -> Option<Trim> {
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, color::PANEL);
-        let track = rect.shrink2(vec2(10.0, 6.0));
+        let mut track = rect.shrink2(vec2(10.0, 6.0));
+        let axis = crate::timeline::TimeAxis::for_track(track, info.duration);
+        if axis.frame_width(info) >= 9. {
+            axis.draw_ticks(&painter, info, style, time, rect.top() + 7., false);
+            track = track
+                .with_min_y(rect.bottom() - 8.)
+                .with_max_y(rect.bottom() - 2.);
+        }
         let total = info.duration.as_seconds().max(1e-6);
         let x = |t: Time| track.left() + (t.as_seconds() / total) as f32 * track.width();
         let frame = info.frame_duration().as_seconds().max(1e-9);
@@ -1470,8 +1734,13 @@ impl LayerPanel {
             );
         }
         let cti = x(time);
+        let top = if axis.frame_width(info) >= 9. {
+            track.top()
+        } else {
+            rect.top()
+        };
         painter.line_segment(
-            [pos2(cti, rect.top()), pos2(cti, rect.bottom())],
+            [pos2(cti, top), pos2(cti, rect.bottom())],
             Stroke::new(1.5, color::ACCENT),
         );
         let resp = ui.interact(rect, ui.id().with("layer_ruler"), Sense::click_and_drag());
@@ -1517,7 +1786,7 @@ impl LayerPanel {
 
 /// Registers this module's panel (`MotionUiModule::build`).
 pub(crate) fn register(app: &mut bae_app::AppBuilder) {
-    bae_ui::i18n::register(ZH);
+    bae_ui::i18n::register_table!(ZH);
     crate::vision_bake::register(app);
     crate::register_panel(
         app,
@@ -1540,6 +1809,27 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Unfreeze", "解冻"),
     ("Propagation Span", "传播范围"),
     ("Mark foreground first", "请先标记前景"),
+    (
+        "Mark foreground first: draw on the subject without Alt.",
+        "请先标记前景：不按 Alt，在主体上画一笔。",
+    ),
+    (
+        "Mark foreground first: draw on the subject without Option.",
+        "请先标记前景：不按 Option，在主体上画一笔。",
+    ),
+    (
+        "Mark foreground first: draw on the subject with the Object Matte tool.",
+        "请先标记前景：用对象遮罩工具在主体上画一笔。",
+    ),
+    (
+        "The layer does not show at the current time. Move the current-time indicator onto it.",
+        "当前时间没有这个图层。请把当前时间指示器移到图层上。",
+    ),
+    ("Computing the matte…", "正在计算遮罩…"),
+    (
+        OPENED_FOR_PAINTING,
+        "绘画和对象遮罩的笔触要在图层面板里画。已在图层面板打开“{name}”。",
+    ),
     (
         "Object Matte propagation is frozen. Unfreeze to update.",
         "对象遮罩传播已冻结。请解冻以更新。",

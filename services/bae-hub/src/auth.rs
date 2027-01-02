@@ -6,6 +6,8 @@
 //! was right.
 
 use std::sync::Arc;
+#[cfg(feature = "team")]
+use std::sync::atomic::AtomicBool;
 
 use crate::config::{Access, Anonymous, TokenConfig};
 use crate::project::ProjectId;
@@ -50,10 +52,29 @@ pub struct Grant {
     /// The token's name (never the secret).
     pub name: Arc<str>,
     pub access: Access,
+    #[cfg(feature = "team")]
+    pub(crate) member: Option<(uuid::Uuid, Arc<AtomicBool>)>,
     projects: Option<Arc<[String]>>,
 }
 
 impl Grant {
+    #[cfg(feature = "team")]
+    pub(crate) fn member(
+        id: uuid::Uuid,
+        access: Access,
+        project: &str,
+        revoked: Arc<AtomicBool>,
+    ) -> Self {
+        Self {
+            // Project summaries are visible to non-owners. Never publish
+            // the device ID alongside its client ID through that API.
+            name: Arc::from("member"),
+            access,
+            projects: Some(Arc::from([project.to_owned()])),
+            member: Some((id, revoked)),
+        }
+    }
+
     /// Access to `project`, or `None` if this token may not open it.
     pub fn access_to(&self, project: &ProjectId) -> Option<Access> {
         match &self.projects {
@@ -87,6 +108,25 @@ impl Auth {
         self.anonymous.access()
     }
 
+    /// The first configured writer of this project is its administrator.
+    /// No anonymous, read-only or invited key can administer another grant.
+    #[cfg(feature = "team")]
+    pub(crate) fn can_manage(&self, token: Option<&str>, id: &ProjectId) -> bool {
+        let Some(token) = token.filter(|t| !t.is_empty()) else {
+            return false;
+        };
+        let key = blake3::hash(token.as_bytes());
+        self.entries
+            .iter()
+            .find(|e| {
+                e.access == Access::Write
+                    && e.projects
+                        .as_ref()
+                        .is_none_or(|ps| ps.iter().any(|p| p == "*" || p == id.as_str()))
+            })
+            .is_some_and(|e| e.hash == key)
+    }
+
     pub fn authenticate(&self, token: Option<&str>) -> Result<Grant, AuthError> {
         let token = token.map(str::trim).filter(|t| !t.is_empty());
         let Some(token) = token else {
@@ -96,6 +136,8 @@ impl Auth {
                 .map(|access| Grant {
                     name: Arc::from(ANONYMOUS),
                     access,
+                    #[cfg(feature = "team")]
+                    member: None,
                     projects: None,
                 })
                 .ok_or(AuthError::Missing);
@@ -112,6 +154,8 @@ impl Auth {
             .map(|e| Grant {
                 name: e.name.clone(),
                 access: e.access,
+                #[cfg(feature = "team")]
+                member: None,
                 projects: e.projects.clone(),
             })
             .ok_or(AuthError::Invalid)

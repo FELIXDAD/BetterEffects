@@ -610,6 +610,18 @@ fn differences(new: &Project, edited: &Project) -> Vec<String> {
     out
 }
 
+/// `file` as the program saves it: with what the layers of `doc` say of fonts that are not on this
+/// computer.
+fn as_saved(file: Vec<u8>, doc: &Interchange) -> Vec<u8> {
+    let known = aep::known_fonts(&doc.prims);
+    let record = &mut |name: &str| {
+        let kind = *known.get(name)?;
+        let axes = Vec::new();
+        Some(aep::FontRecord { kind, axes })
+    };
+    aep::with_font_records(&file, record).unwrap_or(file)
+}
+
 /// What is wrong with the changes made to `project`, opened from `original`
 /// as `before`: else the file they went into and the project in it, for the
 /// next save. `Ok(None)` when it cannot be written as a new file either.
@@ -632,12 +644,13 @@ fn check(
     }
     let defs = |m: &str| project.defs.get(m).cloned();
     let new = match aep::encode(&after, &defs) {
-        Ok(new) => new,
+        Ok(new) => as_saved(new, &after),
         Err(bae_interop_ae::Error::NotWritable(_)) => return Ok(None),
         Err(e) => return Err(format!("as a new file: {e}")),
     };
     let edited = aep::encode_edits(original, before, &after, &defs)
         .map_err(|e| format!("into its file: {e}"))?;
+    let edited = as_saved(edited, &after);
     if let Some(out) = std::env::var_os("BAE_NEW_AEP_OUT") {
         std::fs::write(Path::new(&out).join(format!("{name}_edited.aep")), &edited).unwrap();
         std::fs::write(Path::new(&out).join(format!("{name}_new.aep")), &new).unwrap();
@@ -930,6 +943,25 @@ fn a_psd_layer_keeps_the_items_name_when_it_is_another_layer() {
     }
 }
 
+#[test]
+fn renaming_a_psd_layer_keeps_the_project_item_name() {
+    let mut file = Vec::new();
+    let mut gz = flate2::read::GzDecoder::new(&include_bytes!("aep/psd_styles.aep.gz")[..]);
+    std::io::Read::read_to_end(&mut gz, &mut file).unwrap();
+    let defs = std::sync::Arc::new(aep::effect_definitions(&file).unwrap());
+    let mut doc = Project::open(&file, &defs);
+    let before = doc.export();
+    let set = Op::SetValue {
+        path: PrimPath::new("/styles_个图层/two_stops_radial_styles_psd").unwrap(),
+        attr: "psd:layer_name".into(),
+        value: Some(Value::String("two stops radial 32".into())),
+    };
+    doc.stage
+        .transact(&doc.author, "Rename", |tx| tx.apply(set))
+        .unwrap();
+    check("psd_styles", &file, &before, &doc).unwrap().unwrap();
+}
+
 /// The folder BAE makes comps in has an id only in the file. A comp made after
 /// a save got the same, was taken for the folder and had no views, as folders
 /// (AE: "file data missing").
@@ -1010,7 +1042,7 @@ fn a_new_file_has_all_that_was_read() {
         let project = Project::open(&original, &defs);
         let doc = aep::with_ids(project.export(), Some((&project.export(), &original)));
         let new = match aep::encode(&doc, &|m: &str| defs.get(m).cloned()) {
-            Ok(new) => new,
+            Ok(new) => as_saved(new, &doc),
             // Something has no place in a new file; it says so.
             Err(bae_interop_ae::Error::NotWritable(_)) => continue,
             Err(e) => panic!("{name}: {e}"),

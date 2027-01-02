@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod deletion;
+
 #[test]
 fn type_tool_click_and_type_makes_point_text() {
     let mut h = H::new();
@@ -81,6 +83,20 @@ fn type_tool_click_and_type_makes_point_text() {
     let r = h.frame(vec![pad(true)], Modifiers::NONE);
     h.frame(vec![pad(false)], Modifiers::NONE);
     assert_eq!(one(&r, "text.create")["text"], "C");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn wayland_enables_the_input_method_before_the_first_keystroke() {
+    let mut h = H::new();
+    h.tools().lock().set(Tool::TypeHorizontal);
+    assert!(h.ime_cursor.is_none());
+    h.click(100.0, 200.0, Modifiers::NONE);
+    let caret = h.ime_cursor.expect("the first letter must go to the IME");
+    assert!(caret.height() > 0.0);
+    h.type_text(vec![Event::Ime(egui::ImeEvent::Commit("你好".into()))]);
+    let r = h.commit_text();
+    assert_eq!(one(&r, "text.create")["text"], "你好");
 }
 
 #[test]
@@ -594,6 +610,77 @@ fn kerning_of_a_selection_is_only_zero_or_automatic() {
     assert_eq!(typed("0"), (false, zero, own));
 }
 
+fn property_click(h: &mut H, p: Pos2) {
+    h.move_to(p, Modifiers::NONE, Vec::new());
+    for pressed in [true, false] {
+        let r = h.pointer_button(p, pressed, Modifiers::NONE);
+        h.apply(&r);
+    }
+    h.frame(Vec::new(), Modifiers::NONE);
+    h.frame(Vec::new(), Modifiers::NONE);
+}
+
+fn property_number(h: &mut H, row: &str, number: &str) {
+    let p = h.labeled(row).expect(row);
+    property_click(h, p);
+    let enter = [true, false].map(|pressed| Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    });
+    for events in [vec![Event::Text(number.into())], enter.to_vec(), Vec::new()] {
+        let r = h.frame(events, Modifiers::NONE);
+        h.apply(&r);
+    }
+}
+
+#[test]
+fn text_stroke_in_properties_keeps_color_and_edits_width_and_order() {
+    let mut h = H::new();
+    h.fonts();
+    h.side = Some(Box::new(crate::PropertiesPanel::default()));
+    let layer = path(
+        &h.run(
+            "text.create",
+            json!({"comp":h.comp, "text":"Hello", "position":[100.0,200.0]}),
+        )["path"],
+    );
+    let blue = [0.0, 0.0, 1.0, 1.0];
+    h.run(
+        "text.set_style",
+        json!({"layers":[layer], "style":{
+            "stroke_color":blue, "stroke_width":3.0, "stroke_over_fill":false
+        }}),
+    );
+    h.select(&[&layer]);
+    h.frame(Vec::new(), Modifiers::NONE);
+    h.frame(Vec::new(), Modifiers::NONE);
+    let click = |h: &mut H, label: &str| {
+        let p = h.labeled(bae_ui::tr(label)).expect(label);
+        property_click(h, p);
+    };
+    property_number(&mut h, bae_ui::tr("Set the stroke width"), "7.5");
+    assert_eq!(h.doc(&layer).style.stroke_width, 7.5);
+    click(&mut h, "Round Join");
+    assert_eq!(h.doc(&layer).style.line_join, bae_model::TextJoin::Round);
+    click(&mut h, "Fill & Stroke");
+    click(&mut h, "Stroke Over Fill");
+    assert!(h.doc(&layer).style.stroke_over_fill);
+    h.stage.undo(&h.author).unwrap();
+    let style = h.doc(&layer).style;
+    assert!(!style.stroke_over_fill);
+    assert_eq!(style.stroke_width, 7.5);
+    click(&mut h, "Stroke");
+    assert_eq!(h.doc(&layer).style.stroke_color, None);
+    assert!(h.labeled(bae_ui::tr("Set the stroke width")).is_none());
+    assert!(h.labeled(bae_ui::tr("Fill & Stroke")).is_none());
+    click(&mut h, "Stroke");
+    assert_eq!(h.doc(&layer).style.stroke_color, Some(blue));
+    assert_eq!(h.doc(&layer).style.stroke_width, 7.5);
+}
+
 /// A text box's own settings are at the end of Properties ▸ Paragraph ▸ More, for
 /// text in a box only.
 #[test]
@@ -609,19 +696,10 @@ fn a_text_box_has_its_settings_in_properties() {
         layers.push(path(&h.run("text.create", params)["path"]));
     }
     h.side = Some(Box::new(crate::PropertiesPanel::default()));
-    let click = |h: &mut H, p: Pos2| {
-        h.move_to(p, Modifiers::NONE, Vec::new());
-        for pressed in [true, false] {
-            let r = h.pointer_button(p, pressed, Modifiers::NONE);
-            h.apply(&r);
-        }
-        h.frame(Vec::new(), Modifiers::NONE);
-        h.frame(Vec::new(), Modifiers::NONE);
-    };
     h.select(&[&layers[0]]);
     h.frame(Vec::new(), Modifiers::NONE);
     while let Some(p) = h.labeled(bae_ui::tr("More")) {
-        click(&mut h, p);
+        property_click(&mut h, p);
     }
     assert!(h.labeled(bae_ui::tr("Less")).is_some());
     let inset = bae_ui::tr("Inset Spacing");
@@ -634,27 +712,15 @@ fn a_text_box_has_its_settings_in_properties() {
         ("First Baseline", "Leading"),
     ] {
         let p = h.labeled(bae_ui::tr(row)).expect(row);
-        click(&mut h, p);
+        property_click(&mut h, p);
         let p = h.labeled(choice).expect(choice);
-        click(&mut h, p);
+        property_click(&mut h, p);
     }
     for (row, number) in [
         (inset, "12.5"),
         (bae_ui::tr("First Baseline Minimum"), "30"),
     ] {
-        let p = h.labeled(row).expect(row);
-        click(&mut h, p);
-        let enter = [true, false].map(|pressed| Event::Key {
-            key: Key::Enter,
-            physical_key: None,
-            pressed,
-            repeat: false,
-            modifiers: Modifiers::NONE,
-        });
-        for events in [vec![Event::Text(number.into())], enter.to_vec(), Vec::new()] {
-            let r = h.frame(events, Modifiers::NONE);
-            h.apply(&r);
-        }
+        property_number(&mut h, row, number);
     }
     let want = bae_model::TextBox {
         inset: 12.5,
@@ -1490,4 +1556,214 @@ fn how_long_a_frame_of_long_text_takes() {
             times[30], times[59]
         );
     }
+}
+
+/// Characters that are missing in the picture of a text are named under it, with the layer and
+/// the font, until they are there.
+#[test]
+fn characters_missing_in_the_picture_are_told() {
+    let mut h = H::new();
+    let text = json!({"comp": h.comp, "text": "宋体", "name": "Title", "position": [100.0, 100.0]});
+    let layer = path(&h.run("text.create", text)["path"]);
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert_eq!(h.viewer.missing_text.said, None);
+    let missing = vec![("SomeFont".to_owned(), "体".to_owned())];
+    bae_render::testing::draw_text_without(&layer, missing);
+    h.frame(Vec::new(), Modifiers::NONE);
+    let said = h.viewer.missing_text.said.clone().expect("a line");
+    for part in ["“体”", "SomeFont", "Title"] {
+        assert!(said.contains(part), "{said}");
+    }
+    bae_render::testing::draw_text_without(&layer, Vec::new());
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert_eq!(h.viewer.missing_text.said, None);
+}
+
+/// A variable font has a button beside its style: each axis is set there in numbers, for the
+/// characters that are selected, one step each. (Where the system has such a font: macOS.)
+#[test]
+fn the_axes_of_a_variable_font_are_set_in_the_character_panel() {
+    use crate::ae_panels::character;
+    let mut h = H::new();
+    h.fonts();
+    let axes = shared_fonts(|| {
+        Some(character::font_axes("Skia-Regular"))
+            .filter(|a| !a.is_empty() || !cfg!(target_os = "macos"))
+    });
+    if axes.is_empty() {
+        return;
+    }
+    let text = h.layer("text");
+    let doc = bae_model::TextDocument::new("Axes", "Skia-Regular", 60.0);
+    let source = json!({"path": text, "attr": "text:source", "value": serde_json::to_value(Value::TextDocument(Box::new(doc))).unwrap()});
+    h.run("attr.set", source);
+    h.select(&[&text]);
+    h.side = Some(Box::new(character::CharacterPanel::default()));
+    h.frame(Vec::new(), Modifiers::NONE);
+    h.frame(Vec::new(), Modifiers::NONE);
+    h.choose("Variable Font");
+    // (Other tests lay out text too: where the font is on its axes can take a moment.)
+    let start = std::time::Instant::now();
+    h.frame(Vec::new(), Modifiers::NONE);
+    while h.labeled("Weight").is_none() {
+        assert!(start.elapsed() < std::time::Duration::from_secs(15));
+        h.frame(Vec::new(), Modifiers::NONE);
+    }
+    let r = h.choose("Weight");
+    assert!(r.invocations.is_empty(), "the number is open to be typed");
+    // (Its field has the keyboard from the next frame on.)
+    h.frame(Vec::new(), Modifiers::NONE);
+    let typed = vec![Event::Text("2.5".into())];
+    h.frame(typed, Modifiers::NONE);
+    let r = h.frame(
+        vec![Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }],
+        Modifiers::NONE,
+    );
+    assert_eq!(r.invocations.len(), 1, "{:?}", r.invocations);
+    h.apply(&r);
+    let Some(Value::TextDocument(doc)) = h.value(&text, "text:source") else {
+        panic!("no text");
+    };
+    let font = doc.style_at(0).font.clone();
+    assert!(font.starts_with("Skia_2.500wght_"), "{font}");
+}
+
+#[test]
+fn paragraph_selection_handles_follow_ink_inside_the_editable_box() {
+    let mut h = H::new();
+    h.fonts();
+    let layer = path(
+        &h.run(
+            "text.create",
+            json!({
+                "comp": h.comp, "text": "Hi", "position": [100.0, 100.0], "box_size": [360.0, 230.0]
+            }),
+        )["path"],
+    );
+    h.tools().lock().set(Tool::Selection);
+    h.select(&[&layer]);
+    h.frame(Vec::new(), Modifiers::NONE);
+    let doc = h.doc(&layer);
+    let ink = h.layout(&doc).source_rect().expect("visible glyphs");
+    assert_eq!(doc.box_size, Some([360.0, 230.0]));
+    assert!(ink.width() < 200.0 && ink.height() < 160.0);
+    let comp = bae_anim::evaluate_comp(&h.stage, &h.comp, bae_model::Time::ZERO).unwrap();
+    let m = comp.layer(&layer).unwrap().world_matrix;
+    let handles = handle_centers(&h);
+    assert_eq!(handles.len(), 8);
+    for (x, y) in [(ink.x0, ink.y0), (ink.x1, ink.y1)] {
+        let c = m.transform_point3(bae_anim::glam::DVec3::new(x, y, 0.0));
+        let want = h.screen(c.x, c.y);
+        assert!(
+            handles.iter().any(|p| p.distance(want) < 1.5),
+            "missing {want:?} in {handles:?}"
+        );
+    }
+}
+
+#[test]
+fn hovering_a_style_in_a_floating_panel_previews_without_editing() {
+    use crate::ae_panels::{character, text_menu::Selection};
+    use egui::{Id, Popup, ViewportId};
+    let mut h = H::new();
+    h.ctx.set_embed_viewports(false);
+    let layer = path(
+        &h.run(
+            "text.create",
+            json!({"comp":h.comp,"text":"Preview","position":[100.,200.]}),
+        )["path"],
+    );
+    h.session().lock().selected_layers = vec![layer.clone()];
+    let original = h.doc(&layer).style.font;
+    let face = bae_text::FontFace {
+        family: "Test".into(),
+        postscript_name: "Test-Bold".into(),
+        weight: 700.,
+        italic: false,
+        width: 1.,
+        instance: None,
+    };
+    let id = Id::new("styles");
+    let float = ViewportId::from_hash_of("character");
+    let menu = |h: &mut H, events, open: bool| {
+        let input = RawInput {
+            viewport_id: float,
+            viewports: [
+                (ViewportId::ROOT, Default::default()),
+                (float, Default::default()),
+            ]
+            .into_iter()
+            .collect(),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(320., 360.))),
+            events,
+            ..Default::default()
+        };
+        let mut requests = PanelRequests::default();
+        let panel = PanelId::new("character");
+        let mut out = h.ctx.run_ui(input, |ui| {
+            let mut cx = PanelContext::new(
+                &panel,
+                "Character",
+                &h.stage,
+                &h.author,
+                &h.resources,
+                &mut requests,
+            );
+            let button = character::combo(ui, "Regular", 120., "Style");
+            if open {
+                Popup::open_id(ui.ctx(), id);
+            }
+            let mut change = json!({});
+            character::style_menu(
+                &button,
+                id,
+                &mut cx,
+                std::slice::from_ref(&face),
+                "Regular",
+                "Test",
+                &mut change,
+            );
+            Selection::read(&cx).send(&mut cx, change, character::Gesture::None);
+        });
+        out.textures_delta.clear();
+        let at = out.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == "Bold" => {
+                Some(t.pos + t.galley.size() * 0.5)
+            }
+            _ => None,
+        });
+        (at, requests)
+    };
+    menu(&mut h, vec![], true);
+    let at = menu(&mut h, vec![], true).0.unwrap();
+    let hover = vec![Event::PointerMoved(at)];
+    for _ in 0..8 {
+        assert!(menu(&mut h, hover.clone(), true).1.invocations.is_empty());
+    }
+    let rendered = |h: &mut H| {
+        h.frame(vec![], Modifiers::NONE);
+        h.viewer
+            .last_comp
+            .as_ref()
+            .unwrap()
+            .layer(&layer)
+            .unwrap()
+            .text
+            .as_ref()
+            .unwrap()
+            .style
+            .font
+            .clone()
+    };
+    assert_eq!(rendered(&mut h), "Test-Bold");
+    assert_eq!(h.doc(&layer).style.font, original);
+    menu(&mut h, vec![Event::PointerGone], false);
+    assert_eq!(rendered(&mut h), original);
+    assert!(h.session().lock().scrub.is_none());
 }

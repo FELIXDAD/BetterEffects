@@ -5,29 +5,57 @@ use std::path::Path;
 
 /// The cache directory may be created later. Its closest existing parent is on the same volume.
 pub fn available_bytes(dir: &Path) -> Option<u64> {
-    query(dir.ancestors().find(|parent| parent.is_dir())?)
+    Some(query(dir.ancestors().find(|parent| parent.is_dir())?)?.0)
 }
 
+/// Whether of a file in a cloud folder (OneDrive, iCloud Drive) only the name
+/// is here: reading any of it fetches all of it.
+pub fn is_away(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt as _;
+        // FILE_ATTRIBUTE_OFFLINE, _RECALL_ON_OPEN and _RECALL_ON_DATA_ACCESS.
+        meta.file_attributes() & (0x1000 | 0x4_0000 | 0x40_0000) != 0
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt as _;
+        // SF_DATALESS.
+        meta.st_flags() & 0x4000_0000 != 0
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = meta;
+        false
+    }
+}
+
+/// The size of the disk `dir` is (or will be) on.
+pub fn total_bytes(dir: &Path) -> Option<u64> {
+    Some(query(dir.ancestors().find(|parent| parent.is_dir())?)?.1)
+}
+
+/// The bytes free for the user, and all there are.
 #[cfg(windows)]
-fn query(path: &Path) -> Option<u64> {
+fn query(path: &Path) -> Option<(u64, u64)> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
     let path: Vec<_> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-    let mut available = 0;
-    // SAFETY: path is NUL-terminated and available is writable for one u64.
+    let (mut available, mut total) = (0, 0);
+    // SAFETY: path is NUL-terminated; available and total are writable for one u64 each.
     let ok = unsafe {
         GetDiskFreeSpaceExW(
             path.as_ptr(),
             &mut available,
-            std::ptr::null_mut(),
+            &mut total,
             std::ptr::null_mut(),
         )
     };
-    (ok != 0).then_some(available)
+    (ok != 0).then_some((available, total))
 }
 
 #[cfg(unix)]
-fn query(path: &Path) -> Option<u64> {
+fn query(path: &Path) -> Option<(u64, u64)> {
     use std::os::unix::ffi::OsStrExt;
     let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
     let mut buf = std::mem::MaybeUninit::<libc::statvfs>::uninit();
@@ -37,12 +65,39 @@ fn query(path: &Path) -> Option<u64> {
     }
     // SAFETY: statvfs initialized buf on success.
     let stat = unsafe { buf.assume_init() };
-    u64::try_from(u128::from(stat.f_bavail) * u128::from(stat.f_frsize)).ok()
+    let bytes = |blocks: u128| u64::try_from(blocks * u128::from(stat.f_frsize)).ok();
+    Some((bytes(stat.f_bavail.into())?, bytes(stat.f_blocks.into())?))
 }
 
 #[cfg(not(any(windows, unix)))]
-fn query(_: &Path) -> Option<u64> {
+fn query(_: &Path) -> Option<(u64, u64)> {
     None
+}
+
+/// The disks built into this computer, by their letters (`C:\\`); none but on Windows.
+pub fn fixed() -> Vec<std::path::PathBuf> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
+        /// `DRIVE_FIXED` of `winbase.h`.
+        const FIXED: u32 = 3;
+        // SAFETY: no arguments; one bit for each letter.
+        let letters = unsafe { GetLogicalDrives() };
+        let there = (b'A'..=b'Z').filter(|letter| letters >> (letter - b'A') & 1 == 1);
+        there
+            .map(|letter| format!("{}:\\", char::from(letter)))
+            .filter(|root| {
+                let root: Vec<u16> = root.encode_utf16().chain([0]).collect();
+                // SAFETY: `root` is a NUL-terminated root path that outlives the call.
+                unsafe { GetDriveTypeW(root.as_ptr()) == FIXED }
+            })
+            .map(Into::into)
+            .collect()
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
 }
 
 /// Whether `path` is on a network volume (SMB, AFP, NFS, WebDAV; on Windows a
@@ -91,11 +146,76 @@ pub fn on_network_volume(path: &Path) -> bool {
             _ => false,
         }
     }
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+            return false;
+        };
+        // SAFETY: a zeroed statfs is a valid out parameter; `c` outlives the call.
+        let mut fs: libc::statfs = unsafe { std::mem::zeroed() };
+        // SAFETY: `c` is a NUL-terminated path, `fs` a valid buffer.
+        if unsafe { libc::statfs(c.as_ptr(), &mut fs) } != 0 {
+            return false;
+        }
+        // Linux <linux/magic.h> constants for common network/remote filesystems.
+        const NFS_SUPER_MAGIC: i64 = 0x6969;
+        const SMB_SUPER_MAGIC: i64 = 0x517b;
+        const SMB2_SUPER_MAGIC: i64 = 0xfe53_4d42;
+        const CIFS_SUPER_MAGIC: i64 = 0xff53_4d42;
+        const FUSE_SUPER_MAGIC: i64 = 0x6573_5546;
+        const V9FS_MAGIC: i64 = 0x0102_1997;
+        const AFS_SUPER_MAGIC: i64 = 0x5346_414f;
+        const CEPH_SUPER_MAGIC: i64 = 0x00c3_6400;
+        #[allow(clippy::unnecessary_cast)]
+        let magic = fs.f_type as i64;
+        if magic == FUSE_SUPER_MAGIC {
+            use std::os::unix::fs::MetadataExt as _;
+            let Ok(meta) = path.metadata() else {
+                return false;
+            };
+            let device = format!("{}:{}", libc::major(meta.dev()), libc::minor(meta.dev()));
+            return std::fs::read("/proc/self/mountinfo")
+                .is_ok_and(|table| remote_fuse(&table, device.as_bytes()));
+        }
+        matches!(
+            magic,
+            NFS_SUPER_MAGIC
+                | SMB_SUPER_MAGIC
+                | SMB2_SUPER_MAGIC
+                | CIFS_SUPER_MAGIC
+                | V9FS_MAGIC
+                | AFS_SUPER_MAGIC
+                | CEPH_SUPER_MAGIC
+        )
+    }
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     {
         let _ = path;
         false
     }
+}
+
+/// Match the device the kernel resolved, including through symlinks and bind mounts.
+/// Field 3 is major:minor. Optional fields precede the "-" and filesystem type.
+/// Mount paths are escaped byte strings and need not be UTF-8.
+#[cfg(target_os = "linux")]
+fn remote_fuse(mounts: &[u8], device: &[u8]) -> bool {
+    mounts.split(|&b| b == b'\n').any(|line| {
+        let mut fields = line.split(|&b| b == b' ');
+        fields.nth(2) == Some(device)
+            && fields.any(|field| field == b"-")
+            && matches!(
+                fields.next(),
+                Some(
+                    b"fuse.sshfs"
+                        | b"fuse.rclone"
+                        | b"fuse.gvfsd-fuse"
+                        | b"fuse.davfs"
+                        | b"fuse.davfs2"
+                )
+            )
+    })
 }
 
 /// Why writing a file failed, in the terms a user can act on. Saving a project
@@ -190,6 +310,47 @@ pub fn win32_error(hresult: i32) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_a_remote_fuse_device_is_a_network_volume() {
+        for kind in ["sshfs", "rclone", "gvfsd-fuse", "davfs", "davfs2"] {
+            let table = format!(
+                "12 1 0:18 / /share\\040name rw shared:2 - fuse.{kind} disk rw\n\
+                 13 1 8:7 / /usb rw - fuseblk disk rw\n\
+                 14 1 0:19 / /app rw - fuse.AppImage app ro\n\
+                 15 1 0:20 / /local rw - fuse disk rw\n"
+            );
+            assert!(remote_fuse(table.as_bytes(), b"0:18"), "{kind}");
+            for local in ["8:7", "0:19", "0:20", "0:1", "0:180"] {
+                assert!(!remote_fuse(table.as_bytes(), local.as_bytes()), "{local}");
+            }
+        }
+        assert!(!remote_fuse(b"1 0 0:18 / /path rw", b"0:18"));
+    }
+
+    /// A file that is here, and one that is not (`attrib +O` marks it as OneDrive does).
+    #[test]
+    fn a_file_in_the_cloud_only_is_away() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clip.mp4");
+        std::fs::write(&path, b"a movie").unwrap();
+        let away = || is_away(&std::fs::metadata(&path).unwrap());
+        assert!(!away());
+        #[cfg(windows)]
+        for (mark, now) in [("+O", true), ("-O", false)] {
+            let mut attrib = std::process::Command::new("attrib");
+            assert!(attrib.arg(mark).arg(&path).status().unwrap().success());
+            assert_eq!(away(), now);
+        }
+    }
+
+    #[test]
+    fn a_disk_has_a_size() {
+        let folder = std::env::temp_dir().join("not/there/yet");
+        let (free, all) = (available_bytes(&folder), total_bytes(&folder));
+        assert!(free.unwrap() < all.unwrap());
+    }
 
     #[test]
     fn write_errors_are_classified_by_kind() {

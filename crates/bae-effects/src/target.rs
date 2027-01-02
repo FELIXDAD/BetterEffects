@@ -497,7 +497,7 @@ impl EffectTarget for Standalone {
         pixel_scale: f64,
         format: wgpu::TextureFormat,
     ) -> Result<GpuImage, RenderError> {
-        self.count(rect)?;
+        self.count(texels(rect, pixel_scale))?;
         let size = (rect, pixel_scale);
         alloc(&self.gpu, &mut self.pool, size, format, IMAGE_USAGE)
     }
@@ -508,34 +508,38 @@ impl EffectTarget for Standalone {
         pixel_scale: f64,
         format: wgpu::TextureFormat,
     ) -> Result<GpuImage, RenderError> {
-        self.count(rect)?;
+        self.count(texels(rect, pixel_scale))?;
         let size = (rect, pixel_scale);
         alloc(&self.gpu, &mut self.pool, size, format, DRAWN_USAGE)
     }
 }
 
-/// Another texture of the size of `rect` is handed out, unless that is more than `most`.
+/// The texture for an image over `rect`.
+fn texels(rect: IRect, pixel_scale: f64) -> [u32; 2] {
+    bae_render::source::texels_for(rect, pixel_scale).map(|n| n.max(1))
+}
+
+/// Another texture of the size `[w, h]` is handed out, unless that is more than `most`.
 fn count(
     [allocations, largest, texels]: [&mut u64; 3],
     most: u64,
-    rect: IRect,
+    [w, h]: [u32; 2],
 ) -> Result<(), RenderError> {
-    let area = rect.area().max(1);
+    let area = u64::from(w) * u64::from(h);
     *allocations += 1;
     *largest = area.max(*largest);
     *texels += area;
     if area > most {
-        let [w, h] = rect.size();
         return Err(RenderError::Other(format!("an image of {w} × {h}")));
     }
     Ok(())
 }
 
 impl Standalone {
-    fn count(&mut self, rect: IRect) -> Result<(), RenderError> {
+    fn count(&mut self, size: [u32; 2]) -> Result<(), RenderError> {
         let mut allocations = self.allocations as u64;
         let counts = [&mut allocations, &mut self.largest, &mut self.texels];
-        let counted = count(counts, self.most, rect);
+        let counted = count(counts, self.most, size);
         self.allocations = allocations as usize;
         counted
     }
@@ -557,7 +561,7 @@ impl Standalone {
             pool,
             allocations,
             largest,
-            texels,
+            texels: all,
             most,
             ..
         } = self;
@@ -566,7 +570,7 @@ impl Standalone {
         let working = *format;
         let mut allocate = |rect: IRect, scale: f64, f: wgpu::TextureFormat, drawn: bool| {
             let mut n = *allocations as u64;
-            let counted = count([&mut n, largest, texels], most, rect);
+            let counted = count([&mut n, largest, all], most, texels(rect, scale));
             *allocations = n as usize;
             counted?;
             let usage = if drawn { DRAWN_USAGE } else { IMAGE_USAGE };
@@ -591,7 +595,7 @@ fn alloc(
     format: wgpu::TextureFormat,
     usage: wgpu::TextureUsages,
 ) -> Result<GpuImage, RenderError> {
-    let [w, h] = [rect.width().max(1), rect.height().max(1)];
+    let [w, h] = texels(rect, pixel_scale);
     let limit = gpu.limits().max_texture_dimension_2d;
     if w > limit || h > limit {
         return Err(RenderError::TooLarge {

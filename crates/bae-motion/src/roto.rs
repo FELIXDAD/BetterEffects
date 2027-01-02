@@ -36,6 +36,17 @@ pub struct Params {
 
 impl Command for Stroke {
     type Params = Params;
+    bae_model::read_command_params!(Params {
+        layer,
+        time,
+        points,
+        radius,
+        background,
+        refine = default,
+        manual = default,
+        quick = default,
+        new_base = default,
+    });
     type Output = PrimPath;
     const ID: &'static str = "roto.stroke";
     const TITLE: &'static str = "Object Matte Stroke Foreground";
@@ -132,19 +143,19 @@ impl Command for Stroke {
             ranges.cold_sort_by_key(|s| s.start);
             set(tx, &path, &param_attr(SPAN), span_value(&ranges))?;
         }
-        if !p.refine && (p.manual || p.quick || !modes.is_empty()) {
+        let mut radius = if p.background { -p.radius } else { p.radius };
+        if !p.refine {
+            let mode = if p.manual {
+                bae_vision::SELECTION_BRUSH
+            } else if p.quick {
+                bae_vision::QUICK_SELECTION
+            } else {
+                bae_vision::KEEPS_NEAR
+            };
+            radius = bae_vision::stroke_radius(mode, radius);
             let n = data.len() / bae_vision::SEGMENT_LEN;
             modes.resize(n, 0.);
-            modes.resize(
-                n + p.points.len(),
-                if p.manual {
-                    1.
-                } else if p.quick {
-                    2.
-                } else {
-                    0.
-                },
-            );
+            modes.resize(n + p.points.len(), mode);
             set(
                 tx,
                 &path,
@@ -152,12 +163,7 @@ impl Command for Stroke {
                 Value::FloatList(modes),
             )?;
         }
-        bae_vision::append_stroke(
-            &mut data,
-            p.time,
-            if p.background { -p.radius } else { p.radius },
-            &p.points,
-        );
+        bae_vision::append_stroke(&mut data, p.time, radius, &p.points);
         set(tx, &path, &attr, Value::FloatList(data))?;
         // AE 26's undo strings (BEE LStr/0795, 0796); a Refine Edge stroke
         // has none of its own there.
@@ -236,6 +242,7 @@ pub struct SpanParams {
 
 impl Command for EditSpan {
     type Params = SpanParams;
+    bae_model::read_command_params!(SpanParams { effect, base, range = optional });
     type Output = ();
     const ID: &'static str = "roto.span";
     const TITLE: &'static str = "Edit Propagation Span";
@@ -326,6 +333,12 @@ pub struct FreezeParams {
 }
 impl Command for Freeze {
     type Params = FreezeParams;
+    bae_model::read_command_params!(FreezeParams {
+        effect,
+        file = optional,
+        start = default,
+        duration = default,
+    });
     type Output = ();
     const ID: &'static str = "roto.freeze";
     // AE 26 names freezing and unfreezing alike (BEE LStr/0927).
@@ -356,6 +369,8 @@ impl Command for Freeze {
                     parent: None,
                     comp: Some(comp.clone()),
                     create_comp: false,
+                    comp_fps: None,
+                    comp_duration: None,
                     footage_markers: None,
                     precompose: false,
                 },

@@ -3,7 +3,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+use crate::read::{fields, tokens};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BaselineOption {
     #[default]
@@ -12,8 +14,10 @@ pub enum BaselineOption {
     Subscript,
 }
 
+tokens!(BaselineOption: Normal = "normal", Superscript = "superscript", Subscript = "subscript");
+
 /// Composition axes of a text layer.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum LineOrientation {
     #[default]
@@ -21,8 +25,10 @@ pub enum LineOrientation {
     Vertical,
 }
 
+tokens!(LineOrientation: Horizontal = "horizontal", Vertical = "vertical");
+
 /// Per-character treatment of half-width text in a vertical layer.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BaselineDirection {
     #[default]
@@ -31,8 +37,14 @@ pub enum BaselineDirection {
     TateChuYoko,
 }
 
+tokens!(BaselineDirection:
+    Default = "default",
+    UprightRoman = "upright_roman",
+    TateChuYoko = "tate_chu_yoko",
+);
+
 /// How a text stroke's corners join (Character panel menu ▸ Line Join).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TextJoin {
     #[default]
@@ -41,9 +53,11 @@ pub enum TextJoin {
     Bevel,
 }
 
+tokens!(TextJoin: Miter = "miter", Round = "round", Bevel = "bevel");
+
 /// Character panel ▸ Kerning's automatic modes (AE's `autoKernType`).
 /// Optical is laid out with the font's pairs, as Metrics, for now.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AutoKern {
     #[default]
@@ -52,9 +66,11 @@ pub enum AutoKern {
     None,
 }
 
+tokens!(AutoKern: Metrics = "metrics", Optical = "optical", None = "none");
+
 /// The digits a font shows for 0–9 (AE's `digitSet`); its Hindi digits are
 /// [`TextStyle::hindi_digits`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DigitSet {
     #[default]
@@ -64,9 +80,16 @@ pub enum DigitSet {
     ArabicRtl,
 }
 
+tokens!(DigitSet:
+    Default = "default",
+    Arabic = "arabic",
+    Farsi = "farsi",
+    ArabicRtl = "arabic_rtl",
+);
+
 /// Where a text box has its lines when there is more room than they need
 /// (AE's `boxVerticalAlignment`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BoxAlign {
     #[default]
@@ -78,9 +101,11 @@ pub enum BoxAlign {
     Justify,
 }
 
+tokens!(BoxAlign: Top = "top", Center = "center", Bottom = "bottom", Justify = "justify");
+
 /// How far the first baseline of a text box is from its top (AE's
 /// `boxFirstBaselineAlignment`): the height of this in its largest letters.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FirstBaseline {
     /// Nothing: at the top.
@@ -100,8 +125,20 @@ pub enum FirstBaseline {
     TypoAscent,
 }
 
+tokens!(FirstBaseline:
+    Minimum = "minimum",
+    Ascent = "ascent",
+    CapHeight = "cap_height",
+    Leading = "leading",
+    XHeight = "x_height",
+    EmBox = "em_box",
+    Legacy = "legacy",
+    MinimumAsian = "minimum_asian",
+    TypoAscent = "typo_ascent",
+);
+
 /// The settings of a text box besides its place and size.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, JsonSchema)]
 #[serde(default)]
 pub struct TextBox {
     /// Room left free inside each edge, in pixels.
@@ -115,6 +152,10 @@ pub struct TextBox {
     #[serde(skip_serializing_if = "is_zero_f64")]
     pub first_baseline_min: f64,
 }
+
+fields!(TextBox = TextBox::default();
+    inset align first_baseline first_baseline_min;
+    needs; within);
 
 /// The order of a text layer's fills and strokes (AE: Text > More Options >
 /// Fill & Stroke, also the last two items of the Character panel's stroke
@@ -184,6 +225,20 @@ fn is_default<T: Default + PartialEq>(v: &T) -> bool {
     *v == T::default()
 }
 
+/// A text layer's attribute with what its AE file says of the fonts in it besides their names
+/// ([`font_kinds`]), of those that are not plain Latin ones.
+pub const FONT_KINDS: &str = "ae:fonts";
+
+/// What After Effects tells fonts apart by besides their PostScript names: the script a font is for
+/// (0 Latin, 1 Japanese, 2 traditional Chinese, 3 simplified Chinese, 4 Korean, …) and the kind of its
+/// outlines.
+pub type FontKind = [u8; 2];
+
+/// The fonts of a [`FONT_KINDS`]: `{"PingFangSC-Regular":[3,2]}`.
+pub fn font_kinds(said: &str) -> std::collections::BTreeMap<String, FontKind> {
+    serde_json::from_str(said).unwrap_or_default()
+}
+
 /// Start of a new style in Unicode scalar indices. Its end is the next start.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct StyleRun<T> {
@@ -191,7 +246,7 @@ pub struct StyleRun<T> {
     pub style: T,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 pub struct TextStyle {
     /// PostScript font name, e.g. `ArialMT`.
     pub font: String,
@@ -262,7 +317,49 @@ pub struct TextStyle {
     pub all_small_caps: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+impl TextStyle {
+    /// What a style is of which nothing is said.
+    fn unsaid() -> Self {
+        Self {
+            font: String::new(),
+            font_size: 0.,
+            fill_color: white(),
+            stroke_color: None,
+            stroke_off_color: None,
+            stroke_width: 0.,
+            stroke_over_fill: false,
+            tracking: 0.,
+            leading: None,
+            baseline_shift: 0.,
+            vertical_scale: hundred(),
+            horizontal_scale: hundred(),
+            tsume: 0.,
+            faux_bold: false,
+            faux_italic: false,
+            all_caps: false,
+            small_caps: false,
+            baseline_direction: BaselineDirection::default(),
+            baseline_option: BaselineOption::default(),
+            ligatures: false,
+            hindi_digits: false,
+            no_break: false,
+            line_join: TextJoin::default(),
+            auto_kern: AutoKern::default(),
+            kerning: 0.,
+            digit_set: DigitSet::default(),
+            all_small_caps: false,
+        }
+    }
+}
+
+fields!(TextStyle = TextStyle::unsaid();
+    font font_size fill_color stroke_color stroke_off_color stroke_width stroke_over_fill
+    tracking leading baseline_shift vertical_scale horizontal_scale tsume faux_bold faux_italic
+    all_caps small_caps baseline_direction baseline_option ligatures hindi_digits no_break
+    line_join auto_kern kerning digit_set all_small_caps;
+    needs font font_size; within);
+
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 #[serde(default)]
 pub struct ParagraphStyle {
     pub justification: String,
@@ -285,9 +382,33 @@ pub struct ParagraphStyle {
     /// Auto-hyphenate off, as AE has it. BAE hyphenates nothing.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub no_hyphens: bool,
-    /// Right-to-left paragraph direction. Kept for AE: BAE goes by the text.
+    /// Right-to-left base direction for the Unicode bidirectional algorithm.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub right_to_left: bool,
+}
+
+fields!(ParagraphStyle = ParagraphStyle::default();
+    justification left_indent right_indent first_line_indent space_before space_after
+    hanging_punctuation top_leading every_line no_hyphens right_to_left;
+    needs; within);
+
+impl ParagraphStyle {
+    /// AE stores logical alignment. Swapping the two sides is its own inverse,
+    /// so this also converts a panel button back to the stored token.
+    pub fn side<'a>(&self, token: &'a str) -> &'a str {
+        match (self.right_to_left, token) {
+            (true, "left") => "right",
+            (true, "right") => "left",
+            (true, "justify_last_left") => "justify_last_right",
+            (true, "justify_last_right") => "justify_last_left",
+            _ => token,
+        }
+    }
+
+    /// The physical side displayed in the panel and used for layout.
+    pub fn alignment(&self) -> &str {
+        self.side(&self.justification)
+    }
 }
 
 impl Default for ParagraphStyle {
@@ -318,7 +439,7 @@ pub struct TextReplacement {
 
 /// The first character and paragraph styles start at zero, including for empty
 /// text. Their flat encoding also reads single-style project documents.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 pub struct TextDocument {
     pub text: String,
     #[serde(default)]
@@ -344,6 +465,30 @@ pub struct TextDocument {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub columns_left_to_right: bool,
 }
+
+impl TextDocument {
+    /// What a text is of which nothing is said.
+    fn unsaid() -> Self {
+        Self {
+            text: String::new(),
+            line_orientation: LineOrientation::default(),
+            style: TextStyle::unsaid(),
+            runs: Vec::new(),
+            paragraph: ParagraphStyle::default(),
+            paragraphs: Vec::new(),
+            box_size: None,
+            box_position: None,
+            text_box: TextBox::default(),
+            first_kerning: 0.,
+            columns_left_to_right: false,
+        }
+    }
+}
+
+fields!(TextDocument = TextDocument::unsaid();
+    text line_orientation runs paragraphs box_size box_position text_box first_kerning
+    columns_left_to_right;
+    needs text; within style: TextStyle, paragraph: ParagraphStyle);
 
 fn white() -> [f64; 4] {
     [1.; 4]
@@ -416,6 +561,40 @@ fn edit<T: Clone + PartialEq>(
 }
 
 impl TextDocument {
+    /// This text with the characters of `first`, drawn as they are there: a text that changes
+    /// while a shutter is open says what it says, in the colors it has, as the shutter opens,
+    /// and where its characters stand and how large they are goes on changing (AE 26.2.1).
+    /// `first` itself when the two are not styled in the same parts.
+    pub fn saying(&self, first: &TextDocument) -> TextDocument {
+        fn alike<T>(a: &[StyleRun<T>], b: &[StyleRun<T>]) -> bool {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.start == b.start)
+        }
+        if !alike(&self.runs, &first.runs) || !alike(&self.paragraphs, &first.paragraphs) {
+            return first.clone();
+        }
+        let style = |own: &TextStyle, first: &TextStyle| TextStyle {
+            font_size: own.font_size,
+            tracking: own.tracking,
+            leading: own.leading,
+            baseline_shift: own.baseline_shift,
+            vertical_scale: own.vertical_scale,
+            horizontal_scale: own.horizontal_scale,
+            tsume: own.tsume,
+            ..first.clone()
+        };
+        let run = |(own, first): (&StyleRun<TextStyle>, &StyleRun<TextStyle>)| StyleRun {
+            start: own.start,
+            style: style(&own.style, &first.style),
+        };
+        TextDocument {
+            text: first.text.clone(),
+            line_orientation: first.line_orientation,
+            style: style(&self.style, &first.style),
+            runs: self.runs.iter().zip(&first.runs).map(run).collect(),
+            ..self.clone()
+        }
+    }
+
     pub fn new(text: impl Into<String>, font: impl Into<String>, font_size: f64) -> Self {
         Self {
             text: text.into(),
@@ -551,9 +730,18 @@ impl TextDocument {
         self.runs.retain(|r| r.start < new_len);
         merge(&self.style, &mut self.runs);
         self.text.replace_range(bytes, replacement);
+        // A join keeps the first paragraph's style. When the entire
+        // paragraph disappeared, its successor still starts a paragraph
+        // and keeps its own style (including when it became the first).
+        let deleting = n == 0 && b < len;
+        if deleting && a == 0 && !self.paragraphs.is_empty() {
+            self.paragraph = self.paragraph_at(b).clone();
+        }
         let old = std::mem::take(&mut self.paragraphs);
         for i in self.paragraph_starts().into_iter().skip(1) {
-            let source = if i <= a {
+            let source = if deleting && i == a {
+                b
+            } else if i <= a {
                 i
             } else if i <= a + n {
                 a
@@ -630,6 +818,26 @@ mod tests {
         doc.replace_range(1..5, "");
         assert_eq!(doc.text, "AB");
         assert!(doc.runs.is_empty());
+    }
+
+    #[test]
+    fn removing_a_whole_paragraph_preserves_the_next_alignment() {
+        for br in ["\r", "\n", "\r\n"] {
+            let mut doc = TextDocument::new(format!("AAA{br}BBB{br}CCC"), "Arial", 12.);
+            let [_, b, c] = doc.paragraph_starts()[..] else {
+                panic!("three paragraphs")
+            };
+            doc.edit_paragraphs(b..c, |p| p.justification = "right".into());
+            doc.edit_paragraphs(c..c + 1, |p| p.justification = "center".into());
+            let mut middle = doc.clone();
+            middle.replace_range(b..c, "");
+            assert_eq!(middle.text, format!("AAA{br}CCC"));
+            assert_eq!(middle.paragraph_at(b).justification, "center");
+            doc.replace_range(0..b, "");
+            assert_eq!(doc.text, format!("BBB{br}CCC"));
+            assert_eq!(doc.paragraph_at(0).justification, "right");
+            assert_eq!(doc.paragraph_at(b).justification, "center");
+        }
     }
 
     #[test]

@@ -488,7 +488,7 @@
   ```
   - Luma weights 0.299 / 0.587 / 0.114 (measured to five digits, AE 26.2.1, `tests/ae/blend_depths.txt`), not the 0.30 / 0.59 / 0.11 of PDF 1.7.
   - 32 bpc (measured): `ClipColor` is used as it is where `l > 1`: the light is kept, the largest channel becomes 1 and the others go above it. (A grey stays.)
-- **AE 26.2.1 实测（8 bpc）：** 上述四个函数在半透明像素上的底色取自“底图覆盖源图”的结果。令 `ao = ab + as*(1-ab)`，若 `ao > 0`，则 `D = (cbp + csp*(1-ab))/ao`，最终预乘颜色为 `ao * lerp(D, B(D, Cs), as)`。整数位深在 alpha、预乘底色和直通底色处取整。用 6 对 RGB × 前后景各 4 档不透明度（25/50/75/100%）逐像素对比，色相、饱和度、颜色、明度的最大通道差分别为 2、3、1、2（满值 255）。这些数值只针对该 96 格网格。当时用的亮度权重是 0.30 / 0.59 / 0.11，差就是它造成的；16、32 bpc 见 `tests/blend_depths.rs`（#1227）。[校准记录 #257](https://github.com/FELIXDAD/betterAfterEffects/issues/257)
+- **AE 26.2.1 实测（8 bpc）：** 上述四个函数在半透明像素上的底色取自“底图覆盖源图”的结果。令 `ao = ab + as*(1-ab)`，若 `ao > 0`，则 `D = (cbp + csp*(1-ab))/ao`，最终预乘颜色为 `ao * lerp(D, B(D, Cs), as)`。整数位深在 alpha、预乘底色和直通底色处取整。用 6 对 RGB × 前后景各 4 档不透明度（25/50/75/100%）逐像素对比，色相、饱和度、颜色、明度的最大通道差分别为 2、3、1、2（满值 255）。这些数值只针对该 96 格网格。当时用的亮度权重是 0.30 / 0.59 / 0.11，差就是它造成的；16、32 bpc 见 `tests/blend_depths.rs`（#1227）。[校准记录 #257](https://github.com/FELIXDAD/BetterEffects/issues/257)
 - **Priority:** P1 — Color and Luminosity are commonly used for tinting/grading.
 - **Owner:** bae-render (+ bae-color)
 - **Notes:** Lottie `bm` 12 Hue, 13 Saturation, 14 Color, 15 Luminosity (lottie-web: CSS `hue`/`saturation`/`color`/`luminosity`, which are this W3C definition). Implementation hint: all four share one shader function set; avoid branches by sorting with `min/max`.
@@ -818,16 +818,17 @@
 
 ### AE-CMP-046 · Mask motion blur (蒙版运动模糊)
 
-- **What it does:** Controls whether a mask's own path animation is motion-blurred.
+- **What it does:** Controls motion blur of the mask path and Mask Expansion (蒙版扩展).
+- **Measured in AE 26.2.1:** A 72 px radius circle with expansion keyed from 0 to 32 px, 32 to 0 px or 0 to −32 px over two frames has the same 8 px center-line alpha ramp as the equivalent radius animation on the middle frame (180° shutter, −90° phase, 16 samples). Maximum whole-image alpha difference between the two AE renders was 2 levels in 8 bpc.
 - **Exact semantics:**
   - Values (scripting `MaskMotionBlur`): Same As Layer (与图层相同, `SAME_AS_LAYER`, default), On (打开（译名待核）, `ON`), Off (关闭（译名待核）, `OFF`).
   - Same As Layer: the mask is evaluated at each motion-blur sub-sample time when the layer's Motion Blur switch and the comp's Motion Blur enable are on.
-  - On: mask path is sampled at the sub-sample times even if the layer's Motion Blur switch is off (Adobe help: "regardless of the setting of the Enable Motion Blur switch for the layer"); the comp-level Enable Motion Blur / Render Settings motion blur still gate it (UNVERIFIED for the comp-level gate).
+  - On: mask path and expansion are sampled at the sub-sample times even if the layer's Motion Blur switch is off (Adobe help: "regardless of the setting of the Enable Motion Blur switch for the layer"); the comp-level Enable Motion Blur / Render Settings motion blur still gate it (UNVERIFIED for the comp-level gate).
   - Off: mask evaluated at the frame time only, while the layer's transform is still blurred.
   - Sub-sample times and weighting come from the comp's Shutter Angle / Phase / Samples Per Frame (see transform-keyframes-expressions.md, motion-blur sampling; AE-CMP-064 Motion blur rendering).
 - **Priority:** P1
 - **Owner:** bae-render (+ bae-anim)
-- **Notes:** Layer > Mask > Motion Blur menu; scripting `MaskPropertyGroup.maskMotionBlur`. Source: https://helpx.adobe.com/after-effects/using/assorted-animation-tools.html (Motion blur). Implementation hint: for raster layers the masked source is rendered per sub-sample only when the mask path actually changes within the shutter interval; otherwise reuse one masked source for all sub-samples.
+- **Notes:** Layer > Mask > Motion Blur menu; scripting `MaskPropertyGroup.maskMotionBlur`. Source: https://helpx.adobe.com/after-effects/using/assorted-animation-tools.html (Motion blur). Implementation hint: for raster layers the masked source is rendered per sub-sample only when the mask path or expansion changes within the shutter interval; otherwise reuse one masked source for all sub-samples.
 
 ### AE-CMP-047 · RotoBezier masks (RotoBezier 蒙版（译名待核）)
 
@@ -849,7 +850,7 @@
   - Solid layers: a mask on a solid is the standard way to draw a soft shape. Solids are raster layers, so the mask is rasterised at the solid's pixel size and its edge softens when the solid is scaled above 100 % (AE 26.2.1, #1148).
   - Precomp layers: masks apply to the nested comp's rendered frame; with Collapse Transformations on, a closed mask forces the nested layers to be flattened first (Collapse Transformations section). Such a pre-comp has no frame: a mask reaching beyond its size shows the layers there too, and its feather is whole there (AE 26.2.1, #1148).
   - 3D layers: masks are in the layer's own plane and are projected with it.
-  - Camera, light and audio-only layers cannot have masks (no pixels). Null objects: UNVERIFIED whether AE allows masks on them; they would have no visible effect (a null is never rendered).
+  - Camera, light and audio-only layers cannot have masks (no pixels). Null objects take masks (AE 26.2.1: `addProperty("ADBE Mask Atom")` gives “Mask 1”, 100 × 100 as the null is); they have no visible effect (a null is never rendered). BAE: scripts and commands can; its shape tools make a shape layer instead.
 - **Priority:** P0
 - **Owner:** bae-render (+ bae-text, bae-vector)
 - **Notes:** Effects that read a mask path (Stroke, Fill, Path Text, Vegas...) are specified in effects.md; text "Path Options" in text.md.
@@ -879,7 +880,7 @@
   - With its eye, its fx switch or all of its effects off it changes nothing, whatever its opacity. A text or shape adjusts where its glyphs or shapes are, a pre-comp (collapsed or not) where its picture is; a null nowhere (AE 26.2.1).
   - Any AV layer can be switched to an adjustment layer (Adjustment Layer switch); its pixel colours are then ignored and only its alpha is used as `A`. Switching it off makes it a normal layer again.
   - Layer > New > Adjustment Layer (Ctrl+Alt+Y / Cmd+Option+Y) creates a white comp-size solid named "Adjustment Layer N" with the switch on (solid stored in the Solids folder).
-  - Blend modes on adjustment layers are honoured (classic "glow" trick: adjustment layer with a blur set to Screen/Add).
+  - Blend modes on adjustment layers are honoured (classic "glow" trick: adjustment layer with a blur set to Screen/Add). AE 26.2.1: `E` goes over `acc` in the layer's mode, with both alphas; the colour of that, with the alpha of `E`, takes the place of `E` in the lerp. So the alpha is the one Normal gives. Dissolve and Dancing Dissolve: `A` decides for each pixel, there or not. Stencils and silhouettes: the layer changes nothing.
 - **Priority:** P0
 - **Owner:** bae-render (+ bae-effects, bae-model)
 - **Notes:** Scripting `AVLayer.adjustmentLayer` (Boolean). Not representable in Lottie (BAE export: precompose the layers below and apply the effects to the precomp, or warn). Implementation hint: when `A` is a full-frame constant 1 (common case), skip the lerp and pass the effect output through; the ROI of `E` can be limited to the bounding box of `A`.
@@ -908,8 +909,9 @@
     # An adjustment layer of the nested comp changes nothing here (AE 26.2.1, unlike Adobe
     # help): it is a layer like the others, so it also adjusts acc, inside its own bounds
     # P's Preserve Underlying Transparency counts for nothing here (AE 26.2.1)
-    if P has (a closed mask with mode != None) or (an enabled effect) or (a layer style)
-            or (a track matte), or is another layer's matte:
+    if P has (a closed mask with mode != None) or (an effect, on or off, also with the Effects
+            switch off) or (a layer style, on or off, unless all Layer Styles are off)
+            or (a track matte):
         # forced rasterisation ("partial collapse"; Adobe help: nested layers "are first
         # rendered on their own, then masks and effects are applied")
         # (AE 26.2.1)
@@ -929,6 +931,7 @@
         nested 3D layers are depth-sorted/intersected with the outer 3D group and use the
         outer comp's active camera and lights (nested cameras/lights ignored; AE 26.2.1)
   ```
+  - Another layer's matte: P is seen as said above, and the matte is a picture of its own, with P's opacity counted twice when it is not rasterised anyway: once for each nested layer, once for the picture (50 % gives 25 %; AE 26.2.1).
   - What the nested layers do to acc goes for stencils and silhouettes too: they cut all of acc (AE 26.2.1). In a forced rasterisation blending modes, stencils and adjustment layers stay among the nested layers.
   - BAE keeps a collapsed precomp whose picture would be the same either way (2D layers in Normal mode, no fade over overlapping layers, no motion blur, no effects on P, not magnified) as one cached image and transforms that.
   - Nested comp background colour is never rendered (always transparent).
@@ -1271,10 +1274,14 @@
   point_of_interest = (W/2, H/2, 0)
   orientation/rotation = 0; depth of field = Off
   ```
-  UNVERIFIED: the default camera zoom equals the 50 mm preset (strongly supported by matching a new 50 mm camera layer, which renders identically to the no-camera view); exact value may differ in older versions.
-  - Because a point at depth `zc = zoom` maps 1:1, every 3D layer at comp z = 0 with no rotation renders identically to 2D; changing the default camera zoom only changes perspective for z ≠ 0.
+  Those are the values of a new comp. AE keeps the default camera with the comp, and they stay what they were when the comp changes (measured in AE 26.2.1, `crates/bae-interop-ae/tests/aep/build_default_camera.jsx`):
+  - It is a camera layer like any other, hidden (`DLay` in an `.aep`), and all a camera layer has counts: position, point of interest or none (one-node), orientation, rotations, zoom, depth of field. A comp with a camera layer's settings in it is drawn pixel for pixel as with that layer. The file leaves out what is still AE's own.
+  - **Resizing the comp or changing its pixel aspect ratio does not change it.** 1080 x 1080 made 2160 x 2160 is still seen with zoom 1500, not 3000: layers off z = 0 keep their perspective. From a script (`comp.width = …`) the position stays too, so 3D layers move against 2D ones; a file with a zoom and no position has it at `(W/2, H/2, -zoom)`.
+  - The camera tools in the Default view, and View > Default Camera Settings (AE 25.x), change it, and with it the render.
+  - An effect on a 3D layer is told this camera (`AEGP_GetEffectCamera`, `AEGP_GetEffectCameraMatrix`); one on a 2D layer gets AE's own for the comp's size from `AEGP_GetEffectCameraMatrix`, and so does `AEGP_GetDefaultCameraDistanceToImagePlane`.
+  - BAE keeps it in the comp's `default_camera:*`, named like a camera layer's attributes; unset is AE's own. `comp.set_settings` keeps the zoom when the size changes, and the place around the comp's middle.
+  - Because a point at depth `zc = zoom` maps 1:1, every 3D layer at comp z = 0 with no rotation renders identically to 2D while the camera stands its zoom in front of the comp.
   - Selection rule: the default camera is used if no camera layer is active at time t (AE-CMP-423), and in the "Default Camera" view even when cameras exist.
-  - Default Camera Settings (AE 25.x, 2025): View > Default Camera Settings / Layer > Camera > Default Camera Settings lets the user edit the default camera and custom views with the same Camera Settings dialog; orthographic views (Front, Left, Top, Back, Right, Bottom) are not editable. Stored per comp. UNVERIFIED: exact version (help page dated 2025).
 - **Priority:** P0
 - **Owner:** bae-render (+ bae-model)
 - **Notes:** Nested comps that are not collapsed render their 3D layers with their own active camera or this default camera (AE-CMP-424).
@@ -1284,7 +1291,7 @@
 - **What it does:** Decides which 3D layer appears in front in a 3D group: by depth from the camera, not by Timeline stacking order.
 - **Exact semantics:**
   - Inside one 3D group (AE-CMP-406) the Classic 3D renderer composites layers by camera-space depth per pixel (it resolves intersections, AE-CMP-405), so the visible result equals: for every comp pixel, collect each layer fragment covering it with its camera-space depth `zc`, sort far→near, composite with each layer's opacity and blend mode.
-  - Ties (exactly coplanar layers, or equal depth at a pixel): the layer higher in the Timeline stacking order (lower index) is in front. Measured in AE 26.2.1 by 04: "equal" means within about 1 px of depth along the view ray — the seam of a layer crossing a camera-facing one at 45° sits one pixel into the lower layer's half.
+  - Ties (exactly coplanar layers, or equal depth at a pixel): the layer higher in the Timeline stacking order (lower index) is in front. "Exactly" is meant literally (measured, AE 26.2.1, Mac, 2026-12-29): of two parallel layers seen from 556 px away the nearer one is in front from 0.0001 px on, facing the camera, turned or seen from behind; 0.00001 px apart, or 0.001 px apart 4556 px away, they count as coplanar.
   - Non-intersecting whole-layer ordering, where AE needs one (e.g. for the CPU legacy path and for shadows): sort by camera-space distance of the layer's centre. UNVERIFIED: AE documentation never states whether layer centre or anchor point is used; community reports favour the layer bounding-box centre for Classic 3D. BAE decision: use per-pixel depth (exact) so the question only affects AE-incompatible corner cases.
   - Semi-transparent layers composite correctly in depth order (no order-dependent artefacts) because sorting is per fragment.
   - 2D layers inside the comp are never depth-sorted; they composite by stacking order and split 3D groups.
@@ -1299,6 +1306,8 @@
   - Occurs only between 3D layers rendered in the same 3D group with the Classic 3D (or C4D/Advanced 3D) renderer.
   - Does **not** occur between layers separated by any group-breaking layer (AE-CMP-406), or between a 3D layer and a layer inside a non-collapsed precomp.
   - The intersection edge is antialiased per the layer's Quality setting (Best = antialiased).
+  - Where the edge is (measured, AE 26.2.1, Mac, 2026-12-29: 24 directions of the edge, angles between the layers of 2° to 90°, comps 400 to 1920 wide, other lenses and distances; the rule fits all within 0.02 px). Let a layer's nearness at a pixel be zoom ÷ depth. Each layer's nearness is read one pixel farther left where the layer's right side is the nearer one, and one pixel farther up where its bottom is; the higher layer gets 0.0001 more. The layer with the greater nearness shows. So a layer turned by 45° through one that faces the camera is cut 1 px to the right of the line where they meet when its right side is the nearer one, and on the line when its left side is; at 2° the higher layer has 1.6 px more.
+  - That is Classic 3D. Advanced 3D (`ADBE Calder`, measured the same day) cuts layers right on the line where they meet, whichever is higher. Parallel layers there are told apart from somewhere between 0.001 and 0.01 px on; nearer than that their pixels are mixed.
   - Shadows cast across intersections leave a gap near the intersection line whose width depends on the shadow-map resolution (AE-CMP-408).
 - **Priority:** P0
 - **Owner:** bae-render
@@ -1342,6 +1351,7 @@
   - Opacity multiplies the layer's coverage before depth compositing; a 0 % 3D layer still casts shadows if Casts Shadows is On (shadow strength uses layer alpha × opacity, UNVERIFIED: AE uses alpha only, ignoring Opacity, for shadow maps).
   - Blend mode: each fragment of a 3D layer is blended (with its blend mode) over the already composited, farther fragments of the same group at that pixel; content of other groups or 2D layers below is reached only through the group's composite with the layers beneath, i.e. a 3D group image is first composited onto transparent and then the group (with Normal mode) onto the layers below. UNVERIFIED: whether AE renders each group onto the background below (letting a 3D layer's Multiply mode see a 2D layer below the group). Best-known behaviour: blend modes of 3D layers do see the 2D layers below the group (AE passes the underlying comp buffer to the 3D renderer).
   - Track matte on a 3D layer: the matte layer is rendered from the camera's view (if 3D) into comp space and applied to the matted layer's projected image in comp space. Track matte formulas: see compositing-3d-color.md, Track mattes.
+  - AE 26.2.1 实测，三维图层的“图层样式”总开关开启时，远离图层的 Alpha、亮度及其反转遮罩和覆盖一半的 Alpha、亮度遮罩都与无遮罩逐字节相同。单独关闭外发光仍然如此。二维图层仍受遮罩限制。
   - Preserve Underlying Transparency on a 3D layer: applied against the composite below as in 2D (see compositing-3d-color.md, Preserve transparency).
 - **Priority:** P1
 - **Owner:** bae-render
@@ -2180,7 +2190,9 @@
   - Files are converted to the working space; its numbers are what is composited. Solids and colours are numbers of the working space: 0.18, 0.5, 0.9 under 50 % of 1, 0, 0 is 0.59, 0.25, 0.45, in ACEScg as in ACEScct. No working space, or Raw on either side: numbers as they are.
   - A file called Output – sRGB goes through the inverse of the output transform (0.18 → 0.075, 1 → 16.29).
   - `.aep`: `pcms` has the engine and the configuration, `PwCs` the working space, `pdvc` the display, a source's `CLRS` its own space after `ocsp`: JSON with the name a user sees and what was picked in base64 (`ocio/named.rs`; the format is described at length by the py_aep project).
-  - Scripts can set the engine and the configuration, not the spaces.
+  - Scripts can set the engine and the configuration, not the spaces; another configuration leaves the working space's name as it was.
+  - The OCIO effects go by the project's configuration. Their menus of colour spaces are its roles, a line, then all its spaces in its order; one not chosen from is at the working space. Views are those of the chosen display. With Adobe's engine the menus have one item and the effects do nothing.
+  - Of the output transforms for more than 100 nits the colours are limited under the scene's white, before the adaptation to D65: a little red can go below 0. The tables of ACES 1.2 cut that off, the transforms of the 1.3 configurations do not.
 
 ### AE-CMP-460 · HDR working spaces and HDR display preview (HDR 工作空间与 HDR 预览)
 

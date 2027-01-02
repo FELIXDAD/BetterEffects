@@ -113,13 +113,15 @@ const BAE_ONLY: &[&str] = &[
     "shell.window.agent_activity",
     "shell.window.agent_proposals",
     "shell.window.workspace.agent",
+    // Help ▸ Report a Problem...
+    "shell.help.report_a_problem",
     // File ▸ Scripts ▸ Open Script Editor... (#763).
     "motion.file.script_editor",
-    // File ▸ Collaborate: who and what (a project folder is edited together
-    // by whoever opens it).
+    "shell.file.collaborate.teams",
     "shell.file.collaborate.collaborators",
     "shell.file.collaborate.activity_log",
     "shell.file.collaborate.version_history",
+    "shell.file.collaborate.retention",
     "shell.window.collaborators",
     // Window ▸ Version History, File ▸ Save Version….
     "shell.window.version_history",
@@ -131,6 +133,10 @@ const BAE_ONLY: &[&str] = &[
     "shell.file.branches.delete",
     // Window ▸ Activity Log (#1267).
     "shell.window.activity_log",
+    // Help ▸ Check for Updates….
+    "shell.help.check_updates",
+    // Window ▸ Plug-in Market….
+    "shell.window.plugin_market",
 ];
 
 /// The rest of AE's menu bar (`menu.*` ids) comes from the AE command catalog,
@@ -238,17 +244,18 @@ fn menu_enabled_state_follows_the_selection() {
         "motion.layer.new.camera",
         "motion.composition.trim",
         "motion.composition.render_queue",
+        "motion.edit.duplicate",
     ] {
         assert!(
             comp.iter().any(|e| e == id),
             "{id} disabled with a comp open"
         );
     }
-    for id in [
-        "motion.edit.duplicate",
-        "motion.layer.arrange.front",
-        "motion.animation.ease",
-    ] {
+    let revision = h.state().stage().revision();
+    assert!(native_menu(&mut h, "motion.edit.duplicate", ""));
+    settle(&mut h);
+    assert_eq!(h.state().stage().revision(), revision);
+    for id in ["motion.layer.arrange.front", "motion.animation.ease"] {
         assert!(
             !comp.iter().any(|e| e == id),
             "{id} enabled with nothing selected"
@@ -407,11 +414,12 @@ fn shortcuts_run_once_whichever_panel_has_focus() {
     let mut h = gui();
     new_comp(&mut h);
     let targets: [(&str, egui::Vec2); 5] = [
-        ("Name", egui::vec2(0.0, 420.0)), // Project panel, below the rows
+        // Project panel, below the rows (and above the buttons: New Folder waits for a name).
+        ("Name", egui::vec2(60.0, 250.0)),
         ("Source Name", egui::vec2(700.0, 120.0)), // Timeline graph
-        (FITTED, egui::vec2(300.0, -250.0)), // Composition viewer
+        (FITTED, egui::vec2(300.0, -250.0)),       // Composition viewer
         ("Effects & Presets", egui::vec2(0.0, 40.0)), // Effects & Presets panel
-        ("Render", egui::vec2(200.0, 0.0)), // Render Queue
+        ("Render", egui::vec2(200.0, 0.0)),        // Render Queue
     ];
     for (anchor, offset) in targets {
         if anchor == "Render" {
@@ -965,6 +973,7 @@ fn walk_screens(h: &mut Ui, mut each: impl FnMut(&str, &Ui)) {
     h.state_mut().invoke(Invocation::new(ids::ABOUT));
     settle(h);
     each("about", h);
+    key(h, Modifiers::NONE, Key::Escape);
     for ws in ["review", "agent"] {
         h.state_mut().invoke(Invocation::with_params(
             ids::SWITCH_WORKSPACE,
@@ -1260,9 +1269,11 @@ fn collaborate_has_no_sharing_or_disconnecting() {
         );
     }
     for here in [
+        "shell.file.collaborate.teams",
         "shell.file.collaborate.collaborators",
         "shell.file.collaborate.activity_log",
         "shell.file.collaborate.version_history",
+        "shell.file.collaborate.retention",
     ] {
         assert!(ids.iter().any(|i| i == here), "{here} is not in the menus");
     }

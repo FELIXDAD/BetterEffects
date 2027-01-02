@@ -54,6 +54,7 @@ const SOURCES: [(Sources, &str); 4] = [
 
 const NOT_FOUND: &str = "Footage not found and not included:";
 const OTHER_PROJECTS: &str = "Other projects it refers to, not included:";
+const EFFECT_FILES: &str = "Files its effects use, not included:";
 const NOT_TRIMMED: &str = "Movies that cannot be trimmed, included whole:";
 const TRIM_FAILED: &str = "Movies whose trimming failed, included whole:";
 const NOT_SMALLER: &str = "Movies that trimming does not make smaller, included whole:";
@@ -107,10 +108,13 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "Reveal in Explorer when finished",
         "完成时在资源管理器中显示",
     ),
+    #[cfg(not(any(target_os = "macos", windows)))]
+    ("Show in folder when finished", "完成时在文件夹中显示"),
     ("Packaged with warnings:", "已打包，但有警告:"),
     (NOT_FOUND, "找不到、没有放进去的素材:"),
     (" and {n} more", " 等，另有 {n} 个"),
     (OTHER_PROJECTS, "引用的其他项目，没有放进去:"),
+    (EFFECT_FILES, "效果自己用到的文件，没有放进去:"),
     (NOT_TRIMMED, "这些影片不能修剪，放进去的是整个文件:"),
     (TRIM_FAILED, "这些影片修剪失败，放进去的是整个文件:"),
     (NOT_SMALLER, "这些影片修剪后不会变小，放进去的是整个文件:"),
@@ -222,8 +226,10 @@ pub(crate) fn open(cx: &PanelContext<'_>) {
             queued_comps.push(item.comp.clone());
         }
     }
-    let location = cx.resources.get::<ProjectFile>().and_then(|f| f.get());
-    let name = location.as_deref().and_then(Path::file_stem).map_or_else(
+    let file = cx.resources.get::<ProjectFile>();
+    let location = file.and_then(|f| f.get());
+    let named = file.and_then(|f| f.named());
+    let name = named.as_deref().and_then(Path::file_stem).map_or_else(
         || tr("Untitled Project").to_owned(),
         |s| s.to_string_lossy().into_owned(),
     );
@@ -421,10 +427,12 @@ impl PackageProjectDialog {
             }
             super::no_history_note(ui);
             ui.add_space(6.0);
-            let reveal = if cfg!(windows) {
+            let reveal = if cfg!(target_os = "macos") {
+                "Reveal in Finder when finished"
+            } else if cfg!(windows) {
                 "Reveal in Explorer when finished"
             } else {
-                "Reveal in Finder when finished"
+                "Show in folder when finished"
             };
             bae_ui::widgets::checkbox(ui, &mut self.reveal, tr(reveal));
             ui.add_space(6.0);
@@ -468,7 +476,7 @@ impl PackageProjectDialog {
                             }
                         }
                         Err(message) if message.is_empty() => {}
-                        Err(message) => super::alert(cx, tr(TITLE), message),
+                        Err(message) => super::file_error(cx, tr(TITLE), message),
                     }
                     return false;
                 }
@@ -524,7 +532,7 @@ impl PackageProjectDialog {
             .send(Request::Package(options, path, folder))
             .is_err()
         {
-            super::alert(cx, tr(TITLE), tr(FAILED).to_owned());
+            super::file_error(cx, tr(TITLE), tr(FAILED).to_owned());
             return false;
         }
         self.packaging = Some((0, 0, String::new()));
@@ -694,6 +702,7 @@ pub(super) fn warnings(report: &PackageReport) -> Vec<String> {
                 let projects = report.external_projects.join(", ");
                 format!("{} {projects}", tr(OTHER_PROJECTS))
             }
+            WarningCode::EffectFiles => format!("{} {}", tr(EFFECT_FILES), w.message),
             WarningCode::TrimNotAvailable
             | WarningCode::TrimFailed
             | WarningCode::TrimNotSmaller

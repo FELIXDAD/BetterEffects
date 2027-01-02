@@ -39,7 +39,7 @@ fn embedded_luts_use_the_same_transform_as_bae_color() {
                 &gpu,
                 Rgba32Float,
                 builtin(identity),
-                vec![(1, Value::Bytes(bytes.clone()))],
+                vec![(1, Value::Bytes(bytes.clone().into()))],
                 &input,
                 rect,
                 1.,
@@ -70,8 +70,8 @@ fn lumetri_input_and_creative_look_use_straight_color_in_order() {
     let params = vec![
         (127, Value::Int(2)),
         (25, Value::Int(2)),
-        (125, Value::Bytes(first.clone())),
-        (126, Value::Bytes(look.clone())),
+        (125, Value::Bytes(first.clone().into())),
+        (126, Value::Bytes(look.clone().into())),
         (26, Value::Float(35.)),
     ];
     let got = run(
@@ -98,9 +98,9 @@ fn lumetri_input_and_creative_look_use_straight_color_in_order() {
             builtin("ADBE Lumetri"),
             vec![
                 (128, Value::Int(choice)),
-                (126, Value::Bytes(look.clone())),
+                (126, Value::Bytes(look.clone().into())),
                 (5, Value::Int(1)),
-                (125, Value::Bytes(first.clone())),
+                (125, Value::Bytes(first.clone().into())),
             ],
             &input,
             rect,
@@ -185,6 +185,93 @@ fn lumetri_sampled_white_uses_editable_sliders_and_preserves_alpha() {
         0.0001,
         "one correction after import",
     );
+}
+
+/// AE 26.2.1, 32 bpc without a working space. The main wheels (not HSL Secondary).
+#[test]
+fn lumetri_strong_wheels_alone_in_pairs_and_together() {
+    use bae_model::effect::lumetri::wheel_color;
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(2, 2);
+    let input = Pixels::new(rect, |_, _| [0.8, 0.3, 0.2, 1.]);
+    let lumetri = builtin("ADBE Lumetri");
+    let mut worst = 0_f32;
+    for (hue, amount, wheels, [r, g, b]) in [
+        (137.6, 0.4, "S", [0.77122, 0.33712, 0.12927]),
+        (137.6, 0.4, "M", [0.74982, 0.34083, 0.15050]),
+        (137.6, 0.4, "H", [0.68268, 0.31605, 0.18241]),
+        (137.6, 0.4, "SM", [0.71441, 0.37807, 0.08996]),
+        (137.6, 0.4, "SH", [0.65764, 0.35489, 0.11782]),
+        (137.6, 0.4, "MH", [0.61008, 0.35687, 0.13493]),
+        (137.6, 0.4, "SMH", [0.58126, 0.39585, 0.08065]),
+        (137.6, 0.8, "S", [0.74185, 0.37401, 0.06372]),
+        (137.6, 0.8, "M", [0.70227, 0.38694, 0.11317]),
+        (137.6, 0.8, "H", [0.56477, 0.33188, 0.16468]),
+        (137.6, 0.8, "SM", [0.62218, 0.46022, 0.02401]),
+        (137.6, 0.8, "SH", [0.52334, 0.41345, 0.05243]),
+        (137.6, 0.8, "MH", [0.40337, 0.41880, 0.08689]),
+        (200.0, 0.8, "S", [0.75680, 0.33316, 0.34444]),
+        (200.0, 0.8, "M", [0.72608, 0.33623, 0.35762]),
+        (200.0, 0.8, "H", [0.62478, 0.31435, 0.23625]),
+        (200.0, 0.8, "SM", [0.66962, 0.36947, 0.50597]),
+        (200.0, 0.8, "SH", [0.59060, 0.34884, 0.40658]),
+        (200.0, 0.8, "MH", [0.50817, 0.35053, 0.39762]),
+        (80.0, 0.8, "S", [0.78541, 0.34027, 0.01096]),
+        (80.0, 0.8, "M", [0.77394, 0.34455, 0.06643]),
+        (80.0, 0.8, "H", [0.73966, 0.31740, 0.13154]),
+        (80.0, 0.8, "SM", [0.75706, 0.38495, 0.00050]),
+        (80.0, 0.8, "SH", [0.72563, 0.35974, 0.00721]),
+        (80.0, 0.8, "MH", [0.70647, 0.36195, 0.03275]),
+        (137.6, 0.8, "SMH", [0.35700, 0.49800, 0.01800]),
+        (80.0, 0.8, "SMH", [0.69100, 0.40400, 0.00000]),
+        (200.0, 0.8, "SMH", [0.46900, 0.38500, 0.56300]),
+    ] {
+        let color = Value::Color(wheel_color(hue, amount));
+        let params = [('S', 1003), ('M', 1004), ('H', 1005)]
+            .into_iter()
+            .filter(|(letter, _)| wheels.contains(*letter))
+            .map(|(_, id)| (id, color.clone()))
+            .collect();
+        let got = run(&gpu, F32, lumetri, params, &input, rect, 1.).get(0, 0);
+        let error = got
+            .into_iter()
+            .zip([r, g, b, 1.])
+            .map(|(v, reference)| (v - reference).abs())
+            .fold(0., f32::max);
+        assert!(got.iter().all(|v| v.is_finite()));
+        worst = worst.max(error);
+        eprintln!("{hue} {amount} {wheels} {got:?} error {error:.6}");
+    }
+    assert!(worst <= 1. / 255., "largest channel error {worst}");
+}
+
+/// The correction's wheel in the HSL key as After Effects 26.2.1 draws it: at two keyframes,
+/// and at 0.52 between them.
+#[test]
+fn lumetris_correction_is_aes_also_between_keyframes() {
+    use bae_model::effect::lumetri::{between, wheel_color};
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(2, 2);
+    let color = [0.8, 0.3, 0.2, 1.];
+    let input = Pixels::new(rect, |_, _| color);
+    let key = [(1006, 36.), (1007, 30.), (1008, 30.), (1009, 5.)];
+    let mut picked = key.map(|(id, v)| (id, Value::Float(v))).to_vec();
+    picked.push((70, Value::Color(color.map(f64::from))));
+    let at = |hue: f64| Value::Color(wheel_color(hue, 0.8));
+    let (first, last) = (at(200.), at(80.));
+    let half = between(1016).unwrap()(&first, &last, 0.52).unwrap();
+    for (wheel, [r, g, b]) in [
+        (first, [0.726, 0.336, 0.358]),
+        (half, [0.702, 0.387, 0.113]),
+        (last, [0.774, 0.345, 0.066]),
+    ] {
+        let mut params = picked.clone();
+        params.push((1016, wheel));
+        let lumetri = builtin("ADBE Lumetri");
+        let got = run(&gpu, F32, lumetri, params, &input, rect, 1.);
+        let want = input.map(|_| [r, g, b, 1.]);
+        assert_close(&got, &want, rect, 0.002, "the correction's wheel");
+    }
 }
 
 #[test]
@@ -556,7 +643,10 @@ fn wheel_uses_custom_stops_and_phase_wraps() {
             vec![
                 (2, Value::Int(2)),
                 (8, Value::Float(angle)),
-                (12, Value::Bytes(b"[[0,1,0,0,1],[0.5,0,0,1,1]]".to_vec())),
+                (
+                    12,
+                    Value::Bytes(b"[[0,1,0,0,1],[0.5,0,0,1,1]]".to_vec().into()),
+                ),
             ],
             &input,
             rect,
@@ -718,7 +808,7 @@ fn ocio_file_and_cdl_apply_embedded_grades_on_gpu() {
             &gpu,
             F32,
             builtin(name),
-            vec![(id, Value::Bytes(bytes))],
+            vec![(id, Value::Bytes(bytes.into()))],
             &pixels,
             rect,
             1.,
@@ -921,4 +1011,49 @@ fn ps_arbitrary_map_turns_and_changes_levels_as_ae_does() {
     // Red has a map of its own, all three have one, and so has alpha.
     let all = draw(vec![(1, Value::Float(45.)), (3, maps.to_value())]);
     assert_eq!(all[1], [187, 123, 123, 255]);
+}
+
+/// AE stores camera input choices by name. Use our own curve under a menu
+/// name and compare both selectors to a custom file with the same contents.
+#[test]
+fn camera_input_lut_matches_the_same_cube_chosen_by_hand() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::new(-2, 7, 35, 27);
+    let input = test_image(rect);
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../bae-color/tests/data/ocio/curve1d.cube");
+    let bytes = bae_color::lutfile::embed(&file).unwrap();
+    let apply = |params| {
+        run(
+            &gpu,
+            Rgba32Float,
+            builtin("ADBE Lumetri"),
+            params,
+            &input,
+            rect,
+            1.,
+        )
+    };
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    use std::sync::atomic::Ordering;
+    bae_effects::LumetriLut::register_camera_luts(|name| {
+        if name != "ALEXA_Default_LogC2Rec709" {
+            return None;
+        }
+        CALLS.fetch_add(1, Ordering::Relaxed);
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../bae-color/tests/data/ocio/curve1d.cube");
+        bae_color::lutfile::embed(&file).ok()
+    });
+    let configured = apply(vec![(5, Value::Int(2)), (125, Value::Bytes(bytes.into()))]);
+    assert!(max_diff(&configured, &input, rect).0 > 0.01);
+    for id in [5, 127] {
+        let got = apply(vec![(id, Value::Int(5))]);
+        assert_close(&got, &configured, rect, 0.0001, "installed input");
+    }
+    assert_eq!(CALLS.load(Ordering::Relaxed), 1);
+    let missing = apply(vec![(5, Value::Int(6))]);
+    assert_close(&missing, &input, rect, 0.0001, "missing input");
+    assert!(bae_effects::LumetriLut::Input.missing_preset(6));
+    assert!(!bae_effects::LumetriLut::Input.missing_preset(5));
 }

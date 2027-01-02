@@ -8,6 +8,11 @@ pub(crate) struct Sound {
     pub(crate) info: AudioInfo,
     swr: Ptr,
     format: i32,
+    /// The sound's first sample is this one of the source, which begins with the first
+    /// picture: silence before it, or (negative) what is not heard.
+    late: i64,
+    /// Decoded samples still to leave out.
+    skip: u64,
     start: u64,
     window: Vec<f32>,
     eof: bool,
@@ -23,10 +28,18 @@ impl Drop for Sound {
 impl Sound {
     pub(crate) fn open(path: &Path) -> Result<Self, MediaError> {
         let reader = Reader::open(path, 1, false, Default::default())?;
-        let info = reader
+        let mut info = reader
             .audio_info(reader.stream())
             .ok_or_else(|| MediaError::decode(path, "invalid audio stream"))?;
+        let late = (reader.after_picture() * f64::from(info.sample_rate)).round() as i64;
+        // libavformat already honors MP4 edit lists. Only raw ADTS still has
+        // encoder priming. Both carry the decoder delay of band replication.
+        #[cfg(target_os = "linux")]
+        let late = late.saturating_sub(he_aac_lead(&reader, &info.codec));
+        info.frame_count = (info.frame_count).map(|n| n.saturating_add_signed(late));
         Ok(Self {
+            late,
+            skip: late.min(0).unsigned_abs(),
             reader,
             info,
             swr: null_mut(),
@@ -37,6 +50,14 @@ impl Sound {
         })
     }
     fn decode(&mut self) -> Result<(), MediaError> {
+        let channels = self.info.channels as usize;
+        let end = self.start + (self.window.len() / channels) as u64;
+        let silence = (self.late.max(0) as u64).saturating_sub(end);
+        if silence > 0 {
+            let samples = silence.min(8192) as usize * channels;
+            self.window.resize(self.window.len() + samples, 0.);
+            return Ok(());
+        }
         let r = &mut self.reader;
         if !r.next()? {
             self.eof = true;
@@ -71,7 +92,6 @@ impl Sound {
                 r.check((r.api.swr_init)(self.swr))?;
                 self.format = f.format;
             }
-            let channels = self.info.channels as usize;
             let offset = self.window.len();
             let count = f.samples as usize * channels;
             self.window
@@ -82,9 +102,28 @@ impl Sound {
             let n = (r.api.swr_convert)(self.swr, &mut data, f.samples, f.extended, f.samples);
             r.check(n)?;
             self.window.truncate(offset + n as usize * channels);
+            let left_out = self.skip.min(n as u64);
+            (self.window).drain(offset..offset + left_out as usize * channels);
+            self.skip -= left_out;
         }
         Ok(())
     }
+    /// The sample the packet just decoded begins with, which the file has at `seconds`. Matroska
+    /// has whole milliseconds, up to 48 samples beside it: packets of one length are where they
+    /// add up.
+    fn packet_begins(&self, seconds: f64) -> i64 {
+        let rate = f64::from(self.info.sample_rate);
+        let at = (seconds * rate).round() as i64;
+        // SAFETY: the decoder owns its frame, which stays between calls.
+        let samples = i64::from(unsafe { (*self.reader.frame).samples }).max(1);
+        let whole = (at + samples / 2).div_euclid(samples) * samples;
+        let unsure = (self.reader.stream().time_base.seconds() * rate).ceil() as i64;
+        match (whole - at).abs() <= unsure {
+            true => whole,
+            false => at,
+        }
+    }
+
     pub(crate) fn read_window(&mut self, start: u64, count: u64) -> Result<&[f32], MediaError> {
         let channels = self.info.channels as usize;
         let end = start.saturating_add(count);
@@ -94,15 +133,25 @@ impl Sound {
             .saturating_add((self.window.len() / channels) as u64);
         if start < self.start || start > limit.saturating_add(rate * 2) {
             // Include decoder preroll before the requested sample.
+            let own = start.saturating_add_signed(self.late.saturating_neg());
             self.reader
-                .seek(start.saturating_sub(rate / 2) as f64 / rate as f64)?;
+                .seek(own.saturating_sub(rate / 2) as f64 / rate as f64)?;
             self.window.clear();
             self.eof = false;
-            self.decode()?;
-            self.start = self
-                .reader
-                .seconds()
-                .map_or(0, |s| (s * rate as f64).round() as u64);
+            self.skip = 0;
+            if (start as i64) < self.late {
+                // In the silence: the sound follows from its beginning.
+                self.start = start;
+            } else {
+                self.start = self.late.max(0) as u64;
+                self.decode()?;
+                let at = self.packet_begins(self.reader.seconds().unwrap_or(0.0)) + self.late;
+                self.start = at.max(0) as u64;
+                let early = at.min(0).unsigned_abs();
+                let held = (self.window.len() / channels) as u64;
+                self.window.drain(..early.min(held) as usize * channels);
+                self.skip = early.saturating_sub(held);
+            }
         }
         while !self.eof
             && self
@@ -121,5 +170,83 @@ impl Sound {
             .saturating_sub(self.start)
             .min((self.window.len() / channels) as u64) as usize
             * channels])
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn he_aac_lead(reader: &Reader, codec: &str) -> i64 {
+    use crate::system_sound::{SBR_DELAY, aac_stream_lead};
+
+    // FFmpeg AV_PROFILE_AAC_HE and AV_PROFILE_AAC_HE_V2. Low sample rates
+    // alone are not enough: ordinary AAC-LC also goes through this reader.
+    if codec != "aac" || !matches!(reader.params().profile, 4 | 28) {
+        return 0;
+    }
+    if reader.is_adts() {
+        aac_stream_lead(true)
+    } else {
+        SBR_DELAY
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "needs the optional decoder in a private BAE_HOME"]
+    fn only_he_aac_has_an_extra_lead() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sound");
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("click.wav");
+        let mut writer = crate::wav::WavWriter::create(&wav, 44_100).unwrap();
+        writer.write(&[[0.5, 0.5]; 1024]).unwrap();
+        writer.finish().unwrap();
+        for path in [
+            fixtures.join("sine-22050.m4a"),
+            fixtures.join("sine-44100.m4a"),
+            fixtures.join("tone.mp3"),
+            wav,
+        ] {
+            let sound = Sound::open(&path).unwrap();
+            assert_eq!((sound.late, sound.skip), (0, 0), "{}", path.display());
+        }
+        // The demuxer, not the extension, tells raw AAC from a movie.
+        for (src, dst, lead) in [
+            ("he-aac.aac", "raw.m4a", 3074),
+            ("he-aac-said.m4a", "movie.aac", 962),
+        ] {
+            let path = dir.path().join(dst);
+            std::fs::copy(fixtures.join(src), &path).unwrap();
+            let sound = Sound::open(&path).unwrap();
+            assert_eq!(sound.skip, lead, "{src}");
+        }
+    }
+
+    /// Other files go to the system first: here the optional decoder has them itself.
+    #[test]
+    #[ignore = "needs the optional decoder in a private BAE_HOME"]
+    fn sound_begins_where_the_movie_has_it() {
+        assert!(crate::component::installed());
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        for (file, tone) in [
+            ("late-sound.mkv", 1.0),
+            ("late-picture.mkv", 0.48),
+            ("late-sound.ts", 1.0),
+            ("late-picture.ts", 0.48),
+        ] {
+            let mut sound = Sound::open(&fixtures.join(file)).unwrap();
+            let whole = sound.read_window(0, 144_000).unwrap().to_vec();
+            let heard = whole.iter().position(|v| v.abs() > 0.1).expect(file) as f64 / 48_000.0;
+            assert!((heard - tone).abs() < 0.03, "{file}: heard at {heard} s");
+            for start in [60_000, 100, 22_000, 47_000, 0, 30_000] {
+                let part = sound.read_window(start, 4000).unwrap();
+                let same = &whole[start as usize..start as usize + 4000];
+                let apart = |(a, b): (&f32, &f32)| (a - b).abs() > 2e-3;
+                assert_eq!(part.len(), 4000, "{file} at {start}");
+                assert!(!part.iter().zip(same).any(apart), "{file} at {start}");
+            }
+        }
     }
 }

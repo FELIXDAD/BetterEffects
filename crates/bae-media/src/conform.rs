@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::io::{self, BufWriter, Seek, SeekFrom, Write};
+use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use tempfile::NamedTempFile;
@@ -41,9 +41,10 @@ impl CacheFolders {
     }
 
     fn ready(&self, path: &Path, id: u64) -> Option<PathBuf> {
-        let entry: Entry = serde_json::from_reader(File::open(self.entry(id)).ok()?).ok()?;
+        let entry = Entry::read(&self.entry(id))?;
         let audio = self.audio(id);
         (entry.source == path
+            && entry.reading == READING
             && fs::metadata(&audio).is_ok_and(|m| m.is_file() && m.len() == entry.bytes))
         .then_some(audio)
     }
@@ -67,6 +68,7 @@ impl CacheFolders {
             &Entry {
                 source: path.to_owned(),
                 bytes,
+                reading: READING,
             },
         )?;
         audio.persist(self.audio(id))?;
@@ -97,10 +99,7 @@ impl CacheFolders {
             else {
                 continue;
             };
-            let Some(entry) = File::open(&path)
-                .ok()
-                .and_then(|f| serde_json::from_reader::<_, Entry>(f).ok())
-            else {
+            let Some(entry) = Entry::read(&path) else {
                 continue;
             };
             if fs::metadata(entry.source).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
@@ -120,7 +119,33 @@ impl CacheFolders {
 struct Entry {
     source: PathBuf,
     bytes: u64,
+    /// The [`READING`] it was made with.
+    #[serde(default)]
+    reading: u32,
 }
+
+impl Entry {
+    fn read(path: &Path) -> Option<Self> {
+        // A path and two numbers fit even with the longest escaped Windows path.
+        // Bound damaged files and never accept a truncated prefix during cleanup.
+        const LIMIT: usize = 1 << 20;
+        let mut bytes = Vec::with_capacity(256);
+        File::open(path)
+            .ok()?
+            .take(LIMIT as u64 + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.len() > LIMIT {
+            return None;
+        }
+        bae_model::read_json(&bytes).ok()
+    }
+}
+
+/// Goes up when files are read differently: what was kept before is made again.
+/// 1: HE-AAC as a whole, not its core alone. 2: where a movie has it that begins apart from
+/// the picture, and all of an MP3 without a length.
+const READING: u32 = 2;
 
 /// IEEE float WAV, preserving the decoder's native channel count, sample rate and headroom.
 fn write_pcm(source: &mut FileAudio, file: &mut File) -> io::Result<u64> {
@@ -286,6 +311,28 @@ impl bae_gpu::WarmUp for ConformedAudio {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oversized_index_is_not_evidence_for_cleanup() {
+        let dir = tempfile::tempdir().unwrap();
+        let folders = CacheFolders::new(dir.path(), dir.path());
+        fs::create_dir_all(&folders.database).unwrap();
+        fs::create_dir_all(&folders.media).unwrap();
+        let index = folders.entry(1);
+        let audio = folders.audio(1);
+        let mut bytes = serde_json::to_vec(&Entry {
+            source: dir.path().join("missing.wav"),
+            bytes: 3,
+            reading: READING,
+        })
+        .unwrap();
+        bytes.resize((1 << 20) + 1, b' ');
+        fs::write(&index, bytes).unwrap();
+        fs::write(&audio, b"pcm").unwrap();
+        folders.clean().unwrap();
+        assert!(index.is_file() && audio.is_file());
+    }
+
     #[test]
     fn cache_reopens_pcm_and_clean_only_removes_missing_originals() {
         let dir = tempfile::tempdir().unwrap();
@@ -312,5 +359,23 @@ mod tests {
         assert!(!audio.exists());
         assert!(!folders.entry(id).exists());
         assert!(folders.media.join("notes.wav").is_file());
+    }
+
+    /// Sound kept by a version that read files differently is made again.
+    #[test]
+    fn sound_read_differently_is_made_again() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/late-sound.mp4");
+        let dir = tempfile::tempdir().unwrap();
+        let folders = CacheFolders::new(&dir.path().join("index"), &dir.path().join("pcm"));
+        let id = source_id_for(&source);
+        folders.conform(&source).unwrap();
+        assert!(folders.ready(&source, id).is_some());
+        let entry = fs::read_to_string(folders.entry(id)).unwrap();
+        let now = format!(",\"reading\":{READING}");
+        assert!(entry.contains(&now), "{entry}");
+        for before in ["", ",\"reading\":1"] {
+            fs::write(folders.entry(id), entry.replace(&now, before)).unwrap();
+            assert!(folders.ready(&source, id).is_none(), "{before}");
+        }
     }
 }

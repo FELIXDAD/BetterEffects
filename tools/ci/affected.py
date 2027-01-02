@@ -15,8 +15,9 @@ string literal (`include_str!("../../../docs/ui/ae-commands.md")`, a test readin
 Reverse dependencies come from `cargo metadata --no-deps` (normal, dev and build
 dependencies between workspace members).
 
-It also says which jobs do the testing: one, or three when the effects' tests are among
-them, which take one machine about an hour with the rest. See docs/spec/ci.md.
+It also says which jobs do the testing. Effect unit tests have a job of
+their own so a long shader warm-up cannot hold up the integration tests.
+See docs/spec/ci.md.
 """
 
 from __future__ import annotations
@@ -38,11 +39,13 @@ ROOT_DOC_SUFFIXES = (".md",)
 
 # The name merge-train waits for (tools/merge-train/config.toml).
 PART = "Windows x64"
-# The effects' tests are more than half of the workspace's: these programs take half of
-# their time (34 minutes on 2026-12-23), the others the other half. One that is not in the
-# list, or no longer there, is with the others.
+# Split known expensive tests by measured Windows times. WARP can spend
+# minutes on the layer-style shaders alone. A new target goes in the last
+# integration group, without having to edit this list.
 EFFECTS = "bae-effects"
 SLOW_EFFECT_TESTS = ("ae_golden", "blur", "generate", "ink", "pool_reuse", "reduced_resolution", "registry")
+RENDER_TESTS = ("integer_range", "whole_layers", "keying_matte", "stack", "simulation", "old_software_card")
+STYLE_TESTS = ("kept_pictures", "layer_styles")
 
 STRING_LITERAL = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
 
@@ -150,14 +153,20 @@ def parts(mode: str, packages: list[str], effect_tests: list[str]) -> list[dict]
     if not effect_tests or not (full or EFFECTS in packages):
         everything = "--workspace" if full else " ".join(f"-p {p}" for p in packages)
         return [{"name": PART, "tests": everything, "clippy": mode != "none"}]
-    slow = [t for t in effect_tests if t in SLOW_EFFECT_TESTS]
-    others = [t for t in effect_tests if t not in SLOW_EFFECT_TESTS]
+    groups = []
+    remaining = effect_tests
+    for names in (SLOW_EFFECT_TESTS, RENDER_TESTS, STYLE_TESTS):
+        groups.append([t for t in remaining if t in names])
+        remaining = [t for t in remaining if t not in names]
+    groups.append(remaining)
     effects = [
-        f"-p {EFFECTS} " + " ".join(f"--test {t}" for t in slow),
-        f"-p {EFFECTS} --lib " + " ".join(f"--test {t}" for t in others) + f"\n-p {EFFECTS} --doc",
+        f"-p {EFFECTS} " + " ".join(f"--test {t}" for t in group)
+        for group in groups
+        if group
     ]
+    effects.append(f"-p {EFFECTS} --lib\n-p {EFFECTS} --doc")
     done = [
-        {"name": f"{PART}, effects {i + 1} of 2", "tests": tests, "clippy": False}
+        {"name": f"{PART}, effects {i + 1} of {len(effects)}", "tests": tests, "clippy": False}
         for i, tests in enumerate(effects)
     ]
     rest = f"--workspace --exclude {EFFECTS}" if full else " ".join(f"-p {p}" for p in packages if p != EFFECTS)
@@ -173,6 +182,12 @@ def workspace(root: Path) -> tuple[dict[str, str], dict[str, set[str]], list[str
     for pkg in meta["packages"]:
         by_dir[Path(pkg["manifest_path"]).parent] = pkg["name"]
     members = {d.relative_to(ws_root).as_posix(): name for d, name in by_dir.items()}
+    # The sources of bae-shell are in apps/bae/src: they are its own, not bae's.
+    for pkg in meta["packages"]:
+        for target in pkg["targets"]:
+            place = Path(os.path.normpath(target["src_path"])).parent
+            if not place.is_relative_to(Path(pkg["manifest_path"]).parent):
+                members[place.relative_to(ws_root).as_posix()] = pkg["name"]
     deps: dict[str, set[str]] = {}
     for pkg in meta["packages"]:
         deps[pkg["name"]] = {

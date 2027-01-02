@@ -79,8 +79,8 @@ wgpu v30.0.2
 
 | crate | 关掉的默认 feature | 我们开的 | 原因 |
 |---|---|---|---|
-| wgpu | 默认里的 `gles`、`vulkan`、`webgpu` | `std`、`parking_lot`、`wgsl`、`metal`、`dx12` | 桌面首版只要 Metal（macOS）和 D3D12（Windows）。Vulkan 通过 `bae-gpu` 的 `vulkan` feature 打开（`wgpu/vulkan` + `wgpu-hal/vulkan`），留给 Linux / Android 或 Windows 备用；GLES、WebGPU 不编译 |
-| wgpu-hal | （无默认） | 由 `bae-gpu` 按平台开 `metal` / `dx12` | 原生 Metal / D3D12 句柄互操作（ARCHITECTURE §14、§15） |
+| wgpu | 默认里的 `gles`、`vulkan`、`webgpu` | `std`、`parking_lot`、`wgsl`、`metal`、`dx12` | Metal（macOS）和 D3D12（Windows）。Linux 和 Android 上 `bae-gpu` 自己打开 Vulkan，Windows 上要用就开它的 `vulkan` feature；GLES、WebGPU 不编译 |
+| wgpu-hal | （无默认） | 由 `bae-gpu` 按平台开 `metal` / `dx12` / `vulkan` | 原生 Metal / D3D12 句柄互操作（ARCHITECTURE §14、§15） |
 | wgpu-types | 无实际差别（默认只有 `std`） | `std` | 只要类型、不要设备的 crate 用 |
 | vello | `wgpu_default`（= `wgpu/default`，会打开 wgpu 的全部后端） | `wgpu` | 防止 vello 把 Vulkan / GLES / WebGPU 带回来 |
 | parley、fontique | 无实际差别（默认就是 `system`） | `std`、`system` | 写明，避免上游改默认值时悄悄变化 |
@@ -89,8 +89,8 @@ wgpu v30.0.2
 | winit | `x11`、`wayland`、`wayland-dlopen`、`wayland-csd-adwaita` | `rwh_06` | 同上，只保留 raw-window-handle 0.6 接口 |
 | egui | `default_fonts` | 无 | 不内嵌 egui 的 1.4 MB 字体（Ubuntu-Light、Hack、两个 emoji 字体）。界面全部用系统字体：系统界面字体、简体中文字体、符号字体，由 bae-ui `theme::system_ui_fonts` 经 fontique 查找（见 bae-ui 的 `ui_text` 覆盖测试）。测试也不打开它（bae-ui 示例用的 eframe 同样不带 `default_fonts`），所以单独测一个 crate 和整个工作区一起测看到的字体相同，都和发布产物一样；测试里的 egui 上下文用 `bae_ui::testing::ctx_with_fonts()` 装好系统字体 |
 | egui_kittest | （无默认） | 无 | 界面测试只用无窗口模式；需要截图对比的 crate 自己开 `wgpu` / `snapshot` |
-| muda | `gtk3` | 无 | Linux 菜单后端，不需要 |
-| rfd | `xdg-portal`、`wayland` | 无 | Linux 对话框后端，不需要；应用只在 macOS / Windows 上依赖它 |
+| muda | `gtk3` | 无 | 只在 macOS 和 Windows 上依赖。别的系统上菜单栏画在窗口里（`bae_ui::menu_bar`），菜单数据是 `apps/bae/src/shell/plain_menu.rs` |
+| rfd | `xdg-portal`、`wayland` | Linux 上开这两个 | Linux 的文件窗口走 xdg-desktop-portal，用的 zbus 和 wayland-client 已经在树里（读屏和 winit），不带 GTK |
 | tracing-subscriber | 无实际差别 | `std`、`fmt`、`ansi`、`registry`、`tracing-log`、`smallvec` | 明确**不开** `env-filter`（会带入 `regex-automata`）；日志过滤用 `tracing_subscriber::filter::Targets`（见 `bae-platform::logging`） |
 | clap | 无实际差别 | 默认那几个 + `string` | 不开 `derive`（不用过程宏，命令行用 builder 写，子命令在运行时注册）；`string` 用于运行时生成的子命令名和说明 |
 | image | `rayon`、`default-formats` | 无 | 08 只开需要的格式（PNG、JPEG、WebP…） |
@@ -117,7 +117,7 @@ wgpu v30.0.2
 | wgpu-core | 30.0.2（不单独 pin） | 由 wgpu 决定 | wgpu | 用根 `Cargo.toml` 的 `[patch.crates-io]` 换成 `vendor/wgpu-core`：配置画面失败时，收来的回调照样执行，不丢。升级 wgpu 时按 `vendor/wgpu-core/BAE-PATCH.md` 处理 |
 | wgpu-hal | 30.0.2 | 无默认 | bae-gpu（按平台 `metal` / `dx12`）；19、20 | 必须与 wgpu 同版本 |
 | wgpu-types | 30.0.2 | `std` | bae-gpu（加 `serde`，用于 `gpu-info --json`）；19、04（只要类型的地方） | 必须与 wgpu 同版本 |
-| vello | 0.12.0 | `wgpu` | dep-probe；04、05 | 最新。要求 wgpu `^30.0.0`、peniko `^0.6.1`、skrifa `^0.49.0`。vello_shaders 用根 `Cargo.toml` 的 `[patch.crates-io]` 换成 `vendor/vello_shaders`（0.12.0，改 `fine.wgsl` 的 `fill_path`：覆盖面积用定点数累加、竖直边按极限算，同一画面每次渲染逐字节相同；`flatten.wgsl` 的展平容差 0.25 → 0.02 像素，形状边缘不再往里缩 0.17 像素；见 `vendor/vello_shaders/BAE-PATCH.md`）；vello_cpu 用的 vello_common 同样换成 `vendor/vello_common`（0.1.0，只把展平容差改成 0.02，CPU 后备路径和 GPU 画在同一条边上；见 `vendor/vello_common/BAE-PATCH.md`）；升级 vello 时按那里的步骤重新打补丁 |
+| vello | 0.12.0 | `wgpu` | dep-probe；04、05 | 最新。要求 wgpu `^30.0.0`、peniko `^0.6.1`、skrifa `^0.49.0`。vello 和 vello_shaders 用根 `Cargo.toml` 的 `[patch.crates-io]` 换成 `vendor/vello`（0.12.0，只改一行：着色器从函数里取，见 `vendor/vello/BAE-PATCH.md`）和 `vendor/vello_shaders`（0.12.0，改 `fine.wgsl` 的 `fill_path`：覆盖面积用定点数累加、竖直边按极限算，同一画面每次渲染逐字节相同；`flatten.wgsl` 的展平容差 0.25 → 0.02 像素，形状边缘不再往里缩 0.17 像素；见 `vendor/vello_shaders/BAE-PATCH.md`）；vello_cpu 用的 vello_common 同样换成 `vendor/vello_common`（0.1.0，只把展平容差改成 0.02，CPU 后备路径和 GPU 画在同一条边上；见 `vendor/vello_common/BAE-PATCH.md`）；升级 vello 时按那里的步骤重新打补丁 |
 | peniko | 0.6.1 | 默认 | dep-probe；04、05、16 | 最新；= vello 0.12.0 的要求。带入 kurbo `^0.13.1`、color `^0.3.3` |
 | vello_cpu | 0.1.0 | 关默认，只开 `std`、`u8_pipeline` | 05（bae-vector / bae-text 的 `render`：软件适配器上的矢量和文字栅格化） | = egui 0.36.2 的 epaint 已链接的版本（不新增 crate；`vendor/epaint` 没改这一项）。WARP 等软件适配器上 Vello 的计算管线会让进程崩溃，05 在那里改用它 |
 | kurbo | 0.13.1 | 默认 | dep-probe；03、05、13、16 | 最新；= peniko 0.6.1 的要求 |
@@ -137,15 +137,15 @@ wgpu v30.0.2
 | egui_kittest | 0.36.2 | 无默认 | 11、12、13、14（测试） | 跟 egui |
 | winit | 0.30.13 | `rwh_06` | bae | 0.30 系列最新；egui-winit / egui-wgpu 0.36.2 要求 `^0.30.13`。0.31 仍是 beta（0.31.0-beta.4） |
 | raw-window-handle | 0.6.2 | 默认 | 01（bae-gpu 表面）、19 | 最新；wgpu 30 和 egui-winit 0.36 都要求 `^0.6.2` |
-| muda | 0.21.2 | 无默认 | bae；11 | 最新。要求 windows-sys `>=0.60, <=0.61`、objc2 `^0.6.1` |
-| rfd | 0.18.0 | 无默认（不编 Linux 的 GTK / xdg-portal 后端） | bae（只在 macOS 和 Windows 上依赖；文件 ▸ 打开 / 另存为、未保存修改提示） | 最新；用的 objc2 0.6 / objc2-app-kit 0.3 / windows-sys 0.61 都是树里已有的版本，只新增 objc2-uniform-type-identifiers 0.3.2（macOS）。不开 `common-controls-v6`：TaskDialog 需要可执行文件带 comctl32 v6 清单，否则启动时找不到入口 |
+| muda | 0.21.2 | 无默认 | bae（只在 macOS 和 Windows 上） | 最新。要求 windows-sys `>=0.60, <=0.61`、objc2 `^0.6.1` |
+| rfd | 0.18.0 | 无默认；Linux 上 `xdg-portal`、`wayland` | bae（文件 ▸ 打开 / 另存为、未保存修改提示） | 最新；用的 objc2 0.6 / objc2-app-kit 0.3 / windows-sys 0.61 都是树里已有的版本，只新增 objc2-uniform-type-identifiers 0.3.2（macOS）。不开 `common-controls-v6`：TaskDialog 需要可执行文件带 comctl32 v6 清单，否则启动时找不到入口 |
 
 ### 文档模型、协同、脚本
 
 | crate | 版本 | features | 使用方 | 版本原因 |
 |---|---|---|---|---|
 | loro | 1.18.0 | 默认（`counter`） | 02、09 | 1.21.1 已发布，未升级（1.19–1.21 对 mergeable 子容器只有正确性修复）。loro-common 用根 `Cargo.toml` 的 `[patch.crates-io]` 换成 `vendor/loro-common`（1.18.0，mergeable 标记的 CRC-32 查表、名字扫描逐字节、按驻留名字记忆解析和校验结果：结果和快照/更新字节不变，导入 .aep 从约 540 ms 到约 310 ms；见 `vendor/loro-common/BAE-PATCH.md`）；loro-internal 同样换成 `vendor/loro-internal`（1.18.0，加了分步把文档编码进 kv 存储的 `flush_for_export_step`：读入 .aep 后后台预先编码，每步只占文档不到 1 ms，有未提交的编辑时不动，界面线程的编辑不再等那约 100 ms；见 `vendor/loro-internal/BAE-PATCH.md`）。升级 loro 时按两处的步骤重新打补丁，并重新生成 `crates/bae-model/tests/loro_bytes.rs` 的哈希 |
-| rquickjs | 0.14.0 | 默认（`std`） | 03、19 | 最新 |
+| rquickjs | 0.15.0 | 默认（`std`） | 03、19 | 最新 |
 | unicode-normalization | 0.1.26 | 默认 | bae-model（工程层 ID 按文件名比较：先规范化再不分大小写，spec sync 4.1） | = rmcp 已经带进依赖树的版本，不新增 crate；纯计算 |
 
 ### 序列化、错误、日志、命令行
@@ -184,9 +184,10 @@ wgpu v30.0.2
 |---|---|---|---|---|
 | image | 0.25.10 | 无默认 | 08、17 | 最新 |
 | ufbx | 0.11.8 | 无（没有可选功能） | 04（bae-render 读 FBX） | 最新。单个 C 文件，构建时用已有的 `cc`；MIT 或公有领域，许可证在 `assets/licenses/ufbx.txt`，随安装包发。release 用 opt-level s |
-| exr | 1.74.3 | 无默认 | 08 | 最新 |
+| exr | 1.74.3 | 无默认 | 08 | 最新。用根 `Cargo.toml` 的 `[patch.crates-io]` 换成 `vendor/exr`（四张 128 KB 的表改成第一次用到时算，程序小 0.5 MiB，读写结果不变，见 `vendor/exr/BAE-PATCH.md`） |
 | png | 0.18.1 | 默认 | 08、17（`render.frame` 返回 PNG） | 最新；= vello 0.12.0 用的版本 |
 | zune-jpeg | 0.5.15 | 默认 | 08 | 最新 |
+| weezl | 0.1.12 | 关默认，只开 `alloc` | 08（GIF 的 LZW 解码） | `tiff` 已经带着它，同一份 |
 | symphonia | 0.6.1 | 无默认 | 08 | 最新 |
 | cpal | 0.18.2 | 默认 | 08 | 最新 |
 
@@ -205,7 +206,7 @@ wgpu v30.0.2
 | notify | 8.2.2 | 关默认，只开 `macos_fsevent` | 09（`bae-sync` 的可选 feature `watch`，共享目录模式的文件监听） | 8.x 最新稳定版（9.0 还是 rc）；macOS 走 FSEvents（objc2-core-services，和已 pin 的 objc2 0.3 同一套），Windows 走 ReadDirectoryChangesW |
 | tungstenite | 0.30.0 | 关默认，只开 `handshake`（不带 TLS） | 09（`bae-sync` 的可选 feature `hub`，连协作服务的 WebSocket 客户端）；10（bae-hub 经 `bae-sync` 的 `HubTransport::accept` 用它做服务端） | 最新；同步 API，放在 `ThreadedTransport` 的后台线程里跑；axum 的 WebSocket 底层也是它。局域网 Hub 暂不需要 TLS |
 
-08 在 Windows 上按需加载系统的 Media Foundation。渲染队列通过 `media_foundation::encoder_available` 查询 H.264 和硬件 HEVC 编码器。导入遇到不可用的 HEVC 解码器时，`MediaError::HevcDecoderUnavailable` 让界面能提示用户检查 HEVC 视频扩展。
+08 在 Windows 上按需加载系统的 Media Foundation。渲染队列通过 `media_foundation::encoder_available` 查询 H.264 和硬件 HEVC 编码器。读不出来而解码组件（`bae_media::component`）能读的文件，`MediaError::needs_component` 说得出来：导入时，还有工程里已经有的素材（`footage_status`），界面都会提示下载这个组件。
 
 ### 插件、打包、哈希
 

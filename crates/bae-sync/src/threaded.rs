@@ -56,7 +56,7 @@ enum Out {
 struct Backlog {
     /// About how many bytes `send` queued that the worker has not handed to
     /// the inner transport yet.
-    queued: AtomicUsize,
+    queued: Arc<AtomicUsize>,
     /// The inner transport's own backlog, as the worker last saw it.
     inner: AtomicUsize,
     /// [`Transport::backlog`] reported more than 0 since the worker last saw
@@ -174,10 +174,11 @@ impl NotesCopier {
 pub struct ThreadedTransport {
     live: Option<crate::dir::live::Front>,
     tx: Option<Sender<Out>>,
-    rx: Receiver<Result<Message, SyncError>>,
+    rx: Receiver<Result<Packet, SyncError>>,
     worker: Option<JoinHandle<()>>,
     backlog: Arc<Backlog>,
     max_message: Option<usize>,
+    max_update: Option<usize>,
 }
 
 impl std::fmt::Debug for ThreadedTransport {
@@ -193,7 +194,8 @@ impl ThreadedTransport {
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> std::io::Result<Self> {
         let live = dir.start_live(wake.clone())?;
-        let mut transport = Self::try_spawn(dir, tick, move || wake())?;
+        let queued = dir.queued_bytes();
+        let mut transport = Self::spawn_with_queue(dir, tick, move || wake(), queued)?;
         transport.live = Some(live);
         Ok(transport)
     }
@@ -215,11 +217,24 @@ impl ThreadedTransport {
     where
         T: Transport + Send + 'static,
     {
+        Self::spawn_with_queue(inner, tick, on_receive, Arc::default())
+    }
+
+    fn spawn_with_queue<T: Transport + Send + 'static>(
+        inner: T,
+        tick: Duration,
+        on_receive: impl Fn() + Send + 'static,
+        queued: Arc<AtomicUsize>,
+    ) -> std::io::Result<Self> {
         let max_message = inner.max_message_size();
+        let max_update = inner.max_update_size();
         let (out_tx, out_rx) = mpsc::channel::<Out>();
         let (in_tx, in_rx) = mpsc::channel();
         let on_receive: Notify = Box::new(on_receive);
-        let backlog = Arc::new(Backlog::default());
+        let backlog = Arc::new(Backlog {
+            queued,
+            ..Default::default()
+        });
         let shared = backlog.clone();
         let worker = std::thread::Builder::new()
             .name("bae-sync-io".into())
@@ -231,6 +246,7 @@ impl ThreadedTransport {
             worker: Some(worker),
             backlog,
             max_message,
+            max_update,
         })
     }
 
@@ -321,11 +337,59 @@ impl ThreadedTransport {
     }
 }
 
+/// Optional receiver-side work. Neither field is ever serialized.
+#[derive(Debug)]
+pub struct SnapshotWork(pub(crate) Prepared);
+
+#[derive(Debug)]
+pub(crate) enum Prepared {
+    Tail(VersionVector, Vec<u8>),
+    Base(Box<bae_model::Sublayer>),
+}
+
+type Packet = (Message, Option<SnapshotWork>);
+
+fn prepare(msg: Message, held: &BTreeMap<DocKey, VersionVector>) -> Packet {
+    if let Message::Snapshot { doc, version, data } = &msg {
+        let known = held.get(doc).cloned().unwrap_or_default();
+        // Keep the original in the queue. Only the live version can
+        // discard it, even when the last Hello covered everything.
+        if known.includes_vv(version) {
+            return (msg, None);
+        }
+        if data.len() > bae_model::UpdateParts::MAX_BYTES
+            && let Some((_, id)) = doc.line_sublayer()
+            && let Ok(source) = LoroDoc::from_snapshot(data)
+            && source.oplog_vv() == *version
+            && source.state_frontiers() == source.oplog_frontiers()
+        {
+            let ready = if known.is_empty()
+                || !known.includes_vv(&source.shallow_since_vv().to_vv())
+            {
+                Some(Prepared::Base(Box::new(
+                    bae_model::Sublayer::from_baseline(id.clone(), source),
+                )))
+            } else {
+                source
+                    .export(bae_model::loro::ExportMode::updates(&known))
+                    .ok()
+                    .map(|tail| {
+                        Prepared::Tail(known.intersection(version), bae_model::small_blocks(tail))
+                    })
+            };
+            if let Some(ready) = ready {
+                return (msg, Some(SnapshotWork(ready)));
+            }
+        }
+    }
+    (msg.in_small_blocks(|doc| held.get(doc).cloned()), None)
+}
+
 fn run<T: Transport>(
     mut inner: T,
     tick: Duration,
     out_rx: Receiver<Out>,
-    in_tx: Sender<Result<Message, SyncError>>,
+    in_tx: Sender<Result<Packet, SyncError>>,
     on_receive: Notify,
     backlog: &Backlog,
 ) {
@@ -364,6 +428,7 @@ fn run<T: Transport>(
             }
             let r = match m {
                 Out::Msg(m, _) => inner.send(m),
+                Out::Snapshot(doc, source) if inner.send_snapshot_of(&doc, &source) => Ok(()),
                 Out::Snapshot(doc, source) => match bae_model::export_in_steps(&source) {
                     Ok((data, version)) => inner.send(Message::Snapshot { doc, version, data }),
                     Err(e) => {
@@ -424,10 +489,7 @@ fn run<T: Transport>(
             match r {
                 Ok(Some(m)) => {
                     got = true;
-                    if in_tx
-                        .send(Ok(m.in_small_blocks(|doc| held.get(doc).cloned())))
-                        .is_err()
-                    {
+                    if in_tx.send(Ok(prepare(m, &held))).is_err() {
                         return;
                     }
                 }
@@ -479,8 +541,18 @@ impl Transport for ThreadedTransport {
     }
 
     fn recv(&mut self) -> Result<Option<Message>, SyncError> {
+        self.recv_prepared(&mut None)
+    }
+
+    fn recv_prepared(
+        &mut self,
+        work: &mut Option<SnapshotWork>,
+    ) -> Result<Option<Message>, SyncError> {
         match self.rx.try_recv() {
-            Ok(r) => r.map(Some),
+            Ok(r) => r.map(|(msg, ready)| {
+                *work = ready;
+                Some(msg)
+            }),
             Err(TryRecvError::Empty) => self.live.as_ref().and_then(|l| l.recv()).transpose(),
             Err(TryRecvError::Disconnected) => Err(SyncError::Closed),
         }
@@ -508,6 +580,10 @@ impl Transport for ThreadedTransport {
 
     fn max_message_size(&self) -> Option<usize> {
         self.max_message
+    }
+
+    fn max_update_size(&self) -> Option<usize> {
+        self.max_update
     }
 
     /// Handed to the inner transport in order with the messages: after what
@@ -571,6 +647,116 @@ mod tests {
         fn recv(&mut self) -> Result<Option<Message>, SyncError> {
             Ok(self.0.try_recv().ok())
         }
+    }
+
+    fn large_source() -> LoroDoc {
+        let doc = LoroDoc::new();
+        let mut x = 739831u64;
+        let data: String = (0..2_000_000)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                char::from(b'a' + (x % 26) as u8)
+            })
+            .collect();
+        doc.get_map("m").insert("large", data).unwrap();
+        doc.commit();
+        doc
+    }
+
+    #[test]
+    fn snapshot_work_checks_the_live_version_before_skipping_old_blocks() {
+        use crate::{ClientId, DocSet, SessionConfig, SyncSession};
+        use bae_model::{Stage, SublayerId, loro::ExportMode};
+        let source = large_source();
+        let known = source.oplog_vv();
+        let seed = source.export(ExportMode::Snapshot).unwrap();
+        source.get_map("m").insert("last", 42).unwrap();
+        source.commit();
+        let id = SublayerId::root();
+        let doc = DocKey::sublayer(&id);
+        let end = source.oplog_vv();
+        for old_stage in [false, true] {
+            let mut stage = Stage::new();
+            if !old_stage {
+                stage.import_updates(&id, &seed).unwrap();
+            }
+            let (tx, rx) = mpsc::channel();
+            let mut link = ThreadedTransport::spawn(Inbox(rx), Duration::from_millis(1), || {});
+            let client = ClientId::new("reader").unwrap();
+            link.send(Message::hello(
+                client.clone(),
+                vec![(doc.clone(), known.clone())],
+            ))
+            .unwrap();
+            wait_until("the hello", || link.backlog() == 0);
+            tx.send(Message::Snapshot {
+                doc: doc.clone(),
+                version: end.clone(),
+                data: source.export(ExportMode::Snapshot).unwrap(),
+            })
+            .unwrap();
+            let mut cfg = SessionConfig::new(client);
+            cfg.import_budget = Some(Duration::from_millis(1));
+            let mut sync = SyncSession::new(cfg);
+            wait_until("the incoming snapshot", || {
+                let out = sync.pump(&mut stage, &mut link).unwrap();
+                assert!(out.errors.is_empty());
+                out.received > 0
+            });
+            assert!(!sync.is_importing());
+            assert_eq!(stage.version(&doc), Some(end.clone()));
+            assert!(
+                stage.document(&doc).unwrap().get_map("m").get_deep_value()
+                    == source.get_map("m").get_deep_value()
+            );
+        }
+    }
+
+    #[test]
+    fn snapshot_work_prepares_the_baseline_but_does_not_replace_offline_edits() {
+        use crate::DocSet;
+        use bae_model::{Stage, SublayerId, loro::ExportMode};
+        let source = large_source();
+        let id = SublayerId::root();
+        let doc = DocKey::sublayer(&id);
+        let seed = source.export(ExportMode::Snapshot).unwrap();
+        let known = source.oplog_vv();
+        source.get_map("m").insert("a", 42).unwrap();
+        source.commit();
+        source.get_map("m").insert("b", 43).unwrap();
+        source.commit();
+        let version = source.oplog_vv();
+        let data = source.export(ExportMode::state_only(None)).unwrap();
+        let held = BTreeMap::from([(doc.clone(), known)]);
+        let msg = Message::Snapshot {
+            doc: doc.clone(),
+            version: version.clone(),
+            data,
+        };
+        let (_, Some(SnapshotWork(Prepared::Base(next)))) = prepare(msg.clone(), &held) else {
+            panic!("missing baseline")
+        };
+        let mut stage = Stage::new();
+        stage.import_updates(&id, &seed).unwrap();
+        stage.import_baseline(*next).unwrap().unwrap();
+        assert_eq!(stage.version(&doc), Some(version.clone()));
+        let mut offline = Stage::new();
+        offline.import_updates(&id, &seed).unwrap();
+        let local = offline.document(&doc).unwrap();
+        local.get_map("m").insert("mine", 7).unwrap();
+        local.commit();
+        let before = local.oplog_vv();
+        let (_, Some(SnapshotWork(Prepared::Base(next)))) = prepare(msg.clone(), &held) else {
+            panic!("missing baseline")
+        };
+        assert!(matches!(
+            offline.import_baseline(*next),
+            Err(bae_model::ModelError::OfflineHistory)
+        ));
+        assert_eq!(offline.version(&doc), Some(before));
+        assert!(prepare(msg, &BTreeMap::from([(doc, version)])).1.is_none());
     }
 
     #[test]

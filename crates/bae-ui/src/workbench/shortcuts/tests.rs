@@ -572,3 +572,107 @@ fn presets_are_files_written_on_ok() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_key_table_follows_the_french_and_german_letters() {
+    let mut wb = workbench();
+    wb.open_shortcut_editor();
+    let mut s = wb.editor.session.take().unwrap();
+    let original = keyboard::layout("en");
+    for (layout, slot, letter, binding, action) in [
+        ("fr", Key::Q, Key::A, "Cmd+A", "edit.select_all"),
+        ("de", Key::Z, Key::Y, "Cmd+Y", "layer.new_solid"),
+        ("de", Key::Y, Key::Z, "Cmd+Z", "edit.undo"),
+    ] {
+        s.keymap.bindings.push(Binding::new(binding, action));
+        s.caps = keyboard::layout(layout);
+        let index = original.iter().position(|k| k.key() == Some(slot)).unwrap();
+        let cap = &s.caps[index];
+        assert_eq!(cap.name(), text::key_name(letter));
+        let clicked = cap.key().unwrap();
+        wb.keyboard_action(
+            &mut s,
+            keys_ui::KeyboardAction::SelectKey(clicked),
+            Modifiers::NONE,
+        );
+        assert_eq!(s.key, Some(letter));
+        let mut row = chord(binding);
+        row.key = s.key.unwrap();
+        assert_eq!(s.bindings_on(&row)[0].action, action);
+    }
+}
+
+#[test]
+fn shortcuts_buttons_fit_narrow_work_areas() {
+    use egui_kittest::kittest::Queryable as _;
+    for (w, ht, s) in [(1024., 670., 1.), (1366., 670., 1.), (1280., 620., 1.5)] {
+        let work = Rect::from_min_size(egui::Pos2::ZERO, vec2(w, ht));
+        let mut wb = workbench();
+        wb.open_shortcut_editor();
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(vec2(w, ht))
+            .with_pixels_per_point(s)
+            .build_ui_state(
+                move |ui, wb: &mut Workbench| {
+                    if crate::testing::first_pass_installs_fonts(ui.ctx()) {
+                        return;
+                    }
+                    wb.shortcut_window(ui.ctx());
+                },
+                wb,
+            );
+        h.run_steps(7);
+        for b in ["OK", "Cancel"] {
+            let r = h.get_by_label(b).rect();
+            assert!(work.contains_rect(r), "{b} {r:?} outside {work:?}");
+        }
+    }
+}
+
+#[test]
+fn market_data_unloads_workspace_and_shortcuts_without_losing_edits() {
+    use crate::data::{self, Entry};
+    let mut wb = workbench();
+    let spaces = wb.presets.clone();
+    let maps = wb.keymaps.clone();
+    maps.register(Owner::Core, "ae", Keymap::new("AE", Vec::new()))
+        .unwrap();
+    let make = |kind: &str, payload| Entry {
+        id: format!("data:org.example.{kind}"),
+        kind: kind.into(),
+        name: kind.into(),
+        category: String::new(),
+        path: Default::default(),
+        payload,
+    };
+    let keys=make("keymap",data::keymap(br#"{"kind":"bae-keyboard-shortcuts","version":1,"keymap":"ae","add":[{"chord":"F6","action":"file.save"}]}"#).unwrap());
+    let space = make(
+        "workspace",
+        data::workspace(br#"{"root":{"frame":{"id":1,"tabs":["project"],"active":0}}}"#).unwrap(),
+    );
+    let previous = wb.active_workspace().to_owned();
+    let before = wb.shortcuts_in_use("ae");
+    data::install(vec![keys.clone(), space.clone()].into(), &spaces, &maps);
+    wb.refresh_registries();
+    assert!(wb.switch_workspace(&space.id));
+    wb.open_shortcut_editor();
+    wb.editor.session.as_mut().unwrap().choose_preset(&keys.id);
+    wb.commit_shortcut_editor();
+    assert_eq!(
+        wb.shortcuts_in_use("ae").preset.as_deref(),
+        Some(keys.id.as_str())
+    );
+    wb.dock.layout.root = Node::tabs(&["timeline", "project"]);
+    data::install(Arc::default(), &spaces, &maps);
+    wb.refresh_registries();
+    assert_eq!(wb.active_workspace(), previous);
+    assert_eq!(wb.shortcuts_in_use("ae"), before);
+    assert!(
+        wb.state
+            .custom
+            .values()
+            .any(|w| w.title == "workspace" && w.layout.panel_ids().len() == 2)
+    );
+    assert!(!wb.switch_workspace(&space.id));
+    assert!(maps.get(&keys.id).is_none());
+}

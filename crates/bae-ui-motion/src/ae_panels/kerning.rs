@@ -118,7 +118,7 @@ pub(crate) fn field(
         Icon::ChevronDown,
         bae_ui::theme::color::ICON,
     );
-    egui::Popup::menu(&resp).id(id.with("menu")).show(|ui| {
+    bae_ui::native_menu::show_popup(egui::Popup::menu(&resp).id(id.with("menu")), &mut |ui| {
         for kern in [AutoKern::Metrics, AutoKern::Optical] {
             if ui.button(word(kern)).clicked() {
                 let range = caret.and_then(|at| at.checked_sub(1)).map(|b| b..b + 1);

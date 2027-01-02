@@ -10,7 +10,12 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ),
     (crate::artwork::NOTHING, "剪贴板里没有能粘贴到这里的内容。"),
     (crate::artwork::NOT_THERE_YET, "BAE 还没有做这种粘贴。"),
+    ("Pasted Image", "粘贴的图片"),
     ("Rename Layer", "重命名图层"),
+    ("Text Styles", "文字样式"),
+    ("Easing Presets", "缓动预设"),
+    ("Choose File...", "选择文件…"),
+    ("Installed Expressions", "已安装的表达式"),
     (crate::artwork::NOT_PASTED, "图形没有粘贴进来：{why}"),
     (
         "What was copied could not be read as artwork",
@@ -101,7 +106,6 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Timeline Columns", "时间轴列"),
     ("Column Width", "列宽"),
     ("Timeline Layer List", "时间轴图层列表"),
-    ("Label and Layer Number", "标签和图层编号"),
     // Command title (`layer.auto_orient`).
     ("Auto-Orient", "自动定向"),
     // Command title (`project.set_settings`).
@@ -153,10 +157,18 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Composition Switch", "合成开关"),
     ("Crop Comp", "裁剪合成"),
     ("Delete Keyframes", "删除关键帧"),
+    // What AE calls the step (its Undo menu)
+    ("Toggle Keyframes", "切换关键帧"),
+    ("Enable Stop Watch(es)", "启用停止监视"),
+    ("Disable Stop Watch(es)", "禁用停止监视"),
     ("Move Keyframes", "移动关键帧"),
     ("Paste Keyframes", "粘贴关键帧"),
     ("Caching frames", "正在缓存帧"),
     ("Range cached", "已缓存整个范围"),
+    (
+        "Green frames are in memory. Blue frames are on disk.",
+        "绿色表示帧已缓存在内存中，蓝色表示帧已缓存在磁盘上。",
+    ),
     ("RAM cache full", "RAM 缓存已满"),
     ("Frame unavailable", "帧不可用"),
     ("Dropped frames", "丢帧"),
@@ -172,7 +184,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Change Layers", "更改图层"),
     // Composition viewer: an effect or the text renderer still warming up.
     ("Preparing…", "正在准备…"),
+    ("Updating {plugin}…", "正在更新 {plugin}…"),
     ("Time Stretch", "时间伸缩"),
+    ("Layer In Time", "图层入点时间"),
+    ("Layer Out Time", "图层出点时间"),
     ("New Item", "新建项"),
     // Panel-scoped zoom shortcuts (timeline: = / -, viewer: . / , / ?)
     ("Zoom In Time", "放大时间"),
@@ -230,8 +245,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
 
 /// Registers the common strings (`MotionUiModule::build`).
 pub(crate) fn register(_app: &mut bae_app::AppBuilder) {
-    bae_ui::i18n::register(ZH);
-    bae_ui::i18n::register(crate::expr_menu::assist::ZH);
+    bae_ui::i18n::register_table!(ZH);
+    bae_ui::i18n::register_table!(crate::expr_menu::assist::ZH);
 }
 
 /// Every module's table, common words first (what was one table): tests check
@@ -264,6 +279,7 @@ pub(crate) fn all() -> Vec<(&'static str, &'static str)> {
         crate::dialogs::photoshop_layers::ZH,
         crate::data_layers::ZH,
         crate::model_layers::ZH,
+        crate::attr_names::ZH,
         crate::dialogs::scene_edit::ZH,
         crate::dialogs::collect_files::ZH,
         crate::dialogs::package_project::ZH,

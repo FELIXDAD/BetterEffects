@@ -623,6 +623,52 @@ fn repacking_an_opened_package_needs_no_originals() {
 }
 
 #[test]
+fn renamed_psd_relinks_only_its_missing_layers_in_one_step() {
+    let mut fx = Fixture::empty();
+    let old = fx.root.join("source.psd");
+    let other = fx.root.join("elsewhere/source.psd");
+    let new = fx.root.join("renamed.PSD");
+    for path in [&old, &other] {
+        write(path, b"one layered source");
+    }
+    for (id, name) in ["Chart", "TileA", "TileB", "Other"].into_iter().enumerate() {
+        let item = format!("/{name}");
+        fx.asset(&item, "footage", Some(if id == 3 { &other } else { &old }));
+        fx.set(&item, "psd:layer", json!({"type":"int","value":id}));
+        fx.set(
+            &item,
+            "name",
+            json!({"type":"string","value":format!("{name}/source.psd")}),
+        );
+    }
+    fs::rename(&old, &new).unwrap();
+    fs::remove_file(&other).unwrap();
+    let chosen = json!({"path":"/Chart", "file":new});
+    let out = fx.run("asset.relink", chosen);
+    assert_eq!(out["relinks"].as_array().unwrap().len(), 3);
+    let check = |fx: &Fixture, path: &Path| {
+        for (id, item) in ["/Chart", "/TileA", "/TileB", "/Other"]
+            .into_iter()
+            .enumerate()
+        {
+            let prim = fx.project.stage.prim(&p(item)).unwrap();
+            let file = AssetFile::from_prim(&prim).unwrap();
+            assert_eq!(
+                file.original,
+                bae_model::asset::to_slash(if id == 3 { &other } else { path })
+            );
+            assert_eq!(
+                prim.value("psd:layer"),
+                Some(&bae_model::Value::Int(id as i64))
+            );
+        }
+    };
+    check(&fx, &new);
+    fx.project.stage.undo(&who()).unwrap();
+    check(&fx, &old);
+}
+
+#[test]
 fn relink_finds_the_other_moved_assets() {
     let (mut fx, _) = Fixture::new();
     // The whole tree moves to another "volume".
@@ -1318,6 +1364,15 @@ fn a_package_says_nothing_about_the_computer_it_was_made_on() {
     }
     fx.set(layer, "name", text("abgelehnt"));
     fx.set(layer, "name", text("Plate"));
+    // What scripts and After Effects keep in the project's XMP.
+    let packet = format!(
+        "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\
+         <rdf:Description xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:xmpMM=\"http://ns.adobe.com/xap/1.0/mm/\" \
+         xmlns:my=\"http://example.com/my/\" xmpMM:DocumentID=\"{USER}\" my:kept=\"by a script\">\
+         <dc:creator><rdf:Seq><rdf:li>{USER}</rdf:li></rdf:Seq></dc:creator>\
+         <my:last>/Users/{USER}/{FOLDER}/film.cube</my:last></rdf:Description></rdf:RDF></x:xmpmeta>"
+    );
+    fx.set(layer, "ae:xmpPacket", text(&packet));
     fx.project.manifest.path_mappings = vec![bae_model::PathMapping {
         from: "Z:/".into(),
         to: format!("/Users/{USER}/{FOLDER}/"),
@@ -1363,6 +1418,13 @@ fn a_package_says_nothing_about_the_computer_it_was_made_on() {
     assert_eq!(
         value(layer, "lut_file"),
         Some(bae_model::Value::String("film.cube".into()))
+    );
+    let Some(bae_model::Value::String(packet)) = value(layer, "ae:xmpPacket") else {
+        panic!("the packet of scripts stays");
+    };
+    assert!(
+        packet.contains("my:kept=\"by a script\"")
+            && packet.contains("<my:last>film.cube</my:last>")
     );
     let file = AssetFile::from_prim(&stage.prim(&p("/assets/win")).unwrap()).unwrap();
     assert_eq!(file.original, "plate.mov");
@@ -1554,4 +1616,54 @@ fn footage_of_two_people_stays_in_the_package() {
         AssetLocation::Packaged { .. }
     ));
     assert_eq!(opened.missing(), [p("/assets/d")]);
+}
+
+fn handoff_omits_local_checkpoints(collect: bool) {
+    use std::io::Write as _;
+    let (fx, _) = Fixture::new();
+    let local = fx.project.location().unwrap();
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(local)
+        .unwrap();
+    let mut zip = zip::ZipWriter::new_append(file).unwrap();
+    let entry = format!("checkpoints/nodes/{}", "e".repeat(64));
+    zip.start_file(&entry, zip::write::SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(b"private-checkpoint-value").unwrap();
+    zip.finish().unwrap();
+    assert!(all_text(local).contains("private-checkpoint-value"));
+    let out = fx.root.join(if collect {
+        "give/Film.bae"
+    } else {
+        "Film.baez"
+    });
+    if collect {
+        collect_files(&fx.source(), &out, &PackOptions::default()).unwrap();
+    } else {
+        pack(
+            &fx.source(),
+            &out,
+            &PackOptions::default(),
+            WriteOptions::default(),
+        )
+        .unwrap();
+    }
+    let bytes = all_text(&out);
+    for secret in [
+        "private-checkpoint-value",
+        "checkpoints/nodes/",
+        &bae_model::asset::to_slash(&fx.root),
+    ] {
+        assert!(!bytes.contains(secret));
+    }
+}
+#[test]
+fn collect_does_not_send_private_checkpoint_paths() {
+    handoff_omits_local_checkpoints(true);
+}
+#[test]
+fn pack_does_not_send_private_checkpoint_paths() {
+    handoff_omits_local_checkpoints(false);
 }

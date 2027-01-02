@@ -33,7 +33,7 @@ fn app(dir: &Path) -> (App, String) {
            function f(name) {{ return new File("{base}/" + name); }}
            function imp(name, sequence) {{ var o = new ImportOptions(f(name)); o.sequence = !!sequence; return app.project.importFile(o); }}
            function item(name) {{ for (var i = 1; i <= app.project.numItems; i++) if (app.project.item(i).name === name) return app.project.item(i); }}
-           function of(i) {{ var s = i.mainSource; return s instanceof SolidSource ? "solid" : s instanceof FileSource ? "file" : s instanceof PlaceholderSource ? "placeholder" : "?"; }}
+           function of(i) {{ var s = i.mainSource; return s instanceof SolidSource ? "solid" : (s instanceof FileSource ? "file" : (s instanceof PlaceholderSource ? "placeholder" : "?")); }}
            "#
     );
     (app, names)
@@ -270,7 +270,8 @@ fn footage_is_replaced_and_stays_the_same_item() {
             "Unable to call “replaceWithSolid” because of parameter 3. Value 0 out of range 1 to 30000."
         ]),
     );
-    // A layer's source: it ends with a shorter one.
+    // A layer's source: it ends with a shorter one, and where it did before with the longer one
+    // again (AE 26.2.1; so it does when the comp itself is made shorter and longer).
     let got = app.run(&format!(
         r#"{names} var d = app.project.items.addComp("Short", 99, 88, 1, 1, 24), e = app.project.items.addComp("Long", 60, 88, 1, 3, 24), l = c.layers.add(e), r = [];
            function now() {{ return [l.source.name, l.name, l.width, l.startTime, l.inPoint, l.outPoint]; }}
@@ -283,7 +284,7 @@ fn footage_is_replaced_and_stays_the_same_item() {
         &got,
         &json!([
             ["Short", "Short", 99, 1, 1, 2],
-            ["Long", "Long", 60, 1, 1, 2],
+            ["Long", "Long", 60, 1, 1, 3],
             "Unable to call “replaceSource” because 2 parameters are required.",
             "Unable to call “replaceSource” because of parameter 1. null is not of the correct type.",
             "The layer has no source.",
@@ -335,6 +336,103 @@ fn proxies_and_import_options() {
             [false, 0],
             [true, 12],
             7
+        ]),
+    );
+}
+
+/// AE keeps an open viewer active while selecting imported footage in Project.
+#[test]
+fn folder_edits_preserve_the_active_viewer_and_import_selection() {
+    for open in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        picture(&dir.path().join("plain.png"), 6, &[1, 2, 3]);
+        let file = json!(
+            dir.path()
+                .join("plain.png")
+                .to_string_lossy()
+                .replace('\\', "/")
+        );
+        let mut app = App::new("0");
+        let got = app.run(&format!(
+            r#"
+            var p=app.project, rows=[];
+            function sample() {{
+                var item=p.activeItem, sel=p.selection;
+                rows.push([item ? item.name : null, sel.length, sel.length ? sel[0].name : null]);
+            }}
+            var first = {open} ? p.items.addComp("Initial",100,100,1,1,24) : null;
+            if(first) first.openInViewer();
+            sample();
+            var folder=p.items.addFolder("Folder"); sample();
+            var c=p.items.addComp("Second",100,100,1,1,24); sample();
+            p.importFile(new ImportOptions(new File({file}))); sample();
+            var child=folder.items.addFolder("Nested"); sample();
+            child.parentFolder=p.rootFolder; sample();
+            child.remove(); sample();
+            (first || c).openInViewer(); sample();
+            rows
+        "#
+        ));
+        let before = json!([open.then_some("Initial"), 0, null]);
+        let after = json!([if open { "Initial" } else { "plain.png" }, 1, "plain.png"]);
+        let last = json!([if open { "Initial" } else { "Second" }, 1, "plain.png"]);
+        check(
+            &got,
+            &json!([before, before, before, after, after, after, after, last]),
+        );
+    }
+}
+
+/// Import twice, once with a late file assignment and once with explicit PROJECT.
+#[test]
+fn script_imports_two_comps_into_a_fresh_folder_each_time() {
+    use bae_interop_ae::{aep, export::export};
+    let dir = tempfile::tempdir().unwrap();
+    let source = App::new(
+        "app.project.items.addComp('Card', 64, 48, 1, 1, 25); app.project.items.addComp('Title', 64, 48, 1, 1, 25); 0",
+    );
+    let mut doc = export(&source.stage, &Default::default());
+    doc.prims.retain(|p| p.name == "comps");
+    for comp in &mut doc.prims[0].children {
+        comp.spec.attrs.remove("ae:parentFolder");
+    }
+    let bytes = aep::encode(&doc, &|_: &str| None).unwrap();
+    std::fs::write(dir.path().join("小 片段.aep"), bytes).unwrap();
+    let (mut app, names) = app(dir.path());
+    let got = app.run(&format!(
+        r#"{names}
+        c.openInViewer();
+        var p = app.project, file = f("小 片段.aep"), a = new ImportOptions(), b = new ImportOptions(file);
+        var result = [a.importAs, no(function () {{ a.canImportAs(3815); }}).indexOf("illegal type") >= 0];
+        a.file = file;
+        result.push(a.importAs, b.importAs, a.canImportAs(3815), a.canImportAs(3813), a.canImportAs(3812), a.canImportAs(3814));
+        function inspect(o) {{
+            var folder = p.importFile(o);
+            var contents = [folder.item(1).name,folder.item(2).name].sort().join(",");
+            result.push([folder instanceof FolderItem, folder.name, folder.numItems, contents, p.activeItem.name, p.numItems]);
+            return folder.id;
+        }}
+        var first = inspect(a);
+        b.importAs = ImportAsType.PROJECT;
+        result.push(first !== inspect(b));
+        result.push(no(function () {{ b.importAs = ImportAsType.FOOTAGE; }}).indexOf("FOOTAGE") >= 0);
+        result"#
+    ));
+    check(
+        &got,
+        &json!([
+            3813,
+            true,
+            3815,
+            3815,
+            true,
+            false,
+            false,
+            false,
+            [true, "小 片段.aep", 2, "Card,Title", "Main", 4],
+            [true, "小 片段.aep", 2, "Card,Title", "Main", 7],
+            true,
+            true
         ]),
     );
 }

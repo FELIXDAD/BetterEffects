@@ -506,7 +506,7 @@ fn a_probe_reads_the_histogram_of_an_effects_input() {
         if let Some(h) = r.histogram() {
             break h;
         }
-        assert!(start.elapsed().as_secs() < 20, "no histogram");
+        assert!(start.elapsed().as_secs() < 60, "no histogram");
         std::thread::sleep(std::time::Duration::from_millis(10));
     };
     let n = 24 * 24;

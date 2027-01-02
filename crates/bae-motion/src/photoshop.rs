@@ -8,7 +8,7 @@ use crate::{
     shape::CreateMask,
     util::{child, create, ensure_folder, fail, set},
 };
-use bae_interop_psd::import::{Document, Layer};
+use bae_interop_psd::import::{Before, Document, Layer, Was};
 use bae_model::{
     AssetFile, Command, CommandError, LayerKind, PrimPath, PrimType, PrimView, Time, Transaction,
     Value, layer_styles as styles,
@@ -48,12 +48,33 @@ pub struct Params {
     pub ignore_styles: bool,
     pub fps: f64,
     pub duration: Option<Time>,
+    /// Length of the document and group compositions, independent of still footage.
+    pub comp_duration: Option<Time>,
     pub label: Option<i64>,
     pub folder_label: Option<i64>,
 }
 pub struct ImportPhotoshop;
 impl Command for ImportPhotoshop {
     type Params = Params;
+    bae_model::read_command_params!(Params {
+        file,
+        document,
+        kind,
+        selection = optional,
+        parent = optional,
+        comp = optional,
+        folder = optional,
+        replace = optional,
+        keep_name = default,
+        keep_interpretation = default,
+        editable,
+        ignore_styles,
+        fps,
+        duration = optional,
+        comp_duration = optional,
+        label = optional,
+        folder_label = optional,
+    });
     type Output = PrimPath;
     const ID: &'static str = "item.import_photoshop";
     const TITLE: &'static str = "Import Photoshop File";
@@ -113,6 +134,7 @@ impl Command for ImportPhotoshop {
                 .run(
                     tx,
                     CreateFolderParams {
+                        items: Vec::new(),
                         name: Some(format!("{stem} {}", crate::names::localized("Layers"))),
                         parent: Some(parent),
                         label: p.folder_label,
@@ -140,13 +162,45 @@ impl Command for ImportPhotoshop {
 /// What the footage item `item` shows of its file, read again as `document`:
 /// one of the layers (known by Photoshop's id, else by its name and place), or
 /// `Some(None)`, the merged picture. `None`: the file does not have it now.
-pub fn shown(document: &Document, item: &PrimView<'_>) -> Option<Option<LayerImage>> {
+/// `in_place`: [`in_place`] of all the file's items.
+pub fn shown(
+    document: &Document,
+    item: &PrimView<'_>,
+    in_place: bool,
+) -> Option<Option<LayerImage>> {
     let Some(was) = LayerImage::from_asset(item) else {
         return document.merged.then_some(None);
     };
     let name = item.value(LAYER_NAME).and_then(Value::as_str);
-    let key = document.replacement(was.key, name)?;
+    let int = |attr| match item.value(attr) {
+        Some(Value::Int(v)) => Some(*v),
+        _ => None,
+    };
+    let size = ["width", "height"].map(|attr| u32::try_from(int(attr)?).ok());
+    let size = match size {
+        [Some(width), Some(height)] if !was.canvas => Some([width, height]),
+        _ => None,
+    };
+    // (An After Effects project has whole seconds.)
+    let of = |before: &&Before| bae_model::asset::same_second(int("file:mtime"), Some(before.time));
+    let before = document.before.as_ref().filter(of);
+    let key = document.replacement(&Was {
+        size,
+        before: before.map_or(&[], |before| &before.ids),
+        in_place,
+        ..Was::new(was.key, name)
+    })?;
     Some(Some(LayerImage { key, ..was }))
+}
+
+/// Whether `items` are where they were in their file, read again as `document`
+/// ([`Document::in_place`]).
+pub fn in_place(document: &Document, stage: &bae_model::Stage, items: &[PrimPath]) -> bool {
+    let views: Vec<_> = items.iter().filter_map(|item| stage.prim(item)).collect();
+    document.in_place(views.iter().filter_map(|item| {
+        let name = item.value(LAYER_NAME).and_then(Value::as_str);
+        Some((LayerImage::from_asset(item)?.key, name))
+    }))
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -163,6 +217,11 @@ pub struct ReloadParams {
 pub struct ReloadPhotoshop;
 impl Command for ReloadPhotoshop {
     type Params = ReloadParams;
+    bae_model::read_command_params!(ReloadParams {
+        file,
+        document,
+        items
+    });
     type Output = ();
     const ID: &'static str = "item.reload_photoshop";
     const TITLE: &'static str = "Reload Footage";
@@ -184,14 +243,16 @@ impl Command for ReloadPhotoshop {
             ignore_styles: false,
             fps: 0.0,
             duration: None,
+            comp_duration: None,
             label: None,
             folder_label: None,
         };
         let now = AssetFile::from_path(std::path::Path::new(&one.file), None, false)
             .map_err(|e| fail(format!("cannot use {}: {e}", one.file)))?;
+        let in_place = in_place(&one.document, tx.stage(), &p.items);
         for item in p.items {
             let view = tx.stage().require_prim(&item)?;
-            let Some(selection) = shown(&one.document, &view) else {
+            let Some(selection) = shown(&one.document, &view, in_place) else {
                 // Looked for again when the file changes again. Its place in the file
                 // is another layer's now.
                 let by_place = LayerImage::from_asset(&view)
@@ -229,7 +290,7 @@ fn comp(
     [w, h]: [u32; 2],
 ) -> Result<PrimPath, CommandError> {
     let args = serde_json::from_value(
-        json!({"name":name,"width":w,"height":h,"parent":parent,"fps":p.fps,"duration":p.duration}),
+        json!({"name":name,"width":w,"height":h,"parent":parent,"fps":p.fps,"duration":p.comp_duration.or(p.duration)}),
     )
     .map_err(|e| fail(e.to_string()))?;
     Ok(CreateComp.run(tx, args)?.path)
@@ -313,6 +374,8 @@ fn footage(
                     parent: Some(parent.clone()),
                     comp: None,
                     create_comp: false,
+                    comp_fps: None,
+                    comp_duration: None,
                     footage_markers: None,
                     files: vec![file],
                 },

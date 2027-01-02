@@ -3,7 +3,7 @@
 //! `tools/icons/build_icons.py` converts the icon SVGs listed in
 //! `assets/icons/manifest.json` into `assets/icons/icons.bin`: per icon a square
 //! design grid and one or more layers of filled outlines (moves, lines, quadratic
-//! and cubic curves, nonzero rule). Nothing is parsed from SVG at run time.
+//! and cubic curves, nonzero rule). Skin overrides use the same path format after validation.
 //!
 //! An icon is rasterized the first time it is drawn at a given pixel size, with an
 //! exact-area coverage rasterizer, into a white-with-alpha atlas page. Drawing is
@@ -55,19 +55,21 @@ const MAX_PX: usize = 256;
 /// Glyphs smaller than this many pixels get the coverage boost.
 const BOOST_BELOW_PX: usize = 14;
 
+#[derive(Clone)]
 pub(super) struct IconData {
     /// Side of the square design grid in design units.
     view: f32,
     layers: Vec<Layer>,
 }
 
+#[derive(Clone)]
 struct Layer {
     /// Fixed layer color; `None` takes the caller's (theme) color.
     color: Option<Color32>,
     /// Layer opacity, 0–255.
     alpha: u8,
-    /// Path words (little-endian i16), borrowed from the blob.
-    words: &'static [u8],
+    /// Little-endian i16, borrowed for built-ins and owned for skin paths.
+    words: std::borrow::Cow<'static, [u8]>,
 }
 
 impl Layer {
@@ -93,8 +95,11 @@ pub(super) fn parse(blob: &'static [u8]) -> Result<Vec<Option<IconData>>, BadBlo
     if r.u8()? != 1 {
         return Err(BadBlob("version"));
     }
-    let mut by_name: HashMap<&str, IconData> = HashMap::new();
-    for _ in 0..r.u16()? {
+    let names: Vec<_> = bae_prefs::skin::ICON_NAMES
+        .split_ascii_whitespace()
+        .collect();
+    let mut icons = vec![None; names.len()];
+    for index in 0..usize::from(r.u16()?) {
         let len = r.u8()? as usize;
         let name = std::str::from_utf8(r.take(len)?).map_err(|_| BadBlob("name"))?;
         let view = f32::from(r.u16()?);
@@ -111,18 +116,24 @@ pub(super) fn parse(blob: &'static [u8]) -> Result<Vec<Option<IconData>>, BadBlo
             layers.push(Layer {
                 color,
                 alpha,
-                words,
+                words: std::borrow::Cow::Borrowed(words),
             });
         }
         if view <= 0.0 {
             return Err(BadBlob("view box"));
         }
-        by_name.insert(name, IconData { view, layers });
+        // The blob mostly follows enum order. Its names remain authoritative
+        // for out-of-order layers and for older blobs with missing icons.
+        let slot = if names.get(index) == Some(&name) {
+            index
+        } else if let Some(slot) = names.iter().position(|&n| n == name) {
+            slot
+        } else {
+            continue;
+        };
+        icons[slot] = Some(IconData { view, layers });
     }
-    Ok(Icon::ALL
-        .iter()
-        .map(|icon| by_name.remove(format!("{icon:?}").as_str()))
-        .collect())
+    Ok(icons)
 }
 
 struct Reader {
@@ -153,13 +164,15 @@ impl Reader {
 }
 
 /// The parsed icon table; empty (all painter fallbacks) if the blob is broken.
-pub(super) fn table() -> &'static [Option<IconData>] {
-    static TABLE: OnceLock<Vec<Option<IconData>>> = OnceLock::new();
+fn table() -> &'static Icons {
+    static TABLE: OnceLock<Icons> = OnceLock::new();
     TABLE.get_or_init(|| {
-        parse(blob()).unwrap_or_else(|err| {
-            tracing::error!("icon data is unreadable ({}); using fallback icons", err.0);
-            Vec::new()
-        })
+        parse(blob())
+            .unwrap_or_else(|err| {
+                tracing::error!("icon data is unreadable ({}); using fallback icons", err.0);
+                Vec::new()
+            })
+            .into()
     })
 }
 
@@ -281,7 +294,8 @@ impl Raster {
 /// Strokes the contours of `icon` centred in `rect` (curves flattened),
 /// instead of filling them.
 pub(super) fn outline(painter: &Painter, rect: Rect, icon: Icon, stroke: egui::Stroke) {
-    let Some(Some(data)) = table().get(icon as usize) else {
+    let active = REGISTRY.with_borrow(|r| r.icons().clone());
+    let Some(Some(data)) = active.get(icon as usize) else {
         return;
     };
     let side = rect.width().min(rect.height());
@@ -408,6 +422,21 @@ fn rasterize(layer: &Layer, view: f32, px: usize) -> Vec<u8> {
     r.coverage(px < BOOST_BELOW_PX)
 }
 
+/// [`super::coverage`].
+pub(super) fn coverage(icon: Icon, px: usize) -> Vec<u8> {
+    let mut all = vec![0; px * px];
+    let active = REGISTRY.with_borrow(|r| r.icons().clone());
+    if let Some(Some(data)) = active.get(icon as usize) {
+        for layer in &data.layers {
+            let mask = rasterize(layer, data.view, px);
+            for (a, m) in all.iter_mut().zip(mask) {
+                *a = (*a).max((u16::from(m) * u16::from(layer.alpha) / 255) as u8);
+            }
+        }
+    }
+    all
+}
+
 // ------------------------------------------------------------------ atlas ----
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -491,10 +520,95 @@ impl Atlas {
     }
 }
 
-fn atlas(ctx: &Context) -> Arc<Mutex<Atlas>> {
+type Icons = Arc<[Option<IconData>]>;
+
+/// Every egui context already owns one atlas. Store its active geometry
+/// under the same lock, so the normal paint loop has no skin branch.
+struct BoundAtlas {
+    icons: Icons,
+    cache: Atlas,
+}
+
+#[derive(Default)]
+struct Registry {
+    icons: Option<Icons>,
+    contexts: Vec<std::sync::Weak<Mutex<BoundAtlas>>>,
+}
+
+thread_local! {
+    static REGISTRY: std::cell::RefCell<Registry> = std::cell::RefCell::default();
+}
+
+impl Registry {
+    fn icons(&self) -> &Icons {
+        match &self.icons {
+            Some(icons) => icons,
+            None => table(),
+        }
+    }
+
+    fn register(&mut self) -> Arc<Mutex<BoundAtlas>> {
+        let atlas = Arc::new(Mutex::new(BoundAtlas {
+            icons: self.icons().clone(),
+            cache: Atlas::default(),
+        }));
+        self.contexts.retain(|w| w.strong_count() > 0);
+        self.contexts.push(Arc::downgrade(&atlas));
+        atlas
+    }
+}
+
+/// Merge by variant name only at switch time, and discard stale coverage.
+/// Refresh floating windows as well as contexts opened after the switch.
+pub(crate) fn bind(resources: Option<&crate::skin::Resources>) {
+    REGISTRY.with_borrow_mut(|registry| {
+        let replacements = resources.map(|r| &r.icons).filter(|m| !m.is_empty());
+        if replacements.is_none() && registry.icons.is_none() {
+            return;
+        }
+        registry.icons = replacements.map(|icons| {
+            let mut active = table().to_vec();
+            for (slot, name) in active
+                .iter_mut()
+                .zip(bae_prefs::skin::ICON_NAMES.split_ascii_whitespace())
+            {
+                if let Ok(index) = icons.binary_search_by(|(key, _)| key.as_str().cmp(name)) {
+                    let data = &icons[index].1;
+                    *slot = Some(IconData {
+                        view: data.view,
+                        layers: data
+                            .layers
+                            .iter()
+                            .map(|l| Layer {
+                                alpha: 255,
+                                color: l.color.map(|[r, g, b]| Color32::from_rgb(r, g, b)),
+                                words: std::borrow::Cow::Owned(l.words.clone()),
+                            })
+                            .collect(),
+                    });
+                }
+            }
+            Arc::from(active)
+        });
+        let icons = registry.icons().clone();
+        registry.contexts.retain(|weak| {
+            let Some(context) = weak.upgrade() else {
+                return false;
+            };
+            let mut bound = context
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            bound.icons = icons.clone();
+            bound.cache = Atlas::default();
+            true
+        });
+    });
+}
+
+fn atlas(ctx: &Context) -> Arc<Mutex<BoundAtlas>> {
     ctx.data_mut(|d| {
         d.get_temp_mut_or_insert_with(Id::new("bae_ui::icons::atlas"), || {
-            Arc::new(Mutex::new(Atlas::default()))
+            REGISTRY.with_borrow_mut(Registry::register)
         })
         .clone()
     })
@@ -503,9 +617,6 @@ fn atlas(ctx: &Context) -> Arc<Mutex<Atlas>> {
 /// Draws `icon` centered in `rect` from its fill-path data (nothing if the data
 /// is missing, which only a broken build can cause).
 pub(super) fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
-    let Some(Some(data)) = table().get(icon as usize) else {
-        return;
-    };
     let ppp = painter.pixels_per_point();
     let side = rect.width().min(rect.height());
     let px = (side * ppp).round() as usize;
@@ -520,7 +631,14 @@ pub(super) fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
 
     let ctx = painter.ctx();
     let atlas = atlas(ctx);
-    let Ok(mut atlas) = atlas.lock() else {
+    let Ok(mut bound) = atlas.lock() else {
+        return;
+    };
+    let BoundAtlas {
+        icons,
+        cache: atlas,
+    } = &mut *bound;
+    let Some(Some(data)) = icons.get(icon as usize) else {
         return;
     };
     let tint_alpha = f32::from(color.a()) / 255.0;
@@ -549,6 +667,15 @@ pub(super) fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn icon_slots_follow_names_across_gaps_and_unknown_icons() {
+        // Three empty paths. Only the two known names occupy their enum slots.
+        let table = parse(b"BAEI\x01\x03\0\x03Eye\x10\0\0\x01?\x08\0\0\x04Menu\x0c\0\0").unwrap();
+        assert_eq!(table.iter().flatten().count(), 2);
+        assert_eq!(table[Icon::Menu as usize].as_ref().unwrap().view, 12.);
+        assert_eq!(table[Icon::Eye as usize].as_ref().unwrap().view, 16.);
+    }
 
     #[test]
     fn blob_parses() {
@@ -637,6 +764,45 @@ mod tests {
         }
         assert_eq!(colors, expected);
         output_drop(out);
+    }
+
+    #[test]
+    fn skin_paths_replace_only_the_named_icon_and_reset_existing_atlases() {
+        let names = Icon::ALL
+            .iter()
+            .map(|i| format!("{i:?}"))
+            .collect::<Vec<_>>();
+        let supported = bae_prefs::skin::ICON_NAMES
+            .split_ascii_whitespace()
+            .collect::<Vec<_>>();
+        assert_eq!(names, supported);
+        let source = "skin_version = 2\n[icons]\nEye = 'icons/Eye.svg'";
+        let mut skin = crate::skin::Skin::from_toml("custom-1", source).unwrap();
+        let svg = b"<svg viewBox='0 0 16 16'><path d='M1 1L4 1L4 4L1 4Z'/></svg>";
+        skin.load_resources(|path, _| {
+            assert_eq!(path, "icons/Eye.svg");
+            Ok(svg.to_vec())
+        })
+        .unwrap();
+        let before = coverage(Icon::Eye, 16);
+        let other = coverage(Icon::Lock, 16);
+        let ctx = crate::testing::ctx_with_fonts();
+        output_drop(paint_all(&ctx, 1.0, Color32::WHITE));
+        let page = atlas(&ctx);
+        assert!(!page.lock().unwrap().cache.slots.is_empty());
+        bind(Some(&skin.resources));
+        assert!(page.lock().unwrap().cache.slots.is_empty());
+        let after = coverage(Icon::Eye, 16);
+        assert_ne!(before, after);
+        assert_eq!(after.iter().filter(|x| **x != 0).count(), 9);
+        assert_eq!(other, coverage(Icon::Lock, 16));
+        assert!(
+            skin.load_resources(|_, _| Ok(b"<script/>".to_vec()))
+                .is_err()
+        );
+        assert_eq!(skin.resources.files["icons/Eye.svg"], svg.as_slice());
+        bind(None);
+        assert_eq!(before, coverage(Icon::Eye, 16));
     }
 
     #[test]

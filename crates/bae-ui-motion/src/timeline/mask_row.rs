@@ -71,7 +71,7 @@ impl TimelinePanel {
             // The layer's lock column.
             let r = Rect::from_min_size(
                 pos2(rect.left() + cols.x(Column::Av) + SW * 3.0, rect.top()),
-                vec2(SW, ROW_H),
+                vec2(SW, rect.height()),
             );
             let resp = ui
                 .interact(r, row.base.with("mask_lock"), Sense::click())
@@ -121,18 +121,13 @@ impl TimelinePanel {
                 .max_rect(r)
                 .id_salt(row.base.with("mask_mode")),
         );
-        let menu = widgets::dropdown(
-            &mut child,
-            row.base.with("mode_dd"),
-            &mut sel,
-            &names,
-            r.width(),
-        )
-        .labeled_value(
-            egui::WidgetType::ComboBox,
-            &bae_ui::a11y::context(&[title, tr("Mode")]),
-            names.get(sel).copied().unwrap_or(""),
-        );
+        let menu =
+            widgets::dropdown_in_row(&mut child, row.base.with("mode_dd"), &mut sel, &names, r)
+                .labeled_value(
+                    egui::WidgetType::ComboBox,
+                    &bae_ui::a11y::context(&[title, tr("Mode")]),
+                    names.get(sel).copied().unwrap_or(""),
+                );
         if sel != before {
             masks::set_from_row(
                 cx,
@@ -146,10 +141,7 @@ impl TimelinePanel {
 
         // AE: a switch's dark box, and the word.
         let on = masks::inverted(stage, mask);
-        let cell = Rect::from_min_size(
-            pos2(menu.rect.right() + 6.0, rect.top().round() + 1.0),
-            vec2(13.0, 13.0),
-        );
+        let cell = switches::cell_at(menu.rect.right() + 6.0, rect);
         let word =
             ui.painter()
                 .layout_no_wrap(tr("Inverted").to_owned(), theme::body(), color::TEXT);

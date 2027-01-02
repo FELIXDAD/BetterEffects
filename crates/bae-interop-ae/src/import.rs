@@ -23,11 +23,10 @@ use bae_model::ColdSort as _;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
-use bae_model::effect::{EffectDef, ParamKind, param_attr, param_id};
+use bae_model::effect::{EffectDef, EffectParamDef, ParamKind, param_attr, param_id};
 use bae_model::schema;
 use bae_model::{
-    AttrSpec, FrameRate, Keyframe, Op, PrimPath, PrimSpec, PrimTree, PrimType, Specifier, Stage,
-    Time, Value,
+    AttrSpec, FrameRate, Op, PrimPath, PrimSpec, PrimTree, PrimType, Specifier, Stage, Time, Value,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -92,6 +91,71 @@ pub fn plan_import(
     effects: EffectLookup<'_>,
     options: &ImportOptions,
 ) -> Result<ImportPlan, crate::Error> {
+    plan_for(
+        doc,
+        file,
+        &Destination::of(stage),
+        effects,
+        options,
+        &mut Inputs::for_stage(stage),
+    )
+}
+
+/// The only parts of the destination an import reads. Capture the real
+/// collaboration tag, without materializing another copy of the whole stage.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Destination {
+    tag: Option<String>,
+    names: HashSet<String>,
+    settings: HashMap<&'static str, Value>,
+}
+
+impl Destination {
+    pub(crate) fn of(stage: &Stage) -> Self {
+        let project = stage.prim(&PrimPath::new("/project").expect("valid"));
+        Self {
+            tag: stage.name_tag(),
+            names: stage
+                .children(&PrimPath::root())
+                .into_iter()
+                .map(|p| p.name().to_owned())
+                .collect(),
+            settings: COMPARED_SETTINGS
+                .iter()
+                .filter_map(|&name| Some((name, project.as_ref()?.value(name)?.clone())))
+                .collect(),
+        }
+    }
+}
+
+/// Results of disk searches, in source order. A new destination changes
+/// neither the source items nor which PSD layer they refer to.
+#[derive(Debug, Default)]
+pub(crate) struct Inputs {
+    pub files: Option<Vec<Option<bae_model::asset::AssetFile>>>,
+    tables: HashMap<String, Result<String, String>>,
+    saved: std::sync::Arc<bae_model::effect::stabilizer::saved::Cache>,
+    styles: HashMap<PrimPath, BTreeMap<u32, Value>>,
+    luts: HashMap<String, Option<AttrSpec>>,
+}
+
+impl Inputs {
+    pub(crate) fn for_stage(stage: &Stage) -> Self {
+        Self {
+            saved: stage.saved_stabilization().clone(),
+            ..Self::default()
+        }
+    }
+}
+
+pub(crate) fn plan_for(
+    doc: &Interchange,
+    file: &Path,
+    target: &Destination,
+    effects: EffectLookup<'_>,
+    options: &ImportOptions,
+    inputs: &mut Inputs,
+) -> Result<ImportPlan, crate::Error> {
     let project_name = doc
         .source
         .as_ref()
@@ -112,10 +176,10 @@ pub fn plan_import(
         (root.clone(), String::new())
     } else {
         let mut name = sanitize(&project_name, "ae_project");
-        if let Some(tag) = stage.name_tag() {
+        if let Some(tag) = &target.tag {
             name = format!("{name}_{tag}");
         }
-        let name = unique_name(&name, |n| root.child(n).is_ok_and(|p| stage.has_prim(&p)));
+        let name = unique_name(&name, |n| target.names.contains(n));
         (root.child(&name)?, name)
     };
     let mut ctx = Importer {
@@ -123,12 +187,16 @@ pub fn plan_import(
         file,
         psd_layers: HashMap::new(),
         psd: None,
+        saved: &inputs.saved,
+        styles: &mut inputs.styles,
+        luts: &mut inputs.luts,
         effects,
         report: ImportReport::new(folder.clone()),
         moved: Vec::new(),
         def_cache: HashMap::new(),
         fraction_text_scale: ae_script_before(&doc.generator, "0.2.1"),
-        takes_settings: options.at_root || !options.in_use && is_empty_project(stage),
+        takes_settings: options.at_root
+            || !options.in_use && target.names.iter().all(|n| n == PROJECT_PRIM),
         settings: Vec::new(),
     };
     let mut top = PrimTree {
@@ -170,7 +238,7 @@ pub fn plan_import(
         // settings prim's name.
         let names = taken.entry(root.clone()).or_default();
         names.insert(PROJECT_PRIM.to_owned());
-        names.extend(stage.children(&root).iter().map(|p| p.name().to_owned()));
+        names.extend(target.names.iter().cloned());
     }
     fn place(
         item: &PrimPath,
@@ -205,17 +273,18 @@ pub fn plan_import(
 
     // Build each item's new tree and hang it under its new parent.
     let mut built: BTreeMap<PrimPath, PrimTree> = BTreeMap::new();
-    let base_dir = file.parent().unwrap_or(Path::new("."));
+    let base_dir = bae_model::project::folder_of(file);
     let project_dir = options.project_dir.as_deref().map(Path::new);
     // The footage files, many at a time: a disk can be slow, or away.
-    let search = crate::relink::ProjectSearch::new(base_dir, project_dir, doc);
     let assets: Vec<_> = items
         .iter()
         .filter(|(_, _, kind)| *kind == "asset")
         .map(|(old, tree, _)| (old, *tree))
         .collect();
-    let files = search.find_all(&assets);
-    for ((old, tree), file) in assets.iter().zip(&files) {
+    let files = inputs.files.get_or_insert_with(|| {
+        crate::relink::ProjectSearch::new(base_dir, project_dir, doc).find_all(&assets)
+    });
+    for ((old, tree), file) in assets.iter().zip(files.iter()) {
         let key = tree.spec.attrs.get(bae_model::psd::LayerImage::KEY);
         if let Some(Value::Int(key)) = key.and_then(|a| a.value.as_ref())
             && let Some(file) = file
@@ -229,7 +298,7 @@ pub fn plan_import(
             }
         }
     }
-    let mut files = files.into_iter();
+    let mut files = files.iter().cloned();
     for (old, tree, kind) in &items {
         let new = &placed[old];
         let mut t = (*tree).clone();
@@ -245,7 +314,7 @@ pub fn plan_import(
                 ctx.report.assets.push(new.clone());
                 let report = &mut ctx.report;
                 let file = files.next().expect("one for each asset");
-                if crate::relink::relink(&mut t, old, doc, file, report) {
+                if crate::relink::relink(&mut t, old, doc, file, report, &mut inputs.tables) {
                     report.changed_footage.push(new.clone());
                 }
                 crate::relink::mark_vector_footage(&mut t);
@@ -277,7 +346,15 @@ pub fn plan_import(
     ctx.exporter_report();
     let mut definitions = Vec::new();
     if let Some(project) = doc.root("project") {
-        ctx.project_settings(project, stage);
+        ctx.project_settings(project, target);
+        // Opening keeps the file's item ids. Importing into a folder, even
+        // in an empty project, must not take over its render queue.
+        let queue = crate::aep::RENDER_QUEUE;
+        if options.at_root
+            && let Some(value) = project.spec.attrs.get(queue).and_then(|a| a.value.as_ref())
+        {
+            ctx.settings.push((queue.to_owned(), value.clone()));
+        }
         let kept = project
             .spec
             .attrs
@@ -343,13 +420,14 @@ pub fn open_project_into(
     effects: EffectLookup<'_>,
 ) -> Result<ImportReport, crate::Error> {
     let doc = crate::read_project(file)?;
-    open_document_into(&doc, file, stage, effects)
+    open_document_into(doc, file, stage, effects)
 }
 
 /// Open an already decoded project so the caller can retain the same source
 /// bytes for incremental saves without a second read of a changing file.
+/// Pass it by value to release the decoded trees before populating the stage.
 pub fn open_document_into(
-    doc: &Interchange,
+    doc: impl std::borrow::Borrow<Interchange>,
     file: &Path,
     stage: &mut Stage,
     effects: EffectLookup<'_>,
@@ -364,7 +442,8 @@ pub fn open_document_into(
         settings,
         definitions,
         ..
-    } = plan_import(doc, file, stage, effects, &options)?;
+    } = plan_import(doc.borrow(), file, stage, effects, &options)?;
+    drop(doc);
     let root = PrimPath::root();
     stage.transact(
         &bae_model::AuthorId::system(),
@@ -506,11 +585,14 @@ impl LayerClock {
 }
 
 struct Importer<'a> {
+    saved: &'a bae_model::effect::stabilizer::saved::Cache,
     doc: &'a Interchange,
     /// The file it is from.
     file: &'a Path,
     /// The footage items that are a layer of a PSD: its file here, and which.
     psd_layers: HashMap<PrimPath, (std::path::PathBuf, bae_model::psd::LayerKey)>,
+    styles: &'a mut HashMap<PrimPath, BTreeMap<u32, Value>>,
+    luts: &'a mut HashMap<String, Option<AttrSpec>>,
     /// The last PSD looked into (`None`: it cannot be read).
     psd: Option<(std::path::PathBuf, Option<bae_interop_psd::format::PsdFile>)>,
     effects: EffectLookup<'a>,
@@ -624,15 +706,17 @@ impl Importer<'_> {
         let Some((path, key)) = self.psd_layers.get(source).cloned() else {
             return;
         };
-        if self.psd.as_ref().is_none_or(|(p, _)| *p != path) {
-            let file = std::fs::read(&path).ok();
-            let file = file.and_then(|b| bae_interop_psd::format::PsdFile::from_bytes(&b).ok());
-            self.psd = Some((path, file));
-        }
-        let Some((_, Some(file))) = &self.psd else {
-            return;
-        };
-        let of_file = bae_interop_psd::import::styles(file, key);
+        let of_file = self.styles.entry(source.clone()).or_insert_with(|| {
+            if self.psd.as_ref().is_none_or(|(p, _)| *p != path) {
+                let file = std::fs::read(&path).ok();
+                let file = file.and_then(|b| bae_interop_psd::format::PsdFile::from_bytes(&b).ok());
+                self.psd = Some((path, file));
+            }
+            let Some((_, Some(file))) = &self.psd else {
+                return BTreeMap::new();
+            };
+            bae_interop_psd::import::styles(file, key)
+        });
         let pattern = group("patternFill").then_some(ids::PATTERN_TILE);
         let stroke = group("frameFX").then_some(ids::STROKE_GRADIENT);
         let wanted = pattern.into_iter().chain(stroke);
@@ -770,6 +854,25 @@ impl Importer<'_> {
         }
         if let Some(m) = &effect {
             crate::aep::arbitrary_map::show(m, &mut attrs);
+            use bae_model::effect::{
+                STATE_ATTR,
+                stabilizer::{MATCH_NAME, saved},
+            };
+            // Both Open Project and Import Project prepare this on a worker.
+            if m == MATCH_NAME
+                && let Some(state) = attrs.get(STATE_ATTR).and_then(|a| a.value.as_ref())
+                && self.saved.frame(state, bae_model::Time::ZERO).is_some()
+            {
+                let smooth = attrs
+                    .get("param:0020")
+                    .and_then(|a| a.value.as_ref())
+                    .and_then(Value::as_f64)
+                    .unwrap_or(50.);
+                attrs.insert(
+                    saved::ORIGINAL.into(),
+                    AttrSpec::with_value(Value::Float(smooth)),
+                );
+            }
             self.report.counts.effects += 1;
             if def.is_none() && bae_model::effect::left_out(m).is_none() {
                 self.report.add(
@@ -874,6 +977,14 @@ impl Importer<'_> {
             }
             let (name, a) =
                 self.map_attr(name.to_string(), a, ty, &prim_type, def.as_ref(), crumbs);
+            if name == "audio:levels" && a.expression.as_ref().is_some_and(|e| e.enabled) {
+                self.report.push(
+                    EntryKind::Property,
+                    crumbs.join(" ▸ "),
+                    "ADBE Audio Levels".to_owned(),
+                    NO_LEVEL_EXPRESSIONS.to_owned(),
+                );
+            }
             out.insert(name.into(), a);
         }
         // AE keeps a camera's or light's Point of Interest where other layers
@@ -900,7 +1011,7 @@ impl Importer<'_> {
         if effect.as_deref() == Some(crate::aep::lumetri::EFFECT)
             && let Some(def) = &def
         {
-            for lut in crate::aep::lumetri::choose_luts(&mut out, def, self.file) {
+            for lut in crate::aep::lumetri::choose_luts(&mut out, def, self.file, self.luts) {
                 self.report.add(
                     EntryKind::Property,
                     crumbs,
@@ -929,6 +1040,11 @@ impl Importer<'_> {
                 own.is_some_and(|own| own != bae_model::schema::auto_orient(said))
             });
             out.extend(orient.map(|own| ("auto_orient".to_owned(), own)));
+            // The mask a text goes along masks by its mode, as in AE.
+            if out.contains_key("text:path") {
+                let on = AttrSpec::with_value(Value::Bool(true));
+                out.insert("text:path_mask_mode".into(), on);
+            }
         }
         spec.attrs = out;
     }
@@ -993,9 +1109,27 @@ impl Importer<'_> {
         def: Option<&EffectDef>,
         crumbs: &[String],
     ) -> (String, AttrSpec) {
+        if name.starts_with("extension:data:") {
+            return (name, a);
+        }
         if let Some(def) = def
             && let Some(id) = param_id(&name)
         {
+            let begun = params_begun_with(def, id);
+            let (id, name) = match begun[..] {
+                [] => (id, name),
+                [p] => (p.id, param_attr(p.id)),
+                _ => {
+                    let names: Vec<&str> = begun.iter().map(|p| p.name.as_str()).collect();
+                    self.report.add(
+                        EntryKind::Property,
+                        crumbs,
+                        &format!("{} ▸ {}", def.name, names.join(", ")),
+                        "the .aep has only the beginning of these parameters' numbers: they are at their defaults",
+                    );
+                    return (name, a);
+                }
+            };
             return (name.clone(), self.effect_param(def, id, &name, a, crumbs));
         }
         // AE's Constrain Proportions chain off (Scale, Size).
@@ -1179,14 +1313,22 @@ impl Importer<'_> {
 
     /// AE project settings are not applied to a project with something in it (as
     /// when AE imports a project); differences are reported.
-    fn project_settings(&mut self, project: &PrimTree, stage: &Stage) {
+    fn project_settings(&mut self, project: &PrimTree, target: &Destination) {
         let value = |attr: &str| project.spec.attrs.get(attr).and_then(|s| s.value.clone());
         // What an `.aep` read here does not say is as AE sets it at first; the
         // export script may not know of it.
         let whole = self.doc.generator.name == crate::aep::GENERATOR;
-        let here = stage.prim(&PrimPath::new("/project").expect("valid"));
-        let ours = |attr: &str| here.as_ref().and_then(|v| v.value(attr).cloned());
+        let ours = |attr: &str| target.settings.get(attr).cloned();
         if self.takes_settings {
+            if let Some(Value::PrimRef(folder)) = value("ae:solidsFolder")
+                && let Some(path) = self.remap(&folder)
+            {
+                self.settings
+                    .push(("ae:solidsFolder".into(), Value::PrimRef(path)));
+                if let Some(name) = value("ae:solidsFolderName") {
+                    self.settings.push(("ae:solidsFolderName".into(), name));
+                }
+            }
             for attr in COMPARED_SETTINGS {
                 let first = || ours(attr).filter(|_| whole).and_then(|_| usual(attr));
                 if let Some(theirs) = value(attr).or_else(first) {
@@ -1276,6 +1418,10 @@ fn display_location(doc: &Interchange, path: &str) -> String {
         names.join(" ▸ ")
     }
 }
+
+/// (The mix has the value and its keyframes only.)
+const NO_LEVEL_EXPRESSIONS: &str =
+    "BAE does not hear this expression yet: the sound is as loud as without it";
 
 fn show(v: &Value) -> String {
     match v {
@@ -1406,6 +1552,22 @@ pub(crate) fn is_animator_default(attr: &str, a: &AttrSpec) -> bool {
     }
 }
 
+/// The parameters of `def` that `id` may be, which is none itself: an .aep has
+/// room for 39 bytes of "<effect>-<number>", and BAE up to 0.2.11 cut off the
+/// end of longer numbers.
+pub fn params_begun_with(def: &EffectDef, id: u32) -> Vec<&EffectParamDef> {
+    let room = 38 - bae_model::effect::ae_name(&def.match_name).len();
+    let begin = id.to_string();
+    if begin.len() != room || def.param(id).is_some() {
+        return Vec::new();
+    }
+    let is_begun = |p: &&EffectParamDef| {
+        let number = p.id.to_string();
+        number.len() > room && number.starts_with(&begin)
+    };
+    def.params.iter().filter(is_begun).collect()
+}
+
 /// An AE effect parameter value with BAE's type for `kind` (popups and
 /// checkboxes are numbers in AE).
 pub fn param_value(kind: &ParamKind, v: &Value) -> Option<Value> {
@@ -1415,6 +1577,8 @@ pub fn param_value(kind: &ParamKind, v: &Value) -> Option<Value> {
     }
     let n = v.as_f64();
     Some(match (kind, v) {
+        // Explicit None overrides an effect's default reference to its own layer.
+        (ParamKind::Layer, Value::String(s)) if s.is_empty() => v.clone(),
         (ParamKind::Checkbox, _) => Value::Bool(n? != 0.0),
         (ParamKind::Popup { .. }, _) | (ParamKind::Slider { integer: true, .. }, _) => {
             Value::Int(n?.round() as i64)
@@ -1460,13 +1624,8 @@ pub(crate) fn convert(a: &AttrSpec, m: &mapping::PropertyMap) -> Option<AttrSpec
     }
     if keeps_keyframes(m) {
         for (t, k) in &a.keyframes {
-            out.keyframes.insert(
-                *t,
-                Keyframe {
-                    value: conv.import(&k.value)?,
-                    ..k.clone()
-                },
-            );
+            out.keyframes
+                .insert(*t, conv.key(k, conv.import(&k.value)?));
         }
     } else if let Some((_, first)) = a.keyframes.iter().next() {
         // A discrete BAE setting: the value at the first key.

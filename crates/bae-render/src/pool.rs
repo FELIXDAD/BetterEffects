@@ -45,15 +45,21 @@ const MAX_IDLE_FRAMES: u64 = 120;
 /// the last frame's kept, 60 with four frames', 8 with sixteen.)
 const WORKING_FRAMES: u64 = 16;
 
+/// A texture of more bytes than this (700 × 700 at 16 bits per channel) takes longer to draw
+/// into than to make, and few of them take all the memory there is.
+const LARGE: u64 = 4 << 20;
+
 struct Slot {
     texture: wgpu::Texture,
     view: wgpu::TextureView,
     format: wgpu::TextureFormat,
     usage: wgpu::TextureUsages,
     size: [u32; 2],
-    token: Arc<()>,
+    token: Arc<u64>,
     last_used: u64,
     bytes: u64,
+    /// In the computer's memory: slow, so the next frame looks for room on the card again.
+    away: bool,
     idle_charge: Option<crate::cache::RetainedGpuBytes>,
 }
 
@@ -80,6 +86,9 @@ pub struct PoolStats {
 
 /// The pool.
 pub struct TexturePool {
+    /// Commands recorded here are submitted in order. Other renderers have
+    /// independent submission order, even when they use the same GPU.
+    id: u64,
     slots: Vec<Slot>,
     frame: u64,
     idle_budget: u64,
@@ -87,6 +96,8 @@ pub struct TexturePool {
     working_budget: u64,
     /// See [`Self::set_largest`].
     largest: u64,
+    /// See [`Self::set_side`].
+    side: u32,
     created: u64,
     /// Frames are coming one after another: the last frame's textures count
     /// as in use ([`Self::set_continuous`]).
@@ -120,18 +131,33 @@ fn bytes_per_texel(format: wgpu::TextureFormat) -> u64 {
 impl TexturePool {
     /// A pool keeping at most `idle_budget` bytes of unused textures.
     pub fn new(idle_budget: u64) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
         Self {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
             slots: Vec::new(),
             frame: 0,
             idle_budget,
             working_budget: 0,
             largest: LARGEST,
+            side: u32::MAX,
             created: 0,
             continuous: false,
             reuse_larger: false,
             most: None,
             dropped: 0,
             peak: 0,
+        }
+    }
+
+    /// A texture borrowed through the shared layer cache belongs to another
+    /// renderer. Even if its cache entry goes away it cannot be overwritten
+    /// there until this batch is on the queue. Same-pool uses are ordered.
+    pub(crate) fn hold_read(&self, image: &GpuImage, batch: &mut Vec<Arc<u64>>) {
+        if let Some(lease) = &image.lease
+            && **lease != self.id
+        {
+            batch.push(lease.clone());
         }
     }
 
@@ -265,7 +291,7 @@ impl TexturePool {
             written || allowed.contains(wgpu::TextureUsages::STORAGE_BINDING),
         );
         let usage = usage & allowed;
-        let limit = device.limits().max_texture_dimension_2d;
+        let limit = self.side(device);
         let [w, h] = texels;
         let (w, h) = (w.max(1), h.max(1));
         if w > limit || h > limit {
@@ -283,6 +309,7 @@ impl TexturePool {
         }
         let frame = self.frame;
         let reusable = match leftovers {
+            None if crate::testing::refuses_textures() => None,
             None => self.reusable(format, usage, size),
             Some(_) => None,
         };
@@ -291,6 +318,8 @@ impl TexturePool {
             None => {
                 let bytes = u64::from(size[0]) * u64::from(size[1]) * bytes_per_texel(format);
                 self.make_room(bytes);
+                let faults = bae_gpu::Faults::begin();
+                bae_gpu::made_in_computers_memory();
                 let texture = device.create_texture(&wgpu::TextureDescriptor {
                     label: Some("bae-render.pool"),
                     size: wgpu::Extent3d {
@@ -306,6 +335,12 @@ impl TexturePool {
                     view_formats: &[],
                 });
                 let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                crate::testing::refuse_texture_memory();
+                // One that could not be made is not kept: whoever got it next would draw
+                // into nothing, and nobody would hear of it.
+                if faults.any() {
+                    return Err(crate::renderer::no_memory());
+                }
                 self.created += 1;
                 self.slots.push(Slot {
                     texture,
@@ -313,10 +348,11 @@ impl TexturePool {
                     format,
                     usage,
                     size,
-                    token: Arc::new(()),
+                    token: Arc::new(self.id),
                     last_used: frame,
                     idle_charge: None,
                     bytes,
+                    away: bae_gpu::made_in_computers_memory(),
                 });
                 let all = self.slots.iter().map(|s| s.bytes).sum();
                 self.peak = self.peak.max(all);
@@ -401,8 +437,23 @@ impl TexturePool {
         self.largest = bytes;
     }
 
-    /// Whether an effect may have such an image ([`Self::set_largest`]). Comps and layers
-    /// may be as large as the GPU makes them.
+    /// No image is more texels to a side, whatever `device` makes: for tests.
+    pub fn set_side(&mut self, side: u32) {
+        self.side = side;
+    }
+
+    /// How many texels an image may be to a side.
+    pub fn side(&self, device: &wgpu::Device) -> u32 {
+        device.limits().max_texture_dimension_2d.min(self.side)
+    }
+
+    /// How many texels of `format` [`Self::set_largest`] is.
+    pub fn largest(&self, format: wgpu::TextureFormat) -> u64 {
+        self.largest / bytes_per_texel(format)
+    }
+
+    /// Whether an effect may have such an image ([`Self::set_largest`]). (Its layer is drawn
+    /// coarser before one is planned that may not: [`crate::graph::Room`].)
     pub fn room(
         &self,
         format: wgpu::TextureFormat,
@@ -432,8 +483,23 @@ impl TexturePool {
             .filter(|&i| self.slots[i].is_free())
             .collect();
         free.sort_by_key(|&i| std::cmp::Reverse(self.slots[i].last_used));
+        let compact = self.compact_preview();
         let mut working = self.working_budget;
-        let mut idle = self.idle_budget;
+        // Final output only takes textures of the very same size. Of large ones, as layers that
+        // move leave them every frame, it keeps as much again as the last frame used: two
+        // extruded texts left a gigabyte nobody asked for again, and an export was not faster
+        // for it.
+        let mut large = u64::MAX;
+        if self.is_output() {
+            let last = |s: &&Slot| self.frame - s.last_used <= 1;
+            let used: u64 = self.slots.iter().filter(last).map(|s| s.bytes).sum();
+            large = used.max(self.idle_budget);
+        }
+        let mut idle = if compact {
+            self.idle_budget.min(128 << 20)
+        } else {
+            self.idle_budget
+        };
         // Once something does not fit nothing older stays.
         let take = |left: &mut u64, bytes: u64| {
             let fits = bytes <= *left;
@@ -445,7 +511,19 @@ impl TexturePool {
             let s = &mut self.slots[i];
             let ago = self.frame - s.last_used;
             let last = ago <= 1;
-            if self.continuous && (last || ago <= WORKING_FRAMES && take(&mut working, s.bytes)) {
+            if s.away {
+                gone[i] = true;
+                continue;
+            }
+            let kept = |working: &mut u64, large: &mut u64| {
+                (s.bytes <= LARGE || take(large, s.bytes)) && take(working, s.bytes)
+            };
+            let lately = ago <= WORKING_FRAMES;
+            if compact {
+                gone[i] = !take(&mut idle, s.bytes);
+                continue;
+            }
+            if self.continuous && (last || lately && kept(&mut working, &mut large)) {
                 s.idle_charge = None;
                 continue;
             }
@@ -457,6 +535,25 @@ impl TexturePool {
                 s.idle_charge = crate::cache::RetainedGpuBytes::claim(s.bytes);
             }
             gone[i] = s.idle_charge.is_none() || !crate::cache::RetainedGpuBytes::within_budget();
+        }
+        let mut gone = gone.into_iter();
+        self.slots.retain(|_| !gone.next().unwrap_or(false));
+    }
+
+    /// No frame was drawn for some seconds: what the last one used is held to `most` bytes
+    /// too. One of a plug-in that reads two hundred others, or of a comp far larger than the
+    /// rest, would hold the graphics card until the next.
+    pub fn rest(&mut self, most: u64) {
+        self.set_continuous(false);
+        let mut order: Vec<usize> = (0..self.slots.len()).collect();
+        order.retain(|&i| self.slots[i].is_free());
+        order.sort_by_key(|&i| (std::cmp::Reverse(self.slots[i].last_used), i));
+        let mut left = most;
+        let mut gone = vec![false; self.slots.len()];
+        for i in order {
+            let bytes = self.slots[i].bytes;
+            gone[i] = bytes > left;
+            left -= if gone[i] { 0 } else { bytes };
         }
         let mut gone = gone.into_iter();
         self.slots.retain(|_| !gone.next().unwrap_or(false));
@@ -505,6 +602,17 @@ impl TexturePool {
         }
     }
 
+    /// Only interactive renderers reuse larger targets. A final frame
+    /// keeps exactly the same texture sizing and partitioning as before.
+    pub(crate) fn compact_preview(&self) -> bool {
+        #[cfg(feature = "media")]
+        return self.continuous
+            && self.reuse_larger
+            && bae_media::memory::preview_limit() == bae_media::memory::PreviewLimit::SmallParts;
+        #[cfg(not(feature = "media"))]
+        false
+    }
+
     /// Frames of final output are coming one after another.
     pub(crate) fn is_output(&self) -> bool {
         self.continuous && !self.reuse_larger
@@ -546,6 +654,79 @@ impl TexturePool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whoever draws a frame again would get it next, draw into nothing and hear of no error.
+    #[test]
+    fn a_texture_there_was_no_memory_for_is_not_kept() {
+        let Some(gpu) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        let mut pool = TexturePool::new(u64::MAX);
+        let mut acquire = || {
+            let rect = IRect::from_size(64, 64);
+            pool.acquire(gpu.device(), wgpu::TextureFormat::Rgba16Float, rect, 1.0)
+        };
+        crate::testing::refuse_textures(1);
+        assert!(matches!(acquire(), Err(RenderError::NoMemory(_))));
+        acquire().unwrap();
+        assert_eq!((pool.stats().textures, pool.stats().created), (1, 1));
+    }
+
+    /// What a frame with hundreds of pictures used stays for the next, but not once none comes.
+    #[test]
+    fn a_rest_leaves_only_so_much_of_the_last_frame() {
+        let Some(gpu) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        let mut pool = TexturePool::new(0);
+        let format = wgpu::TextureFormat::Rgba16Float;
+        let frame = |pool: &mut TexturePool, most: Option<u64>| {
+            let rect = IRect::from_size(256, 256);
+            let mut acquire = || pool.acquire(gpu.device(), format, rect, 1.0).unwrap();
+            let shown = acquire();
+            let read: Vec<_> = (0..8).map(|_| acquire()).collect();
+            drop(read);
+            pool.end_frame();
+            if let Some(most) = most {
+                pool.rest(most);
+            }
+            (shown, pool.stats().textures)
+        };
+        let one = 256 * 256 * 8;
+        assert_eq!(frame(&mut pool, None).1, 9);
+        // The picture that is shown is no spare one.
+        assert_eq!(frame(&mut pool, Some(3 * one)).1, 4);
+        assert_eq!(frame(&mut pool, Some(0)).1, 1);
+        assert_eq!(frame(&mut pool, Some(u64::MAX)).1, 9);
+    }
+
+    /// Layers that move ask for other large sizes every frame, and final output takes only the
+    /// very same: it does not fill the memory with them. Small ones stay, as many as before.
+    #[test]
+    fn final_output_keeps_large_textures_for_a_frame_or_two() {
+        let Some(gpu) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        let device = gpu.device();
+        let format = wgpu::TextureFormat::Rgba16Float;
+        let mut pool = TexturePool::new(0);
+        pool.set_working_budget(1 << 30);
+        pool.set_continuous(true);
+        let mut most = 0;
+        for frame in 0..14 {
+            for [width, height] in [[1024 + 64 * frame, 1024], [64 + 64 * frame, 64]] {
+                let rect = IRect::from_size(width, height);
+                pool.acquire(device, format, rect, 1.0).unwrap();
+            }
+            pool.end_frame();
+            most = most.max(pool.stats().bytes);
+        }
+        let small = pool.slots.iter().filter(|s| s.bytes <= LARGE).count();
+        assert_eq!(small, 14);
+        assert!(pool.slots.len() - small <= 3, "{}", pool.slots.len());
+        // One of the last is some 15 MB.
+        assert!(most < 60 << 20, "{most}");
+    }
 
     /// The textures a frame used are there for the next frame even beyond the
     /// idle budget; render targets and storage textures are kept apart.

@@ -14,7 +14,7 @@
 //! The persistent part ([`WorkbenchState`]: active workspace, layouts, panel view
 //! state, shortcut customizations) is saved by the shell.
 
-mod shortcuts;
+pub(crate) mod shortcuts;
 mod workspaces;
 
 use bae_model::ColdSort as _;
@@ -32,7 +32,7 @@ use crate::craft::Craft;
 use crate::dock::{Dock, DocumentTab, DocumentTabAction, Layout, PanelHost, PanelId, TabInfo};
 use crate::i18n::tr;
 use crate::icons::{self, Icon};
-use crate::keymap::{Chord, Keymap, KeymapBindings, KeymapOverrides};
+use crate::keymap::{Binding, Chord, Keymap, KeymapBindings, KeymapOverrides};
 use crate::panel::{Panel, PanelContext, PanelKind, PanelRequests, PanelSpawn};
 use crate::theme::{color, metrics};
 use crate::toolbar::Toolbar;
@@ -40,10 +40,10 @@ use crate::workspace::WorkspacePreset;
 use crate::{titlebar, widgets};
 
 pub mod suite;
-pub use shortcuts::CommandEntry;
 pub(crate) use shortcuts::ZH as SHORTCUTS_ZH;
 /// Folder of the Keyboard Shortcuts presets in the config folder.
 pub use shortcuts::presets::FOLDER as SHORTCUT_PRESETS_FOLDER;
+pub use shortcuts::{CommandEntry, ShortcutsInUse};
 
 /// Height of the status strip at the bottom of the window.
 pub const STATUS_H: f32 = 0.0;
@@ -57,6 +57,10 @@ const WORKSPACE_BAR_W: f32 = 567.0;
 pub struct WorkbenchState {
     /// Id of the active workspace.
     pub active: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_workspace: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_shortcuts: Option<shortcuts::ShortcutsInUse>,
     /// Current (possibly unsaved) layout of each workspace.
     pub current: BTreeMap<String, Layout>,
     /// Layouts saved with "Save Changes to this Workspace"; "Reset" returns here.
@@ -146,6 +150,9 @@ const AE_TOOLS: [(Icon, &str); 18] = [
 pub struct Workbench {
     suite: Option<suite::Navigator>,
     dock: Dock,
+    before_skin: Option<Layout>,
+    /// The size of the panels' place when it was last drawn.
+    panels_size: egui::Vec2,
     panels: HashMap<PanelId, Box<dyn Panel>>,
     kinds: Arc<Registry<PanelKind>>,
     presets: Arc<Registry<WorkspacePreset>>,
@@ -177,6 +184,8 @@ pub struct Workbench {
     extensions_gen: u64,
     active: String,
     keymap: Keymap,
+    /// What [`Self::without_keys`] was told.
+    without_keys: Vec<Invocation>,
     state: WorkbenchState,
     requests: PanelRequests,
     tool: usize,
@@ -199,6 +208,8 @@ pub struct Workbench {
     save_requested: bool,
     /// Folder of the Keyboard Shortcuts presets (`None`: kept in memory).
     shortcut_presets_dir: Option<std::path::PathBuf>,
+    /// The panel that was opened to look for something, and what ([`Panel::search`]).
+    search: Option<(PanelId, String)>,
 }
 
 impl Workbench {
@@ -227,6 +238,7 @@ impl Workbench {
     /// Menu items (`Registry<MenuItemSpec>`), for the Keyboard Shortcuts tree.
     pub fn with_menus(mut self, menus: Arc<Registry<crate::menu::MenuItemSpec>>) -> Self {
         self.menus = menus;
+        self.register_installed_workspaces();
         for (id, custom) in &self.state.custom {
             self.register_workspace_menu(id, &custom.title);
         }
@@ -240,6 +252,11 @@ impl Workbench {
         self.shortcut_presets_dir = dir;
     }
 
+    /// The state is to be saved now, not only at exit.
+    pub fn save_soon(&mut self) {
+        self.save_requested = true;
+    }
+
     /// Whether the state changed in a way to save now (not only at exit): the
     /// shell asks once per frame.
     pub fn take_save_request(&mut self) -> bool {
@@ -250,6 +267,7 @@ impl Workbench {
     pub fn with_toolbars(mut self, toolbars: Arc<Registry<dyn Toolbar>>) -> Self {
         self.toolbars = toolbars;
         self.toolbars_loaded.clear();
+        self.restore_starting_toolbar();
         self
     }
 
@@ -349,6 +367,7 @@ impl Workbench {
                 cx.resources,
                 &mut self.requests,
             );
+            pcx.keymap = Some(&self.keymap);
             h.item().ui(ctx, &mut pcx);
         }
         self.apply_panel_requests(cx);
@@ -414,6 +433,8 @@ impl Workbench {
     ) -> Self {
         let mut wb = Workbench {
             dock: Dock::new(crate::dock::Node::tabs(&[])),
+            before_skin: None,
+            panels_size: egui::Vec2::ZERO,
             panels: HashMap::new(),
             kinds,
             presets,
@@ -440,6 +461,7 @@ impl Workbench {
             active: String::new(),
             suite: None,
             keymap: Keymap::default(),
+            without_keys: Vec::new(),
             state,
             requests: PanelRequests::default(),
             tool: 1,
@@ -452,6 +474,7 @@ impl Workbench {
             menus: Arc::new(Registry::new()),
             save_requested: false,
             shortcut_presets_dir: None,
+            search: None,
         };
         wb.refresh_registries();
         let active = wb
@@ -572,6 +595,11 @@ impl Workbench {
         }
         if id != self.active {
             self.remember_face();
+            self.end_skin_layout();
+            if id.starts_with(crate::data::PREFIX) && !self.active.starts_with(crate::data::PREFIX)
+            {
+                self.state.previous_workspace = Some(self.active.clone());
+            }
             self.capture();
             self.load_workspace(id);
         }
@@ -580,6 +608,9 @@ impl Workbench {
 
     /// "Reset to Saved Layout": the last saved layout, or the preset.
     pub fn reset_workspace(&mut self) {
+        if self.end_skin_layout() {
+            return;
+        }
         let id = self.active.clone();
         let layout = self.saved_layout(&id);
         self.state.current.remove(&id);
@@ -590,7 +621,7 @@ impl Workbench {
     pub fn save_workspace(&mut self) {
         self.state
             .saved
-            .insert(self.active.clone(), self.dock.layout.clone());
+            .insert(self.active.clone(), self.persistent_layout().clone());
     }
 
     fn saved_layout(&self, id: &str) -> Layout {
@@ -602,10 +633,16 @@ impl Workbench {
             .unwrap_or_else(|| Layout {
                 root: crate::dock::Node::tabs(&[]),
                 floating: Vec::new(),
+                closed: Vec::new(),
             })
     }
 
     fn load_workspace(&mut self, id: &str) {
+        if self.active == workspaces::STARTER
+            && let Some(bar) = self.toolbars.get(&self.keymap_id())
+        {
+            bar.skin_order(&[]);
+        }
         self.active = id.to_owned();
         self.publish_face();
         self.state.active = Some(id.to_owned());
@@ -618,6 +655,7 @@ impl Workbench {
         self.set_layout(layout);
         self.rebuild_keymap();
         self.tell_crafts();
+        self.restore_starting_toolbar();
     }
 
     /// Replace the dock layout, dropping instances of panels it no longer shows
@@ -645,7 +683,7 @@ impl Workbench {
         if !self.active.is_empty() {
             self.state
                 .current
-                .insert(self.active.clone(), self.dock.layout.clone());
+                .insert(self.active.clone(), self.persistent_layout().clone());
         }
         for (id, panel) in &self.panels {
             if let Some(state) = panel.save_state() {
@@ -665,7 +703,7 @@ impl Workbench {
         let generation = self.presets.generation();
         if generation != self.presets_gen {
             self.presets_gen = generation;
-            self.rebuild_workspaces();
+            self.refresh_installed_workspaces();
         }
         let generations = (
             self.keymaps.generation(),
@@ -673,6 +711,7 @@ impl Workbench {
         );
         if generations != (self.keymaps_gen, self.extensions_gen) {
             (self.keymaps_gen, self.extensions_gen) = generations;
+            self.refresh_installed_keys();
             self.rebuild_keymap();
         }
         let generation = self.handlers.generation();
@@ -755,10 +794,52 @@ impl Workbench {
         if self.suite.is_some() {
             suite::input::profile(self.suite_index()).filter(&self.active, &id, &mut self.keymap);
         }
+        let without = &self.without_keys;
+        (self.keymap.bindings).retain(|b| !without.contains(&b.invocation()));
+    }
+
+    /// These commands have no keys for now, whatever they are bound to: what is switched off leaves
+    /// its keys to others. The shortcut editor has them all the same.
+    pub fn without_keys(&mut self, commands: Vec<Invocation>) {
+        if self.without_keys != commands {
+            self.without_keys = commands;
+            self.rebuild_keymap();
+        }
+    }
+
+    /// Gives a command the one key of its own ([`ids::BIND_KEY`]).
+    fn bind_key(&mut self, params: &serde_json::Value) {
+        let Some(action) = params["action"].as_str() else {
+            return;
+        };
+        let command = Invocation::with_params(action, params["params"].clone());
+        let chord = params["key"].as_str().and_then(|k| Chord::parse(k).ok());
+        let id = self.keymap_id();
+        let mut overrides = self.keymap_overrides(&id);
+        let of_it = |b: &Binding| b.invocation() == command;
+        let had: Vec<Chord> = (overrides.add.iter().filter(|b| of_it(b)))
+            .map(|b| b.chord)
+            .collect();
+        overrides.add.retain(|b| !of_it(b));
+        // What they did in some panel is done there again.
+        (overrides.remove).retain(|r| r.when.is_none() || !had.contains(&r.chord));
+        for b in self.extended_keymap(&id).bindings {
+            // What the key did does not come back in some panel, either.
+            let is_it = of_it(&b);
+            if is_it != (Some(b.chord) == chord) && (is_it || b.when.is_some()) {
+                overrides.unbind(b.chord, b.when);
+            }
+        }
+        if let Some(chord) = chord {
+            overrides.add.retain(|b| b.chord != chord);
+            overrides.bind(Binding::of(chord, action).params(command.params));
+        }
+        self.set_keymap_overrides(&id, overrides);
+        self.save_requested = true;
     }
 
     /// Keymap `id` with the modules' extensions, without the user's changes.
-    pub(super) fn extended_keymap(&self, id: &str) -> Keymap {
+    pub fn extended_keymap(&self, id: &str) -> Keymap {
         let mut base = self
             .keymaps
             .get(id)
@@ -1043,6 +1124,7 @@ impl Workbench {
             // AE leaves a 1 pt black edge under the panels.
             pos2(full.right() - 1.0, bottom - 1.0),
         );
+        self.panels_size = dock_rect.size();
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(dock_rect));
         if leo {
             let style = child.style_mut();
@@ -1087,6 +1169,9 @@ impl Workbench {
             );
         }
         self.dock.blend_chrome = blender_face;
+        if let Some((panel, text)) = self.search.take() {
+            host.with_panel(&panel, |p, _| p.search(&text));
+        }
         self.dock.show(&mut child, &mut host);
         if self.suite.is_some() && !modal {
             self.dropped(ui.ctx(), cx, files);
@@ -1226,7 +1311,7 @@ impl Workbench {
             .iter()
             .filter(|(id, _)| !self.state.hidden.contains(id) || *id == self.active)
             .collect();
-        let names: Vec<&str> = visible.iter().map(|(_, p)| p.title.as_str()).collect();
+        let names: Vec<&str> = visible.iter().map(|(id, p)| p.display_title(id)).collect();
         let active = visible
             .iter()
             .position(|(id, _)| *id == self.active)
@@ -1271,10 +1356,12 @@ impl Workbench {
     ) -> Vec<Invocation> {
         let focus = KeyFocus::of(ctx);
         let typing = focus == KeyFocus::Text;
+        let lines = typing && crate::keymap::repeats_lines(ctx);
+        let repeats_line = Chord::parse("Cmd+D").ok().filter(|_| lines);
         // An open menu or popup closes on Esc before Esc is a shortcut; so
         // does a field or widget that had the focus (egui let go of it as this
-        // frame began).
-        let popup = egui::Popup::is_any_open(ctx);
+        // frame began). And what is being dragged goes back where it was.
+        let busy = egui::Popup::is_any_open(ctx) || ctx.input(|i| i.pointer.any_down());
         let esc_focus = self.focus_before;
         let hosts = self.dialog_hosts.snapshot();
         let esc_taken = || hosts.iter().any(|h| h.item().takes_escape(resources));
@@ -1315,8 +1402,14 @@ impl Workbench {
             let key = key.filter(|key| matches!(key, Key::Delete | Key::Insert))?;
             lookup(key, Some(key), mods)
         };
+        // A control of a plug-in's may want them first (not those with Ctrl or Cmd, nor when a
+        // menu is open): what they do otherwise goes along.
+        let first = (only.is_none() && focus == KeyFocus::None && !busy)
+            .then(|| crate::key_first::priority(ctx));
+        let mut firsts = Vec::new();
         let mut hits = Vec::new();
         let mut captured_tab = false;
+        let mut new = crate::keymap::presses(ctx);
         let held = ctx.input_mut(|input| {
             // egui-winit turns every Cmd/Ctrl+C / X / V into Copy / Cut / Paste,
             // with Shift or Alt held too (and sends no key event): those chords
@@ -1361,23 +1454,44 @@ impl Workbench {
                     modifiers,
                     repeat,
                 } => {
-                    let Some(binding) = lookup(*key, *physical_key, *modifiers) else {
+                    let binding = lookup(*key, *physical_key, *modifiers);
+                    if first.as_ref().is_some_and(|takes| takes(binding.is_some()))
+                        && !modifiers.command
+                        && crate::key_first::ae_code(*key).is_some()
+                    {
+                        let steps = |b: &&crate::keymap::Binding| {
+                            !*repeat || crate::keymap::steps(&b.action)
+                        };
+                        firsts.push(crate::key_first::HeldKey {
+                            key: *key,
+                            modifiers: *modifiers,
+                            then: binding.filter(steps).map(|b| b.invocation()),
+                        });
+                        return false;
+                    }
+                    let Some(binding) = binding else {
                         return true;
                     };
                     let esc = *key == Key::Escape && modifiers.is_none();
-                    if (focus.reserves(&binding.chord, has_text) && !own(binding))
+                    if repeats_line == Some(binding.chord)
+                        || (focus.reserves(&binding.chord, has_text) && !own(binding))
                         || (esc
-                            && (popup || esc_focus.reserves(&binding.chord, false) || esc_taken()))
+                            && (busy || esc_focus.reserves(&binding.chord, false) || esc_taken()))
                     {
                         return true;
                     }
-                    if *key == Key::Tab && modifiers.is_none() {
-                        captured_tab = true;
-                        if *repeat {
-                            return false;
+                    captured_tab |= *key == Key::Tab && modifiers.is_none();
+                    // Held down, a key comes again and again.
+                    let repeat = match &mut new {
+                        Some(new) => {
+                            let at = new.iter().position(|k| k == key);
+                            at.map(|at| new.swap_remove(at)).is_none()
                         }
+                        None => *repeat,
+                    };
+                    if !repeat || crate::keymap::steps(&binding.action) {
+                        hits.push(binding.invocation());
                     }
-                    hits.push(binding.invocation());
                     false
                 }
                 Event::Copy | Event::Cut if !typing && only.is_none() => {
@@ -1400,6 +1514,7 @@ impl Workbench {
             });
             mods
         });
+        crate::key_first::hold(ctx, firsts);
         if captured_tab {
             // egui scheduled traversal from RawInput before we consumed the shortcut.
             ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
@@ -1435,6 +1550,32 @@ impl Workbench {
         let near = self.home_of(&id);
         self.dock.open_near(id.clone(), &near);
         self.dock.focus_panel(&id);
+    }
+
+    /// Opens the panel `id` as a tab with the first of `beside` that is open; whether it
+    /// was closed before.
+    pub fn open_panel_beside(&mut self, id: PanelId, beside: &[PanelId]) -> bool {
+        let opened = self.dock.frame_of(&id).is_none();
+        match beside.iter().any(|b| self.dock.frame_of(b).is_some()) {
+            true => self.dock.open_near(id, beside),
+            false => self.open_panel(id),
+        }
+        opened
+    }
+
+    /// A registration ended. Keep the tab in place if its replacement
+    /// already arrived while the window event was in flight.
+    pub fn retire_panel(&mut self, id: &PanelId) {
+        if !self.kinds.contains(id.kind()) {
+            self.dock.close(id);
+        }
+        self.panels.remove(id);
+    }
+
+    /// Takes the panel `id` out of the dock.
+    pub fn take_out_panel(&mut self, id: &PanelId) {
+        self.dock.close(id);
+        self.panels.remove(id);
     }
 
     /// Panels whose frame a closed panel `id` opens into (in order): the tabs
@@ -1503,6 +1644,38 @@ impl Workbench {
         }
     }
 
+    /// The commands asked for since the last frame, which [`Self::ui`] gives after the next one:
+    /// for what cannot wait for it.
+    pub fn take_invocations(&mut self) -> Vec<Invocation> {
+        std::mem::take(&mut self.requests.invocations)
+    }
+
+    /// Run one requested command immediately, without overtaking any prior edit.
+    pub fn take_only_invocation(&mut self, id: &str) -> Option<Invocation> {
+        let queue = &mut self.requests.invocations;
+        if matches!(queue.as_slice(), [inv] if inv.id == id) {
+            queue.pop()
+        } else {
+            None
+        }
+    }
+
+    /// For action `id`, chosen while something the dock does not know of was in front (an
+    /// extension's page): no panel is, until [`Self::step_forward`]. `None`: none was, or
+    /// only panels do this action.
+    pub fn step_back(&mut self, id: &str) -> Option<crate::dock::FrameId> {
+        let handlers = self.handlers.snapshot();
+        let mut all = handlers.iter().flat_map(|h| h.item().actions());
+        all.any(|action| action == id)
+            .then(|| self.dock.take_focus())
+            .flatten()
+    }
+
+    /// The panel that was in front is again, unless the action brought another there.
+    pub fn step_forward(&mut self, frame: crate::dock::FrameId) {
+        self.dock.give_focus(frame);
+    }
+
     /// Run `inv` if the focused panel or the workbench handles it. Returns `false`
     /// when the shell should handle it (undo/redo, application, model commands).
     pub fn handle(&mut self, inv: &Invocation, cx: &WorkbenchContext<'_>) -> bool {
@@ -1524,7 +1697,7 @@ impl Workbench {
                 &mut self.requests,
             );
             pcx.focused = true;
-            if panel.on_action(inv, &mut pcx) {
+            if pcx.one_step_of(inv, |pcx| panel.on_action(inv, pcx)) {
                 self.apply_panel_requests(cx);
                 return true;
             }
@@ -1547,7 +1720,7 @@ impl Workbench {
                 cx.resources,
                 &mut self.requests,
             );
-            if h.handle(inv, &mut pcx) {
+            if pcx.one_step_of(inv, |pcx| h.handle(inv, pcx)) {
                 self.apply_panel_requests(cx);
                 return true;
             }
@@ -1601,7 +1774,10 @@ impl Workbench {
                         self.dock.open_floating(id.clone(), egui::vec2(w, h));
                         self.dock.focus_panel(&id);
                     } else {
-                        self.open_panel(id);
+                        self.open_panel(id.clone());
+                    }
+                    if let Some(text) = inv.params.get("search").and_then(|v| v.as_str()) {
+                        self.search = Some((id, text.to_owned()));
                     }
                 }
                 true
@@ -1658,12 +1834,16 @@ impl Workbench {
                     let id = self.keymap_id();
                     let mut overrides = self.keymap_overrides(&id);
                     overrides.bind(
-                        crate::keymap::Binding::new(key, ids::SWITCH_WORKSPACE)
+                        Binding::new(key, ids::SWITCH_WORKSPACE)
                             .params(serde_json::json!({"id":self.active})),
                     );
                     self.set_keymap_overrides(&id, overrides);
                     self.save_requested = true;
                 }
+                true
+            }
+            ids::BIND_KEY => {
+                self.bind_key(&inv.params);
                 true
             }
             ids::KEYBOARD_SHORTCUTS => {
@@ -1817,9 +1997,11 @@ fn reserved_while_typing(chord: &Chord, has_text: bool) -> bool {
     if chord.is_typing_key() || (has_text && chord.command && chord.alt) {
         return true;
     }
+    // (Ctrl+Space: an input method, or what an expression can go on with.)
     let editing = matches!(
         chord.key,
-        ArrowLeft
+        Space
+            | ArrowLeft
             | ArrowRight
             | ArrowUp
             | ArrowDown
@@ -1860,7 +2042,13 @@ impl Host<'_, '_> {
                 state: state.as_ref(),
                 resources: self.cx.resources,
             }),
-            None => Box::new(Missing(id.clone())),
+            None => {
+                let saved = state.as_ref().filter(|v| v["market_panel"].is_string());
+                Box::new(Missing(
+                    id.clone(),
+                    saved.map(|v| crate::panel::reopen::Reopen::new(Some(v))),
+                ))
+            }
         };
         self.panels.insert(id.clone(), panel);
     }
@@ -1913,6 +2101,14 @@ impl PanelHost for Host<'_, '_> {
             }
         }
         tab
+    }
+
+    fn tab_drop(&mut self, ui: &Ui, panel: &PanelId, rect: egui::Rect) {
+        if let Some(kind) = self.kinds.get(panel.kind())
+            && !(kind.edits_project && crate::ProjectReadOnly::of(self.cx.resources))
+        {
+            self.with_panel(panel, |p, cx| p.tab_drop(ui, rect, cx));
+        }
     }
 
     fn document_tabs(&mut self, panel: &PanelId) -> Vec<DocumentTab> {
@@ -2014,10 +2210,23 @@ impl PanelHost for Host<'_, '_> {
 }
 
 /// Shown for panel ids no module registers (a removed plugin, an old layout).
-struct Missing(PanelId);
+struct Missing(PanelId, Option<crate::panel::reopen::Reopen>);
 
 impl Panel for Missing {
-    fn ui(&mut self, ui: &mut Ui, _cx: &mut PanelContext<'_>) {
+    fn save_state(&self) -> Option<serde_json::Value> {
+        self.1.as_ref()?.save()
+    }
+
+    fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
+        if let Some(panel) = &mut self.1 {
+            let button = if self.0.kind().starts_with("scriptui.") {
+                "Run Script"
+            } else {
+                "Open Extension"
+            };
+            panel.ready(ui, cx.resources, None, button);
+            return;
+        }
         ui.centered_and_justified(|ui| {
             ui.weak(format!(
                 "{} ({})",
@@ -2156,6 +2365,7 @@ mod tests {
             time,
             ..Default::default()
         };
+        crate::keymap::note_presses(ctx, &input.events);
         let mut out = Vec::new();
         let mut full = ctx.run_ui(input, |ui| out = wb.ui(ui, &cx, |_| {}));
         full.textures_delta.clear();
@@ -2199,6 +2409,46 @@ mod tests {
                 _ => {}
             }
         }
+    }
+
+    /// A field, and below it something wider than any panel once something is typed.
+    struct Finds(Arc<std::sync::Mutex<(String, bool)>>);
+    impl Panel for Finds {
+        fn ui(&mut self, ui: &mut Ui, _cx: &mut PanelContext<'_>) {
+            let mut state = self.0.lock().unwrap();
+            let field = ui.text_edit_singleline(&mut state.0);
+            if std::mem::take(&mut state.1) {
+                field.request_focus();
+            }
+            if !state.0.is_empty() {
+                ui.allocate_space(vec2(5000.0, 5000.0));
+            }
+        }
+    }
+
+    /// A panel begins to scroll while somebody types into it: they go on typing.
+    #[test]
+    fn a_field_keeps_the_keyboard_when_its_panel_begins_to_scroll() {
+        let state = Arc::new(std::sync::Mutex::new((String::new(), true)));
+        let (kinds, presets, keymaps, actions) = registries();
+        let shared = state.clone();
+        let kind = PanelKind::new("A", move |_| Box::new(Finds(shared.clone())));
+        let owner = Owner::module("test");
+        kinds.replace(owner, "a", Arc::new(kind)).unwrap();
+        let mut wb =
+            Workbench::with_registries(kinds, presets, keymaps, actions, WorkbenchState::default());
+        let ctx = crate::testing::ctx_with_fonts();
+        for _ in 0..3 {
+            frame_full(&ctx, &mut wb, Modifiers::NONE, None, vec![]);
+        }
+        for letter in ["R", "i", "s", "e"] {
+            let typed = vec![Event::Text(letter.into())];
+            frame_full(&ctx, &mut wb, Modifiers::NONE, None, typed);
+            for _ in 0..2 {
+                frame_full(&ctx, &mut wb, Modifiers::NONE, None, vec![]);
+            }
+        }
+        assert_eq!(state.lock().unwrap().0, "Rise");
     }
 
     /// #222: Cmd/Ctrl+Z in a text field never brings back an input method's
@@ -2379,6 +2629,7 @@ mod tests {
                         Binding::new("Space", "motion.play"),
                         Binding::new("Enter", "layer.rename"),
                         Binding::new("U", "layer.reveal_keyframes"),
+                        Binding::new("PageDown", "motion.step"),
                     ],
                 )),
             )
@@ -2392,6 +2643,25 @@ mod tests {
         assert_eq!(
             frame_in(&ctx, &mut wb, vec![key(Key::Space, none)]),
             vec![Invocation::new("motion.play")]
+        );
+
+        // Held, it comes again and again, and plays once (#2810). What goes by steps goes on.
+        let again = |key| Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed: true,
+            repeat: true,
+            modifiers: none,
+        };
+        let held = vec![key(Key::Space, none), again(Key::Space), again(Key::Space)];
+        assert_eq!(frame_in(&ctx, &mut wb, held).len(), 1);
+        assert!(frame_in(&ctx, &mut wb, vec![again(Key::Space)]).is_empty());
+        let held = vec![key(Key::PageDown, none), again(Key::PageDown)];
+        assert_eq!(frame_in(&ctx, &mut wb, held).len(), 2);
+        // Nobody saw it go up: the next press counts all the same.
+        assert_eq!(
+            frame_in(&ctx, &mut wb, vec![key(Key::Space, none)]).len(),
+            1
         );
 
         // A focused button: Space and Enter press it, nothing else runs.
@@ -2425,6 +2695,81 @@ mod tests {
         );
         assert!(typed.is_empty(), "{typed:?}");
         assert_eq!(text.lock().unwrap().as_str(), "a U");
+    }
+
+    /// While a plug-in's control has the keys, they are held back for it with what they do
+    /// otherwise; shortcuts with Ctrl or Cmd are BAE's at once.
+    #[test]
+    fn keys_wait_for_a_control_that_wants_them_first() {
+        use crate::key_first::{HeldKey, claim};
+        let (kinds, presets, keymaps, actions) = registries();
+        let bindings = vec![
+            Binding::new("Space", "motion.play"),
+            Binding::new("Cmd+D", "edit.duplicate"),
+        ];
+        keymaps
+            .replace(
+                Owner::module("test"),
+                "km",
+                Arc::new(Keymap::new("KM", bindings)),
+            )
+            .unwrap();
+        let mut wb =
+            Workbench::with_registries(kinds, presets, keymaps, actions, WorkbenchState::default());
+        let ctx = crate::testing::ctx_with_fonts();
+        let who = egui::Id::new("control");
+        frame_in(&ctx, &mut wb, vec![]);
+        claim(&ctx, who);
+        let command = Modifiers {
+            command: true,
+            ..Modifiers::NONE
+        };
+        let pressed = vec![
+            key(Key::Space, Modifiers::NONE),
+            key(Key::Delete, Modifiers::NONE),
+            key(Key::D, command),
+        ];
+        assert_eq!(
+            frame_in(&ctx, &mut wb, pressed),
+            vec![Invocation::new("edit.duplicate")]
+        );
+        let held = |key, then: Option<&str>| HeldKey {
+            key,
+            modifiers: Modifiers::NONE,
+            then: then.map(Invocation::new),
+        };
+        assert_eq!(
+            claim(&ctx, who),
+            [
+                held(Key::Space, Some("motion.play")),
+                held(Key::Delete, None)
+            ]
+        );
+        // It is gone: the next one is a shortcut again.
+        frame_in(&ctx, &mut wb, vec![]);
+        frame_in(&ctx, &mut wb, vec![]);
+        assert_eq!(
+            frame_in(&ctx, &mut wb, vec![key(Key::Space, Modifiers::NONE)]),
+            vec![Invocation::new("motion.play")]
+        );
+    }
+
+    /// Ctrl/Cmd+D is a field's that repeats its lines with it (an expression), and Duplicate's
+    /// again once that has not the keyboard.
+    #[test]
+    fn a_field_that_repeats_lines_keeps_its_key() {
+        let ctx = crate::testing::ctx_with_fonts();
+        let mut taken = Vec::new();
+        for shown in [true, true, false, false] {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                taken.push(crate::keymap::repeats_lines(ui.ctx()));
+                if shown {
+                    crate::keymap::field_repeats_lines(ui);
+                }
+            });
+            out.textures_delta.clear();
+        }
+        assert_eq!(taken, [false, true, true, false]);
     }
 
     /// #220: egui-winit reports Cmd/Ctrl+Shift+C, Cmd/Ctrl+Alt+Shift+C … as
@@ -2555,6 +2900,59 @@ mod tests {
         // Panels of the old workspace were dropped but kept their view state.
         assert!(!wb.has_instance(&"a".into()));
         assert_eq!(wb.state().panels.get("a"), Some(&serde_json::json!("kept")));
+    }
+
+    #[test]
+    fn first_skin_choice_survives_restart_without_overwriting_classic() {
+        let (kinds, presets, keymaps, actions) = registries();
+        let create = |state| {
+            Workbench::with_registries(
+                kinds.clone(),
+                presets.clone(),
+                keymaps.clone(),
+                actions.clone(),
+                state,
+            )
+        };
+        let mut wb = create(WorkbenchState::default());
+        let original = wb.dock.layout.clone();
+        let mut layout = bae_prefs::skin::resolve_toml("skin_version=2")
+            .unwrap()
+            .extension
+            .layout;
+        layout.center = vec!["c".into()];
+        wb.apply_skin_layout(&layout);
+        wb.keep_starting_layout();
+        assert_eq!(wb.active_workspace(), "user:bae-slate");
+        let mut restarted = create(wb.state());
+        assert!(restarted.dock.contains(&"c".into()));
+        restarted.restore_classic_layout();
+        assert_eq!(restarted.active_workspace(), "one");
+        assert_eq!(restarted.dock.layout, original);
+        assert!(restarted.switch_workspace("user:bae-slate"));
+        assert!(restarted.dock.contains(&"c".into()));
+    }
+
+    #[test]
+    fn temporary_skin_layout_never_overwrites_the_users_dock() {
+        let (kinds, presets, keymaps, actions) = registries();
+        let mut wb =
+            Workbench::with_registries(kinds, presets, keymaps, actions, WorkbenchState::default());
+        let original = wb.dock.layout.clone();
+        let mut layout = bae_prefs::skin::resolve_toml("skin_version=2")
+            .unwrap()
+            .extension
+            .layout;
+        layout.center = vec!["c".into()];
+        wb.apply_skin_layout(&layout);
+        assert!(wb.dock.contains(&"c".into()));
+        wb.save_workspace();
+        let state = wb.state();
+        assert_eq!(state.current["one"], original);
+        assert_eq!(state.saved["one"], original);
+        wb.switch_workspace("two");
+        wb.switch_workspace("one");
+        assert_eq!(wb.dock.layout, original);
     }
 
     #[test]
@@ -2806,6 +3204,39 @@ mod tests {
         assert!(frame(&mut wb, vec![key(Key::J, Modifiers::NONE)]).is_empty());
     }
 
+    /// Esc is a shortcut (AE: to the last 3D view), but not while something is dragged: the panel
+    /// it is dragged in gets it, and puts back what it was.
+    #[test]
+    fn esc_is_no_shortcut_while_something_is_dragged() {
+        let (kinds, presets, keymaps, actions) = registries();
+        let extensions = Arc::new(Registry::<KeymapBindings>::new());
+        let mut wb =
+            Workbench::with_registries(kinds, presets, keymaps, actions, WorkbenchState::default())
+                .with_keymap_extensions(extensions.clone());
+        extensions
+            .register(
+                Owner::module("motion"),
+                "motion.view",
+                KeymapBindings::new("km", vec![Binding::new("Esc", "view.last")]),
+            )
+            .unwrap();
+        let ctx = crate::testing::ctx_with_fonts();
+        let button = |pressed| Event::PointerButton {
+            pos: egui::pos2(300.0, 300.0),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let esc = || vec![key(Key::Escape, Modifiers::NONE)];
+        frame_in(&ctx, &mut wb, vec![]);
+        let last = vec![Invocation::new("view.last")];
+        assert_eq!(frame_in(&ctx, &mut wb, esc()), last);
+        frame_in(&ctx, &mut wb, vec![button(true)]);
+        assert!(frame_in(&ctx, &mut wb, esc()).is_empty());
+        frame_in(&ctx, &mut wb, vec![button(false)]);
+        assert_eq!(frame_in(&ctx, &mut wb, esc()), last);
+    }
+
     struct Claim {
         workspace: Option<&'static str>,
         tag: &'static str,
@@ -2959,6 +3390,43 @@ mod tests {
             (own.as_str(), "two")
         );
         assert_eq!(log.lock().unwrap().len(), told.len());
+    }
+
+    /// What an action asks for can be had without a frame, and is not there again after one.
+    #[test]
+    fn the_commands_of_an_action_need_no_frame() {
+        struct Applies;
+        impl crate::ActionHandler for Applies {
+            fn actions(&self) -> Vec<String> {
+                vec!["mod.apply".into()]
+            }
+            fn handle(&self, _: &Invocation, cx: &mut PanelContext<'_>) -> bool {
+                cx.invoke_with("model.apply", serde_json::json!({ "to": 1 }));
+                true
+            }
+        }
+        let (kinds, presets, keymaps, actions) = registries();
+        let handlers = Arc::new(Registry::<dyn crate::ActionHandler>::new());
+        handlers
+            .register_arc(Owner::module("test"), "mod", Arc::new(Applies))
+            .unwrap();
+        let mut wb =
+            Workbench::with_registries(kinds, presets, keymaps, actions, WorkbenchState::default())
+                .with_action_handlers(handlers);
+        let (resources, stage) = (Resources::new(), Stage::new());
+        let author = AuthorId::system();
+        let cx = WorkbenchContext {
+            stage: &stage,
+            author: &author,
+            resources: &resources,
+            title: "",
+            dirty: false,
+        };
+        assert!(wb.handle(&Invocation::new("mod.apply"), &cx));
+        let asked = wb.take_invocations();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].id, "model.apply");
+        assert!(frame(&mut wb, Vec::new()).is_empty());
     }
 
     /// A module dialog: open until OK (runs `ask.ok`) or Cancel.

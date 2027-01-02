@@ -24,6 +24,14 @@ MESSAGE = "软件显卡 d3d10warp.dll 编译着色器时的已知崩溃，已重
 
 def run(command, call=start):
     """The exit code of `command`."""
+    # On WARP, full warm-up and picture comparisons have stalled while
+    # other tests draw on the same device. Keep warm-up's two threads.
+    if (
+        re.fullmatch(r"(?:bae_effects|kept_pictures)(?:-[0-9a-f]{16})?", PureWindowsPath(command[0]).stem)
+        and "RUST_TEST_THREADS" not in os.environ
+        and not any(arg.split("=", 1)[0] == "--test-threads" for arg in command[1:])
+    ):
+        command = [*command, "--test-threads=1"]
     code = call(command)
     if code & 0xFFFFFFFF == ACCESS_VIOLATION:
         # GitHub only reads an annotation at the start of a line, and the crash

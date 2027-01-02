@@ -8,6 +8,7 @@ use std::collections::HashSet;
 
 use bae_model::AttrSpec;
 use bae_motion::KeyEdit;
+use bae_ui::skin::{Key, SkinStyle};
 
 use super::*;
 
@@ -15,6 +16,146 @@ use super::*;
 const SNAP_PX: f32 = 8.0;
 /// Snap indicator.
 pub(super) const SNAP: Color32 = Color32::from_rgb(0xff, 0x8c, 0x00);
+
+type Glyph = fn(&egui::Painter, Pos2, &Keyframe, f32, Color32, Stroke);
+
+#[derive(Clone, Copy)]
+struct Mark {
+    custom: bool,
+    paint: Glyph,
+    radius: f32,
+    roving: f32,
+    hit: egui::Vec2,
+    clip: f32,
+}
+
+impl Mark {
+    const CLASSIC: Self = Self {
+        custom: false,
+        paint: split,
+        radius: 6.5,
+        roving: 2.5,
+        hit: vec2(11., 13.),
+        clip: 7.5,
+    };
+}
+
+thread_local! {
+    static MARK: std::cell::Cell<Mark> = const { std::cell::Cell::new(Mark::CLASSIC) };
+}
+
+pub(super) fn bind(style: SkinStyle) {
+    let size = style.timeline.key_size;
+    let radius = size * 0.5;
+    let paint: Glyph = match style.timeline.key {
+        Key::Classic if size == 13. => return MARK.set(Mark::CLASSIC),
+        Key::Classic | Key::Split => split,
+        Key::Diamond => diamond,
+        Key::Dot => dot,
+    };
+    MARK.set(Mark {
+        custom: true,
+        paint,
+        radius,
+        roving: radius * (2.5 / 6.5),
+        // Small glyphs retain the stock minimum pointer target.
+        hit: if style.timeline.key == Key::Split && size == 13. {
+            Mark::CLASSIC.hit
+        } else {
+            Mark::CLASSIC.hit.max(egui::Vec2::splat(size))
+        },
+        clip: radius.max(6.),
+    });
+}
+
+pub(super) fn hit_size() -> egui::Vec2 {
+    MARK.get().hit
+}
+
+#[cfg(test)]
+pub(super) fn paint_key(p: &egui::Painter, c: Pos2, k: &Keyframe, selected: bool) {
+    paint_key_with_ink(p, c, k, key_ink(selected));
+}
+
+fn key_ink(selected: bool) -> Color32 {
+    if selected {
+        color::ACCENT
+    } else {
+        color::KEYFRAME
+    }
+}
+
+/// AE keyframe glyph: each half shows its side's interpolation.
+fn paint_key_with_ink(p: &egui::Painter, c: Pos2, k: &Keyframe, fill: Color32) {
+    let mark = MARK.get();
+    let stroke = Stroke::new(1.0, Color32::from_gray(20));
+    // Roving keyframes: a small dot (AE).
+    if k.flags.roving {
+        p.circle(c, mark.roving, fill, stroke);
+        return;
+    }
+    (mark.paint)(p, c, k, mark.radius, fill, stroke);
+}
+
+// Only replace linear keys. The two sides of a mixed key must remain legible.
+fn dot(p: &egui::Painter, c: Pos2, k: &Keyframe, r: f32, fill: Color32, stroke: Stroke) {
+    if k.interp_in == Interpolation::Linear && k.interp_out == Interpolation::Linear {
+        p.circle(c, r, fill, stroke);
+    } else {
+        split(p, c, k, r, fill, stroke);
+    }
+}
+
+fn diamond(p: &egui::Painter, c: Pos2, k: &Keyframe, r: f32, fill: Color32, stroke: Stroke) {
+    if k.interp_in == Interpolation::Linear && k.interp_out == Interpolation::Linear {
+        let x = vec2(r, 0.);
+        let y = vec2(0., r);
+        p.add(Shape::convex_polygon(
+            vec![c - y, c + x, c + y, c - x],
+            fill,
+            stroke,
+        ));
+    } else {
+        split(p, c, k, r, fill, stroke);
+    }
+}
+
+/// Each half shows its side's interpolation.
+fn split(p: &egui::Painter, c: Pos2, k: &Keyframe, r: f32, fill: Color32, stroke: Stroke) {
+    let half = |left: bool, interp: Interpolation, auto: bool| -> Vec<Pos2> {
+        let s = if left { -1.0 } else { 1.0 };
+        match interp {
+            Interpolation::Hold => vec![
+                c + vec2(0.0, -r),
+                c + vec2(s * r * 0.8, -r),
+                c + vec2(s * r * 0.8, r),
+                c + vec2(0.0, r),
+            ],
+            Interpolation::Bezier if auto => (0..=8)
+                .map(|i| {
+                    let a = std::f32::consts::PI * (i as f32 / 8.0) - std::f32::consts::FRAC_PI_2;
+                    c + vec2(s * a.cos() * r, a.sin() * r)
+                })
+                .collect(),
+            Interpolation::Bezier => vec![
+                c + vec2(0.0, -r),
+                c + vec2(s * r * 0.75, -r),
+                c + vec2(s * r * 0.2, 0.0),
+                c + vec2(s * r * 0.75, r),
+                c + vec2(0.0, r),
+            ],
+            Interpolation::Linear => {
+                vec![c + vec2(0.0, -r), c + vec2(s * r, 0.0), c + vec2(0.0, r)]
+            }
+        }
+    };
+    let auto = k.flags.temporal_auto_bezier;
+    for (left, interp) in [(true, k.interp_in), (false, k.interp_out)] {
+        let pts = half(left, interp, auto);
+        p.add(Shape::convex_polygon(pts.clone(), fill, Stroke::NONE));
+        p.add(Shape::line(pts, stroke));
+    }
+}
 
 /// Cmd/Ctrl-click on a keyframe (AE-ANI-049): Linear → Auto Bezier, any Bezier →
 /// Linear; with Alt (`hold`): Hold ⇄ Linear. The clicked keyframe `k` decides; when
@@ -60,12 +201,37 @@ pub(crate) fn clicked_set(selected: &[KeyRef], clicked: &KeyRef) -> Vec<KeyRef> 
     }
 }
 
+/// Group once at mouse-down. Keep both selection order (for the command)
+/// and first occurrence order of properties (for the preview).
+#[derive(Debug)]
+pub(super) struct KeySelection {
+    all: Vec<KeyRef>,
+    groups: Vec<Vec<usize>>,
+}
+
+impl KeySelection {
+    fn new(all: Vec<KeyRef>) -> Self {
+        let mut indices = HashMap::new();
+        let mut groups = Vec::new();
+        for (i, key) in all.iter().enumerate() {
+            let group = indices
+                .entry((&key.path, key.attr.as_str()))
+                .or_insert_with(|| {
+                    groups.push(Vec::new());
+                    groups.len() - 1
+                });
+            groups[*group].push(i);
+        }
+        Self { all, groups }
+    }
+}
+
 /// Where the dragged keyframes are this frame (computed before the rows draw, so
 /// the preview and the release use the same numbers).
 #[derive(Clone, Debug)]
 pub(super) struct KeyPlan {
-    pub(super) keys: Vec<KeyRef>,
-    /// Comp-time offset of the grabbed keyframe: whole frames, or onto the snap target.
+    keys: Arc<KeySelection>,
+    /// Comp-time offset to the frame boundary or snap target under the grabbed key.
     pub(super) delta: Time,
     /// Alt-drag: every keyframe goes to `anchor + (t - anchor) * factor` (comp time).
     pub(super) scale: Option<(Time, f64)>,
@@ -92,22 +258,18 @@ impl KeyPlan {
     /// preview (#593).
     pub(super) fn preview(&self, stage: &Stage) -> Vec<bae_anim::AttrOverride> {
         let mut out: Vec<bae_anim::AttrOverride> = Vec::new();
-        let mut groups: Vec<(&PrimPath, &str)> = Vec::new();
-        for k in &self.keys {
-            if !groups.iter().any(|(p, a)| *p == &k.path && *a == k.attr) {
-                groups.push((&k.path, &k.attr));
-            }
-        }
-        for (path, attr) in groups {
+        for group in &self.keys.groups {
+            let first = &self.keys.all[group[0]];
+            let (path, attr) = (&first.path, first.attr.as_str());
             let Some(spec) = query::attr_spec(stage, path, attr) else {
                 continue;
             };
-            let edits: Vec<KeyEdit> = self
-                .keys
+            let timing = query::key_timing(stage, path);
+            let edits: Vec<KeyEdit> = group
                 .iter()
-                .filter(|k| k.path == *path && k.attr == attr)
-                .filter_map(|k| {
-                    let nt = self.key_time(stage, k);
+                .filter_map(|&i| {
+                    let k = &self.keys.all[i];
+                    let nt = timing.layer_time(self.map(timing.comp_time(k.time)));
                     (nt != k.time).then(|| {
                         let mut e = KeyEdit::new(k.clone());
                         e.time = Some(nt);
@@ -164,6 +326,43 @@ pub(super) fn shown_times(
     out
 }
 
+/// More keyframes than this in a row (sound turned into keyframes has one for
+/// every frame), and only those near the pointer answer to it: a widget each
+/// costs more than all the rest of the panel.
+const MANY_KEYS: usize = 500;
+
+/// Whether a mark at `x` shows, with others drawn at `last`: closer than a point
+/// to one that looks the same it only makes the panel slow.
+pub(super) fn apart(last: &mut Option<f32>, x: f32) -> bool {
+    let apart = last.is_none_or(|last| (x - last).abs() >= 1.0);
+    if apart {
+        *last = Some(x);
+    }
+    apart
+}
+
+/// AE 26.2.1: Shift toggles the key alone. The layer and property
+/// stay selected even when the last key is turned off, as in a marquee.
+fn select_key(s: &mut Session, layer: &PrimPath, key: KeyRef, shift: bool) {
+    if !shift {
+        s.deselect_all();
+    } else if let Some(i) = s.selected_keys.iter().position(|k| k == &key) {
+        s.selected_keys.remove(i);
+        return;
+    }
+    if !s.selected_layers.contains(layer) {
+        s.selected_layers.push(layer.clone());
+    }
+    if !s
+        .selected_props
+        .iter()
+        .any(|(p, a)| *p == key.path && *a == key.attr)
+    {
+        s.selected_props.push((key.path.clone(), key.attr.clone()));
+    }
+    s.selected_keys.push(key);
+}
+
 impl TimelinePanel {
     /// The keyframes of one property row in layer-bar mode.
     #[allow(clippy::too_many_arguments)]
@@ -175,6 +374,9 @@ impl TimelinePanel {
         info: &CompInfo,
         axis: &TimeAxis,
         rect: Rect,
+        layer: &PrimPath,
+        locked: bool,
+        timing: bae_anim::LayerTiming,
         path: &PrimPath,
         attr: &str,
         spec: &AttrSpec,
@@ -185,60 +387,126 @@ impl TimelinePanel {
         let cy = rect.center().y;
         let graph = Rect::from_min_max(pos2(axis.left, rect.top()), rect.max);
         let p = ui.painter().with_clip_rect(graph);
-        let selected_keys = session.lock().selected_keys.clone();
-        // Keyframes of a locked layer cannot be selected or moved (AE).
-        let locked = query::locked_layer_of(stage, path).is_some();
-        for (index, (t, k)) in spec.keyframes.iter().enumerate() {
-            let kr = KeyRef::new(path.clone(), attr, *t);
-            let selected = selected_keys.contains(&kr);
-            let mut ct = query::to_comp_time(stage, path, *t);
-            if let Some(plan) = self.key_plan.as_ref().filter(|p| p.keys.contains(&kr)) {
+        // The times of this property's keyframes among `keys`.
+        let own = |keys: &[KeyRef]| -> HashSet<Time> {
+            let own = keys.iter().filter(|k| k.path == *path && k.attr == attr);
+            own.map(|k| k.time).collect()
+        };
+        let selected_times = own(&session.lock().selected_keys);
+        let moving = self.key_plan.as_ref().map(|p| own(&p.keys.all));
+        let many = spec.keyframes.len() > MANY_KEYS;
+        // A box selects all it covers, seen or not.
+        let boxed = matches!(self.drag, Some(Drag::Marquee { .. }));
+        let collect = boxed || self.actor_keys;
+        let pointer = ui.input(|i| i.pointer.latest_pos());
+        let near = |c: Pos2| pointer.is_some_and(|p| (p - c).abs().max_elem() < 24.0);
+        let menus = many && egui::Popup::is_any_open(ui.ctx());
+        // Where the last one was drawn, not selected and selected.
+        let mut drawn = [None; 2];
+        let mut shown: Vec<(KeyRef, &Keyframe, Time, Pos2)> = Vec::new();
+        let audio = self
+            .bar_audio
+            .as_ref()
+            .filter(|a| a.layer == *path && attr == common::LEVELS);
+        let placement = match audio {
+            Some(a) if a.slip => [&timing, &a.timing],
+            Some(a) => [&a.timing; 2],
+            None => [&timing; 2],
+        };
+        let mark = MARK.get();
+        let visible = graph.expand(mark.clip);
+        let mut marks = glyphs::Marks::default();
+        let mut previous = None;
+        let mut keys = spec.keyframes.iter().enumerate().peekable();
+        while let Some((index, (t, k))) = keys.next() {
+            let prev = previous.replace(k);
+            let selected = selected_times.contains(t);
+            let mut ct = placement[usize::from(selected)].comp_time(*t);
+            if let (Some(plan), Some(moving)) = (&self.key_plan, &moving)
+                && moving.contains(t)
+            {
                 ct = plan.map(ct);
             }
             let c = pos2(axis.x(ct), cy);
-            if !graph.expand(6.0).contains(c) {
+            if !visible.contains(c) {
                 continue;
             }
-            if self.display.indices {
-                p.text(
-                    c,
-                    Align2::CENTER_CENTER,
-                    (index + 1).to_string(),
-                    theme::small(),
-                    if selected {
-                        color::ACCENT
-                    } else {
-                        color::KEYFRAME
-                    },
-                );
-            } else {
-                bae_ui_panels::key_lanes::glyph(&p, c, k, selected);
+            let shows = !many || apart(&mut drawn[usize::from(selected)], c.x);
+            if !shows && !boxed {
+                continue;
             }
+            let kr = KeyRef::new(path.clone(), attr, *t);
+            if collect {
+                let hit = Rect::from_center_size(c, mark.hit);
+                key_rects.push((hit, kr.clone()));
+            }
+            if shows {
+                let mut center = c;
+                let mut ink = key_ink(selected);
+                if let Some(motion) = &mut self.peer_motion {
+                    marks.tint = motion.key(&kr, index, shown.is_empty(), &mut center, &mut ink);
+                }
+                if self.display.indices {
+                    p.text(
+                        center,
+                        Align2::CENTER_CENTER,
+                        (index + 1).to_string(),
+                        theme::small(),
+                        ink,
+                    );
+                } else if mark.custom {
+                    paint_key_with_ink(&p, center, k, ink);
+                } else {
+                    marks.key(
+                        &p,
+                        center,
+                        k,
+                        selected,
+                        prev,
+                        keys.peek().map(|(_, (_, next))| *next),
+                    );
+                }
+                shown.push((kr, k, ct, c));
+            }
+        }
+        marks.paint(&p);
+        for (i, (kr, k, ct, c)) in shown.iter().enumerate() {
+            let (kr, ct, c, t) = (kr.clone(), *ct, *c, kr.time);
+            let selected = selected_times.contains(&t);
             #[cfg(test)]
             self.last_keys.push((kr.clone(), c));
-            let hit = Rect::from_center_size(c, vec2(11.0, 13.0));
-            key_rects.push((hit, kr.clone()));
+            // As close as they are, each answers for its own part of the row.
+            let mut hit = Rect::from_center_size(c, mark.hit);
+            if many {
+                let limit = mark.hit.x * 0.5;
+                let half = |other: Option<usize>| {
+                    let other = other.and_then(|i| shown.get(i));
+                    other.map_or(limit, |o| ((o.3.x - c.x).abs() / 2.0).min(limit))
+                };
+                hit.min.x = c.x - half(i.checked_sub(1));
+                hit.max.x = c.x + half(Some(i + 1));
+            }
+            let id = ui.id().with(("key", path.as_str(), attr, t.0));
+            // (Or whose menu is open: the pointer is in that.)
+            let menu = || menus && egui::Popup::is_id_open(ui.ctx(), id.with("popup"));
+            if many && !near(c) && !menu() {
+                continue;
+            }
             let sense = if locked {
                 Sense::hover()
             } else {
                 Sense::click_and_drag()
             };
-            let resp = ui
-                .interact(hit, ui.id().with(("key", path.as_str(), attr, t.0)), sense)
-                .labeled_toggle(
-                    egui::WidgetType::Button,
-                    &bae_ui::a11y::context(&[
-                        prop_name,
-                        tr("Keyframe"),
-                        &common::timecode(info, query::to_comp_time(stage, path, *t)),
-                    ]),
-                    selected,
-                );
+            let resp = ui.interact(hit, id, sense).labeled_toggle(
+                egui::WidgetType::Button,
+                &bae_ui::a11y::context(&[prop_name, tr("Keyframe"), &common::timecode(info, ct)]),
+                selected,
+            );
             if resp.clicked() {
                 let mods = ui.input(|i| i.modifiers);
                 if mods.command {
                     // Cmd/Ctrl-click converts the interpolation (AE-ANI-049).
-                    let keys = clicked_set(&selected_keys, &kr);
+                    let keys = clicked_set(&session.lock().selected_keys, &kr);
                     let edits = click_conversion(k, &keys, mods.alt);
                     cx.invoke_with("key.edit", json!({ "edits": edits }));
                 } else if mods.alt && !mods.shift {
@@ -255,16 +523,7 @@ impl TimelinePanel {
                         ));
                     }
                 } else {
-                    let mut s = session.lock();
-                    if mods.shift {
-                        if let Some(i) = s.selected_keys.iter().position(|x| *x == kr) {
-                            s.selected_keys.remove(i);
-                        } else {
-                            s.selected_keys.push(kr.clone());
-                        }
-                    } else {
-                        s.selected_keys = vec![kr.clone()];
-                    }
+                    select_key(&mut session.lock(), layer, kr.clone(), mods.shift);
                 }
             }
             // AE: double-click a keyframe to type its value (whatever the
@@ -275,6 +534,8 @@ impl TimelinePanel {
                     .filter(|_| plain && query::is_layer(stage, path) && !locked);
                 if attr == "audio:levels" && plain {
                     cx.open_panel("audio");
+                } else if attr == "time_remap" && plain && !locked {
+                    session.lock().key_dialog = KeyDialog::remap(stage, &kr);
                 } else if let Some(kind) = kind {
                     crate::dialogs::transform_value(
                         cx,
@@ -288,33 +549,69 @@ impl TimelinePanel {
                     session.lock().set_time(info, ct);
                 }
             }
-            // The drag starts where the button went down (egui reports it a few
-            // points later), so the keyframes stay under the pointer.
+            if !locked
+                && resp.is_pointer_button_down_on()
+                && ui.input(|i| i.pointer.primary_pressed())
+            {
+                self.pressed_key = Some((id, kr.clone(), stage.revision()));
+            }
+            // Press and motion may also arrive together, without a preceding frame.
             if resp.drag_started_by(egui::PointerButton::Primary)
+                && self.drag.is_none()
                 && let Some(pos) = ui
                     .input(|i| i.pointer.press_origin())
                     .or(resp.interact_pointer_pos())
             {
-                // AE decides at mouse-down: Alt pressed later still moves.
-                let alt = self.press_mods.alt;
-                let mut s = session.lock();
-                if !s.selected_keys.contains(&kr) {
-                    s.selected_keys = vec![kr.clone()];
-                }
-                self.drag = Some(Drag::Keys {
-                    origin: pos.x,
-                    keys: s.selected_keys.clone(),
-                    grabbed: kr.clone(),
-                    scale: alt,
-                });
+                self.begin_keys(ui, session, layer, kr.clone(), pos);
             }
             crate::common::context_menu(&resp, &mut |ui| {
                 if !session.lock().selected_keys.contains(&kr) {
-                    session.lock().selected_keys = vec![kr.clone()];
+                    select_key(&mut session.lock(), layer, kr.clone(), false);
                 }
                 menus::key_menu(ui, cx, session, &kr);
             });
         }
+    }
+
+    pub(super) fn start_key_drag(&mut self, ui: &Ui, stage: &Stage, session: &SharedSession) {
+        if self.pressed_key.is_none() {
+            return;
+        }
+        if ui.input(|i| !i.pointer.primary_down() || i.pointer.primary_pressed()) {
+            self.pressed_key = None;
+        } else if let Some(started) = ui.ctx().drag_started_id()
+            && let Some((id, key, revision)) = self.pressed_key.take()
+            && id == started
+            && revision == stage.revision()
+            && self.drag.is_none()
+            && let Some(origin) = ui.input(|i| i.pointer.press_origin())
+            && let Some(layer) = query::owning_layer(stage, &key.path)
+        {
+            self.begin_keys(ui, session, &layer, key, origin);
+        }
+    }
+
+    fn begin_keys(
+        &mut self,
+        ui: &Ui,
+        session: &SharedSession,
+        layer: &PrimPath,
+        grabbed: KeyRef,
+        origin: Pos2,
+    ) {
+        let mut s = session.lock();
+        if !s.selected_keys.contains(&grabbed) {
+            select_key(&mut s, layer, grabbed.clone(), false);
+        }
+        crate::drag_feedback::keys(ui, grabbed.clone(), origin, s.selected_keys.len());
+        // AE decides at mouse-down: Alt pressed later still moves.
+        self.drag = Some(Drag::Keys {
+            origin: origin.x,
+            keys: Arc::new(KeySelection::new(s.selected_keys.clone())),
+            grabbed,
+            scale: self.press_mods.alt,
+        });
+        self.pressed_key = None;
     }
 
     /// Where the keyframe drag puts the keyframes with the pointer at `pointer_x`
@@ -345,10 +642,16 @@ impl TimelinePanel {
         let g0 = query::to_comp_time(stage, &grabbed.path, grabbed.time);
         let x = pointer_x.unwrap_or(*origin);
         let raw = Time((f64::from(x - origin) * axis.per_point()) as i64);
-        let mut delta = Time((raw.0 as f64 / frame.0 as f64).round() as i64 * frame.0);
+        // A preset can leave a key between frames. Snap its destination, not
+        // the distance travelled. Leave clicks and vertical drags untouched.
+        let mut delta = if raw == Time::ZERO {
+            Time::ZERO
+        } else {
+            crate::graph::round_frame(info, g0 + raw) - g0
+        };
         let mut snap_x = None;
-        if shift {
-            let dragged: HashSet<&KeyRef> = keys.iter().collect();
+        if shift && raw != Time::ZERO {
+            let dragged: HashSet<&KeyRef> = keys.all.iter().collect();
             let mut targets = vec![
                 now,
                 Time::ZERO,
@@ -370,8 +673,9 @@ impl TimelinePanel {
             }
         }
         let mut factor = None;
-        if *scale {
+        if *scale && raw != Time::ZERO {
             let times: Vec<Time> = keys
+                .all
                 .iter()
                 .map(|k| query::to_comp_time(stage, &k.path, k.time))
                 .collect();
@@ -398,8 +702,8 @@ impl TimelinePanel {
         })
     }
 
-    /// Release of a keyframe drag: one `key.move` (or one `key.edit` for Alt
-    /// scaling), and the selection follows the keyframes.
+    /// Use one move for a shared offset, or one edit for scaling and mixed
+    /// stretches. The selection follows the keys in either case.
     pub(super) fn commit_key_drag(
         &self,
         cx: &mut PanelContext<'_>,
@@ -407,12 +711,22 @@ impl TimelinePanel {
         plan: &KeyPlan,
     ) {
         let stage = cx.stage;
-        let Some(first) = plan.keys.first() else {
+        let Some(first) = plan.keys.all.first() else {
             return;
         };
-        let moved: Vec<KeyRef> = if plan.scale.is_some() {
+        if plan.delta == Time::ZERO {
+            return;
+        }
+        let kd = plan.key_time(stage, first) - first.time;
+        // A shared comp offset need not be a shared layer-time offset.
+        let moved: Vec<KeyRef> = if plan.scale.is_some()
+            || plan.keys.groups.iter().skip(1).any(|g| {
+                let k = &plan.keys.all[g[0]];
+                plan.key_time(stage, k) - k.time != kd
+            }) {
             let edits: Vec<KeyEdit> = plan
                 .keys
+                .all
                 .iter()
                 .filter_map(|k| {
                     let nt = plan.key_time(stage, k);
@@ -428,20 +742,17 @@ impl TimelinePanel {
             }
             cx.invoke_with("key.edit", json!({ "edits": edits }));
             plan.keys
+                .all
                 .iter()
                 .map(|k| KeyRef::new(k.path.clone(), k.attr.clone(), plan.key_time(stage, k)))
                 .collect()
         } else {
-            if plan.delta == Time::ZERO {
-                return;
-            }
-            // Keyframe time offset (stretch-aware) from the first key.
-            let kd = plan.key_time(stage, first) - first.time;
             if kd == Time::ZERO {
                 return;
             }
-            cx.invoke_with("key.move", json!({"keys": plan.keys, "delta": kd}));
+            cx.invoke_with("key.move", json!({"keys": plan.keys.all, "delta": kd}));
             plan.keys
+                .all
                 .iter()
                 .map(|k| KeyRef::new(k.path.clone(), k.attr.clone(), k.time + kd))
                 .collect()

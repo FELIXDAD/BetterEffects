@@ -91,6 +91,8 @@ pub enum NotWritten {
 /// ([`Transport::notes`], [`crate::Connection::link_notes`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LinkNotes {
+    /// Concurrent records still absent at the last Hello, by log owner.
+    pub missing_logs: Vec<(DocKey, crate::ClientId, bae_model::loro::VersionVector)>,
     /// The most recent problem the transport skipped and went on (an
     /// unreadable file, a network hiccup, a log it may not write). Kept until
     /// another one replaces it, so it may be about something that has passed:
@@ -152,7 +154,8 @@ pub struct FileNotes {
 
 impl LinkNotes {
     pub fn is_empty(&self) -> bool {
-        self.last_error.is_none()
+        self.missing_logs.is_empty()
+            && self.last_error.is_none()
             && self.not_written.is_empty()
             && self.not_compacted.is_empty()
             && self.unread.is_empty()
@@ -187,6 +190,15 @@ pub trait Transport {
     }
     /// The next received message, or `None` if nothing is waiting.
     fn recv(&mut self) -> Result<Option<Message>, SyncError>;
+
+    /// As recv, with optional work done on the link thread. The original
+    /// stays available in case our document changed in the meantime.
+    fn recv_prepared(
+        &mut self,
+        _work: &mut Option<crate::SnapshotWork>,
+    ) -> Result<Option<Message>, SyncError> {
+        self.recv()
+    }
     /// Finish delivering what was sent, then close the link: the place to see
     /// whether the last messages arrived when `send` only queues them (as in
     /// [`crate::ThreadedTransport`], whose thread writes them later, or a hub
@@ -235,6 +247,11 @@ pub trait Transport {
     /// limit.
     fn max_message_size(&self) -> Option<usize> {
         None
+    }
+    /// Maximum encoded Updates size. A folder limits records, but still
+    /// accepts a larger snapshot for its I/O thread to rewrite as records.
+    fn max_update_size(&self) -> Option<usize> {
+        self.max_message_size()
     }
     /// The documents the session on this link still holds: its
     /// [`crate::DocSet`]'s keys. [`crate::Connection::close`] passes them
@@ -296,6 +313,12 @@ impl<T: Transport + ?Sized> Transport for Box<T> {
     fn recv(&mut self) -> Result<Option<Message>, SyncError> {
         (**self).recv()
     }
+    fn recv_prepared(
+        &mut self,
+        work: &mut Option<crate::SnapshotWork>,
+    ) -> Result<Option<Message>, SyncError> {
+        (**self).recv_prepared(work)
+    }
     fn close(&mut self) -> Result<(), SyncError> {
         (**self).close()
     }
@@ -310,6 +333,9 @@ impl<T: Transport + ?Sized> Transport for Box<T> {
     }
     fn max_message_size(&self) -> Option<usize> {
         (**self).max_message_size()
+    }
+    fn max_update_size(&self) -> Option<usize> {
+        (**self).max_update_size()
     }
     fn set_held_docs(&mut self, docs: &BTreeSet<DocKey>) {
         (**self).set_held_docs(docs);

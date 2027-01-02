@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use bae_app::Registry;
-use bae_model::effect::param_attr;
+use bae_model::effect::{layer_stage_id, param_attr};
 use bae_model::{
     AuthorId, CommandError, EffectDef, Op, PrimPath, PrimType, Stage, SublayerId, Transaction,
     Value,
@@ -38,9 +38,11 @@ impl FormerIds {
             let names: Vec<_> = moved
                 .filter(|(old, _)| def.param(*old).is_none())
                 .flat_map(|(old, new)| {
+                    let stage = |id| param_attr(layer_stage_id(id));
                     [
                         [param_attr(old), param_attr(new)],
                         [slider_range_attr(old), slider_range_attr(new)],
+                        [stage(old), stage(new)],
                     ]
                 })
                 .collect();
@@ -65,7 +67,13 @@ impl FormerIds {
         view.as_ref()
             .filter(|v| v.is_a(&PrimType::EFFECT))
             .and_then(|v| v.value("match_name")?.as_str())
-            .and_then(|name| self.0.get(bae_model::effect::registered_name(name)))
+            .and_then(|name| {
+                let known = self.0.get(bae_model::effect::registered_name(name));
+                known.or_else(|| {
+                    let names = self.0.keys().map(String::as_str);
+                    self.0.get(bae_model::effect::whole_name(name, names)?)
+                })
+            })
             .map_or(&[], Vec::as_slice)
     }
 }

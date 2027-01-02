@@ -76,6 +76,27 @@ fn dragging_the_pale_source_bar_slip_edits() {
     assert_eq!(t.start_time, Time(-SEC));
     h.undo();
     assert_eq!(query::layer_timing(&h.stage, &pre).start_time, Time::ZERO);
+    // With others selected they slip, too, each as far as its source goes (AE 26.2.1); a solid
+    // has none.
+    let precomp = json!({"comp": comp, "kind": "pre_comp", "source": inner});
+    let [near, other] = [(SEC / 2, 9 * SEC), (3 * SEC, 6 * SEC)].map(|(from, to)| {
+        let made = path(&h.run("layer.create", precomp.clone())["path"]);
+        let span = json!({"layers": [made], "in_point": from, "out_point": to});
+        h.run("layer.trim", span);
+        made
+    });
+    let solid = h.layer.clone();
+    h.session().lock().selected_layers = vec![pre.clone(), near.clone(), other.clone(), solid];
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let y = bar_rect(&tl, &pre).center().y;
+    let (from, to) = (pos2(x_of(&tl, 7.0), y), pos2(x_of(&tl, 8.0), y));
+    let r = h.drag(&mut tl, from, to, Modifiers::NONE);
+    h.apply(&r);
+    let starts = |h: &H| [&pre, &near, &other].map(|l| query::layer_timing(&h.stage, l).start_time);
+    assert_eq!(starts(&h), [Time(SEC), Time(SEC / 2), Time(SEC)]);
+    h.undo();
+    assert_eq!(starts(&h), [Time::ZERO; 3]);
 }
 
 #[test]
@@ -161,7 +182,8 @@ fn time_remap_row_scrubs_and_the_bar_runs_past_the_source() {
     let trim_to_4s = |h: &mut H, tl: &mut TimelinePanel| {
         let b = bar_rect(tl, &pre);
         let edge = pos2(b.right() - 1.0, b.center().y);
-        let r = h.drag(tl, edge, pos2(x_of(tl, 4.0), edge.y), Modifiers::NONE);
+        let to = pos2(x_of(tl, 4.0), edge.y);
+        let r = h.drag(tl, edge, to, Modifiers::NONE);
         h.apply(&r);
         h.frame(tl, Vec::new(), Modifiers::NONE);
     };
@@ -597,8 +619,8 @@ fn a_paint_strokes_row_switches_mixes_and_drags() {
     assert!(!shown.contains(&"color".to_owned()), "{shown:?}");
 }
 
-/// The marker bin lies over the end of the comp, where the work area ends at first: that end
-/// is beside the bin then, and goes alone from there, too.
+/// The work area ends right after its last frame, at the end of the comp, too (AE 26.2.1): the
+/// marker bin is beside the time graph, not over that end, and the end goes alone from there.
 #[test]
 fn the_end_of_the_work_area_is_not_under_the_marker_bin() {
     let mut h = H::new();
@@ -615,6 +637,7 @@ fn the_end_of_the_work_area_is_not_under_the_marker_bin() {
         let second = x_of(&tl, 1.0) - x_of(&tl, 0.0);
         let (bar, bin) = (tl.last_work_area.unwrap(), tl.last_marker_bin.unwrap());
         assert!(bar.right() + 6.0 <= bin.left(), "{bar:?} {bin:?}");
+        assert_eq!(bar.right(), tl.last_axis.unwrap().x(duration));
         let from = pos2(bar.right() + off, bar.center().y);
         h.frame(&mut tl, vec![Event::PointerMoved(from)], Modifiers::NONE);
         h.frame(
@@ -635,5 +658,466 @@ fn the_end_of_the_work_area_is_not_under_the_marker_bin() {
         h.apply(&r);
         let wa = query::comp_info(&h.stage, &comp).unwrap().work_area;
         assert_eq!((wa.start, wa.end), (start, duration - Time(SEC)), "{off}");
+    }
+}
+
+/// An end of one of several selected layers dragged (AE 26.2.1, the same numbers): all of them
+/// are trimmed by as much, each as far as it goes, and one Undo takes it back. The end of a
+/// layer that is not selected is that layer's alone.
+#[test]
+fn an_end_of_one_selected_layer_trims_them_all() {
+    let mut h = H::new();
+    let comp = h.comp.clone();
+    let inner = h.run("comp.create", json!({"fps": 30, "duration": 5 * SEC}));
+    h.session().lock().open_comp(&comp);
+    let frame = SEC / 30;
+    let mut layer = |params: Json, span: Option<(i64, i64)>| {
+        let made = path(&h.run("layer.create", params)["path"]);
+        if let Some((from, to)) = span {
+            let span = json!({"layers": [made], "in_point": from * frame, "out_point": to * frame});
+            h.run("layer.trim", span);
+        }
+        made
+    };
+    let e = layer(
+        json!({"comp": comp, "kind": "pre_comp", "source": inner["path"]}),
+        None,
+    );
+    let solid = json!({"comp": comp, "kind": "solid"});
+    let [d, c, b, a] =
+        [(0, 300), (90, 210), (60, 180), (30, 120)].map(|s| layer(solid.clone(), Some(s)));
+    let all = [&a, &b, &c, &d, &e];
+    let spans = |h: &H| {
+        all.map(|l| {
+            let t = query::layer_timing(&h.stage, l);
+            (t.in_point.0 / frame, t.out_point.0 / frame)
+        })
+    };
+    let first = [(30, 120), (60, 180), (90, 210), (0, 300), (0, 150)];
+    assert_eq!(spans(&h), first);
+    // (What is selected, whose end, at which of its ends, by how many frames, what is then.)
+    let cases: [(&[&PrimPath], &PrimPath, bool, f32, _); 8] = [
+        (
+            &[&a, &b, &c],
+            &b,
+            true,
+            30.0,
+            [(30, 150), (60, 210), (90, 240), (0, 300), (0, 150)],
+        ),
+        (
+            &[&a, &b, &c],
+            &b,
+            true,
+            -30.0,
+            [(30, 90), (60, 150), (90, 180), (0, 300), (0, 150)],
+        ),
+        (
+            &[&a, &b, &c],
+            &b,
+            false,
+            -15.0,
+            [(15, 120), (45, 180), (75, 210), (0, 300), (0, 150)],
+        ),
+        (
+            &[&a, &b, &c],
+            &b,
+            false,
+            30.0,
+            [(60, 120), (90, 180), (120, 210), (0, 300), (0, 150)],
+        ),
+        // No further than a frame is left of each.
+        (
+            &[&a, &b, &c],
+            &b,
+            true,
+            -105.0,
+            [(30, 31), (60, 75), (90, 105), (0, 300), (0, 150)],
+        ),
+        (
+            &[&a, &b, &c],
+            &b,
+            false,
+            105.0,
+            [(119, 120), (165, 180), (195, 210), (0, 300), (0, 150)],
+        ),
+        // Nor than its source: a comp of five seconds.
+        (
+            &[&a, &b, &e],
+            &b,
+            true,
+            30.0,
+            [(30, 150), (60, 210), (90, 210), (0, 300), (0, 150)],
+        ),
+        // Not one of those selected.
+        (
+            &[&a, &b],
+            &d,
+            true,
+            -30.0,
+            [(30, 120), (60, 180), (90, 210), (0, 270), (0, 150)],
+        ),
+    ];
+    for (selected, caught, out, by, then) in cases {
+        let mut tl = h.bars();
+        h.session().lock().selected_layers = selected.iter().map(|l| (*l).clone()).collect();
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        let bar = bar_rect(&tl, caught);
+        let x = if out {
+            bar.right() - 1.0
+        } else {
+            bar.left() + 1.0
+        };
+        let from = pos2(x, bar.center().y);
+        let second = x_of(&tl, 1.0) - x_of(&tl, 0.0);
+        let to = from + vec2(by / 30.0 * second, 0.0);
+        let asked = h.drag(&mut tl, from, to, Modifiers::NONE);
+        h.apply(&asked);
+        assert_eq!(
+            spans(&h),
+            then,
+            "{} by {by}",
+            if out { "out" } else { "in" }
+        );
+        h.stage.undo(&h.author).unwrap();
+        assert_eq!(spans(&h), first, "one step");
+    }
+}
+
+/// AE 26.2.1: footage of 24 frames per second ends between two frames of a comp of 30. A
+/// dragged end that comes near it, with Shift or without, lands on a frame; so does that
+/// end itself when it is trimmed.
+#[test]
+fn a_dragged_end_lands_on_a_frame_beside_footage_that_ends_between_two() {
+    let mut h = H::new();
+    let other = path(
+        &h.run(
+            "comp.create",
+            json!({"width": 64, "height": 36, "fps": 24, "duration": Time::from_seconds(101.0 / 24.0)}),
+        )["path"],
+    );
+    let film = path(
+        &h.run(
+            "layer.create",
+            json!({"comp": h.comp, "kind": "pre_comp", "source": other}),
+        )["path"],
+    );
+    let layer = h.layer.clone();
+    h.run(
+        "layer.trim",
+        json!({"layers": [layer], "in_point": 0, "out_point": Time::from_seconds(3.0)}),
+    );
+    let out = |h: &H, l: &PrimPath| query::layer_timing(&h.stage, l).out_point.0 as f64;
+    let frame = (SEC / 30) as f64;
+    assert_eq!(out(&h, &film) / frame, 126.25);
+    let mut tl = h.bars();
+    let y = |tl: &TimelinePanel, l: &PrimPath| {
+        let bar = tl.last_bars.iter().find(|(p, _)| p == l).unwrap();
+        bar.1.center().y
+    };
+    let at = pos2(x_of(&tl, 3.0) - 1.0, y(&tl, &layer));
+    let near = pos2(x_of(&tl, 101.0 / 24.0) + 1.0, at.y);
+    let r = h.drag(&mut tl, at, near, Modifiers::SHIFT);
+    h.apply(&r);
+    assert_eq!(out(&h, &layer) / frame, 126.0);
+    // The film's own end, a second back.
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let at = pos2(x_of(&tl, 101.0 / 24.0) - 1.0, y(&tl, &film));
+    let to = at - vec2(x_of(&tl, 1.0) - x_of(&tl, 0.0), 0.0);
+    h.session().lock().selected_layers = vec![film.clone()];
+    let r = h.drag(&mut tl, at, to, Modifiers::NONE);
+    h.apply(&r);
+    assert_eq!(out(&h, &film) / frame, 96.0);
+}
+
+#[test]
+fn gaps_pan_behind_slips_the_trimmed_body_unless_alt_is_held() {
+    let mut h = H::new();
+    let comp = h.comp.clone();
+    let inner = path(&h.run("comp.create", json!({"width": 64, "height": 64, "fps": 30}))["path"]);
+    h.session().lock().open_comp(&comp);
+    let pre = path(
+        &h.run(
+            "layer.create",
+            json!({"comp": comp, "kind": "pre_comp", "source": inner}),
+        )["path"],
+    );
+    h.run(
+        "layer.trim",
+        json!({"layers": [pre], "in_point": 2 * SEC, "out_point": 5 * SEC}),
+    );
+    let tools = crate::tools::SharedTools::default();
+    tools.lock().set(crate::tools::Tool::PanBehind);
+    h.resources.insert(tools);
+    let mut tl = TimelinePanel::default();
+    h.session().lock().selected_layers = vec![pre.clone()];
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let b = bar_rect(&tl, &pre);
+
+    let from = pos2(x_of(&tl, 4.0), b.center().y);
+    let to = pos2(x_of(&tl, 3.0), b.center().y);
+    let r = h.drag(&mut tl, from, to, Modifiers::NONE);
+    assert_eq!(r.invocations[0].id, "layer.slip");
+    h.apply(&r);
+    let t = query::layer_timing(&h.stage, &pre);
+    assert_eq!((t.in_point, t.out_point), (Time(2 * SEC), Time(5 * SEC)));
+    assert_eq!(t.start_time, Time(-SEC));
+    h.undo();
+    assert_eq!(query::layer_timing(&h.stage, &pre).start_time, Time::ZERO);
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let r = h.drag(&mut tl, from, to, alt());
+    assert_eq!(r.invocations[0].id, "layer.shift_time");
+}
+
+#[test]
+fn time_navigator_only_shows_resize_arrows_on_the_caps() {
+    let mut h = H::new();
+    let mut tl = h.bars();
+    let nav = tl.last_navigator.unwrap();
+    for (pos, expected) in [
+        (nav.left_center(), egui::CursorIcon::ResizeHorizontal),
+        (nav.center(), egui::CursorIcon::Default),
+        (nav.right_center(), egui::CursorIcon::ResizeHorizontal),
+    ] {
+        h.frame(
+            &mut tl,
+            vec![egui::Event::PointerMoved(pos)],
+            Modifiers::NONE,
+        );
+        assert_eq!(h.cursor, expected, "{pos:?}");
+    }
+}
+
+#[test]
+fn live_update_tracks_bar_moves_and_both_trims_before_release() {
+    for live in [true, false] {
+        for edge in [0, -1, 1] {
+            let mut h = H::new();
+            let layer = h.layer.clone();
+            h.run(
+                "layer.trim",
+                json!({"layers":[layer],"in_point":2*SEC,"out_point":6*SEC}),
+            );
+            let mut tl = h.bars();
+            tl.display.live = live;
+            let b = bar_rect(&tl, &layer);
+            let mut start = b.center();
+            if edge < 0 {
+                start.x = b.left() + 1.;
+            }
+            if edge > 0 {
+                start.x = b.right() - 1.;
+            }
+            let delta = if edge > 0 { -4.0 } else { 2.0 };
+            let end = start + vec2(x_of(&tl, 5.0 + delta) - x_of(&tl, 5.), 0.);
+            let mods = Modifiers::NONE;
+            h.frame(&mut tl, vec![Event::PointerMoved(start)], mods);
+            h.frame(&mut tl, vec![button(start, true, mods)], mods);
+            for i in 1..=4 {
+                let r = h.frame(
+                    &mut tl,
+                    vec![Event::PointerMoved(start.lerp(end, i as f32 / 4.0))],
+                    mods,
+                );
+                assert!(r.invocations.is_empty());
+            }
+            let mut eval = bae_anim::Evaluator::new();
+            eval.set_overrides(h.session().lock().live_overrides(&h.stage));
+            let comp = eval
+                .evaluate_comp(&h.stage, &h.comp, Time(3 * SEC))
+                .unwrap();
+            assert_eq!(comp.layers[0].active, !live, "before release, edge {edge}");
+            let r = h.frame(&mut tl, vec![button(end, false, mods)], mods);
+            h.apply(&r);
+            let t = query::layer_timing(&h.stage, &layer);
+            assert!(t.in_point > Time(3 * SEC) || t.out_point < Time(3 * SEC));
+            h.undo();
+            let t = query::layer_timing(&h.stage, &layer);
+            assert_eq!((t.in_point, t.out_point), (Time(2 * SEC), Time(6 * SEC)));
+        }
+    }
+}
+
+#[test]
+fn live_update_slips_the_source_inside_fixed_in_and_out_points() {
+    for live in [true, false] {
+        let mut h = H::new();
+        let comp = h.comp.clone();
+        let inner =
+            path(&h.run("comp.create", json!({"width": 64, "height": 64, "fps": 30}))["path"]);
+        h.session().lock().open_comp(&comp);
+        let pre = path(
+            &h.run(
+                "layer.create",
+                json!({"comp": comp, "kind": "pre_comp", "source": inner}),
+            )["path"],
+        );
+        h.run(
+            "layer.trim",
+            json!({"layers": [pre], "in_point": 2 * SEC, "out_point": 5 * SEC}),
+        );
+        let mut tl = TimelinePanel::default();
+        tl.display.live = live;
+        h.session().lock().selected_layers = vec![pre.clone()];
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        let b = bar_rect(&tl, &pre);
+        // The source (0 .. 10 s) shows pale beyond the bar (2 .. 5 s): drag it 1 s left.
+        let from = pos2(x_of(&tl, 7.0), b.center().y);
+        let to = pos2(x_of(&tl, 6.0), b.center().y);
+        let mods = Modifiers::NONE;
+        h.frame(&mut tl, vec![Event::PointerMoved(from)], mods);
+        h.frame(&mut tl, vec![button(from, true, mods)], mods);
+        for i in 1..=4 {
+            h.frame(
+                &mut tl,
+                vec![Event::PointerMoved(from.lerp(to, i as f32 / 4.0))],
+                mods,
+            );
+        }
+        let mut eval = bae_anim::Evaluator::new();
+        eval.set_overrides(h.session().lock().live_overrides(&h.stage));
+        let frame = eval
+            .evaluate_comp(&h.stage, &h.comp, Time(3 * SEC))
+            .unwrap();
+        let layer = frame.layers.iter().find(|l| l.path == pre).unwrap();
+        assert_eq!(
+            layer.layer_time,
+            Time(if live { 4 * SEC } else { 3 * SEC }),
+            "slip before release"
+        );
+        assert_eq!(
+            (layer.timing.in_point, layer.timing.out_point),
+            (Time(2 * SEC), Time(5 * SEC))
+        );
+        let r = h.frame(&mut tl, vec![button(to, false, mods)], mods);
+        h.apply(&r);
+        assert_eq!(query::layer_timing(&h.stage, &pre).start_time, Time(-SEC));
+        h.undo();
+        assert_eq!(query::layer_timing(&h.stage, &pre).start_time, Time::ZERO);
+    }
+}
+
+#[test]
+fn skin_rows_and_bar_hits_change_together_and_restore() {
+    use bae_ui::{skin::Bar, theme};
+    crate::timeline::register(&mut bae_app::AppBuilder::new());
+    let mut h = H::new();
+    h.painted_text = Some(Vec::new());
+    h.run("layer.create", json!({"comp": h.comp, "kind": "solid"}));
+    let mut tl = h.bars();
+    let original = bar_rect(&tl, &h.layer);
+    let mut style = theme::skin_style();
+    style.timeline.row_height = 25.;
+    style.timeline.bar_radius = 2.;
+    style.timeline.bar = Bar::Outline;
+    theme::with_skin_style(style, || {
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        let b = bar_rect(&tl, &h.layer);
+        assert_eq!(b.top(), original.top() + 8. + 2.);
+        assert_eq!(b.height(), 20.);
+        assert!(h.painted_shapes.iter().any(|s| matches!(&s.shape,
+            egui::Shape::Rect(r) if r.rect == b && r.corner_radius.nw == 2 && r.stroke.width > 0.
+        )));
+        let from = pos2(x_of(&tl, 2.), b.bottom() - 2.);
+        let to = pos2(x_of(&tl, 3.), from.y);
+        let moved = h.drag(&mut tl, from, to, Modifiers::NONE);
+        assert_eq!(moved.invocations[0].id, "layer.shift_time");
+    });
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    assert_eq!(bar_rect(&tl, &h.layer), original);
+}
+
+#[test]
+fn short_bars_trim_both_ways_even_at_the_ends_of_the_comp() {
+    let frame = SEC / 30;
+    for frames in 1..=3 {
+        for start in [150, 0, 300 - frames] {
+            for out in [true, false] {
+                for outside in [false, true] {
+                    let mut h = H::new();
+                    h.width = 1000.;
+                    let layer = h.layer.clone();
+                    let (a, b) = (start * frame, (start + frames) * frame);
+                    h.run(
+                        "layer.trim",
+                        json!({"layers":[layer], "in_point":a,"out_point":b}),
+                    );
+                    let mut tl = h.bars();
+                    let bar = bar_rect(&tl, &layer);
+                    assert!(bar.width() > 0. && bar.width() < 10., "{bar:?}");
+                    let dx = if outside {
+                        bar.width() / 2. + 1.
+                    } else {
+                        bar.width() / 4.
+                    };
+                    let sign = if out { 1. } else { -1. };
+                    let from = bar.center() + vec2(dx * sign, 0.);
+                    h.frame(&mut tl, vec![Event::PointerMoved(from)], Modifiers::NONE);
+                    let cursor = h.cursor_image.as_ref().expect("trim bracket");
+                    assert_eq!(cursor.hotspot[0] * 2 < cursor.size[0], out);
+                    let r = h.drag(&mut tl, from, from + vec2(24. * sign, 0.), Modifiers::NONE);
+                    assert_eq!(r.invocations.len(), 1, "{bar:?} {from:?} out={out}");
+                    assert_eq!(r.invocations[0].id, "layer.trim");
+                    h.apply(&r);
+                    let t = query::layer_timing(&h.stage, &layer);
+                    if out {
+                        assert!(t.out_point.0 > b && t.in_point.0 == a);
+                    } else {
+                        assert!(t.in_point.0 < a && t.out_point.0 == b);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn feedback019_a_long_movie_can_be_moved_by_its_clipped_ends() {
+    use crate::project::{DropPlacement, ItemDrag};
+    let mut h = H::new();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("long.mov");
+    std::fs::write(&file, "movie").unwrap();
+    let movie = path(&h.run("item.import", json!({"files":[{"path":file,"attrs":{
+        "width": Value::Int(64), "height": Value::Int(36), "has_video": Value::Bool(true),
+        "duration": Value::Time(Time(30*SEC)), "frame_rate": Value::FrameRate(bae_model::FrameRate::FPS_30)
+    }}]}))["items"][0]);
+    let mut r = PanelRequests::default();
+    let id = PanelId::new("timeline");
+    let mut cx = PanelContext::new(&id, "timeline", &h.stage, &h.author, &h.resources, &mut r);
+    ItemDrag(vec![movie]).add_as_layer(
+        &mut cx,
+        &h.session(),
+        DropPlacement::Timeline {
+            index: 0,
+            start: Some(Time::ZERO),
+        },
+    );
+    h.apply(&r);
+    let movie = query::comp_layers(&h.stage, &h.comp)[0].clone();
+    assert_eq!(
+        query::layer_timing(&h.stage, &movie).out_point,
+        Time(30 * SEC)
+    );
+    let mut tl = TimelinePanel::default();
+    for (right, by, start) in [(true, -2., -2), (false, 1., -1)] {
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        let b = bar_rect(&tl, &movie);
+        let from = pos2(
+            if right { b.right() - 2. } else { b.left() + 2. },
+            b.center().y,
+        );
+        let to = from + vec2(x_of(&tl, by) - x_of(&tl, 0.), 0.);
+        let r = h.drag(&mut tl, from, to, Modifiers::NONE);
+        assert_eq!(r.invocations[0].id, "layer.shift_time");
+        h.apply(&r);
+        let t = query::layer_timing(&h.stage, &movie);
+        assert_eq!(
+            (t.in_point, t.out_point),
+            (Time(start * SEC), Time((start + 30) * SEC))
+        );
     }
 }

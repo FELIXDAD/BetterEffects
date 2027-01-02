@@ -38,12 +38,18 @@ use menu::{EFFECT_CATEGORIES, MAC_APP_MENU, MENUS};
 #[cfg(test)]
 use zh::MENU_ZH;
 
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
 pub mod script;
 mod types;
 pub use types::*;
 
 /// The Composition Mini-Flowchart follows the pointer, whatever panel has focus.
 pub const MINI_FLOW: &str = "motion.comp.composition_mini_flowchart";
+
+/// Edit ▸ Quick Apply… finds effects, presets and commands by typing (AE 26.2).
+pub const QUICK_APPLY: &str = "motion.edit.quick_apply";
 
 /// The top-level menus in AE's order: `(English title, entries)`.
 pub fn menus() -> &'static [(&'static str, &'static [Node])] {
@@ -71,6 +77,23 @@ pub fn menu_zh() -> &'static [(&'static str, &'static str)] {
 /// ones no effect module implements).
 pub fn ae_effects() -> &'static [AeEffect] {
     blob::tables().effects
+}
+
+/// The one of [`ae_effects`] with this matchName.
+pub fn ae_effect(match_name: &str) -> Option<&'static AeEffect> {
+    static BY_NAME: LazyLock<HashMap<&'static str, &'static AeEffect>> =
+        LazyLock::new(|| ae_effects().iter().map(|e| (e.match_name, e)).collect());
+    BY_NAME.get(match_name).copied()
+}
+
+/// What puts installed effects in After Effects' order, which is that of their files: plug-ins
+/// that go through them list them so. Those After Effects does not come with are before Adobe's
+/// own, by their match names.
+pub fn installed_order(match_name: &str) -> (u16, &str) {
+    /// The place no effect of After Effects has.
+    const OTHERS: u16 = 76;
+    let place = ae_effect(match_name).map(|e| e.place);
+    (place.unwrap_or(OTHERS), match_name)
 }
 
 /// Every AE default-shortcut command (`docs/reference/ae/shortcuts.json`) plus
@@ -120,6 +143,10 @@ impl Key {
         if self.action == MINI_FLOW {
             return None;
         }
+        // ClearMask needs the viewer's vertex selection.
+        if self.context == "CCompCmd" && self.command == "ClearMask" {
+            return Some("composition");
+        }
         context_scope(self.context)
     }
 }
@@ -158,10 +185,18 @@ pub fn mac_title(title: &str) -> &str {
 
 /// The English title shown on the platform BAE runs on.
 pub fn shown_title(title: &str) -> &str {
-    if cfg!(target_os = "macos") {
-        mac_title(title)
-    } else {
-        title
+    // Until somebody has opened such copies in the After Effects they are for.
+    match title {
+        "Save a Copy As 25.x..." => return "Save a Copy As 25.x... (Test)",
+        "Save a Copy As 24.x..." => return "Save a Copy As 24.x... (Test)",
+        "Save a Copy As 23.x..." => return "Save a Copy As 23.x... (Test)",
+        _ => {}
+    }
+    match title {
+        // (No system but the two has one name for what shows files.)
+        "Reveal in Explorer" if !cfg!(any(target_os = "macos", windows)) => "Show in Folder",
+        title if cfg!(target_os = "macos") => mac_title(title),
+        title => title,
     }
 }
 

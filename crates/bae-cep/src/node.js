@@ -4,7 +4,8 @@
 // (plain JavaScript) and BAE's stand-ins for Node's built-in modules; the
 // page has AE's `module`, `process`, `Buffer`, `global`, `cep_node`,
 // `__dirname` (the extension folder) and `__filename`. File, digest and
-// environment calls are synchronous requests to BAE.
+// environment calls are synchronous requests to BAE. node_more.js goes on where
+// this file ends.
 (function (BAE) {
   "use strict";
 
@@ -24,8 +25,17 @@
 
   var windows = BAE.platform === "win32";
   var sep = windows ? "\\" : "/";
+  // process.cwd().
+  var folder = BAE.cwd;
 
   // ---- buffer ----
+
+  // Node's byte-to-text conversions keep an initial U+FEFF. Only the module
+  // loader strips it. A streaming decoder needs its own partial character.
+  function utf8Decoder() {
+    return new TextDecoder("utf-8", { ignoreBOM: true });
+  }
+  var bufferDecoder;
 
   function encodingName(encoding) {
     switch (String(encoding || "utf8").toLowerCase()) {
@@ -108,18 +118,22 @@
     }
   }
 
-  class Buffer extends Uint8Array {
+  // Old packages make one without `new`, or with it from a text.
+  function Buffer(value, encodingOrOffset, length) {
+    return typeof value === "number" ? Buffer.alloc(value) : Buffer.from(value, encodingOrOffset, length);
+  }
+  class FastBuffer extends Uint8Array {
     static from(value, encodingOrOffset, length) {
       if (typeof value === "string") {
         var bytes = bytesOfString(value, encodingOrOffset);
-        return new Buffer(bytes.buffer, bytes.byteOffset, bytes.length);
+        return new FastBuffer(bytes.buffer, bytes.byteOffset, bytes.length);
       }
       if (value instanceof ArrayBuffer) {
         var offset = encodingOrOffset || 0;
-        return new Buffer(value, offset, length === undefined ? value.byteLength - offset : length);
+        return new FastBuffer(value, offset, length === undefined ? value.byteLength - offset : length);
       }
       if (value instanceof Uint8Array) {
-        var copy = new Buffer(value.length);
+        var copy = new FastBuffer(value.length);
         copy.set(value);
         return copy;
       }
@@ -127,7 +141,7 @@
         return Buffer.from(value.data);
       }
       if (value && typeof value.length === "number") {
-        var out = new Buffer(value.length);
+        var out = new FastBuffer(value.length);
         for (var i = 0; i < value.length; i++) {
           out[i] = value[i] & 0xff;
         }
@@ -138,17 +152,17 @@
       );
     }
     static alloc(size, fill, encoding) {
-      var buffer = new Buffer(size);
+      var buffer = new FastBuffer(size);
       if (fill !== undefined && fill !== 0) {
         buffer.fill(fill, 0, size, encoding);
       }
       return buffer;
     }
     static allocUnsafe(size) {
-      return new Buffer(size);
+      return new FastBuffer(size);
     }
     static allocUnsafeSlow(size) {
-      return new Buffer(size);
+      return new FastBuffer(size);
     }
     static isBuffer(value) {
       return value instanceof Buffer;
@@ -186,7 +200,8 @@
       var bytes = this.subarray(start || 0, end === undefined ? this.length : end);
       switch (encodingName(encoding)) {
         case "utf8":
-          return new TextDecoder("utf-8").decode(bytes);
+          if (!bufferDecoder) bufferDecoder = utf8Decoder();
+          return bufferDecoder.decode(bytes);
         case "hex":
           return Array.prototype.map
             .call(bytes, function (b) {
@@ -290,6 +305,14 @@
       return this.indexOf(value, byteOffset, encoding) !== -1;
     }
   }
+  Object.setPrototypeOf(Buffer, Uint8Array);
+  Buffer.prototype = FastBuffer.prototype;
+  Buffer.prototype.constructor = Buffer;
+  for (const name of Object.getOwnPropertyNames(FastBuffer)) {
+    if (!(name in Function.prototype) && name !== "prototype") Buffer[name] = FastBuffer[name];
+  }
+  // What slices are made with.
+  Object.defineProperty(Buffer, Symbol.species, { get: () => FastBuffer });
   Buffer.poolSize = 8192;
   [
     ["UInt8", "Uint8", 1],
@@ -343,11 +366,13 @@
   }
   EventEmitter.prototype.addListener = EventEmitter.prototype.on = function (type, listener) {
     var events = listenersOf(this);
+    if (events.newListener) this.emit("newListener", type, listener.listener || listener);
     (events[type] = events[type] || []).push(listener);
     return this;
   };
   EventEmitter.prototype.prependListener = function (type, listener) {
     var events = listenersOf(this);
+    if (events.newListener) this.emit("newListener", type, listener.listener || listener);
     (events[type] = events[type] || []).unshift(listener);
     return this;
   };
@@ -371,6 +396,7 @@
       for (var i = list.length - 1; i >= 0; i--) {
         if (list[i] === listener || list[i].listener === listener) {
           list.splice(i, 1);
+          if (listenersOf(this).removeListener) this.emit("removeListener", type, listener);
           break;
         }
       }
@@ -440,75 +466,149 @@
   // ---- util ----
 
   var inspectCustom = Symbol.for("nodejs.util.inspect.custom");
-  function inspect(value, options, depth, seen) {
-    depth = depth === undefined ? (options && options.depth !== undefined ? options.depth : 2) : depth;
-    seen = seen || [];
-    if (value && typeof value[inspectCustom] === "function") {
-      return String(value[inspectCustom](depth, options || {}));
+  // Values as Node writes them out. (Long lists of numbers it also puts in columns.)
+  function inspect(value, options) {
+    var o = Object.assign({ depth: 2, breakLength: 128, maxArrayLength: 100 }, options && typeof options === "object" ? options : {});
+    // (The call of old: value, showHidden, depth.)
+    if (arguments[2] !== undefined) o.depth = arguments[2];
+    if (o.depth === null) o.depth = Infinity;
+    if (o.maxArrayLength === null) o.maxArrayLength = Infinity;
+    // The objects this one is in; those that are in themselves; the level written last.
+    var seen = [], circles = new Map(), current = 0;
+    function quoted(text) {
+      var mark = !text.includes("'") ? "'" : !text.includes('"') ? '"' : !/[\x60]|\$\{/.test(text) ? "\x60" : "'";
+      return mark + text.replace(/[\x00-\x1f\x7f-\x9f\\]/g, function (c) {
+        return { "\n": "\\n", "\t": "\\t", "\b": "\\b", "\f": "\\f", "\r": "\\r", "\\": "\\\\" }[c] || "\\x" + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0");
+      }).replace(mark === "'" ? /'/g : /(?!)/g, "\\'") + mark;
     }
-    switch (typeof value) {
-      case "string":
-        return seen.length ? "'" + value.replace(/'/g, "\\'") + "'" : value;
-      case "function":
-        return "[Function: " + (value.name || "(anonymous)") + "]";
-      case "symbol":
-      case "bigint":
-      case "number":
-      case "boolean":
-      case "undefined":
-        return String(value) + (typeof value === "bigint" ? "n" : "");
+    function kindOf(value) {
+      return Object.prototype.toString.call(value).slice(8, -1);
     }
-    if (value === null) {
-      return "null";
+    function nameOf(value) {
+      for (var o = value; o; o = Object.getPrototypeOf(o)) {
+        var own = Object.getOwnPropertyDescriptor(o, "constructor");
+        if (own && typeof own.value === "function" && own.value.name) return own.value.name;
+      }
+      return null;
     }
-    if (value instanceof Error) {
-      return value.stack || String(value);
+    function ofFunction(value) {
+      var code = Function.prototype.toString.call(value), above = Object.getPrototypeOf(value);
+      if (/^class\b/.test(code)) return "[class " + (value.name || "(anonymous)") + (above && above.name ? " extends " + above.name : "") + "]";
+      return "[" + kindOf(value) + (value.name ? ": " + value.name : " (anonymous)") + "]";
     }
-    if (value instanceof Date) {
-      return value.toISOString();
+    function ofError(value) {
+      var head = String(value), stack = value.stack;
+      if (!stack) return "[" + head + "]";
+      // WebKit's has the calls only.
+      return stack.includes(value.message) && /^\S*(Error|Exception)/.test(stack) ? stack : head + "\n" + stack.trimEnd().replace(/^/gm, "    at ");
     }
-    if (value instanceof RegExp) {
-      return String(value);
+    function property(value, key, level, indent) {
+      var own = Object.getOwnPropertyDescriptor(value, key) || {};
+      var name = typeof key === "symbol" ? "[" + String(key) + "]" : /^[a-zA-Z_][a-zA-Z_0-9]*$/.test(key) ? key : quoted(key);
+      return name + ": " + (own.get ? (own.set ? "[Getter/Setter]" : "[Getter]") : own.set ? "[Setter]" : written(value[key], level + 1, indent + 2));
     }
-    if (seen.indexOf(value) !== -1) {
-      return "[Circular]";
+    function written(value, level, indent) {
+      if (typeof value === "string") {
+        return value.length > 16 && value.length > o.breakLength - indent - 4
+          ? value.split(/(?<=\n)/).map(quoted).join(" +\n" + " ".repeat(indent + 2)) : quoted(value);
+      }
+      if (typeof value === "bigint") return value + "n";
+      if (Object.is(value, -0)) return "-0";
+      if (value === null || (typeof value !== "object" && typeof value !== "function")) return String(value);
+      if (typeof value[inspectCustom] === "function" && value[inspectCustom] !== inspect) {
+        var own = value[inspectCustom](o.depth - level, Object.assign({}, o, { depth: o.depth - level }), inspect);
+        if (own !== value) return typeof own === "string" ? own.replace(/\n/g, "\n" + " ".repeat(indent)) : written(own, level, indent);
+      }
+      if (seen.includes(value)) {
+        if (!circles.has(value)) circles.set(value, circles.size + 1);
+        return "[Circular *" + circles.get(value) + "]";
+      }
+      if (Buffer.isBuffer(value)) return value[inspectCustom] ? "" : ofBytes(value, "Buffer ");
+      var kind = kindOf(value), name = nameOf(value), list = Array.isArray(value) || (ArrayBuffer.isView(value) && kind !== "DataView");
+      var keys = Object.keys(value).filter(function (key) { return !list || !/^\d+$/.test(key); });
+      keys = keys.concat(Object.getOwnPropertySymbols(value).filter(function (key) { return Object.prototype.propertyIsEnumerable.call(value, key); }));
+      var sized = kind === "Map" || kind === "Set" ? "(" + value.size + ")" : list && (kind !== "Array" || name !== "Array") ? "(" + value.length + ")" : "";
+      var called = name === null ? "[" + kind + sized + ": null prototype]" : name, tag = value[Symbol.toStringTag];
+      var open = called + (name === null ? "" : sized);
+      if (typeof tag === "string" && tag && tag !== name) (called += " [" + tag + "]"), (open += " [" + tag + "]");
+      var base = "", close = list ? "]" : "}", items = null;
+      open = open === "Object" || open === "Array" ? "" : open + " ";
+      open += list ? "[" : "{";
+      if (list) {
+        items = function () {
+          var out = [], shown = Math.min(value.length, o.maxArrayLength);
+          for (var i = 0, holes = 0; i < shown; i++) {
+            if (i in value) out.push(written(value[i], level + 1, indent + 2));
+            else {
+              holes++;
+              if (i + 1 < shown && !(i + 1 in value)) continue;
+              out.push("<" + holes + " empty item" + (holes > 1 ? "s" : "") + ">");
+              holes = 0;
+            }
+          }
+          return out.concat(more(value.length - shown));
+        };
+        if (!value.length && !keys.length) return open + "]";
+      } else if (kind === "Map" || kind === "Set") {
+        items = function () {
+          var out = [];
+          value.forEach(function (one, key) {
+            if (out.length < o.maxArrayLength) out.push((kind === "Map" ? written(key, level + 1, indent + 2) + " => " : "") + written(one, level + 1, indent + 2));
+          });
+          return out.concat(more(value.size - out.length));
+        };
+        if (!value.size && !keys.length) return open + "}";
+      } else if (kind === "ArrayBuffer" || kind === "SharedArrayBuffer") {
+        items = function () { return ["[Uint8Contents]: " + ofBytes(new Uint8Array(value), ""), "byteLength: " + value.byteLength]; };
+      } else if (typeof value === "function") base = ofFunction(value);
+      else if (kind === "RegExp") base = String(value);
+      else if (kind === "Date") base = isNaN(value) ? "Invalid Date" : value.toISOString();
+      else if (kind === "Error" || value instanceof Error) {
+        base = ofError(value);
+        keys = keys.filter(function (key) { return !["name", "message", "stack"].includes(key) || !base.includes(value[key]); });
+      } else if (/^(String|Number|Boolean|BigInt|Symbol)$/.test(kind) && typeof value.valueOf() !== "object") {
+        base = "[" + kind + ": " + written(value.valueOf(), level + 1, indent) + "]";
+        if (kind === "String") keys = keys.filter(function (key) { return !/^\d+$/.test(key); });
+      } else if (!keys.length) return open + "}";
+      if (base) {
+        if (!keys.length) return base.replace(/\n/g, "\n" + " ".repeat(indent));
+        open = "{";
+      }
+      if (level > o.depth) return list && called === "Array" ? "[Array]" : "[" + called + "]";
+      seen.push(value);
+      current = level;
+      var parts = (items ? items() : []).concat(keys.map(function (key) { return property(value, key, level, indent); }));
+      seen.pop();
+      if (circles.has(value)) {
+        var mark = "<ref *" + circles.get(value) + ">";
+        if (base) base = mark + " " + base; else open = mark + " " + open;
+      }
+      var before = (base && base + " ") + open;
+      // One line for the three innermost levels, where it fits.
+      var start = 2 * parts.length + indent + open.length + base.length + 10;
+      var length = parts.reduce(function (sum, part) { return sum + part.length; }, start);
+      if (current - level < 3 && length <= Math.min(o.breakLength, 80) && !parts.some(function (part) { return part.includes("\n"); }) && !base.includes("\n")) {
+        return before + " " + parts.join(", ") + " " + close;
+      }
+      var line = "\n" + " ".repeat(indent);
+      return before + line + "  " + parts.join("," + line + "  ") + line + close;
     }
-    if (depth < 0) {
-      return Array.isArray(value) ? "[Array]" : "[Object]";
+    function ofBytes(bytes, name) {
+      return "<" + name + Array.prototype.map.call(bytes.subarray(0, 50), function (b) { return (b < 16 ? "0" : "") + b.toString(16); }).join(" ") +
+        (bytes.length > 50 ? " ... " + (bytes.length - 50) + " more byte" + (bytes.length > 51 ? "s" : "") : "") + ">";
     }
-    var inner = seen.concat([value]);
-    var item = function (v) {
-      return inspect(v, options, depth - 1, inner.length ? inner : [value]);
-    };
-    if (Buffer.isBuffer(value)) {
-      return "<Buffer " + Array.prototype.map
-        .call(value.subarray(0, 50), function (b) {
-          return (b < 16 ? "0" : "") + b.toString(16);
-        })
-        .join(" ") + (value.length > 50 ? " ..." : "") + ">";
+    function more(count) {
+      return count > 0 ? ["... " + count + " more item" + (count > 1 ? "s" : "")] : [];
     }
-    if (Array.isArray(value)) {
-      return value.length ? "[ " + value.map(item).join(", ") + " ]" : "[]";
-    }
-    var keys = Object.keys(value);
-    if (!keys.length) {
-      return "{}";
-    }
-    return "{ " + keys
-      .map(function (k) {
-        return (/^[A-Za-z_$][\w$]*$/.test(k) ? k : "'" + k + "'") + ": " + item(value[k]);
-      })
-      .join(", ") + " }";
+    return written(value, 0, 0);
   }
   inspect.custom = inspectCustom;
 
   function format(f) {
     var args = Array.prototype.slice.call(arguments, 1);
-    var text;
-    if (typeof f !== "string") {
-      args.unshift(f);
-      text = "";
-    } else {
+    var text = f;
+    if (typeof f !== "string") text = arguments.length ? inspect(f) : "";
+    else if (args.length) {
       text = f.replace(/%([sdifjoOc%])/g, function (match, kind) {
         if (kind === "%") {
           return "%";
@@ -519,12 +619,16 @@
         var arg = args.shift();
         switch (kind) {
           case "s":
-            return typeof arg === "object" && arg !== null ? inspect(arg, { depth: 1 }) : String(arg);
+            if (typeof arg === "bigint" || Object.is(arg, -0)) return inspect(arg);
+            if (typeof arg !== "object" || arg === null) return String(arg);
+            // Its own words, where it has some.
+            return typeof arg.toString === "function" && !/\[native code\]/.test(Function.prototype.toString.call(arg.toString)) ? String(arg) : inspect(arg, { depth: 0 });
           case "d":
           case "i":
-            return typeof arg === "bigint" ? arg + "n" : String(kind === "i" ? parseInt(arg, 10) : Number(arg));
           case "f":
-            return String(parseFloat(arg));
+            if (typeof arg === "bigint" && kind !== "f") return arg + "n";
+            if (typeof arg === "symbol" || (typeof arg === "object" && kind !== "f")) return "NaN";
+            return inspect(kind === "i" ? parseInt(arg, 10) : kind === "f" ? parseFloat(arg) : Number(arg));
           case "j":
             try {
               return JSON.stringify(arg);
@@ -534,12 +638,12 @@
           case "c":
             return "";
           default:
-            return inspect(arg);
+            return inspect(arg, kind === "o" ? { depth: 4 } : {});
         }
       });
     }
     return args.reduce(function (out, arg) {
-      return out + (out ? " " : "") + (typeof arg === "string" ? arg : inspect(arg));
+      return out + " " + (typeof arg === "string" ? arg : inspect(arg));
     }, text);
   }
 
@@ -707,6 +811,7 @@
   }
 
   function Hash(name) {
+    Transform.call(this);
     this._name = name;
     this._parts = [];
   }
@@ -730,6 +835,7 @@
     if (k.length > block) {
       k = digestOf(name, k);
     }
+    Transform.call(this);
     this._name = name;
     this._inner = Buffer.alloc(block, 0x36);
     this._outer = Buffer.alloc(block, 0x5c);
@@ -805,8 +911,21 @@
 
   function fileURLToPath(url) {
     var u = typeof url === "string" ? new URL(url) : url;
+    // A CSP page is served under a private per-session URL. Only map
+    // bundle resources from that exact prefix, never general HTTP URLs.
     if (u.protocol !== "file:") {
-      throw Object.assign(new TypeError("Expected a file URL"), { code: "ERR_INVALID_URL_SCHEME" });
+      const prefix = BAE.hostOrigin + "/";
+      if (!BAE.hostOrigin || !u.href || !u.href.startsWith(prefix)) {
+        throw Object.assign(new TypeError("Expected a file URL"), { code: "ERR_INVALID_URL_SCHEME" });
+      }
+      const raw = u.href.slice(prefix.length).split(/[?#]/, 1)[0];
+      const relative = decodeURIComponent(raw);
+      if (/%2f/i.test(raw) || relative.includes("\0") || relative.startsWith("/") ||
+          (windows && /[\\:]/.test(relative)) || /(^|\/)\.{1,2}(\/|$)/.test(relative) ||
+          /^__(host|file|post|stored)(\/|$)/.test(relative)) {
+        throw Object.assign(new TypeError("Expected a bundle path"), { code: "ERR_INVALID_FILE_URL_PATH" });
+      }
+      return nodePath.join(BAE.extensionFolder, relative);
     }
     if (/%2f/i.test(u.pathname) || (windows && /%5c/i.test(u.pathname))) {
       throw Object.assign(new TypeError("Encoded path separator"), { code: "ERR_INVALID_FILE_URL_PATH" });
@@ -1054,14 +1173,24 @@
 
   function StringDecoder(encoding) {
     this.encoding = encodingName(encoding);
-    this._decoder = this.encoding === "utf8" ? new TextDecoder("utf-8") : null;
+    this._decoder = this.encoding === "utf8" ? utf8Decoder() : null;
+    this._rest = [];
   }
+  // The bytes that make whole characters: the others wait for what comes next.
   StringDecoder.prototype.write = function (buffer) {
-    return this._decoder ? this._decoder.decode(buffer, { stream: true }) : Buffer.from(buffer).toString(this.encoding);
+    if (this._decoder) return this._decoder.decode(buffer, { stream: true });
+    var unit = { base64: 3, base64url: 3, utf16le: 2 }[this.encoding] || 1;
+    var bytes = Buffer.concat([Buffer.from(this._rest), Buffer.from(buffer)]);
+    var whole = bytes.length - (bytes.length % unit);
+    this._rest = Array.from(bytes.subarray(whole));
+    return bytes.toString(this.encoding, 0, whole);
   };
   StringDecoder.prototype.end = function (buffer) {
     var text = buffer ? this.write(buffer) : "";
-    return this._decoder ? text + this._decoder.decode() : text;
+    if (this._decoder) return text + this._decoder.decode();
+    text += Buffer.from(this._rest).toString(this.encoding);
+    this._rest = [];
+    return text;
   };
 
   // ---- timers ----
@@ -1075,17 +1204,106 @@
     };
     window.clearImmediate = clearTimeout;
   }
+  // A page's timers are numbers, Node's are objects with `unref` and the like: what a page loads with
+  // `require` has those (`Module._compile`). Such an object is its number where one is asked for, so the
+  // page and its modules can stop each other's.
+  var pageTimers = {};
+  ["setTimeout", "clearTimeout", "setInterval", "setImmediate", "clearImmediate"].forEach(function (name) {
+    pageTimers[name] = window[name].bind(window);
+  });
+  function timerClass(name, set, clear) {
+    function Timer(callback, delay, args, repeats) {
+      if (typeof callback !== "function") {
+        var error = new TypeError("Callback must be a function. Received " + inspect(callback));
+        error.code = "ERR_INVALID_CALLBACK";
+        throw error;
+      }
+      delay = +delay;
+      this._idleTimeout = delay >= 1 && delay <= 0x7fffffff ? Math.trunc(delay) : 1;
+      this._repeat = repeats ? this._idleTimeout : null;
+      this._destroyed = false;
+      hidden(this, "_run", function () {
+        callback.apply(this, args);
+        if (!repeats && !this._again) this._destroyed = true;
+      }.bind(this));
+      hidden(this, "_holds", true);
+      this._start();
+    }
+    var methods = {
+      _start: function () {
+        hidden(this, "_again", true);
+        hidden(this, "_id", pageTimers[this._repeat === null ? set : "setInterval"](function () {
+          this._again = false;
+          this._run();
+        }.bind(this), this._idleTimeout));
+        this._destroyed = false;
+      },
+      _stop: function () {
+        pageTimers[clear](this._id);
+        this._destroyed = this._stopped = true;
+      },
+      // (Nothing here waits for its timers before it ends.)
+      ref: function () { this._holds = true; return this; },
+      unref: function () { this._holds = false; return this; },
+      hasRef: function () { return this._holds; },
+    };
+    if (set === "setTimeout") {
+      methods.refresh = function () {
+        if (this._stopped) return this;
+        pageTimers[clear](this._id);
+        this._start();
+        return this;
+      };
+      methods.close = function () { this._stop(); return this; };
+    }
+    Object.defineProperty(Timer, "name", { value: name });
+    Object.keys(methods).forEach(function (key) { hidden(Timer.prototype, key, methods[key]); });
+    hidden(Timer.prototype, "_stopped", false);
+    hidden(Timer.prototype, Symbol.toPrimitive, function () { return this._id; });
+    return Timer;
+  }
+  function hidden(object, name, value) {
+    Object.defineProperty(object, name, { value: value, writable: true, configurable: true });
+  }
+  var Timeout = timerClass("Timeout", "setTimeout", "clearTimeout");
+  var Immediate = timerClass("Immediate", "setImmediate", "clearImmediate");
+  function stopTimer(timer, clear) {
+    if (timer instanceof Timeout || timer instanceof Immediate) timer._stop();
+    else if (typeof timer === "number" || typeof timer === "string") pageTimers[clear](+timer);
+  }
   var nodeTimers = {
-    setTimeout: window.setTimeout.bind(window),
-    clearTimeout: window.clearTimeout.bind(window),
-    setInterval: window.setInterval.bind(window),
-    clearInterval: window.clearInterval.bind(window),
-    setImmediate: window.setImmediate,
-    clearImmediate: window.clearImmediate,
+    setTimeout: function setTimeout(callback, delay) {
+      return new Timeout(callback, delay, Array.prototype.slice.call(arguments, 2), false);
+    },
+    clearTimeout: function clearTimeout(timer) { stopTimer(timer, "clearTimeout"); },
+    setInterval: function setInterval(callback, delay) {
+      return new Timeout(callback, delay, Array.prototype.slice.call(arguments, 2), true);
+    },
+    clearInterval: function clearInterval(timer) { stopTimer(timer, "clearTimeout"); },
+    setImmediate: function setImmediate(callback) {
+      return new Immediate(callback, 1, Array.prototype.slice.call(arguments, 1), false);
+    },
+    clearImmediate: function clearImmediate(timer) { stopTimer(timer, "clearImmediate"); },
   };
+  // What a module finds under these names: Node's, or what the page has put in their place (a test's
+  // clock, a library that watches all timers).
+  var timerNames = Object.keys(nodeTimers), pageHad = timerNames.map(function (name) { return window[name]; });
+  var moduleTimers = timerNames.map(function (name, at) {
+    var own = nodeTimers[name];
+    return window[name] === undefined ? own : Object.defineProperty(function () {
+      return (window[name] === pageHad[at] ? own : window[name]).apply(window, arguments);
+    }, "name", { value: name });
+  });
 
   // ---- fs ----
 
+  // libuv's numbers, which differ between the two systems.
+  var errno = windows
+    ? { ENOENT: -4058, EACCES: -4092, EPERM: -4048, EEXIST: -4075, ENOTDIR: -4052, EISDIR: -4068, EINVAL: -4071,
+        ENOTEMPTY: -4051, EBUSY: -4082, EBADF: -4083, EROFS: -4043, EXDEV: -4037, ENOSPC: -4055, EIO: -4070,
+        EMFILE: -4066, ESRCH: -4040 }
+    : { ENOENT: -2, EACCES: -13, EPERM: -1, EEXIST: -17, ENOTDIR: -20, EISDIR: -21, EINVAL: -22, ENOTEMPTY: -66,
+        EBUSY: -16, EBADF: -9, EROFS: -30, EXDEV: -18, ENOSPC: -28, EIO: -5, EMFILE: -24, ESRCH: -3 };
   function nodeError(code, syscall, path) {
     var names = { 3: "ENOENT", 4: "EACCES", 6: "EACCES", 8: "EISDIR", 9: "ENOTDIR", 10: "EEXIST" };
     var name = typeof code === "string" ? code : names[code] || "EIO";
@@ -1098,7 +1316,7 @@
     }[name];
     var error = new Error(name + ": " + (says ? says + ", " : "") + syscall + (path === undefined ? "" : " '" + path + "'"));
     error.code = name;
-    error.errno = code;
+    error.errno = errno[name] === undefined ? code : errno[name];
     error.syscall = syscall;
     error.path = path;
     return error;
@@ -1119,7 +1337,9 @@
   // Paths may be file: URLs and buffers too.
   function pathText(path) {
     if (path instanceof URL) return fileURLToPath(path);
-    return ArrayBuffer.isView(path) ? Buffer.from(path).toString() : String(path);
+    var text = ArrayBuffer.isView(path) ? Buffer.from(path).toString() : String(path);
+    // (After process.chdir, which changes the folder of this page and not BAE's.)
+    return folder !== BAE.cwd && !nodePath.isAbsolute(text) ? nodePath.resolve(text) : text;
   }
 
   // What cep.fs has not ("files/<op>"): Node's rules and names for errors.
@@ -1132,6 +1352,7 @@
 
   function Stats(about) {
     Object.assign(this, about.unix || { dev: 0, ino: 0, nlink: 1, uid: 0, gid: 0, blksize: 4096, blocks: Math.ceil(about.size / 512) });
+    this.rdev = 0;
     this.mode = about.mode;
     this.size = about.size;
     for (const time of ["atime", "mtime", "ctime", "birthtime"]) {
@@ -1276,7 +1497,15 @@
   }
   nodeFs.realpathSync.native = nodeFs.realpathSync;
   // Keep the cursor and access rights on the native File for this page.
+  // What the page before left open in this panel, when it had no time to say so: where
+  // the system shows pages with Chromium one that goes may not ask anything.
+  var asked = {};
+  function fresh(kind) {
+    if (!asked[kind]) host(kind + "/reset", {});
+    asked[kind] = true;
+  }
   function descriptor(op, args) {
+    fresh("fd");
     var result = host("fd/" + op, args);
     if (result.err) throw nodeError(result.err, op, args.path);
     return result.data;
@@ -1305,7 +1534,7 @@
     if (![offset, length].every(n => Number.isSafeInteger(n) && n >= 0) || offset + length > buffer.byteLength) {
       throw Object.assign(new RangeError("Invalid offset or length"), { code: "ERR_OUT_OF_RANGE" });
     }
-    return { bytes: new Buffer(buffer.buffer, buffer.byteOffset + offset, length), position };
+    return { bytes: new FastBuffer(buffer.buffer, buffer.byteOffset + offset, length), position };
   }
   Object.assign(nodeFs, {
     openSync(path, flags, mode) {
@@ -1512,7 +1741,7 @@
       return collapse(device, absolute, tail, true);
     }
     function resolve(...args) {
-      let cwd = BAE.cwd;
+      let cwd = folder;
       if (!win && windows) cwd = cwd.replace(/\\/g, "/").replace(/^[a-z]:/i, "");
       let device = "", absolute = false, tail = "";
       for (let i = args.length - 1; i >= -1; --i) {
@@ -1619,84 +1848,6 @@
     },
   };
 
-  // ---- child_process ----
-
-  var shell = windows ? ["cmd", "/C"] : ["/bin/sh", "-c"];
-  function commandError(command, code, stderr) {
-    var error = new Error("Command failed: " + command + (stderr ? "\n" + stderr : ""));
-    error.code = code;
-    error.status = code;
-    error.stderr = stderr;
-    return error;
-  }
-  // A started program as Node shows it: stdout / stderr 'data', 'exit' and
-  // 'close'.
-  function started(args) {
-    var cep = window.cep;
-    var result = cep.process.createProcess.apply(null, args);
-    if (result.err !== 0) {
-      throw commandError(args.join(" "), result.err, "");
-    }
-    var pid = result.data;
-    var child = new EventEmitter();
-    child.pid = pid;
-    child.stdout = new EventEmitter();
-    child.stderr = new EventEmitter();
-    child.stdin = {
-      write: function (data) {
-        cep.process.stdin(pid, data);
-      },
-      end: function () {},
-    };
-    child.kill = function () {
-      cep.process.terminate(pid);
-    };
-    cep.process.stdout(pid, function (data) {
-      child.stdout.emit("data", data);
-    });
-    cep.process.stderr(pid, function (data) {
-      child.stderr.emit("data", data);
-    });
-    cep.process.onquit(pid, function (code) {
-      child.emit("exit", code);
-      child.emit("close", code);
-    });
-    return child;
-  }
-  var childProcess = {
-    spawn: function (command, args) {
-      return started([command].concat(args || []));
-    },
-    exec: function (command, options, callback) {
-      if (typeof options === "function") {
-        callback = options;
-      }
-      var child = started(shell.concat([String(command)]));
-      var out = "";
-      var err = "";
-      child.stdout.on("data", function (data) {
-        out += data;
-      });
-      child.stderr.on("data", function (data) {
-        err += data;
-      });
-      child.on("close", function (code) {
-        if (callback) {
-          callback(code ? commandError(command, code, err) : null, out, err);
-        }
-      });
-      return child;
-    },
-    execSync: function (command, options) {
-      var result = host("process/run", { command: String(command) });
-      if (result.err !== 0) {
-        throw commandError(command, result.data ? result.data.status : result.err, result.data ? result.data.stderr : "");
-      }
-      var stdout = result.data.stdout;
-      return optionsEncoding(options) ? stdout : Buffer.from(stdout);
-    },
-  };
-
   // ---- process ----
 
   var startedAt = performance.now();
@@ -1727,7 +1878,7 @@
     execArgv: [],
     exitCode: undefined,
     cwd: function () {
-      return BAE.cwd;
+      return folder;
     },
     nextTick: function (callback) {
       var args = Array.prototype.slice.call(arguments, 1);
@@ -1775,6 +1926,21 @@
   nodeProcess.hrtime.bigint = function () {
     return BigInt(Math.floor(performance.now() * 1e6));
   };
+  // On Windows `process.env.ComSpec` and `process.env.COMSPEC` are the same.
+  function anyCase(variables) {
+    const name = (all, asked) => {
+      if (typeof asked !== "string" || asked in all) return asked;
+      const upper = asked.toUpperCase();
+      return Object.keys(all).find(key => key.toUpperCase() === upper) || asked;
+    };
+    return new Proxy(variables, {
+      get: (all, asked) => all[name(all, asked)],
+      has: (all, asked) => name(all, asked) in all,
+      set(all, asked, value) { all[name(all, asked)] = String(value); return true; },
+      deleteProperty: (all, asked) => delete all[name(all, asked)],
+      getOwnPropertyDescriptor: (all, asked) => Object.getOwnPropertyDescriptor(all, name(all, asked)),
+    });
+  }
   // AE's pages see AE's environment; BAE's see BAE's (read when first used).
   Object.defineProperty(nodeProcess, "env", {
     enumerable: true,
@@ -1782,6 +1948,7 @@
       if (!environment) {
         var result = host("util/env", {});
         environment = result.err === 0 ? result.data : {};
+        if (windows) environment = anyCase(environment);
       }
       return environment;
     },
@@ -1811,12 +1978,15 @@
       if (!options || options.end !== false) dest.end();
     }
     function cleanup() {
+      pipes.delete(dest);
       source.off("data", data);
       source.off("end", end);
       source.off("close", cleanup);
       dest.off("drain", drain);
       dest.off("close", cleanup);
     }
+    var pipes = (source._pipes = source._pipes || new Map());
+    pipes.set(dest, cleanup);
     source.on("data", data);
     source.on("end", end);
     source.on("close", cleanup);
@@ -1825,6 +1995,33 @@
     dest.emit("pipe", source);
     return dest;
   };
+  Stream.prototype.unpipe = function (dest) {
+    for (const [to, cleanup] of [...(this._pipes || [])]) {
+      if (dest && to !== dest) continue;
+      cleanup();
+      to.emit("unpipe", this);
+    }
+    if (this.pause && !(this._pipes && this._pipes.size)) this.pause();
+    return this;
+  };
+  Stream.prototype.destroyed = false;
+
+  // What a page calls and BAE has not is named in BAE's log, also when the page
+  // keeps the error to itself.
+  function missing(name) {
+    if (window.__bae_cep && window.__bae_cep.missing) window.__bae_cep.missing(name);
+    var error = new Error("The " + name + " method is not implemented");
+    error.code = "ERR_METHOD_NOT_IMPLEMENTED";
+    return error;
+  }
+  // `names` of Node's `module` that `api` does not have: they say so when called.
+  function lacks(module, api, names) {
+    names.split(" ").forEach(function (name) {
+      if (name in api) return;
+      api[name] = function () { throw missing(module + "." + name); };
+    });
+    return api;
+  }
 
   // Node wrappers and transpilers inspect exports before deciding whether
   // to call them. Preserve identity, including for detached methods.
@@ -1838,9 +2035,7 @@
         if (key in target) return Reflect.get(target, key, receiver);
         if (!methods.has(key)) {
           methods.set(key, function () {
-            var error = new Error("The " + name + "." + key + " method is not implemented");
-            error.code = "ERR_METHOD_NOT_IMPLEMENTED";
-            throw error;
+            throw missing(name + "." + key);
           });
         }
         return methods.get(key);
@@ -1877,17 +2072,66 @@
       if (value.length) this._chunks.push(value);
     }
     this._drain();
+    if (!this._flowing && this.listenerCount("readable")) this._tell();
     return this._flowing;
+  };
+  Readable.prototype.unshift = function (chunk) {
+    this._chunks.unshift(chunk);
+    this._drain();
+  };
+  Readable.prototype._tell = function () {
+    queueMicrotask(() => { if (this._chunks.length) this.emit("readable"); });
+  };
+  Readable.prototype._ended = function () {
+    this.readable = false;
+    this.readableEnded = true;
+    this.emit("end");
+  };
+  // What is there, or `size` bytes of it; null: nothing yet, or no more.
+  Readable.prototype.read = function (size) {
+    if (!this._chunks.length && this.readable && this._read) this._read(16384);
+    var chunks = this._chunks;
+    if (!chunks.length) return null;
+    if (chunks[0] === null) {
+      chunks.shift();
+      queueMicrotask(() => this._ended());
+      return null;
+    }
+    if (this._objectMode) return chunks.shift();
+    var last = chunks[chunks.length - 1] === null;
+    var parts = last ? chunks.slice(0, -1) : chunks;
+    var all = typeof parts[0] === "string" ? parts.join("") : Buffer.concat(parts);
+    if (size > all.length && !last) return null;
+    var rest = size < all.length ? [all.slice(size)] : [];
+    this._chunks = last ? rest.concat(null) : rest;
+    if (last && !rest.length) this._tell();
+    return rest.length ? all.slice(0, size) : all;
+  };
+  Readable.prototype.isPaused = function () { return !this._flowing; };
+  Readable.prototype[Symbol.asyncIterator] = async function* () {
+    var ready = [], error, wake = () => {}, done = !!this.readableEnded;
+    var data = chunk => { ready.push(chunk); this.pause(); wake(); };
+    var end = () => { done = true; wake(); };
+    var fail = reason => { error = reason; end(); };
+    this.on("data", data).on("end", end).on("close", end).on("error", fail);
+    try {
+      while (true) {
+        while (ready.length) yield ready.shift();
+        if (error) throw error;
+        if (done) return;
+        var next = new Promise(resolve => { wake = resolve; });
+        this.resume();
+        if (!ready.length && !done) await next;
+      }
+    } finally {
+      this.off("data", data).off("end", end).off("close", end).off("error", fail);
+      if (!done) this.destroy();
+    }
   };
   Readable.prototype._drain = function () {
     while (this._flowing && this._chunks.length) {
       var chunk = this._chunks.shift();
-      if (chunk === null) {
-        this.readable = false;
-        this.readableEnded = true;
-        this.emit("end");
-        return;
-      }
+      if (chunk === null) return this._ended();
       this.emit("data", chunk);
     }
   };
@@ -1901,6 +2145,10 @@
   Readable.prototype.on = Readable.prototype.addListener = function (type, listener) {
     Stream.prototype.on.call(this, type, listener);
     if (type === "data") queueMicrotask(() => this.resume());
+    if (type === "readable") queueMicrotask(() => {
+      if (!this._chunks.length && this.readable && this._read) this._read(16384);
+      if (this._chunks.length) this.emit("readable");
+    });
     return this;
   };
   Readable.from = function (iterable, options) {
@@ -1967,6 +2215,18 @@
     if (!this._writes.length) this._nextWrite();
     return this;
   };
+  // (Nothing is held back: there is no need to gather what is written.)
+  Writable.prototype.cork = Writable.prototype.uncork = function () {};
+  Writable.prototype.setDefaultEncoding = function () { return this; };
+  Writable.prototype.destroySoon = Writable.prototype.end;
+  // How full they are, as it is asked.
+  const sizes = {
+    readableFlowing: s => s._flowing, readableObjectMode: s => !!s._objectMode, readableHighWaterMark: () => 16384,
+    readableLength: s => (s._chunks || []).reduce((n, c) => n + (c === null ? 0 : s._objectMode ? 1 : c.length), 0),
+    writableObjectMode: s => !!s._objectMode, writableHighWaterMark: () => 16384, writableNeedDrain: () => false,
+    writableLength: s => (s._writes || []).reduce((n, w) => n + (s._objectMode ? 1 : w.chunk.length), 0),
+  };
+  for (const name in sizes) Object.defineProperty(Stream.prototype, name, { get() { return sizes[name](this); } });
   function Duplex(options) {
     if (!(this instanceof Duplex)) return new Duplex(options);
     Readable.call(this, options);
@@ -2003,6 +2263,12 @@
   nodeUtil.inherits(PassThrough, Transform);
   PassThrough.prototype._transform = function (chunk, encoding, next) { next(null, chunk); };
   Object.assign(Stream, { Readable, Writable, Duplex, Transform, PassThrough });
+  // A file is piped into a digest, which comes out at the end.
+  for (const kind of [Hash, Hmac]) {
+    Object.setPrototypeOf(kind.prototype, Transform.prototype);
+    kind.prototype._transform = function (chunk, encoding, next) { this.update(chunk); next(); };
+    kind.prototype._flush = function (next) { next(null, this.digest()); };
+  }
 
   function finished(stream, options, callback) {
     if (typeof options === "function") { callback = options; options = {}; }
@@ -2199,15 +2465,25 @@
   // Local TCP sockets. Bytes travel as base64; events use the same page
   // outbox as child_process. Only the owning WebView can use its handles.
   var endpoints = new Map();
-  function socketError(op, code) {
-    return Object.assign(new Error(op + " " + code), { code, syscall: op });
+  function socketError(op, code, at) {
+    var where = at && (at.path || (at.port ? (at.host || "127.0.0.1") + ":" + at.port : ""));
+    // (Of a server it is said in words, too.)
+    var words = op === "listen" && { EADDRINUSE: "address already in use", EADDRNOTAVAIL: "address not available", EACCES: "permission denied" }[code];
+    var error = Object.assign(new Error(op + " " + code + (words ? ": " + words : "") + (where ? " " + where : "")), { code, syscall: op });
+    if (errno[code] !== undefined) error.errno = errno[code];
+    if (where) Object.assign(error, at.path ? { address: at.path } : { address: at.host || "127.0.0.1", port: at.port });
+    return error;
   }
   function tcp(op, args) {
+    fresh("net");
     var result = host("net/" + op, args);
-    if (result.err) throw socketError(op, result.err);
+    if (result.err) throw socketError(op, result.err, args);
     return result;
   }
+  // (A name that is no number: a socket file, a named pipe.)
   function endpointOptions(port, host) {
+    if (typeof port === "object" && port.path) return { path: String(port.path) };
+    if (typeof port === "string" && !(Number(port) >= 0)) return { path: port };
     if (typeof port === "object") return { port: Number(port.port), host: port.host };
     return { port: Number(port), host: typeof host === "string" ? host : undefined };
   }
@@ -2217,6 +2493,7 @@
     if (typeof options === "function") listener = options;
     if (listener) this.on("connection", listener);
     this.listening = false;
+    this._open = new Set();
   }
   nodeUtil.inherits(Server, EventEmitter);
   Server.prototype.listen = function (port, host) {
@@ -2240,8 +2517,15 @@
       endpoints.delete(this._info.id);
       tcp("close", { id: this._info.id });
     }
-    queueMicrotask(() => this.emit("close"));
+    // (It is closed once the last who connected has gone, as in Node.)
+    this._closing = true;
+    queueMicrotask(() => this._closed());
     return this;
+  };
+  Server.prototype._closed = function () {
+    if (!this._closing || this._open.size) return;
+    this._closing = false;
+    this.emit("close");
   };
   function Socket() {
     if (!(this instanceof Socket)) return new Socket();
@@ -2317,6 +2601,11 @@
       else endpoint.emit("error", error);
     } else if (event.socket) {
       var socket = new Socket();
+      endpoint._open.add(socket);
+      socket.once("close", function () {
+        endpoint._open.delete(socket);
+        queueMicrotask(function () { endpoint._closed(); });
+      });
       socket._attach(event.socket);
       endpoint.emit("connection", socket);
     } else if (event.end) {
@@ -2327,9 +2616,11 @@
     }
   };
   if (window.addEventListener) window.addEventListener("pagehide", function () {
-    if (endpoints.size) tcp("reset", {});
-    endpoints.clear();
-    descriptor("reset", {});
+    try {
+      if (endpoints.size) tcp("reset", {});
+      endpoints.clear();
+      if (asked.fd) descriptor("reset", {});
+    } catch (error) {}
   });
   function isIPv4(s) {
     return typeof s === "string" && s.split(".").length === 4 &&
@@ -2410,7 +2701,6 @@
   var builtins = {
     assert: assert,
     buffer: { Buffer: Buffer, kMaxLength: 4294967296, constants: { MAX_LENGTH: 4294967296 } },
-    child_process: childProcess,
     constants: nodeFs.constants,
     crypto: nodeCrypto,
     events: EventEmitter,
@@ -2545,7 +2835,21 @@
     return channels.get(name);
   }
 
-  function Script(code) { this.code = String(code); }
+  // (What V8 compiled for a page elsewhere, `.jsc`, is not read here: rejected, as V8 rejects
+  // what another version of it made. `mine` is what `createCachedData` gives.)
+  function Script(code, options) {
+    this.code = String(code);
+    options = options || {};
+    if (options.cachedData !== undefined) {
+      this.cachedDataRejected = Buffer.from(options.cachedData).toString("latin1") !== this.mine;
+    }
+    if (options.produceCachedData) {
+      this.cachedData = this.createCachedData();
+      this.cachedDataProduced = true;
+    }
+  }
+  Script.prototype.mine = "BAE keeps nothing of scripts";
+  Script.prototype.createCachedData = function () { return Buffer.from(this.mine); };
   Script.prototype.runInThisContext = function () { return (0, eval)(this.code); };
   var cluster = Object.assign(new EventEmitter(), {
     isMaster: true, isPrimary: true, isWorker: false, worker: undefined, workers: {}, settings: {},
@@ -2600,7 +2904,7 @@
     v8: core("v8", v8),
     vm: core("vm", {
       Script,
-      createScript: code => new Script(code),
+      createScript: (code, options) => new Script(code, options),
       runInThisContext: code => new Script(code).runInThisContext(),
     }),
     worker_threads: core("worker_threads", {
@@ -2615,7 +2919,10 @@
     builtins[name] = core(name);
   });
   Stream.promises = builtins["stream/promises"];
-  builtins.module = { builtinModules: Object.keys(builtins).concat(["module"]).sort() };
+  // As in Node the module is the class itself: loaders make modules of their own with it
+  // (`new Module(id)._compile(code, filename)`), and add kinds of files (`_extensions`).
+  builtins.module = Module;
+  Module.builtinModules = Object.keys(builtins).sort();
 
   function stat(path) {
     var result = fs("stat", { path: path });
@@ -2630,11 +2937,11 @@
     return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
   }
 
-  var extensions = [".js", ".json"];
   function asFile(path) {
     if (isFile(path)) {
       return path;
     }
+    var extensions = Object.keys(Module._extensions);
     for (var i = 0; i < extensions.length; i++) {
       if (isFile(path + extensions[i])) {
         return path + extensions[i];
@@ -2643,6 +2950,7 @@
     return null;
   }
   function asIndex(path) {
+    var extensions = Object.keys(Module._extensions);
     for (var i = 0; i < extensions.length; i++) {
       if (isFile(path + sep + "index" + extensions[i])) {
         return path + sep + "index" + extensions[i];
@@ -2693,21 +3001,81 @@
   }
 
   function Module(id, parent) {
-    this.id = id;
+    this.id = id = id === undefined ? "" : String(id);
     this.path = nodePath.dirname(id);
     this.exports = {};
     this.filename = null;
     this.loaded = false;
     this.children = [];
     this.paths = [];
+    if (parent && parent.children) parent.children.push(this);
     // Not among the keys, as in Node 17 (module.parent is deprecated).
     Object.defineProperty(this, "parent", { value: parent, writable: true, configurable: true });
   }
   Module.prototype.require = function (request) {
-    return load(request, this);
+    return Module._load(request, this, false);
+  };
+  Module.prototype.load = function (filename) {
+    this.filename = filename;
+    this.paths = nodeModulePaths(nodePath.dirname(filename));
+    // The longest ending that has a loader (`.min.js` before `.js`).
+    var name = nodePath.basename(filename), dot = name.indexOf(".", 1), kind = ".js";
+    for (; dot > 0; dot = name.indexOf(".", dot + 1)) {
+      if (Module._extensions[name.slice(dot)]) {
+        kind = name.slice(dot);
+        break;
+      }
+    }
+    Module._extensions[kind](this, filename);
+    this.loaded = true;
+  };
+  Module.prototype._compile = function (content, filename) {
+    var url = "file://" + encodeURI(String(filename).replace(/\\/g, "/"));
+    var wrapper = (0, eval)("(function (process, Buffer, global, " + timerNames.join(", ") + ") { return (function (exports, require, module, __filename, __dirname) {" + String(content).replace(/^#!.*/, "") + "\n}); })\n//# sourceURL=" + url);
+    // (Node's own, whatever the page calls so.)
+    return wrapper.apply(null, [nodeProcess, Buffer, window].concat(moduleTimers)).call(this.exports, this.exports, makeRequire(this), this, filename, nodePath.dirname(String(filename)));
   };
 
   var cache = Object.create(null);
+  Module._cache = cache;
+  Module._pathCache = Object.create(null);
+  Module._extensions = Object.create(null);
+  Module._extensions[".js"] = function (module, filename) {
+    module._compile(readText(filename), filename);
+  };
+  Module._extensions[".json"] = function (module, filename) {
+    try {
+      module.exports = JSON.parse(readText(filename));
+    } catch (error) {
+      error.message = filename + ": " + error.message;
+      throw error;
+    }
+  };
+  Module._extensions[".node"] = function (module, filename) {
+    var error = new Error("BAE does not load native add-ons of Node: " + filename);
+    error.code = "ERR_DLOPEN_FAILED";
+    throw error;
+  };
+  Module._nodeModulePaths = nodeModulePaths;
+  Module._initPaths = Module._preloadModules = function () {};
+  Module._resolveFilename = function (request, parent, isMain, options) {
+    if (!options || !Array.isArray(options.paths)) return resolve(request, parent || main);
+    // `require.resolve(name, { paths: […] })`: looked for from each of these folders.
+    for (var i = 0, last; i < options.paths.length; i++) {
+      var from = new Module("", null);
+      from.filename = nodePath.join(nodePath.resolve(options.paths[i]), "noop.js");
+      from.paths = nodeModulePaths(options.paths[i]);
+      try {
+        return resolve(request, from);
+      } catch (error) {
+        last = error;
+      }
+    }
+    throw last || new Error("Cannot find module '" + request + "'");
+  };
+  Module._load = function (request, parent) {
+    return load(request, parent || main);
+  };
 
   function requireStack(module) {
     var stack = [];
@@ -2725,7 +3093,7 @@
     }
     var found = null;
     if (/^\.\.?([\\/]|$)/.test(name)) {
-      var path = nodePath.resolve(nodePath.dirname(parent.filename), name);
+      var path = nodePath.resolve(parent.filename ? nodePath.dirname(parent.filename) : ".", name);
       found = asFile(path) || asDirectory(path);
     } else if (nodePath.isAbsolute(name)) {
       var absolute = nodePath.resolve(name);
@@ -2747,7 +3115,7 @@
   }
 
   function load(request, parent) {
-    var filename = resolve(request, parent);
+    var filename = Module._resolveFilename(request, parent, false);
     if (Object.prototype.hasOwnProperty.call(builtins, filename)) {
       return builtins[filename];
     }
@@ -2756,38 +3124,28 @@
       return module.exports;
     }
     module = new Module(filename, parent);
-    module.filename = filename;
-    module.paths = nodeModulePaths(nodePath.dirname(filename));
     cache[filename] = module;
-    parent.children.push(module);
     try {
-      if (/\.json$/i.test(filename)) {
-        module.exports = JSON.parse(readText(filename));
-      } else {
-        var source = readText(filename).replace(/^#!.*/, "");
-        var url = "file://" + encodeURI(filename.replace(/\\/g, "/"));
-        var wrapper = (0, eval)("(function (exports, require, module, __filename, __dirname) {" + source + "\n})\n//# sourceURL=" + url);
-        wrapper.call(module.exports, module.exports, makeRequire(module), module, filename, nodePath.dirname(filename));
-      }
+      module.load(filename);
     } catch (error) {
       delete cache[filename];
       throw error;
     }
-    module.loaded = true;
     return module.exports;
   }
 
   function makeRequire(module) {
     function require(request) {
-      return load(request, module);
+      return module.require(request);
     }
-    require.resolve = function (request) {
-      return resolve(request, module);
+    require.resolve = function (request, options) {
+      return Module._resolveFilename(request, module, false, options);
     };
     require.resolve.paths = function (request) {
       return Object.prototype.hasOwnProperty.call(builtins, String(request).replace(/^node:/, "")) ? null : module.paths.slice();
     };
     require.cache = cache;
+    require.extensions = Module._extensions;
     require.main = main;
     return require;
   }
@@ -2817,4 +3175,11 @@
   window.__dirname = BAE.extensionFolder;
   window.__filename = BAE.pageFile;
   window.cep_node = { global: window, process: nodeProcess, Buffer: Buffer, require: require };
+  // For node_more.js, which takes it away again.
+  window.__bae_node = {
+    host, builtins, core, lacks, missing, Buffer, EventEmitter, StringDecoder, Stream, FileHandle, Module, Script,
+    inspect, format, encodingName, optionsEncoding, bytesOf, digestOf, hashName, hashNames, files, descriptor,
+    nodeError, errno, pathText, modeOf, seconds, later, connect, lookup, Server, httpByFetch: httpModule,
+    changeFolder: function (path) { folder = path; },
+  };
 })(BAE_CONSTANTS);

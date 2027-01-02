@@ -1,0 +1,6 @@
+[plugin]
+name = "B 样条钢笔"
+description = "用三次 B 样条绘制可编辑的蒙版或形状路径。"
+
+[tool.bspline]
+name = "B 样条钢笔"

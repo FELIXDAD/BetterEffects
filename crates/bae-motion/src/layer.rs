@@ -13,7 +13,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::comp::{CompSwitch, SetCompSwitch, SetCompSwitchParams};
-use crate::query::{self, SOLIDS_FOLDER};
+use crate::query;
 use crate::reparent::{ParentSpace, keep_in_place};
 use crate::util::{
     child, composed_tree, create, ensure_folder, ensure_unlocked, fail, insert, map_refs,
@@ -82,7 +82,7 @@ fn add_solid(
     color: [f64; 4],
     pixel_aspect: f64,
 ) -> Result<PrimPath, CommandError> {
-    let solids = PrimPath::new(SOLIDS_FOLDER).expect("valid");
+    let solids = crate::solid::destination(tx)?;
     if !tx.stage().has_prim(&solids) {
         ensure_folder(tx, &solids)?;
         if let Some(name) = folder_name.filter(|n| !n.trim().is_empty()) {
@@ -183,7 +183,7 @@ pub struct CreateLayerParams {
     /// Solid pixel aspect ratio (default the comp's).
     #[serde(default)]
     pub pixel_aspect: Option<f64>,
-    /// Text layers: the text (default "Text").
+    /// Text layers: the text (default "Text"; an empty one makes an empty layer).
     #[serde(default)]
     pub text: Option<String>,
     /// Text layers: font size in pixels (default 72).
@@ -243,7 +243,20 @@ impl CreateLayerParams {
     }
 }
 
-pub(crate) fn source_size_and_duration(
+/// AE 26 default light placement. Measured center offsets at 1920 and
+/// 640 pixels wide are (80, -80, -666.67) and (26.67, -26.67, -222.22).
+pub fn default_light_position(info: &query::CompInfo) -> DVec3 {
+    let w = f64::from(info.width);
+    let offset = w / 24.0;
+    let zoom = bae_anim::default_camera_zoom(info.width, info.pixel_aspect);
+    DVec3::new(
+        w / 2.0 + offset,
+        f64::from(info.height) / 2.0 - offset,
+        -zoom / 4.0,
+    )
+}
+
+pub fn source_size_and_duration(
     stage: &Stage,
     source: &PrimPath,
 ) -> Option<([f64; 2], Option<Time>)> {
@@ -320,13 +333,9 @@ impl Command for CreateLayer {
         let name = match p.name.filter(|n| !n.trim().is_empty()) {
             Some(n) => n,
             None => match (kind, &p.source, &p.text) {
-                (LayerKind::Text, _, Some(t)) if !t.trim().is_empty() => t
-                    .lines()
-                    .next()
-                    .unwrap_or(crate::names::localized("Text"))
-                    .chars()
-                    .take(64)
-                    .collect(),
+                (LayerKind::Text, _, Some(t)) => {
+                    crate::text::layer_name(tx.stage(), &p.comp, None, t)
+                }
                 (_, Some(src), _) => query::display_name_of(tx.stage(), src),
                 _ => crate::names::next_numbered(
                     tx,
@@ -340,6 +349,8 @@ impl Command for CreateLayer {
             &query::unique_child_name(tx.stage(), &folder, &name),
         )?;
         let index = p.index.unwrap_or(0);
+        let count = query::comp_layers(tx.stage(), &p.comp).len();
+        tx.within(&p.comp, "index", index as f64, [0.0, count as f64]);
         let siblings = tx
             .stage()
             .sublayer(tx.target())
@@ -353,9 +364,13 @@ impl Command for CreateLayer {
             set(tx, &path, "solo", Value::Bool(true))?;
         }
         set(tx, &path, "name", Value::String(name.clone()))?;
-        let label = p
-            .defaults
-            .label
+        // A layer has its item's color (AE 26.2.1), where the item was given one.
+        let items = || {
+            let label = tx.stage().prim(p.source.as_ref()?)?.value("label").cloned();
+            label?.as_f64().map(|l| l as i64)
+        };
+        let label = items()
+            .or(p.defaults.label)
             .filter(|l| (0..=16).contains(l))
             .unwrap_or(default_label(kind));
         set(tx, &path, "label", Value::Int(label))?;
@@ -406,6 +421,7 @@ impl Command for CreateLayer {
                 }
                 let folder = (p.solids_folder_name.as_deref(), p.solids_folder_label);
                 let asset = add_solid(tx, folder, &name, [sw, sh], color, par)?;
+                set(tx, &asset, "label", Value::Int(label))?;
                 set(tx, &path, "source", Value::PrimRef(asset))?;
                 anchor = [f64::from(sw) / 2.0, f64::from(sh) / 2.0];
                 if kind == LayerKind::Adjustment {
@@ -493,10 +509,11 @@ impl Command for CreateLayer {
                     p.color.unwrap_or([1.0; 4]),
                     info.pixel_aspect,
                 )?;
+                set(tx, &asset, "label", Value::Int(label))?;
                 set(tx, &path, "source", Value::PrimRef(asset))?;
             }
             LayerKind::Text => {
-                let text = p.text.clone().filter(|t| !t.is_empty()).unwrap_or(name);
+                let text = p.text.clone().unwrap_or(name);
                 let mut doc = crate::text::new_document(text, p.font_size.unwrap_or(72.0));
                 if let Some(c) = p.color {
                     doc.style.fill_color = c;
@@ -532,10 +549,8 @@ impl Command for CreateLayer {
                             set(tx, &path, attr, value)?;
                         }
                     }
-                    // AE 26 puts a new light up and to the right of the comp
-                    // center, aiming at it: [cx + 80, cy - 80, -666.67].
                     if p.position.is_none() {
-                        position = [pos[0] + 80.0, pos[1] - 80.0, -2000.0 / 3.0];
+                        position = default_light_position(&info).to_array();
                     }
                 }
                 if let Some(p3) = p.position_3d {
@@ -656,6 +671,7 @@ pub struct CreateLayersParams {
 
 impl Command for CreateLayers {
     type Params = CreateLayersParams;
+    bae_model::read_command_params!(CreateLayersParams { layers });
     type Output = LayersOutput;
     const ID: &'static str = "layer.create_many";
     const TITLE: &'static str = "New Layers";
@@ -713,7 +729,7 @@ fn add_shape(
 // ---------------------------------------------------------------------------
 
 /// Check that every path is a layer of one comp; returns the comp.
-fn same_comp(stage: &Stage, layers: &[PrimPath]) -> Result<PrimPath, CommandError> {
+pub(crate) fn same_comp(stage: &Stage, layers: &[PrimPath]) -> Result<PrimPath, CommandError> {
     let mut comp: Option<PrimPath> = None;
     for l in layers {
         if !query::is_layer(stage, l) {
@@ -784,6 +800,7 @@ pub struct ReorderLayersParams {
 
 impl Command for ReorderLayers {
     type Params = ReorderLayersParams;
+    bae_model::read_command_params!(ReorderLayersParams { layers, index });
     type Output = ();
     const ID: &'static str = "layer.reorder";
     const TITLE: &'static str = "Reorder Layers";
@@ -941,6 +958,18 @@ pub(crate) fn place(
     Ok(())
 }
 
+/// Moves a layer in its comp. The out point moves too, past the comp's end if
+/// need be (AE); a layer that ended with the comp gets an out point of its own.
+pub(crate) fn move_in_time(
+    tx: &mut Transaction<'_>,
+    layer: &PrimPath,
+    delta: Time,
+) -> Result<(), CommandError> {
+    let t = query::stored_timing(tx.stage(), layer);
+    let [start, from, to] = [t.start_time, t.in_point, t.out_point].map(|t| t + delta);
+    place(tx, layer, start, from, to)
+}
+
 fn source_of(stage: &Stage, layer: &PrimPath) -> Option<PrimPath> {
     stage
         .prim(layer)
@@ -978,7 +1007,7 @@ pub(crate) fn duplicate_layer_at(
 
 /// Layers copied together: a copy whose parent or track matte was copied, too,
 /// gets that one's copy (AE; layers that effects name stay the originals).
-fn link_copies(
+pub(crate) fn link_copies(
     tx: &mut Transaction<'_>,
     originals: &[PrimPath],
     copies: &[PrimPath],
@@ -1045,6 +1074,12 @@ pub struct PasteLayersParams {
 
 impl Command for PasteLayers {
     type Params = PasteLayersParams;
+    bae_model::read_command_params!(PasteLayersParams {
+        comp,
+        layers,
+        above = default,
+        time = default,
+    });
     type Output = LayersOutput;
     const ID: &'static str = "layer.paste";
     const TITLE: &'static str = "Paste";
@@ -1139,16 +1174,7 @@ impl Command for PasteLayers {
         {
             let delta = at - first;
             for l in &paths {
-                let t = query::layer_timing(tx.stage(), l);
-                let has_out = tx
-                    .stage()
-                    .prim(l)
-                    .is_some_and(|v| v.value("out_point").is_some());
-                set(tx, l, "start_time", Value::Time(t.start_time + delta))?;
-                set(tx, l, "in_point", Value::Time(t.in_point + delta))?;
-                if has_out {
-                    set(tx, l, "out_point", Value::Time(t.out_point + delta))?;
-                }
+                move_in_time(tx, l, delta)?;
             }
         }
         Ok(LayersOutput { paths })
@@ -1184,6 +1210,7 @@ pub struct LayersParams {
 
 impl Command for DuplicateLayers {
     type Params = LayersParams;
+    bae_model::read_command_params!(LayersParams { layers });
     type Output = LayersOutput;
     const ID: &'static str = "layer.duplicate";
     const TITLE: &'static str = "Duplicate";
@@ -1222,6 +1249,7 @@ fn default_true() -> bool {
 
 impl Command for SplitLayers {
     type Params = SplitLayersParams;
+    bae_model::read_command_params!(SplitLayersParams { layers, time, above = default_true });
     type Output = LayersOutput;
     const ID: &'static str = "layer.split";
     const TITLE: &'static str = "Split Layer";
@@ -1274,6 +1302,11 @@ pub struct TrimLayersParams {
 
 impl Command for TrimLayers {
     type Params = TrimLayersParams;
+    bae_model::read_command_params!(TrimLayersParams {
+        layers,
+        in_point = default,
+        out_point = default,
+    });
     type Output = ();
     const ID: &'static str = "layer.trim";
     const TITLE: &'static str = "Trim Layer";
@@ -1357,6 +1390,13 @@ fn map_values(spec: &mut AttrSpec, mut f: impl FnMut(&Value) -> Option<Value>) {
 
 impl Command for SetParent {
     type Params = SetParentParams;
+    bae_model::read_command_params!(SetParentParams {
+        layers,
+        parent = default,
+        keep_transform = yes,
+        time = default,
+        move_to_parent = default,
+    });
     type Output = ();
     const ID: &'static str = "layer.set_parent";
     const TITLE: &'static str = "Set Parent";
@@ -1388,7 +1428,18 @@ impl Command for SetParent {
             }
         }
         let evaluated = if p.keep_transform {
-            bae_anim::evaluate_comp(tx.stage(), &comp, p.time).ok()
+            let stage = tx.stage();
+            // Only what is moved and what it hangs on, now and then: a script does this for every
+            // letter of a long text.
+            let old = p.layers.iter().filter_map(|l| parent_of(stage, l));
+            let mut asked: Vec<PrimPath> = Vec::new();
+            for layer in p.layers.iter().cloned().chain(old).chain(p.parent.clone()) {
+                if !asked.contains(&layer) {
+                    asked.push(layer);
+                }
+            }
+            bae_anim::evaluate_layers_alone(stage, &comp, &asked, p.time)
+                .or_else(|| bae_anim::evaluate_comp(stage, &comp, p.time).ok())
         } else {
             None
         };
@@ -1479,6 +1530,7 @@ pub struct ShiftLayersParams {
 
 impl Command for ShiftLayers {
     type Params = ShiftLayersParams;
+    bae_model::read_command_params!(ShiftLayersParams { layers, delta });
     type Output = ();
     const ID: &'static str = "layer.shift_time";
     const TITLE: &'static str = "Move Layer in Time";
@@ -1490,13 +1542,8 @@ impl Command for ShiftLayers {
         if p.delta == Time::ZERO {
             return Ok(());
         }
-        // The out point moves too, past the comp's end if need be (AE); a
-        // layer that ended with the comp gets an out point of its own.
         for l in &p.layers {
-            let t = query::layer_timing(tx.stage(), l);
-            set(tx, l, "start_time", Value::Time(t.start_time + p.delta))?;
-            set(tx, l, "in_point", Value::Time(t.in_point + p.delta))?;
-            set(tx, l, "out_point", Value::Time(t.out_point + p.delta))?;
+            move_in_time(tx, l, p.delta)?;
         }
         Ok(())
     }
@@ -1534,6 +1581,11 @@ pub struct SequenceLayersParams {
 
 impl Command for SequenceLayers {
     type Params = SequenceLayersParams;
+    bae_model::read_command_params!(SequenceLayersParams {
+        layers,
+        overlap = default,
+        transition = default,
+    });
     type Output = ();
     const ID: &'static str = "layer.sequence";
     const TITLE: &'static str = "Sequence Layers";
@@ -1543,6 +1595,10 @@ impl Command for SequenceLayers {
         ensure_unlocked(tx.stage(), &p.layers)?;
         same_comp(tx.stage(), &p.layers)?;
         let overlap = p.overlap.max(Time::ZERO);
+        if let Some(first) = p.layers.first() {
+            let given = p.overlap.as_seconds();
+            tx.within(first, "overlap (seconds)", given, [0.0, f64::INFINITY]);
+        }
         let stack = p
             .layers
             .first()
@@ -1560,16 +1616,7 @@ impl Command for SequenceLayers {
             let (start, _) = span(tx, next);
             let delta = end - overlap - start;
             if delta != Time::ZERO {
-                let t = query::layer_timing(tx.stage(), next);
-                let has_out = tx
-                    .stage()
-                    .prim(next)
-                    .is_some_and(|v| v.value("out_point").is_some());
-                set(tx, next, "start_time", Value::Time(t.start_time + delta))?;
-                set(tx, next, "in_point", Value::Time(t.in_point + delta))?;
-                if has_out {
-                    set(tx, next, "out_point", Value::Time(t.out_point + delta))?;
-                }
+                move_in_time(tx, next, delta)?;
             }
             if overlap == Time::ZERO || p.transition == SequenceTransition::Off {
                 continue;
@@ -1651,6 +1698,7 @@ pub fn slip_limit(stage: &bae_model::Stage, layer: &PrimPath, delta: Time) -> Ti
 
 impl Command for SlipLayers {
     type Params = SlipLayersParams;
+    bae_model::read_command_params!(SlipLayersParams { layers, delta, keys = default });
     type Output = ();
     const ID: &'static str = "layer.slip";
     const TITLE: &'static str = "Slip Edit";
@@ -1666,53 +1714,81 @@ impl Command for SlipLayers {
         }
         for l in &p.layers {
             let d = slip_limit(tx.stage(), l, p.delta);
+            if d != p.delta {
+                // (It reaches an end of its source.)
+                let d = d.as_seconds();
+                tx.within(
+                    l,
+                    "delta (seconds)",
+                    p.delta.as_seconds(),
+                    [d.min(0.0), d.max(0.0)],
+                );
+            }
             if d == Time::ZERO {
                 continue;
             }
             let t = query::layer_timing(tx.stage(), l);
-            let factor = if t.stretch.abs() < 1.0 {
-                1.0
-            } else {
-                t.stretch / 100.0
-            };
-            // Layer-time shift that keeps a keyframe's comp time.
-            let shift = Time(-(d.0 as f64 / factor).round() as i64);
             set(tx, l, "start_time", Value::Time(t.start_time + d))?;
-            let mut stack = vec![l.clone()];
-            while let Some(path) = stack.pop() {
-                let names: Vec<String> = tx
-                    .stage()
-                    .prim(&path)
-                    .map(|v| v.attr_names().into_iter().map(str::to_owned).collect())
-                    .unwrap_or_default();
-                for attr in names {
-                    let Some(spec) = query::attr_spec(tx.stage(), &path, &attr).cloned() else {
-                        continue;
-                    };
-                    if spec.keyframes.is_empty() {
-                        continue;
-                    }
-                    let mut out = spec.clone();
-                    out.keyframes = spec
-                        .keyframes
-                        .into_iter()
-                        .map(|(kt, k)| {
-                            let kept = p
-                                .keys
-                                .iter()
-                                .any(|r| r.path == path && r.attr == attr && r.time == kt);
-                            (if kept { kt } else { kt + shift }, k)
-                        })
-                        .collect();
-                    write_attr(tx, &path, &attr, out)?;
-                }
-                if path.name() != query::MARKERS {
-                    stack.extend(tx.stage().children(&path));
-                }
+            for edit in slipped_keys(tx.stage(), l, d, &p.keys) {
+                write_attr(tx, &edit.prim, &edit.attr, edit.spec)?;
             }
         }
         Ok(())
     }
+}
+
+/// Keyframes that stay at their comp times while the source slips by the
+/// already clamped offset `d`. Preview and commit use the same rounding.
+pub fn slipped_keys(
+    stage: &Stage,
+    l: &PrimPath,
+    d: Time,
+    keys: &[crate::keys::KeyRef],
+) -> Vec<bae_anim::AttrOverride> {
+    let t = query::layer_timing(stage, l);
+    let mut changed = Vec::new();
+    let factor = if t.stretch.abs() < 1.0 {
+        1.0
+    } else {
+        t.stretch / 100.0
+    };
+    // Layer-time shift that keeps a keyframe's comp time.
+    let shift = Time(-(d.0 as f64 / factor).round() as i64);
+
+    let mut stack = vec![l.clone()];
+    while let Some(path) = stack.pop() {
+        let names: Vec<String> = stage
+            .prim(&path)
+            .map(|v| v.attr_names().into_iter().map(str::to_owned).collect())
+            .unwrap_or_default();
+        for attr in names {
+            let Some(spec) = query::attr_spec(stage, &path, &attr) else {
+                continue;
+            };
+            if spec.keyframes.is_empty() {
+                continue;
+            }
+            let mut out = spec.clone();
+            out.keyframes = std::mem::take(&mut out.keyframes)
+                .into_iter()
+                .map(|(kt, k)| {
+                    let kept = keys
+                        .iter()
+                        .any(|r| r.path == path && r.attr == attr && r.time == kt);
+                    (if kept { kt } else { kt + shift }, k)
+                })
+                .collect();
+            changed.push(bae_anim::AttrOverride {
+                prim: path.clone(),
+                attr,
+                spec: out,
+            });
+        }
+        if path.name() != query::MARKERS {
+            stack.extend(stage.children(&path));
+        }
+    }
+    changed
 }
 
 // ---------------------------------------------------------------------------
@@ -1847,6 +1923,14 @@ pub struct SetLayerAttrParams {
 
 impl Command for SetLayerAttr {
     type Params = SetLayerAttrParams;
+    bae_model::read_command_params!(SetLayerAttrParams {
+        layers,
+        attr,
+        value,
+        sampling = default,
+        enable_comp_switch = default,
+        nested = default,
+    });
     type Output = ();
     const ID: &'static str = "layer.set_attr";
     const TITLE: &'static str = "Change Layers";
@@ -1886,7 +1970,10 @@ impl Command for SetLayerAttr {
             if i < given || was.as_ref() != Some(&p.value) {
                 set(tx, l, &p.attr, p.value.clone())?;
             }
-            if p.attr == "collapse_transformation" {
+            if matches!(
+                p.attr.as_str(),
+                "collapse_transformation" | "adjustment_layer"
+            ) {
                 crate::source_size::collapsed(tx, l, in_comp)?;
             }
             if matches!(p.attr.as_str(), "enabled" | "audio_enabled") && on == Some(false) {
@@ -2060,6 +2147,7 @@ pub struct SoloOnlyParams {
 
 impl Command for SoloOnly {
     type Params = SoloOnlyParams;
+    bae_model::read_command_params!(SoloOnlyParams { layer });
     type Output = ();
     const ID: &'static str = "layer.solo_only";
     const TITLE: &'static str = "Change Layers";
@@ -2101,6 +2189,7 @@ pub struct DeleteLayersParams {
 
 impl Command for DeleteLayers {
     type Params = DeleteLayersParams;
+    bae_model::read_command_params!(DeleteLayersParams { layers, time = default });
     type Output = ();
     const ID: &'static str = "layer.delete";
     const TITLE: &'static str = "Delete Layers";
@@ -2141,6 +2230,7 @@ pub(crate) fn layers_showing(stage: &Stage, items: &[PrimPath]) -> Vec<PrimPath>
 
 impl Command for DeleteItems {
     type Params = DeleteItemsParams;
+    bae_model::read_command_params!(DeleteItemsParams { paths });
     type Output = ();
     const ID: &'static str = "item.delete";
     const TITLE: &'static str = "Delete";
@@ -2155,6 +2245,16 @@ impl Command for DeleteItems {
         let all: Vec<_> = p.paths.iter().chain(&showing).cloned().collect();
         let comps = crate::essential::comps_around(tx.stage(), &all);
         tx.allow_locked(|tx| delete_prims(tx, &showing, Time::ZERO))?;
+        if let Some(folder) = crate::solid::chosen_folder(tx.stage())
+            && p.paths
+                .iter()
+                .any(|path| folder.reparent(path, path).is_some())
+        {
+            tx.clear_attr(
+                &PrimPath::new(crate::project_settings::PROJECT).expect("valid"),
+                "ae:solidsFolder",
+            )?;
+        }
         delete_prims(tx, &p.paths, Time::ZERO)?;
         crate::essential::forget_deleted(tx, &comps)
     }

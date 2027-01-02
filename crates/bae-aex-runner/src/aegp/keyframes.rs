@@ -1,6 +1,6 @@
 //! The AEGP Keyframe suite for the effect's own parameters while a frame
 //! renders: how many keyframes, when, their values and interpolations, from the
-//! keyframes BAE sent. Keyframes are changed in idle time only, through scripts.
+//! keyframes BAE sent. Outside of frames they are those of the project ([`keys_idle`]).
 
 use std::ffi::c_void;
 use std::sync::Mutex;
@@ -10,7 +10,7 @@ use bae_aex_host::ipc::ParamKeys;
 use bae_model::Interpolation;
 
 use super::streams::{self, StreamRef};
-use super::{STUB_SLOTS, Stub, bad, by_name, in_comp, ok};
+use super::{STUB_SLOTS, Stub, bad, by_name, fresh, in_comp, keys_idle, ok};
 use crate::host::{FrameCall, running, unsupported};
 
 type Stream = ae::AEGP_StreamRefH;
@@ -37,9 +37,23 @@ fn keys(frame: &FrameCall, index: usize) -> Option<&ParamKeys> {
 /// layers).
 unsafe extern "C" fn count(h: Stream, out: *mut ae::A_long) -> ae::A_Err {
     // SAFETY: the plug-in's out value.
-    let Some(out) = (unsafe { out.as_mut() }) else {
+    let Some(out) = (unsafe { fresh(out) }) else {
         return bad();
     };
+    // SAFETY: the plug-in's stream, in a command or idle hook.
+    if let Some(marks) = unsafe { streams::marks(h) } {
+        return match marks {
+            Ok(m) => {
+                *out = m.markers.len() as ae::A_long;
+                ok()
+            }
+            Err(e) => e,
+        };
+    }
+    // SAFETY: the plug-in's stream, in a command or idle hook.
+    if let Some(s) = unsafe { keys_idle::here(h) } {
+        return keys_idle::count(s, out);
+    }
     // SAFETY: the plug-in's stream, in a command.
     if let Some((frame, index)) = unsafe { parameter(h) } {
         let none = [
@@ -111,6 +125,34 @@ unsafe fn layer_key<'a>(h: Stream, at: Index) -> Option<Result<LayerKey<'a>, ae:
 
 type LayerKey<'a> = (streams::Keyed<'a>, f64, &'a bae_model::Keyframe);
 
+/// Marker `at` of marker stream `h`, and when it is in `mode`. `None`: another stream.
+///
+/// # Safety
+/// `h` is a live stream of the plug-in's, in a command or idle hook.
+unsafe fn mark(
+    h: Stream,
+    at: Index,
+    mode: ae::AEGP_LTimeMode,
+) -> Option<Result<(ae::A_Time, bae_aex_host::ipc::Marker), ae::A_Err>> {
+    // SAFETY: as the caller accepts.
+    let mut marks = match unsafe { streams::marks(h) }? {
+        Ok(marks) => marks,
+        Err(e) => return Some(Err(e)),
+    };
+    let at = usize::try_from(at)
+        .ok()
+        .filter(|i| *i < marks.markers.len());
+    Some(
+        at.map(|i| {
+            (
+                marks.time(&marks.markers[i], mode),
+                marks.markers.swap_remove(i),
+            )
+        })
+        .ok_or_else(bad),
+    )
+}
+
 /// AEGP_GetKeyframeTime.
 unsafe extern "C" fn time(
     h: Stream,
@@ -118,10 +160,26 @@ unsafe extern "C" fn time(
     mode: ae::AEGP_LTimeMode,
     out: *mut ae::A_Time,
 ) -> ae::A_Err {
+    // SAFETY: the plug-in's stream, in a command or idle hook.
+    if let Some(found) = unsafe { mark(h, at, mode) } {
+        // SAFETY: the plug-in's out value.
+        return match (found, unsafe { fresh(out) }) {
+            (Ok((t, _)), Some(out)) => {
+                *out = t;
+                ok()
+            }
+            (Err(e), _) => e,
+            _ => bad(),
+        };
+    }
+    // SAFETY: the plug-in's stream and out value, in a command or idle hook.
+    if let (Some(s), Some(out)) = unsafe { (keys_idle::here(h), fresh(out)) } {
+        return keys_idle::time(s, at, mode, out);
+    }
     // SAFETY: the plug-in's stream, in a command.
     if let Some(found) = unsafe { layer_key(h, at) } {
         // SAFETY: the plug-in's out value.
-        return match (found, unsafe { out.as_mut() }) {
+        return match (found, unsafe { fresh(out) }) {
             (Ok((of, t, _)), Some(out)) => {
                 let Some(slot) = of.frame.slot(of.layer) else {
                     return bad();
@@ -136,7 +194,7 @@ unsafe extern "C" fn time(
         };
     }
     // SAFETY: the plug-in's stream and out value, in a command.
-    match unsafe { (key(h, at), out.as_mut()) } {
+    match unsafe { (key(h, at), fresh(out)) } {
         (Some((frame, .., t)), Some(out)) => {
             let layer = &frame.when.layer;
             let t = if in_comp(mode) { layer.to_comp(t) } else { t };
@@ -147,19 +205,43 @@ unsafe extern "C" fn time(
     }
 }
 
-/// AEGP_GetNewKeyframeValue.
-unsafe extern "C" fn value(
+/// AEGP_GetNewKeyframeValue. (`OLD`: an AEGP_StreamValue, which has a marker in another shape
+/// and all else as AEGP_StreamValue2 has it.)
+unsafe extern "C" fn value<const OLD: bool>(
     _: ae::AEGP_PluginID,
     h: Stream,
     at: Index,
     out: *mut ae::AEGP_StreamValue2,
 ) -> ae::A_Err {
+    // SAFETY: the plug-in's stream, in a command or idle hook.
+    if let Some(found) = unsafe { mark(h, at, ae::AEGP_LTimeMode_CompTime as _) } {
+        // SAFETY: the plug-in's out value.
+        return match (found, unsafe { out.as_mut() }) {
+            (Ok((_, m)), Some(out)) => {
+                let marker = match OLD {
+                    true => super::markers::old_marker(&m).cast(),
+                    false => super::markers::new_marker(m),
+                };
+                *out = ae::AEGP_StreamValue2 {
+                    streamH: h,
+                    val: ae::AEGP_StreamVal2 { markerP: marker },
+                };
+                ok()
+            }
+            (Err(e), _) => e,
+            _ => bad(),
+        };
+    }
+    // SAFETY: the plug-in's stream and out value, in a command or idle hook.
+    if let (Some(s), Some(out)) = unsafe { (keys_idle::here(h), out.as_mut()) } {
+        return keys_idle::value(s, h, at, out);
+    }
     // SAFETY: the plug-in's stream, in a command.
     if let Some(found) = unsafe { layer_key(h, at) } {
         // SAFETY: the plug-in's out value.
         return match (found, unsafe { out.as_mut() }) {
             (Ok((of, _, k)), Some(out)) => match bae_aex_host::ipc::stream_numbers(&k.value) {
-                Some(v) if of.which != ae::AEGP_LayerStream_MARKER as i32 => {
+                Some(v) => {
                     *out = ae::AEGP_StreamValue2 {
                         streamH: h,
                         val: streams::layer_value(of.which, &v),
@@ -167,7 +249,7 @@ unsafe extern "C" fn value(
                     ok()
                 }
                 // SAFETY: called in a command.
-                _ => unsafe { running() }.map_or_else(bad, |c| unsupported(c, "a marker")),
+                None => unsafe { running() }.map_or_else(bad, |c| unsupported(c, "that value")),
             },
             (Err(e), _) => e,
             _ => bad(),
@@ -194,6 +276,7 @@ unsafe fn kind_of(h: Stream) -> Option<ae::AEGP_StreamType> {
     // SAFETY: as the caller accepts.
     match unsafe { streams::stream(h) }? {
         StreamRef::Layer { which, .. } => Some(streams::layer_stream_type(which)),
+        StreamRef::CompMarkers { .. } => Some(ae::AEGP_StreamType_MARKER as _),
         // SAFETY: as above.
         _ => unsafe { parameter(h) }.map(|(f, i)| streams::param_stream_type(&f.defs[i])),
     }
@@ -206,7 +289,7 @@ unsafe extern "C" fn dimensions<const TEMPORAL: bool>(
     out: *mut ae::A_short,
 ) -> ae::A_Err {
     // SAFETY: the plug-in's stream and out value, in a command.
-    let (kind, Some(out)) = (unsafe { (kind_of(h), out.as_mut()) }) else {
+    let (kind, Some(out)) = (unsafe { (kind_of(h), fresh(out)) }) else {
         return bad();
     };
     let Some(kind) = kind else {
@@ -243,6 +326,21 @@ unsafe extern "C" fn interpolation(
         Interpolation::Bezier => ae::AEGP_KeyInterp_BEZIER,
         Interpolation::Hold => ae::AEGP_KeyInterp_HOLD,
     } as ae::AEGP_KeyframeInterpolationType;
+    // SAFETY: the plug-in's stream, in a command or idle hook.
+    if let Some(s) = unsafe { keys_idle::here(h) } {
+        return match keys_idle::interpolation(s, at) {
+            Ok([before, after]) => {
+                for (to, v) in [(into, before), (out, after)] {
+                    // SAFETY: the plug-in's out values, or null.
+                    if let Some(to) = unsafe { fresh(to) } {
+                        *to = v;
+                    }
+                }
+                ok()
+            }
+            Err(e) => e,
+        };
+    }
     // SAFETY: the plug-in's stream, in a command.
     let key = match unsafe { layer_key(h, at) } {
         Some(Ok((_, _, k))) => Some(k),
@@ -263,10 +361,10 @@ unsafe extern "C" fn interpolation(
     };
     // SAFETY: the plug-in's out values, or null.
     unsafe {
-        if let Some(v) = into.as_mut() {
+        if let Some(v) = fresh(into) {
             *v = sides[0];
         }
-        if let Some(v) = out.as_mut() {
+        if let Some(v) = fresh(out) {
             *v = sides[1];
         }
     }
@@ -275,11 +373,23 @@ unsafe extern "C" fn interpolation(
 
 static TABLES: Mutex<Vec<(i32, &'static [Stub; STUB_SLOTS])>> = Mutex::new(Vec::new());
 
-/// The suite at `version`. (The values of versions 1 and 2 have another shape:
-/// those say that they are missing.)
+const _: () = assert!(
+    size_of::<ae::AEGP_StreamValue>() == size_of::<ae::AEGP_StreamValue2>()
+        && std::mem::offset_of!(ae::AEGP_StreamValue, val)
+            == std::mem::offset_of!(ae::AEGP_StreamValue2, val)
+);
+
+/// The suite at `version`.
 pub(super) fn suite(version: i32) -> Option<*const c_void> {
     type E = ae::A_Err;
+    type Value =
+        unsafe extern "C" fn(ae::AEGP_PluginID, Stream, Index, *mut ae::AEGP_StreamValue2) -> E;
+    let value = match version < ae::kAEGPKeyframeSuiteVersion4 as i32 {
+        true => slot!(value::<true>, Value),
+        false => slot!(value::<false>, Value),
+    };
     let mut fns = vec![
+        ("AEGP_GetNewKeyframeValue", value),
         (
             "AEGP_GetStreamNumKFs",
             slot!(count, unsafe extern "C" fn(Stream, *mut ae::A_long) -> E),
@@ -318,25 +428,13 @@ pub(super) fn suite(version: i32) -> Option<*const c_void> {
             ),
         ),
     ];
-    if version >= ae::kAEGPKeyframeSuiteVersion3 as i32 {
-        fns.push((
-            "AEGP_GetNewKeyframeValue",
-            slot!(
-                value,
-                unsafe extern "C" fn(
-                    ae::AEGP_PluginID,
-                    Stream,
-                    Index,
-                    *mut ae::AEGP_StreamValue2,
-                ) -> E
-            ),
-        ));
-    }
+    fns.extend(keys_idle::given(version));
     by_name(ae::kAEGPKeyframeSuite, version, &fns, &TABLES)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::CStr;
     use std::sync::Arc;
 
     use super::super::streams::tests::with_frame;
@@ -375,7 +473,7 @@ mod tests {
                 assert_eq!((t.value, t.scale), (30, 30));
                 assert_ne!(time(h, 2, layer, &mut t), ok());
                 let mut v: ae::AEGP_StreamValue2 = std::mem::zeroed();
-                assert_eq!(value(0, h, 1, &mut v), ok());
+                assert_eq!(value::<false>(0, h, 1, &mut v), ok());
                 assert_eq!(v.val.one_d, 2.0);
                 let (mut a, mut b) = (0, 0);
                 assert_eq!(interpolation(h, 0, &mut a, &mut b), ok());
@@ -410,6 +508,15 @@ mod tests {
                 assert_eq!(frame.layers_wanted.take(), Some(LayerDetail::Keys));
             }
             let at = |t, v: [f64; 3]| (Time::from_seconds(t), Keyframe::linear(Value::Vec3(v)));
+            let mark = |t| {
+                let mut marker = bae_aex_host::ipc::Marker {
+                    time: Time::from_seconds(t),
+                    ..Default::default()
+                };
+                marker.texts[0] = format!("at {t}");
+                let text = serde_json::to_string(&marker).unwrap();
+                (marker.time, Keyframe::linear(Value::String(text)))
+            };
             let layer_starts = 2.0;
             let slot = &mut frame.comp[0];
             slot.when.layer.start = layer_starts;
@@ -420,7 +527,7 @@ mod tests {
             };
             let markers = StreamKeys {
                 which: 6,
-                keys: vec![at(0.3, [0.0; 3]), at(0.8, [0.0; 3]), at(1.3, [0.0; 3])],
+                keys: [0.3, 0.8, 1.3].map(mark).to_vec(),
                 spatial: false,
             };
             let keys = Arc::from([place_keys, markers]);
@@ -439,8 +546,16 @@ mod tests {
                 assert_eq!(seconds(marks, 1, layer), 0.8);
                 assert_ne!(time(place, 2, layer, &mut t), ok());
                 let mut v: ae::AEGP_StreamValue2 = std::mem::zeroed();
-                assert_eq!(value(0, place, 1, &mut v), ok());
+                assert_eq!(value::<false>(0, place, 1, &mut v), ok());
                 assert_eq!((v.val.three_d.x, v.val.three_d.y), (60.0, 20.0));
+                // The old versions have a marker as a handle to its texts.
+                assert_eq!(value::<true>(0, marks, 2, &mut v), ok());
+                let old: ae::AEGP_MarkerValH = v.val.markerP.cast();
+                let name = CStr::from_ptr((**old).nameAC.as_ptr());
+                assert_eq!(name.to_str(), Ok("at 1.3"));
+                assert_eq!((**old).chapterAC[0], 0);
+                assert!(super::super::markers::free_old(old));
+                assert!(!super::super::markers::free_old(old));
                 let (mut n, mut eases) = (0, 0);
                 assert_eq!(dimensions::<false>(place, &mut n), ok());
                 assert_eq!(dimensions::<true>(place, &mut eases), ok());
@@ -449,9 +564,19 @@ mod tests {
                 assert_eq!(interpolation(place, 0, &mut a, &mut b), ok());
                 assert_eq!(a as u32, ae::AEGP_KeyInterp_LINEAR as u32);
             }
+            // A marker holds until the next one, and the first is there before.
+            let held = |t| streams::tests::marker_at(marks, t);
+            assert_eq!(held(0.0), ["at 0.3", "at 0.3"]);
+            assert_eq!(held(0.8), ["at 0.8", "at 0.8"]);
+            assert_eq!(held(1.2), ["at 0.8", "at 0.8"]);
+            assert_eq!(held(9.0), ["at 1.3", "at 1.3"]);
             // Halfway between them, in comp time.
             let halfway = streams::tests::value_of(1, comp, 2.5);
             assert_eq!([halfway.x, halfway.y].map(f64::round), [30.0, 10.0]);
+            // Without any it is an empty one. (Deep Glow asks so, and did not draw the frame when
+            // it was told of an error.)
+            frame.comp[0].keys = Some(Arc::default());
+            assert_eq!(streams::tests::marker_at(marks, 1.0), ["", ""]);
         });
     }
 

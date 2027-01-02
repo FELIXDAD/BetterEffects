@@ -33,15 +33,20 @@ pub struct TimeStretch {
     duration_text: String,
     hold: Hold,
     now: Time,
-    /// The factor opens edited (AE).
+    /// The entry column determines which field opens edited.
     first: bool,
+    edit_duration: bool,
 }
 
 impl TimeStretch {
-    pub(crate) fn new(stage: &Stage, session: &SharedSession) -> Option<Self> {
+    pub(crate) fn new(
+        stage: &Stage,
+        session: &SharedSession,
+        layers: &[PrimPath],
+        edit_duration: bool,
+    ) -> Option<Self> {
         let s = session.lock();
-        let layers: Vec<PrimPath> = s
-            .selected_layers
+        let layers: Vec<PrimPath> = layers
             .iter()
             .filter(|l| !query::is_locked(stage, l))
             .cloned()
@@ -66,7 +71,8 @@ impl TimeStretch {
             stretch,
             hold: Hold::InPoint,
             now,
-            first: true,
+            first: !edit_duration,
+            edit_duration,
         })
     }
 
@@ -124,6 +130,10 @@ impl TimeStretch {
                 let r = ui
                     .add(fields::time_text(&mut self.duration_text).id(id.with("duration")))
                     .labeled(egui::WidgetType::TextEdit, labels[2]);
+                if std::mem::take(&mut self.edit_duration) {
+                    r.request_focus();
+                    dialog::select_all(ui.ctx(), r.id, &self.duration_text);
+                }
                 if r.lost_focus()
                     && let Some(f) =
                         bae_ui::widgets::TimeFormat::timecode(self.comp.frame_rate.as_f64())

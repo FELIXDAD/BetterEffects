@@ -16,6 +16,40 @@ use crate::util::{child, create, ensure_unlocked, fail, set};
 /// The Puppet effect's matchName.
 pub const PUPPET: &str = "ADBE FreePin3";
 
+/// A trace can finish between Copy and Paste. Complete that snapshot once,
+/// only when the original Puppet and all its pins are otherwise unchanged.
+pub fn finish_copy(stage: &bae_model::Stage, item: &mut crate::content::CopiedContent) {
+    let attrs = &item.tree.spec.attrs;
+    if attrs
+        .get("match_name")
+        .and_then(|a| a.value.as_ref())
+        .and_then(Value::as_str)
+        != Some(PUPPET)
+    {
+        return;
+    }
+    let key = bae_model::effect::param_attr(6);
+    let old = attrs.get(&key);
+    if old.is_some_and(|a| match &a.value {
+        Some(Value::FloatList(v)) => !v.is_empty(),
+        Some(Value::Bytes(v)) => !v.is_empty(),
+        _ => false,
+    }) || !stage.has_prim(&item.path)
+    {
+        return;
+    }
+    let mut source = crate::util::composed_tree(stage, &item.path);
+    let Some((name, trace)) = source.spec.attrs.remove_entry(&key) else {
+        return;
+    };
+    if let Some(old) = old {
+        source.spec.attrs.insert(name.clone(), old.clone());
+    }
+    if source == item.tree && matches!(&trace.value, Some(Value::FloatList(v)) if !v.is_empty()) {
+        item.tree.spec.attrs.insert(name, trace);
+    }
+}
+
 fn position() -> String {
     "position".to_owned()
 }
@@ -66,6 +100,18 @@ pub struct AddPin;
 
 impl Command for AddPin {
     type Params = AddPinParams;
+    bae_model::read_command_params!(AddPinParams {
+        layer,
+        pin_type = position,
+        at,
+        rest = default,
+        time = default,
+        expansion = default,
+        density = default,
+        in_front = default,
+        amount = default,
+        extent = default,
+    });
     type Output = AddPinOutput;
     const ID: &'static str = "puppet.add_pin";
     const TITLE: &'static str = "Add Puppet Pin";
@@ -99,7 +145,9 @@ impl Command for AddPin {
             })
             .unwrap_or(1);
         let pin = child(&effect, &format!("{base}_{n}"))?;
-        create(tx, &pin, PrimType::PUPPET_PIN, None)?;
+        // AE 26.2.1 inserts a tool pin at the front. Script addProperty
+        // appends instead; imported and existing children keep their order.
+        create(tx, &pin, PrimType::PUPPET_PIN, Some(0))?;
         set(tx, &pin, "name", Value::String(format!("{title} {n}")))?;
         set(tx, &pin, "pin_type", Value::Enum(p.pin_type.clone()))?;
         set(tx, &pin, "rest", Value::Vec2(p.rest.unwrap_or(p.at)))?;
@@ -154,6 +202,7 @@ pub struct DeletePins;
 
 impl Command for DeletePins {
     type Params = DeletePinsParams;
+    bae_model::read_command_params!(DeletePinsParams { pins });
     type Output = ();
     const ID: &'static str = "puppet.delete_pins";
     const TITLE: &'static str = "Remove Selected Puppet Parameters";
@@ -188,6 +237,7 @@ pub struct SetMesh;
 
 impl Command for SetMesh {
     type Params = SetMeshParams;
+    bae_model::read_command_params!(SetMeshParams { effect, outlines });
     type Output = ();
     const ID: &'static str = "puppet.set_mesh";
     const TITLE: &'static str = "Create Puppet Mesh";
@@ -246,8 +296,12 @@ fn puppet_effect(
     create(tx, &path, PrimType::EFFECT, None)?;
     set(tx, &path, "match_name", Value::String(PUPPET.to_owned()))?;
     set(tx, &path, "name", Value::String("Puppet".to_owned()))?;
-    // Expansion and Density (parameters 4 and 5).
-    for (id, v) in [(4, expansion), (5, density)] {
+    // Each engine remembers its own mesh control when switching engines.
+    for (id, v) in [
+        (4, expansion.map(|n| n.clamp(-2000., 2000.))),
+        (5, Some(density.unwrap_or(10.).clamp(0., 12.))),
+        (8, Some(50.)),
+    ] {
         if let Some(v) = v {
             set(
                 tx,
