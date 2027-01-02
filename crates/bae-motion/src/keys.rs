@@ -338,8 +338,11 @@ fn changed_keys(
     }
     let before = keys.range(..time).rev().take(2);
     let after = keys.range((Excluded(time), Unbounded)).take(2);
-    let mut near: std::collections::BTreeMap<Time, Keyframe> =
-        before.chain(after).map(|(t, k)| (*t, k.clone())).collect();
+    // At most four distinct neighbours. Insert them without sorting a temporary vector.
+    let mut near = std::collections::BTreeMap::new();
+    for (&t, k) in before.chain(after) {
+        near.insert(t, k.clone());
+    }
     // Roving ones move, all between two that do not.
     if near.values().any(|k| k.flags.roving) {
         return None;

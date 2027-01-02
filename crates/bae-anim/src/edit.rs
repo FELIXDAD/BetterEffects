@@ -267,10 +267,12 @@ pub fn rove(keys: &BTreeMap<Time, Keyframe>) -> BTreeMap<Time, Keyframe> {
         return keys.clone();
     };
     let times = curve.roving_times();
-    keys.values()
+    let retimed = keys
+        .values()
         .zip(times)
         .map(|(k, t)| (t, k.clone()))
-        .collect()
+        .collect();
+    Keyframe::by_time(retimed)
 }
 
 #[cfg(test)]
