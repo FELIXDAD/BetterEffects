@@ -668,3 +668,75 @@ fn what_suites_nobody_has_cost() {
     );
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+#[test]
+fn the_footage_suite_reports_the_layers_own_depth_fields_and_quality() {
+    use bae_aex_host::ipc::{Footage, LayerFacts, SourceItem};
+    use bae_model::asset::PictureInterpretation;
+    let folder = tempfile::tempdir().unwrap();
+    install::install_as(folder.path(), "footage_fields", "Fields", "BAE Fields");
+    let file = folder.path().join(if cfg!(windows) {
+        "Fields.aex"
+    } else {
+        "Fields.plugin"
+    });
+    let mut runner = Runner::start_for(Path::new(RUNNER), &file).unwrap();
+    runner.load(&file, 0).unwrap();
+    for (depth, lower_first, high_quality, fields) in [
+        (24, Some(true), true, 2),
+        (32, Some(false), false, 1),
+        (0, None, false, 0),
+    ] {
+        let source = SourceItem {
+            id: 155,
+            kind: "footage".into(),
+            has_video: true,
+            pixel_aspect: 1.,
+            size: [16, 4],
+            duration: 1.,
+            footage: Some(Footage {
+                picture: PictureInterpretation {
+                    depth,
+                    lower_first,
+                    high_quality,
+                },
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let layer = CompLayer {
+            id: 1,
+            start: 0.0,
+            in_point: 0.0,
+            out_point: 1.0,
+            stretch: 1.0,
+            adjustment: false,
+            three_d: false,
+            kind: LayerKind::Av,
+            to_world: None,
+            effects: Vec::new(),
+            streams: Vec::new(),
+            facts: Some(LayerFacts {
+                source: Some(source),
+                ..Default::default()
+            }),
+            tree: None,
+            definitions: Vec::new(),
+            text_outlines: Vec::new(),
+            nested: None,
+            keys: None,
+        };
+        let frame = draw_in(
+            &mut runner,
+            &[0; 256],
+            &[],
+            &[layer],
+            &FrameContext::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            frame,
+            [255, depth as u8, fields, high_quality.into()].repeat(64)
+        );
+    }
+}
