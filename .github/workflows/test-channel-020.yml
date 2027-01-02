@@ -1,0 +1,71 @@
+name: Exercise EXR planes on a real plugin connection
+on:
+  push:
+    branches: ['tmp/aex-020-channel-linux*']
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  BAE_GPU_BACKEND: vulkan
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 80
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers fonts-dejavu-core
+          rustup toolchain install 1.100 --profile minimal -c clippy,rustfmt --no-self-update
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          mkdir -m700 "$RUNNER_TEMP/xdg"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/xdg" >> "$GITHUB_ENV"
+          mkdir results
+          git rev-parse HEAD^ >results/source.txt
+      - name: Confirm the previous refusal on a real file
+        run: |
+          set -euo pipefail
+          git restore --source=HEAD^2 --worktree -- crates Cargo.lock
+          bash tools/ci/aex_linux.sh
+          cargo build --locked -p bae-aex-runner --example reads_depth 2>&1 |tee results/build.log
+          if cargo test --locked -p bae-aex-runner --test depth -- --nocapture 2>&1 | tee results/before.log; then exit 1;fi
+          grep -F 'read the depth plane' results/before.log
+          grep -F '0 passed; 1 failed' results/before.log
+      - name: Read back every sample, check failure cases and moment selection
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          git restore --source=HEAD --worktree -- crates Cargo.lock
+          bash tools/ci/aex_linux.sh
+          cargo build --locked -p bae-aex-runner --example reads_depth 2>&1 |tee results/build-fixed.log
+          cargo test --locked -p bae-aex-runner --lib --test depth -p bae-aex-host -p bae-aex --no-fail-fast -- --nocapture three_frames_from_an_exr channel_queries_distinguish a_missing_depth_channel a_channel_provider_is listed_channels_keep native_planes_keep an_exr_checkout remapped_exr_ thirty_frames_of_a_thousand 2>&1 |tee results/after.log
+          test "$(grep -cE '^test .* \.\.\. ok' results/after.log)" = 9
+      - name: Check touched targets
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p bae-aex-runner -p bae-aex-host -p bae-aex -p bae-ipc -p bae-media -p bae-render --all-targets --no-deps --message-format short 2>&1 |tee results/lint.log
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          def warnings(file):
+              return set(re.findall(r"^(.+?):\d+:\d+: warning: (.+)",Path(file).read_text(),re.M))
+          old=warnings("tools/ci/existing.txt")
+          new=warnings("results/lint.log")
+          print("Existing platform-only warnings:",len(old & new),"other:", sorted(new-old))
+          PY
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: exr-linux
+          path: results
+          retention-days: 3
+          if-no-files-found: error
