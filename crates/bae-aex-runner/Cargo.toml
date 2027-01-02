@@ -66,6 +66,7 @@ objc2-metal = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+exr.workspace = true
 # BAE's side, which starts the runner (`tests/memory.rs`).
 bae-aex.workspace = true
 bae-aex-host = { workspace = true, features = ["testing"] }
@@ -103,6 +104,10 @@ crate-type = ["cdylib"]
 
 [[example]]
 name = "sleeps"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "reads_depth"
 crate-type = ["cdylib"]
 
 [[example]]
