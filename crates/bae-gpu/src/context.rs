@@ -404,6 +404,11 @@ impl Faults {
         refused != self.0[0] || errors != self.0[1] && out_of_memory_errors() > 0
     }
 
+    /// An allocation on this thread ran out of memory since this snapshot.
+    pub fn refused(self) -> bool {
+        HERE.get()[0] != self.0[0]
+    }
+
     /// How many errors there were since, for the thread that waits for what this one did
     /// ([`Self::add`]).
     pub fn count(self) -> u64 {
