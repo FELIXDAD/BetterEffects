@@ -451,7 +451,11 @@ pub(crate) fn reload_footage(cx: &mut PanelContext<'_>, session: &SharedSession)
         let Some(path) = footage_file(cx.stage, &item) else {
             continue;
         };
-        if is_photoshop(&path) {
+        if is_photoshop(&path)
+            || cx.stage.prim(&item).is_some_and(|v| {
+                v.value("source:format").and_then(bae_model::Value::as_str) == Some("blend")
+            })
+        {
             layered.push(item);
             continue;
         }

@@ -38,6 +38,7 @@ use serde_json::json;
 #[path = "../blend_file.rs"]
 mod file;
 pub use file::open;
+pub(crate) use file::reload_source;
 
 pub(crate) use theme::backdrop;
 pub(crate) use viewport_ui::{outline, overlay};
