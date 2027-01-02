@@ -371,12 +371,20 @@ mod tests {
         user(
             &mut doc,
             "prim.create",
-            json!({"path":path,"prim_type":"Comp"}),
+            json!({"path":path,"prim_type":"Layer"}),
         );
         let set = |key: &str, value: &str| json!({"path":path,"attr":key,"value":{"type":"string","value":value}});
+        let opacity = |value: f64| json!({"path":path,"attr":"transform:opacity","value":{"type":"float","value":value}});
+        let read_opacity = |doc: &Document| {
+            doc.stage()
+                .prim(&path)
+                .unwrap()
+                .value("transform:opacity")
+                .and_then(|v| v.as_f64())
+        };
         user(&mut doc, "attr.set", set("name", "Base"));
         doc.save_as(&file).unwrap();
-        user(&mut doc, "attr.set", set("comment", "Keep this undo step"));
+        user(&mut doc, "attr.set", opacity(65.0));
         let revision = doc.stage().revision();
         call(
             &service,
@@ -402,22 +410,16 @@ mod tests {
             Outcome::Changed
         ));
         check(&doc, "name", Some("Live"));
-        check(&doc, "comment", None);
+        assert_eq!(read_opacity(&doc), None);
         assert!(doc.is_dirty());
-        call(
-            &service,
-            dir.path(),
-            &mut doc,
-            "attr_set",
-            set("comment", "Agent"),
-        );
+        call(&service, dir.path(), &mut doc, "attr_set", opacity(41.0));
         user(&mut doc, "attr.set", set("name", "User"));
         check(&doc, "name", Some("User"));
         doc.save().unwrap();
         let mut reopened = Document::new(None);
         reopened.open(&file).unwrap();
         check(&reopened, "name", Some("User"));
-        check(&reopened, "comment", Some("Agent"));
+        assert_eq!(read_opacity(&reopened), Some(41.0));
         service.shutdown();
     }
 
