@@ -1,0 +1,79 @@
+name: Exercise EXR planes on a real plugin connection
+on:
+  push:
+    branches: ['tmp/aex-020-channel-linux*']
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  BAE_GPU_BACKEND: vulkan
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 80
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers fonts-dejavu-core
+          rustup toolchain install 1.100 --profile minimal -c clippy,rustfmt --no-self-update
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          mkdir -m700 "$RUNNER_TEMP/xdg"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/xdg" >> "$GITHUB_ENV"
+          mkdir results
+          git rev-parse HEAD^ >results/source.txt
+      - name: A disabled point used to come back enabled
+        run: |
+          set -euo pipefail
+          f=crates/bae-interop-ae/src/aep/trackers.rs
+          git show HEAD:tools/ci/old-trackers.rs >"$f"
+          if cargo test --locked -p bae-interop-ae --test import third_party_tracker_bytes_round_trip_without_the_plugin_installed 2>&1 |tee results/old-point.log; then exit 1;fi
+          grep -F 'reopening the project must not reactivate a disabled point' results/old-point.log
+          git restore --source=HEAD --worktree -- "$f"
+      - name: Preserve project fields without installed renderers or trackers
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          git restore --source=HEAD --worktree -- crates/bae-interop-ae/src/aep/trackers.rs
+          cargo test --locked -p bae-interop-ae --lib --test import --test aep_layout --no-fail-fast -- third_party_tracker_bytes_round_trip_without_the_plugin_installed footage_keeps_the_pixel_depth_recorded_in_the_project an_uninstalled_renderer_survives_without_interpreting_its_data renderer_records_round_trip_in_both_languages an_artisan_reopens_its_flat_options_and_saves_only_the_changed_bytes new_renderer_options_need_the_exact_registered_label motion_trackers_import_and_round_trip 2>&1 |tee results/format-io.log
+          cargo test --locked -p bae-motion --lib --test commands --test tracker --no-fail-fast -- renderer_settings_survive_a_bae_save_with_a_legacy_enum renderer_and_private_data_change_and_undo_together changing_the_tracker_clears_its_private_state_in_one_undo_step disabled_external_points_receive_no_keyframes the_tracker_plugin_is_a_per_track_undoable_option film_settings_validate_the_measurement_axis_and_size 2>&1 |tee results/format-command.log
+          test "$(grep -hcE '^test .* \.\.\. ok' results/format-io.log)" = 7
+          test "$(grep -hcE '^test .* \.\.\. ok' results/format-command.log)" = 6
+      - name: Check the process boundary and every depth sample
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          git restore --source=HEAD^ --worktree -- crates Cargo.lock
+          bash tools/ci/aex_linux.sh
+          cargo build --locked -p bae-aex-runner --example reads_depth 2>&1 |tee results/build-fixed.log
+          cargo test --locked -p bae-aex-runner --lib --test depth -p bae-aex-host -p bae-aex --no-fail-fast -- three_frames_from_an_exr the_runner_only_knows_an_exr 2>&1 |tee results/after.log
+          test "$(grep -cE '^test .* \.\.\. ok' results/after.log)" = 2
+      - name: Check touched targets
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p bae-aex-runner -p bae-aex-host -p bae-aex -p bae-ipc -p bae-media -p bae-render --all-targets --no-deps --message-format short 2>&1 |tee results/lint.log
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          def warnings(file):
+              return set(re.findall(r"^(.+?):\d+:\d+: warning: (.+)",Path(file).read_text(),re.M))
+          old=warnings("tools/ci/existing.txt")
+          new=warnings("results/lint.log")
+          print("Existing platform-only warnings:",len(old & new),"other:", sorted(new-old))
+          PY
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: exr-linux
+          path: results
+          retention-days: 3
+          if-no-files-found: error

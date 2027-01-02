@@ -9395,3 +9395,113 @@ fn effect_mask_parade_keeps_reference_order_across_aep_save() {
         );
     }
 }
+
+#[test]
+fn third_party_tracker_bytes_round_trip_without_the_plugin_installed() {
+    let mut r = Run::new();
+    let report = import_aep(&mut r, "t38");
+    let folder = PrimPath::new(&format!("{}/layers/src/motion_trackers", report.comps[0])).unwrap();
+    let paths = r.stage.children(&folder);
+    let name = Value::String("BAE Test Tracker".into());
+    let states = [vec![], vec![0, 255, 1, 128, 0], vec![7; 20], vec![3; 73]];
+    for (path, data) in paths.iter().zip(&states) {
+        for (attr, value) in [
+            ("tracker_plugin", name.clone()),
+            ("tracker_options", Value::Bytes(data.clone().into())),
+        ] {
+            r.reg
+                .execute(
+                    &mut r.stage,
+                    &r.author,
+                    "attr.set",
+                    serde_json::json!({"path":path,"attr":attr,"value":value}),
+                )
+                .unwrap();
+        }
+    }
+    let point = PrimPath::new(&format!("{}/point_1", paths[0])).unwrap();
+    r.reg
+        .execute(
+            &mut r.stage,
+            &r.author,
+            "attr.set",
+            serde_json::json!({"path":point,"attr":"enabled","value":Value::Bool(false)}),
+        )
+        .unwrap();
+    let doc = bae_interop_ae::export::export(&r.stage, &Default::default());
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("saved.aep");
+    std::fs::write(
+        &file,
+        encode_as_saved(&doc, &ae_defs(&fixture_bytes("t38"))),
+    )
+    .unwrap();
+    let mut back = Run::new();
+    let again = back.import(&file);
+    // Saving retains the original import folder. Reimporting creates a new
+    // parent, so only the composition name is stable across both stages.
+    let original = r.value(report.comps[0].as_str(), "name");
+    let comp = again
+        .comps
+        .iter()
+        .find(|p| back.value(p.as_str(), "name") == original)
+        .unwrap();
+    let folder = PrimPath::new(&format!("{comp}/layers/src/motion_trackers")).unwrap();
+    let saved = back.stage.children(&folder);
+    assert_eq!(saved.len(), paths.len());
+    assert!(paths.len() > states.len());
+    assert_eq!(
+        back.value(&format!("{}/point_1", saved[0]), "enabled"),
+        Some(Value::Bool(false)),
+        "reopening the project must not reactivate a disabled point"
+    );
+    for (path, data) in saved.iter().zip(states) {
+        assert_eq!(
+            back.value(path.as_str(), "tracker_plugin"),
+            Some(name.clone())
+        );
+        assert_eq!(
+            back.value(path.as_str(), "tracker_options"),
+            Some(Value::Bytes(data.into()))
+        );
+    }
+    assert_eq!(
+        r.value(paths[4].as_str(), "channel"),
+        back.value(saved[4].as_str(), "channel")
+    );
+}
+
+#[test]
+fn footage_keeps_the_pixel_depth_recorded_in_the_project() {
+    use bae_interop_ae::{aep, export};
+    let bytes = fixture_bytes("settings");
+    let open = |bytes: &[u8]| {
+        let doc = aep::read_aep(bytes, "p.aep").unwrap();
+        let mut stage = Stage::new();
+        bae_interop_ae::open_document_into(&doc, Path::new("p.aep"), &mut stage, &effects).unwrap();
+        stage
+    };
+    let check = |stage: &Stage| {
+        let path = stage
+            .traverse()
+            .into_iter()
+            .find(|p| p.name() == "movie_highQualityFieldSeparation")
+            .unwrap();
+        let item = stage.prim(&path).unwrap();
+        let picture = bae_model::asset::PictureInterpretation::from_prim(&item);
+        assert_eq!(
+            (picture.depth, picture.lower_first, picture.high_quality),
+            (24, Some(true), true)
+        );
+        assert_eq!(item.value("file:pixel_depth"), Some(&Value::Int(24)));
+        assert_eq!(
+            item.value("ae:highQualityFieldSeparation"),
+            Some(&Value::Bool(true))
+        );
+    };
+    let stage = open(&bytes);
+    check(&stage);
+    let doc = export::export(&stage, &Default::default());
+    assert!(doc.report.unsupported.is_empty());
+    check(&open(&encode_as_saved(&doc, &ae_defs(&bytes))));
+}

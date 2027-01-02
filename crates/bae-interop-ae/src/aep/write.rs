@@ -937,7 +937,7 @@ impl<'a> Index<'a> {
             true => Some("advanced_3d"),
             false => string(t, "renderer"),
         };
-        out.list(b"PRin", renderer(drawn_by));
+        out.list(b"PRin", renderer_record(t, drawn_by, self.defs.app)?);
         for l in layers {
             let id = self.ids[&format!("{path}/layers/{}", l.name)];
             let zoom = super::default_zoom(w.into(), number(t, "pixel_aspect", 1.));
@@ -1718,6 +1718,69 @@ fn camera_defaults_left_out(t: &PrimTree, zoom: f64) -> PrimTree {
     t
 }
 
+/// An edited renderer must not inherit another one's private settings.
+/// The disk representation is a list of chunks, not a plug-in handle.
+fn renderer_record(t: &PrimTree, builtin: Option<&str>, defs: &dyn EffectDefs) -> Result<Chunks> {
+    let external = string(t, "renderer_match_name").filter(|key| !key.is_empty());
+    if let Some(Value::Bytes(original)) = value(t, super::KEPT_RENDERER) {
+        let chunks = super::parse_chunks(original, 1)?;
+        let valid = chunks.iter().all(|c| c.list.is_none())
+            && chunks
+                .iter()
+                .map(|c| 8 + c.data.len().next_multiple_of(2))
+                .sum::<usize>()
+                == original.len();
+        if valid && let Some(header) = chunks.iter().find(|c| c.is(b"prin") && c.data.len() >= 104)
+        {
+            let name = super::Fields(header.data).cstr(4, 48);
+            let unchanged = match name.as_str() {
+                "ADBE Calder" => external.is_none() && builtin == Some("advanced_3d"),
+                "ADBE Ernst" => external.is_none() && builtin == Some("cinema_4d"),
+                "" | "ADBE Escher" | "ADBE Advanced 3d" => {
+                    external.is_none() && matches!(builtin, None | Some("classic_3d"))
+                }
+                _ if external == Some(name.as_str()) => {
+                    if let Some(Value::Bytes(options)) = value(t, "renderer_options") {
+                        let saved = super::renderer_data(&chunks, original.len())
+                            .ok_or_else(|| format_error("unknown renderer record layout"))?;
+                        if &options[..] != saved {
+                            if options.len() > super::MAX_RENDERER_SETTINGS {
+                                return Err(format_error("renderer settings too large"));
+                            }
+                            let mut updated = Chunks::default();
+                            updated.leaf(b"prin", header.data);
+                            updated.leaf(b"prda", options);
+                            return Ok(updated);
+                        }
+                    }
+                    true
+                }
+                _ => false,
+            };
+            if unchanged {
+                return Ok(Chunks(original.to_vec()));
+            }
+        }
+    }
+    if let Some(key) = external {
+        // Only the plug-in can supply a name and a flattened instance.
+        // Truncating a key could silently identify a different plug-in.
+        let fits = |s: &str| !s.is_empty() && s.len() < 48 && !s.contains('\0');
+        if fits(key)
+            && let Some(label) = defs.renderer_name(key).filter(|s| fits(s))
+            && let Some(Value::Bytes(data)) = value(t, "renderer_options")
+            && !data.is_empty()
+            && data.len() <= super::MAX_RENDERER_SETTINGS
+        {
+            return Ok(packed_renderer(key, label, data));
+        }
+        return Err(format_error(format!(
+            "cannot encode new renderer settings for {key}"
+        )));
+    }
+    Ok(renderer(builtin))
+}
+
 /// A comp's 3D renderer (`PRin`): its match name, its name, and the
 /// settings AE 26.2.1 writes for a new comp with it (`prda`).
 fn renderer(token: Option<&str>) -> Chunks {
@@ -1735,6 +1798,10 @@ fn renderer(token: Option<&str>) -> Chunks {
         // Classic 3D.
         _ => ("ADBE Escher", "Classic 3D", &ESCHER),
     };
+    packed_renderer(mn, name, settings)
+}
+
+fn packed_renderer(mn: &str, name: &str, settings: &[u8]) -> Chunks {
     let mut prin = [0; 104];
     fixed(&mut prin[4..52], mn);
     fixed(&mut prin[52..100], name);
@@ -2842,6 +2909,38 @@ fn encode_index(doc: &Interchange, mut index: Index<'_>) -> Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn new_renderer_options_need_the_exact_registered_label() {
+        use super::super::{container, set};
+        use super::{Value, renderer_record};
+        struct Defs;
+        impl super::EffectDefs for Defs {
+            fn def(&self, _: &str) -> Option<bae_model::EffectDef> {
+                None
+            }
+            fn renderer_name(&self, key: &str) -> Option<&str> {
+                (key == "BAE Test Scene").then_some("BAE Scene")
+            }
+        }
+        let mut comp = container("Scene", Vec::new());
+        set(
+            &mut comp.spec,
+            "renderer_match_name",
+            Value::String("BAE Test Scene".into()),
+        );
+        assert!(renderer_record(&comp, None, &Defs).is_err());
+        set(
+            &mut comp.spec,
+            "renderer_options",
+            Value::Bytes(b"BAE3DR01\x01".to_vec().into()),
+        );
+        assert!(renderer_record(&comp, None, &|_: &str| None).is_err());
+        let chunks = renderer_record(&comp, None, &Defs).unwrap();
+        assert_eq!(&chunks.0[12..26], b"BAE Test Scene");
+        assert_eq!(&chunks.0[60..69], b"BAE Scene");
+        assert_eq!(&chunks.0[120..], b"BAE3DR01\x01\0");
+    }
+
     /// After Effects 26.2.1 has the same record for an FBX as for a GLB.
     #[test]
     fn files_of_3d_models_are_models() {
