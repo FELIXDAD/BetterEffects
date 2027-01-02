@@ -24,7 +24,7 @@ EXPECTED = {
     'Plain': '6316ab9fe9349f858c75bd4812512468496c387e59bef2e6c631955ffb444842',
 }
 SIZES = {'Heavy': (3840, 2160, 360), 'Plain': (960, 540, 180)}
-REVS = {'trace': '6e5a6363e61e4000718ff91874db1c298ec22d12', 'trial': '1ed4ad9420aa06c7208d7c9fdbabace2dbe68a14'}
+REVS = {'trace': '6e5a6363e61e4000718ff91874db1c298ec22d12', 'trial': '0f945905292618952b634e3e3d065939f63bfb7e'}
 clock = time.perf_counter
 
 def digest(file):
