@@ -476,8 +476,8 @@ pub fn menu_size(ui: &Ui, items: &[Item]) -> Vec2 {
     (vec2(widest + 48.0, height) + margin).max(sub)
 }
 
-/// In an open popup's contents: when this is a floating panel's OS window
-/// and `items` (built only then) do not fit in it, they are shown as a
+/// In a floating panel's OS window or the Windows shell's main window:
+/// when `items` do not fit, they are shown as a
 /// system menu at `at` instead, the popup kept open off screen until the
 /// menu closes; `owner` names the popup (stable while it is open). The
 /// caller draws the popup on [`Outcome::Draw`], nothing on
@@ -488,7 +488,8 @@ pub fn instead_of_popup(
     at: Pos2,
     items: impl FnOnce() -> Vec<Item>,
 ) -> Outcome {
-    if !in_os_window(ui.ctx()) {
+    let columns = cfg!(windows) && ui.data(|d| d.get_temp::<bool>(everywhere_id())) == Some(true);
+    if !columns && !in_os_window(ui.ctx()) {
         return Outcome::Draw;
     }
     let fits = |ui: &Ui, items: &[Item]| fits(ui.ctx(), menu_size(ui, items));
@@ -1099,6 +1100,34 @@ mod tests {
         });
         assert_eq!(out, Some(vec![2]));
         assert!(take_requests(&ctx).is_empty());
+    }
+
+    #[test]
+    fn long_popup_in_the_main_window_uses_windows_columns() {
+        let ctx = Context::default();
+        shown_everywhere(&ctx);
+        let mut out = None;
+        pass(
+            &ctx,
+            true,
+            ViewportId::ROOT,
+            vec2(300.0, 200.0),
+            0.0,
+            &mut |ui| {
+                out = Some(instead_of_popup(ui, Id::new("popup"), Pos2::ZERO, || {
+                    lines(60)
+                }));
+            },
+        );
+        assert_eq!(
+            out,
+            Some(if cfg!(windows) {
+                Outcome::Waiting
+            } else {
+                Outcome::Draw
+            })
+        );
+        assert_eq!(take_requests(&ctx).len(), usize::from(cfg!(windows)));
     }
 
     #[test]

@@ -138,6 +138,7 @@ pub struct MenuBar {
     focused: bool,
     /// Where the open submenus were in the last frame, the outermost first.
     submenus: Vec<Rect>,
+    layouts: Vec<Columns>,
 }
 
 /// A text without its `&`s, and where the marked letter is.
@@ -269,9 +270,24 @@ impl MenuBar {
                     i => menus.lines(i),
                 };
                 let on_titles = shown.iter().any(|(_, t)| t.contains_pointer());
-                chosen = self.menu(title, &lines, on_titles);
+                let mut switch = None;
+                chosen = self.menu(title, &lines, on_titles, &mut switch);
+                if let Some(right) = switch {
+                    let ids: Vec<_> = shown
+                        .iter()
+                        .map(|(index, _)| *index)
+                        .filter(|&j| j == MORE || titles[j].enabled)
+                        .collect();
+                    if let Some(at) = ids.iter().position(|j| j == i) {
+                        let step = if right { 1 } else { ids.len() - 1 };
+                        self.place = Some(Place::at(ids[(at + step) % ids.len()]));
+                    }
+                }
             }
             None => self.place = None,
+        }
+        if self.place.is_none() {
+            self.layouts.clear();
         }
         self.busy = was_open || self.is_open();
         Shown { right, chosen }
@@ -339,7 +355,13 @@ impl MenuBar {
     }
 
     /// The open menu under `title`; the id of the line that was chosen.
-    fn menu(&mut self, title: &Response, lines: &[Line], on_titles: bool) -> Option<String> {
+    fn menu(
+        &mut self,
+        title: &Response,
+        lines: &[Line],
+        on_titles: bool,
+        switch: &mut Option<bool>,
+    ) -> Option<String> {
         let ctx = &title.ctx;
         let mut place = self.place.take()?;
         let mut drawn = Drawn {
@@ -352,6 +374,8 @@ impl MenuBar {
             before: std::mem::take(&mut self.submenus),
             submenus: Vec::new(),
             chosen: None,
+            layouts: &mut self.layouts,
+            switch: None,
         };
         let room = ctx.content_rect().bottom() - title.rect.bottom() - EDGE;
         let popup = crate::motion::show_menu(
@@ -367,6 +391,8 @@ impl MenuBar {
             close |= popup.response.should_close();
         }
         close |= ctx.input(|i| i.pointer.any_pressed()) && !drawn.pointer_on && !on_titles;
+        self.by_pointer = drawn.by_pointer;
+        *switch = drawn.switch;
         let Drawn {
             pointer_on,
             submenus,
@@ -385,6 +411,82 @@ impl MenuBar {
     }
 }
 
+/// First row of every continuation column. A separator belongs with the item above it.
+/// Both the system and drawn menus pass heights in the same units as their work area.
+pub fn column_starts(rows: impl IntoIterator<Item = (f32, bool)>, room: f32) -> Vec<usize> {
+    let mut starts = Vec::new();
+    let mut rows = rows.into_iter().enumerate().peekable();
+    let mut used = 0.0;
+    while let Some((i, (mut height, separator))) = rows.next() {
+        while let Some((_, (h, _))) = rows.next_if(|(_, (_, line))| *line) {
+            height += h;
+        }
+        if !separator && used > 0.0 && used + height > room {
+            starts.push(i);
+            used = 0.0;
+        }
+        used += height;
+    }
+    starts
+}
+
+#[derive(Debug)]
+struct Columns {
+    key: u64,
+    width: f32,
+    starts: Vec<usize>,
+    scroll: bool,
+}
+
+impl Columns {
+    fn layout(
+        ui: &Ui,
+        lines: &[Line],
+        row: f32,
+        room: Vec2,
+        previous: Option<&Self>,
+    ) -> Option<Self> {
+        // Only the visible level can affect geometry. Never traverse nested effects here.
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut state = DefaultHasher::new();
+        [row, room.x, room.y, ui.ctx().pixels_per_point()]
+            .map(f32::to_bits)
+            .hash(&mut state);
+        TextStyle::Button.resolve(ui.style()).hash(&mut state);
+        for line in lines {
+            match line {
+                Line::Separator => 0u8.hash(&mut state),
+                Line::Item { text, keys, .. } => (text, keys).hash(&mut state),
+                Line::Submenu { text, .. } => text.hash(&mut state),
+            }
+        }
+        let key = state.finish();
+        if let Some(old) = previous
+            && old.key == key
+        {
+            return None;
+        }
+        let width = width_of(ui, lines);
+        let mut starts = column_starts(
+            lines.iter().map(|line| match line {
+                Line::Separator => (SEPARATOR, true),
+                _ => (row, false),
+            }),
+            room.y,
+        );
+        let scroll = !starts.is_empty() && width + (width + EDGE) * starts.len() as f32 > room.x;
+        if scroll {
+            starts.clear();
+        }
+        Some(Self {
+            key,
+            width,
+            starts,
+            scroll,
+        })
+    }
+}
+
 /// The open menus of this frame.
 struct Drawn<'a> {
     place: &'a mut Place,
@@ -397,6 +499,8 @@ struct Drawn<'a> {
     before: Vec<Rect>,
     submenus: Vec<Rect>,
     chosen: Option<String>,
+    layouts: &'a mut Vec<Columns>,
+    switch: Option<bool>,
 }
 
 /// What a line shows besides its title.
@@ -406,29 +510,151 @@ enum End<'a> {
 }
 
 impl Drawn<'_> {
-    /// The menu of `level`, scrolling when it is higher than `room`.
     fn level(&mut self, ui: &mut Ui, lines: &[Line], level: usize, room: f32) {
         ui.spacing_mut().item_spacing.y = 0.0;
         let row = ui.spacing().interact_size.y + 2.0;
-        let height = |line: &Line| match line {
-            Line::Separator => SEPARATOR,
-            _ => row,
-        };
-        let size = vec2(width_of(ui, lines), row);
-        let room = (room - ui.spacing().menu_margin.sum().y).max(4.0 * row);
-        if lines.iter().map(height).sum::<f32>() <= room {
-            self.lines(ui, lines, level, size);
-            return;
+        let margin = ui.spacing().menu_margin.sum();
+        let room = vec2(
+            ui.ctx().content_rect().width() - margin.x - 2.0 * EDGE,
+            (room - margin.y).max(4.0 * row),
+        );
+        if let Some(layout) = Columns::layout(ui, lines, row, room, self.layouts.get(level)) {
+            if self.layouts.len() == level {
+                self.layouts.push(layout);
+            } else {
+                self.layouts[level] = layout;
+            }
         }
-        // (A popup has 400 points for what scrolls in it, if nothing else is said.)
-        ScrollArea::vertical()
-            .max_height(room)
-            .min_scrolled_height(room)
-            .show(ui, |ui| self.lines(ui, lines, level, size));
+        let size = vec2(self.layouts[level].width, row);
+        if self.place.open == level {
+            self.navigate(ui, lines, level);
+        }
+        let count = self.layouts[level].starts.len() + 1;
+        if self.layouts[level].scroll {
+            ScrollArea::vertical()
+                .max_height(room.y)
+                .min_scrolled_height(room.y)
+                .show(ui, |ui| self.lines(ui, lines, level, size, 0));
+        } else if count == 1 {
+            self.lines(ui, lines, level, size, 0);
+        } else {
+            ui.spacing_mut().item_spacing.x = EDGE;
+            ui.set_width(size.x * count as f32 + EDGE * (count - 1) as f32);
+            ui.columns(count, |columns| {
+                let mut from = 0;
+                for (col, child) in columns.iter_mut().enumerate() {
+                    let end = self.layouts[level]
+                        .starts
+                        .get(col)
+                        .copied()
+                        .unwrap_or(lines.len());
+                    self.lines(child, &lines[from..end], level, size, from);
+                    from = end;
+                }
+                let bottom = columns
+                    .iter()
+                    .map(|ui| ui.min_rect().bottom())
+                    .fold(0.0, f32::max);
+                for child in &columns[1..] {
+                    let r = child.min_rect();
+                    child.painter().vline(
+                        r.left() - EDGE / 2.0,
+                        r.top()..=bottom,
+                        Stroke::new(1.0, color::DIVIDER),
+                    );
+                }
+            });
+        }
     }
 
-    fn lines(&mut self, ui: &mut Ui, lines: &[Line], level: usize, size: Vec2) {
+    fn navigate(&mut self, ui: &Ui, lines: &[Line], level: usize) {
+        use egui::Key::*;
+        let Some(key) = ui.input_mut(|input| {
+            [ArrowDown, ArrowUp, ArrowLeft, ArrowRight, Enter]
+                .into_iter()
+                .find(|k| input.consume_key(egui::Modifiers::NONE, *k))
+        }) else {
+            return;
+        };
+        self.by_pointer = false;
+        let enabled = |&i: &usize| {
+            matches!(
+                lines[i],
+                Line::Item { enabled: true, .. } | Line::Submenu { enabled: true, .. }
+            )
+        };
+        let current = self
+            .place
+            .lit
+            .get(level)
+            .copied()
+            .filter(|i| *i < lines.len());
+        let next = match key {
+            ArrowDown => (0..lines.len())
+                .cycle()
+                .skip(current.map_or(0, |i| i + 1))
+                .take(lines.len())
+                .find(enabled),
+            ArrowUp => (0..lines.len())
+                .rev()
+                .cycle()
+                .skip(current.map_or(0, |i| lines.len() - i))
+                .take(lines.len())
+                .find(enabled),
+            _ => {
+                let i = current.unwrap_or(0);
+                let starts = &self.layouts[level].starts;
+                let col = starts.partition_point(|at| *at <= i);
+                let start = |c: usize| {
+                    if c == 0 {
+                        0
+                    } else {
+                        starts.get(c - 1).copied().unwrap_or(lines.len())
+                    }
+                };
+                let adjacent = match key {
+                    ArrowRight if col < starts.len() => Some(col + 1),
+                    ArrowLeft if col > 0 => Some(col - 1),
+                    _ => None,
+                };
+                if let Some(c) = adjacent {
+                    let target = start(c) + i - start(col);
+                    (start(c)..start(c + 1))
+                        .filter(enabled)
+                        .min_by_key(|j| j.abs_diff(target))
+                } else {
+                    match (key, current.and_then(|i| lines.get(i))) {
+                        (ArrowRight | Enter, Some(Line::Submenu { enabled: true, .. })) => {
+                            self.place.point(level, i, true, true)
+                        }
+                        (
+                            Enter,
+                            Some(Line::Item {
+                                id, enabled: true, ..
+                            }),
+                        ) => self.chosen = Some(id.clone()),
+                        (ArrowLeft, _) if level > 0 => {
+                            self.place.open -= 1;
+                            self.place.lit.truncate(level);
+                        }
+                        (ArrowLeft | ArrowRight, _) if level == 0 => {
+                            self.switch = Some(key == ArrowRight)
+                        }
+                        _ => {}
+                    }
+                    None
+                }
+            }
+        };
+        if let Some(i) = next {
+            self.place.point(level, i, true, false);
+        }
+        ui.ctx().request_repaint();
+    }
+
+    fn lines(&mut self, ui: &mut Ui, lines: &[Line], level: usize, size: Vec2, offset: usize) {
         for (i, line) in lines.iter().enumerate() {
+            let i = i + offset;
             match line {
                 Line::Separator => separator(ui, size.x),
                 Line::Item {
@@ -485,6 +711,7 @@ impl Drawn<'_> {
                 .kind(PopupKind::Menu)
                 .open(true)
                 .align(RectAlign::RIGHT_START)
+                .align_alternatives(&[RectAlign::LEFT_START])
                 .layout(Layout::top_down_justified(Align::Min))
                 .gap(margin.x / 2.0 + 2.0)
                 .style(menu_style)
@@ -647,6 +874,17 @@ mod tests {
                 checked,
                 keys: Some("Ctrl+C".into()),
             };
+            if menu == 2 {
+                return (0..60)
+                    .map(|i| Line::Submenu {
+                        text: format!("Category {i}"),
+                        enabled: true,
+                        lines: (0..5)
+                            .map(|j| item(&format!("Effect {i}-{j}"), true, None))
+                            .collect(),
+                    })
+                    .collect();
+            }
             vec![
                 item("copy", true, None),
                 item("grey", false, None),
@@ -758,6 +996,62 @@ mod tests {
             self.frame(Vec::new());
             down.or(up)
         }
+    }
+
+    #[test]
+    fn continuation_keeps_the_separator_with_its_group() {
+        let rows = |n| std::iter::repeat_n((22.0, false), n);
+        assert!(column_starts(rows(40), 880.0).is_empty());
+        assert_eq!(column_starts(rows(100), 880.0), [40, 80]);
+        assert_eq!(
+            column_starts(rows(5).chain([(9.0, true)]).chain(rows(4)), 119.0),
+            [6]
+        );
+    }
+
+    fn effects() -> Window {
+        let mut w = Window::new(1280.0);
+        w.size.y = 720.0;
+        w.click(w.place("Effects & Presets"));
+        w
+    }
+
+    #[test]
+    fn long_effect_menu_uses_columns_and_keeps_action_ids() {
+        let mut w = effects();
+        let first = w.place("Category 0");
+        let last = w.place("Category 59");
+        assert!(last.x > first.x && last.y < w.size.y, "{first:?} {last:?}");
+        w.point(last);
+        let child = w.place("Effect 59-4");
+        assert!(child.x > last.x && child.y < w.size.y, "{child:?}");
+        assert_eq!(w.click(child).as_deref(), Some("2.Effect 59-4"));
+    }
+
+    #[test]
+    fn long_effect_menu_reflows_and_crosses_columns_with_the_keyboard() {
+        use egui::Key;
+        let mut w = effects();
+        let mut key = |k| {
+            w.frame(vec![Event::Key {
+                key: k,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }]);
+            w.bar.place.clone().unwrap().lit
+        };
+        assert_eq!(key(Key::ArrowDown), [0]);
+        let second = key(Key::ArrowRight)[0];
+        assert!(second > 0);
+        assert_eq!(key(Key::ArrowUp), [second - 1]);
+        assert_eq!(key(Key::ArrowDown), [second]);
+        assert_eq!(key(Key::ArrowLeft), [0]);
+        w.size.y = 2200.0;
+        w.frame(vec![]);
+        w.frame(vec![]);
+        assert_eq!(w.place("Category 0").x, w.place("Category 59").x);
     }
 
     #[test]

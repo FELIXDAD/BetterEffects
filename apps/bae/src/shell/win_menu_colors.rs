@@ -1,5 +1,6 @@
 //! Paint the native top-level menu in the workbench palette. Windows still
-//! measures and operates the menu, including its mnemonics and accessibility.
+//! operates the menu. Only popups with column breaks need owner-drawn rows.
+mod columns;
 use bae_ui::theme::{self, color};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
@@ -37,17 +38,11 @@ pub(super) fn mark_blending_menu(parent: &muda::Submenu) {
     }
 }
 
-fn fit_blending_menu(hwnd: HWND, menu: HMENU) {
-    // SAFETY: WM_INITMENUPOPUP supplies both handles on their owning thread.
+/// Recompute when a popup opens, including submenus and native context menus.
+/// Windows owns the columns, separators, keyboard navigation and hit testing.
+fn fit_menu(hwnd: HWND, menu: HMENU) {
+    // SAFETY: WM_INITMENUPOPUP supplies live handles on their owning thread.
     unsafe {
-        let mut info = MENUINFO {
-            cbSize: size_of::<MENUINFO>() as u32,
-            fMask: MIM_MENUDATA,
-            ..Default::default()
-        };
-        if GetMenuInfo(menu, &mut info).is_err() || info.dwMenuData != BLENDING {
-            return;
-        }
         let mut monitor = MONITORINFO {
             cbSize: size_of::<MONITORINFO>() as u32,
             ..Default::default()
@@ -61,38 +56,76 @@ fn fit_blending_menu(hwnd: HWND, menu: HMENU) {
             return;
         }
         let count = GetMenuItemCount(Some(menu));
-        let row = GetSystemMetricsForDpi(SM_CYMENU, GetDpiForWindow(hwnd));
-        let mut split = None;
-        let mut height = row; // top and bottom padding
+        let dpi = GetDpiForWindow(hwnd);
+        let edge = 2 * (GetSystemMetricsForDpi(SM_CYEDGE, dpi) + 3);
+        // A popup from the bar starts below the title and menu, unlike a cascade.
+        let bar = GetMenu(hwnd);
+        let top = if (0..GetMenuItemCount(Some(bar))).any(|i| GetSubMenu(bar, i) == menu) {
+            menu_bar(hwnd)
+                .map(|(r, p)| r.bottom + p.y)
+                .filter(|y| {
+                    *y >= monitor.rcWork.top
+                        && *y < monitor.rcWork.top + 3 * GetSystemMetricsForDpi(SM_CYMENU, dpi)
+                })
+                .unwrap_or(monitor.rcWork.top)
+        } else {
+            monitor.rcWork.top
+        };
+        let room = monitor.rcWork.bottom - top - edge;
+        let row = GetSystemMetricsForDpi(SM_CYMENU, dpi) + 1;
+        // Even without separators, a short menu fits in a single column.
+        if count <= 0 || row <= 0 || room <= 0 || count * row <= room {
+            return;
+        }
         let mut item = MENUITEMINFOW {
             cbSize: size_of::<MENUITEMINFOW>() as u32,
-            fMask: MIIM_FTYPE,
+            fMask: MIIM_FTYPE | MIIM_DATA | MIIM_STRING | MIIM_SUBMENU,
             ..Default::default()
         };
+        // A null text buffer asks Windows for the length. Collect the submenu flag
+        // in the same call so opening a column needs only one more read per label.
+        let mut items = Vec::with_capacity(count as usize);
         for i in 0..count {
             if GetMenuItemInfoW(menu, i as u32, true, &mut item).is_err() {
                 return;
             }
-            if item.fType.contains(MFT_SEPARATOR) {
-                height += row / 2;
-                if split.is_none_or(|at: i32| (i - count / 2).abs() < (at - count / 2).abs()) {
-                    split = Some(i);
-                }
-            } else {
-                height += row;
+            if item.dwItemData != 0 || item.fType.contains(MFT_OWNERDRAW) {
+                return;
+            }
+            items.push((item.fType, item.cch, !item.hSubMenu.is_invalid()));
+        }
+        let separator = |i: usize| items[i].0.contains(MFT_SEPARATOR);
+        let heights = (0..items.len()).map(|i| {
+            let line = separator(i);
+            ((if line { row / 3 } else { row }) as f32, line)
+        });
+        let mut starts = bae_ui::menu_bar::column_starts(heights, room as f32);
+        if starts.len() == 1 {
+            // Keep the earlier, balanced groups of the blending-mode menu.
+            let mut info = MENUINFO {
+                cbSize: size_of::<MENUINFO>() as u32,
+                fMask: MIM_MENUDATA,
+                ..Default::default()
+            };
+            if GetMenuInfo(menu, &mut info).is_ok()
+                && info.dwMenuData == BLENDING
+                && let Some(i) = (1..=starts[0])
+                    .filter(|i| separator(i - 1))
+                    .min_by_key(|i| i.abs_diff(items.len() / 2))
+                && (items.len() - i) as i32 * row <= room
+            {
+                starts[0] = i;
             }
         }
-        // Re-evaluate on opening: the window may have moved to a taller monitor.
-        if let Some(at) = split {
-            let index = (at + 1) as u32;
-            if GetMenuItemInfoW(menu, index, true, &mut item).is_ok() {
-                if height > monitor.rcWork.bottom - monitor.rcWork.top {
-                    item.fType |= MFT_MENUBARBREAK;
-                } else {
-                    item.fType &= !MFT_MENUBARBREAK;
-                }
-                let _ = SetMenuItemInfoW(menu, index, true, &item);
-            }
+        if !starts.is_empty() {
+            columns::open(
+                hwnd,
+                menu,
+                &items,
+                &starts,
+                monitor.rcWork.right - monitor.rcWork.left,
+                row,
+            );
         }
     }
 }
@@ -123,9 +156,18 @@ pub(super) fn attach(hwnd: HWND) {
     }
 }
 
+/// Floating panels have a popup owner but no attached bar.
+pub(super) fn popup_owner(hwnd: HWND) {
+    // SAFETY: same callback and id as attach. The subclass goes away on WM_NCDESTROY.
+    unsafe {
+        let _ = SetWindowSubclass(hwnd, Some(paint_menu), 1, 0);
+    }
+}
+
 pub(super) fn detach(hwnd: HWND) {
     // SAFETY: removal uses the same callback and ID as attachment.
     unsafe {
+        columns::close(hwnd, None);
         let _ = RemoveWindowSubclass(hwnd, Some(paint_menu), 1);
     }
 }
@@ -139,10 +181,34 @@ unsafe extern "system" fn paint_menu(
     _: usize,
 ) -> LRESULT {
     // SAFETY: Windows supplies these structures for the duration of its
-    // synchronous menu paint. The callback owns no GDI objects or Rust pointers.
+    // synchronous menu paint. Only registered menu rows are handled here.
     unsafe {
         match message {
-            WM_INITMENUPOPUP => fit_blending_menu(hwnd, HMENU(w.0 as _)),
+            WM_INITMENUPOPUP if l.0 >> 16 == 0 => {
+                let result = DefSubclassProc(hwnd, message, w, l);
+                fit_menu(hwnd, HMENU(w.0 as _));
+                return result;
+            }
+            columns::DETAILS => {
+                columns::details(hwnd, HMENU(w.0 as _));
+                return LRESULT(0);
+            }
+            WM_UNINITMENUPOPUP => columns::close(hwnd, Some(HMENU(w.0 as _))),
+            WM_MEASUREITEM if w.0 == 0 && l.0 != 0 => {
+                if columns::measure(&mut *(l.0 as *mut _)) {
+                    return LRESULT(1);
+                }
+            }
+            WM_DRAWITEM if w.0 == 0 && l.0 != 0 => {
+                if columns::draw(&*(l.0 as *const _)) {
+                    return LRESULT(1);
+                }
+            }
+            WM_MENUCHAR => {
+                if let Some(result) = columns::key(HMENU(l.0 as _), w.0 as u16) {
+                    return result;
+                }
+            }
             WM_NCPAINT | WM_NCACTIVATE => {
                 let result = DefSubclassProc(hwnd, message, w, l);
                 fill_below_menu(hwnd);

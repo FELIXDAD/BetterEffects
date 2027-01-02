@@ -18,7 +18,7 @@ use bae_aex_host::scan::{
     Found, Installed, LEADS_NOWHERE, NO_CODE, NO_EFFECT, SHUT, is_adobes, scan,
 };
 use bae_app::Owner;
-use bae_model::ColdCollect as _;
+use bae_model::{ColdCollect as _, ColdSort as _};
 use bae_plugin::{AppEffectRegistries, Notice, NoticeKind, Notices};
 use bae_render::effect::registry_id;
 use parking_lot::{Mutex, MutexGuard};
@@ -841,7 +841,7 @@ fn register_known(
         None if !again && cache.silent.get(path) == Some(&known.products.stamp(path)) => 3,
         None => 1,
     };
-    files.sort_by_cached_key(unread);
+    files.cold_sort_by_cached_key(unread);
     // (One that is not tried again, since it did not start, is none.)
     let fails = |path: &PathBuf, effects: &[Installed], effect: &Installed| {
         let stamp = known.products.stamp(path);

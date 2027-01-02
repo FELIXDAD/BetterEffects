@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use bae_model::ColdCollect as _;
+use bae_model::{ColdCollect as _, ColdSort as _};
 use bae_platform::{SettingsFile, VersionedSettings};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -125,7 +125,9 @@ impl Startup {
 
     pub fn rows(&self) -> Vec<Failure> {
         let mut rows: Vec<_> = self.list.lock().rows.values().cloned().collect();
-        rows.sort_by_cached_key(|f| (!f.asked, f.path.file_name().map(|s| s.to_ascii_lowercase())));
+        rows.cold_sort_by_cached_key(|f| {
+            (!f.asked, f.path.file_name().map(|s| s.to_ascii_lowercase()))
+        });
         rows
     }
 
