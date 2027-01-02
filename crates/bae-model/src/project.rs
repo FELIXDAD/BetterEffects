@@ -315,6 +315,32 @@ impl Project {
         open_inner(path.as_ref(), options, &mut chain)
     }
 
+    /// Open just the local layer stack of a stored project, using the outer
+    /// package as the namespace for its footage and further project links.
+    pub fn embedded(package: &Path, key: &str) -> Result<Project, ProjectError> {
+        let file = fs::File::open(package).map_err(io_err(package))?;
+        let mut zip = project_zip(&file, package)?;
+        let entry = zip.by_name(key)?;
+        let start = entry
+            .data_start()
+            .filter(|_| entry.compression() == zip::CompressionMethod::Stored)
+            .ok_or_else(|| ProjectError::Zip(key.into()))?;
+        let mut child = tail::inside(file, start, entry.size())?;
+        let manifest = parse_manifest(
+            &container::read_entry(&mut child, MANIFEST)?
+                .ok_or_else(|| ProjectError::NotAProject(key.into()))?,
+        )?;
+        let (layers, skipped) = read_layers(Path::new(key), &manifest, |id| {
+            container::read_entry(&mut child, &sublayer_file(id))
+        })?;
+        let mut project = Self::from_stage(Stage::from_sublayers(layers)?);
+        project.manifest = manifest;
+        project.skipped = skipped;
+        restore_white_mattes(&mut project.stage);
+        restore_numbers(&mut project.stage);
+        Ok(project)
+    }
+
     /// Encodes every sublayer for export in the background
     /// ([`Sublayer::encode_ahead`]): call after a large change made in one go
     /// (an After Effects project read in), so the first save does not wait
@@ -865,6 +891,14 @@ fn open_inner(
         chain.push(fs::canonicalize(path).unwrap_or_else(|_| path.to_owned()));
         let base = project.base_dir().map(Path::to_owned).unwrap_or_default();
         for key in referenced_projects(&project.stage) {
+            if !path.is_dir()
+                && key.starts_with("assets/")
+                && let Ok(mut child) = Project::embedded(path, &key)
+            {
+                attach_inside(path, &mut child.stage, &mut vec![key.clone()]);
+                project.stage.attach_project(key, child.stage);
+                continue;
+            }
             let target = crate::asset::join_relative(&base, &key);
             let canonical = fs::canonicalize(&target).unwrap_or_else(|_| target.clone());
             if chain.contains(&canonical) {
@@ -896,6 +930,25 @@ pub fn recover_upgrade(path: &Path) -> bool {
         tracing::warn!("{} is back in its place", path.display());
     }
     back
+}
+
+/// Links inside a handoff never fall back to a directory on this machine.
+/// A back edge to the root (".") or another ancestor stays a reference.
+fn attach_inside(package: &Path, stage: &mut Stage, chain: &mut Vec<String>) {
+    if chain.len() >= crate::compose::MAX_REFERENCE_DEPTH {
+        return;
+    }
+    for key in referenced_projects(stage) {
+        if key.starts_with("assets/")
+            && !chain.contains(&key)
+            && let Ok(mut child) = Project::embedded(package, &key)
+        {
+            chain.push(key.clone());
+            attach_inside(package, &mut child.stage, chain);
+            chain.pop();
+            stage.attach_project(key, child.stage);
+        }
+    }
 }
 
 /// Distinct `Reference::project` keys used in the local layer stack.

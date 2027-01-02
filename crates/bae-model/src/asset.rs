@@ -769,9 +769,17 @@ pub fn hash_file(path: &Path) -> std::io::Result<String> {
 
 /// Read large media in chunks so cancelling a locate can stop network I/O.
 pub fn hash_file_cancellable(path: &Path, cancelled: impl Fn() -> bool) -> std::io::Result<String> {
+    hash_reader(&mut fs::File::open(path)?, &cancelled)
+}
+
+/// BLAKE3 of a stream, including an entry read directly from a package.
+pub fn hash_reader(
+    input: &mut dyn std::io::Read,
+    cancelled: &dyn Fn() -> bool,
+) -> std::io::Result<String> {
     use std::io::{BufRead, BufReader, ErrorKind};
     let mut hasher = blake3::Hasher::new();
-    let mut reader = BufReader::with_capacity(64 * 1024, fs::File::open(path)?);
+    let mut reader = BufReader::with_capacity(64 * 1024, input);
     loop {
         if cancelled() {
             return Err(ErrorKind::Interrupted.into());

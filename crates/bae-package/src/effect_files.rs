@@ -1,6 +1,5 @@
 //! Files an effect of somebody else's reads that no asset of the project names (an AE plug-in's
-//! tables, models: `PF_Cmd_GET_EXTERNAL_DEPENDENCIES`). They are not packed, as AE's Collect
-//! Files does not copy them either: the report says which there are.
+//! tables, models: `PF_Cmd_GET_EXTERNAL_DEPENDENCIES`). The package keeps the files and reports any paths owned by the plug-in.
 
 use std::sync::{Arc, RwLock};
 
@@ -10,6 +9,17 @@ use bae_model::{PrimPath, PrimType, Stage, Value};
 pub trait EffectFiles: Send + Sync + std::fmt::Debug {
     /// What the effect at `effect` says it needs; `None`: nothing.
     fn of(&self, stage: &Stage, effect: &PrimPath) -> Option<String>;
+
+    /// Let the application use its importers without pulling them into the
+    /// model. The callback returns the path from the collected file.
+    fn linked_files(
+        &self,
+        _name: &str,
+        _data: &[u8],
+        _place: &mut dyn FnMut(&str, bool) -> Option<String>,
+    ) -> Result<Option<Vec<u8>>, String> {
+        Err("No reader for linked files".into())
+    }
 }
 
 static INSTALLED: RwLock<Option<Arc<dyn EffectFiles>>> = RwLock::new(None);
@@ -19,8 +29,16 @@ pub fn install_effect_files(files: Arc<dyn EffectFiles>) {
     *INSTALLED.write().unwrap() = Some(files);
 }
 
+pub(crate) fn installed() -> Option<Arc<dyn EffectFiles>> {
+    INSTALLED.read().unwrap().clone()
+}
+
 /// Of the effects in `comps`: what each is called and what it needs, each said once.
-pub(crate) fn said(stage: &Stage, comps: &[PrimPath]) -> Vec<String> {
+pub(crate) fn said(
+    stage: &Stage,
+    comps: &[PrimPath],
+    add: &mut dyn FnMut(&PrimPath, &str),
+) -> Vec<String> {
     let Some(files) = INSTALLED.read().unwrap().clone() else {
         return Vec::new();
     };
@@ -40,6 +58,9 @@ pub(crate) fn said(stage: &Stage, comps: &[PrimPath]) -> Vec<String> {
         // (One to a line, as plug-ins write them.)
         let needs = needs.split(['\r', '\n']).map(str::trim);
         let needs: Vec<&str> = needs.filter(|n| !n.is_empty()).collect();
+        for path_name in &needs {
+            add(&path, path_name);
+        }
         let line = format!("{name}: {}", needs.join(", "));
         if !needs.is_empty() && !all.contains(&line) {
             all.push(line);
@@ -99,7 +120,10 @@ mod tests {
             }
         }
         let one = [PrimPath::new("/one").unwrap()];
-        assert_eq!(said(&stage, &one), ["TEST Table: /a.lut, /b.obj"]);
-        assert!(said(&stage, &[]).is_empty());
+        assert_eq!(
+            said(&stage, &one, &mut |_, _| {}),
+            ["TEST Table: /a.lut, /b.obj"]
+        );
+        assert!(said(&stage, &[], &mut |_, _| {}).is_empty());
     }
 }

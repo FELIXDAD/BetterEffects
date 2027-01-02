@@ -21,10 +21,14 @@
 //! clip's fingerprint and `trim_start`, the footage time of its first frame, so
 //! layers show the same frames without any change to their timing.
 
+mod links;
+mod related;
+mod verify;
 use bae_model::ColdSort as _;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+pub use verify::{FrameCheck, install_frame_check};
 
 use bae_model::asset::{is_absolute, name_of, to_slash};
 use bae_model::{
@@ -35,7 +39,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::collect::{AssetEntry, AssetKind, CollectOptions, Inventory, collect};
-use crate::commands::{SetAssetFiles, write_stored_file};
+use crate::commands::SetAssetFiles;
 use crate::container::{ASSETS_DIR, PackageReader};
 use crate::error::{PackageError, io_err};
 use crate::fonts::{self, Embedding, FONTS_DIR, FontFinder, installed_font_finder};
@@ -239,7 +243,7 @@ pub struct PackOptions {
     #[serde(default)]
     pub reduce: bool,
     /// Fail instead of packing without missing assets.
-    #[serde(default)]
+    #[serde(default = "yes")]
     pub fail_on_missing: bool,
     /// Extra directories to search for missing files by name and fingerprint.
     #[serde(default)]
@@ -265,7 +269,7 @@ impl Default for PackOptions {
             include_unused: true,
             project_only: false,
             reduce: false,
-            fail_on_missing: false,
+            fail_on_missing: true,
             search_dirs: Vec::new(),
             path_mappings: Vec::new(),
             fonts: FontPolicy::Record,
@@ -337,6 +341,12 @@ pub(crate) struct Plan {
     /// One per `inventory.fonts`.
     pub(crate) fonts: Vec<PlannedFont>,
     warnings: Vec<Warning>,
+    links: HashMap<String, String>,
+    issues: Vec<(PrimPath, String)>,
+    children: Vec<(usize, Project, Plan)>,
+    archives: HashMap<usize, PathBuf>,
+    rewrites: HashMap<usize, Vec<u8>>,
+    owners: HashMap<usize, PrimPath>,
 }
 
 /// What happens to a font.
@@ -366,6 +376,12 @@ impl Plan {
             movies: Vec::new(),
             fonts: Vec::new(),
             warnings: Vec::new(),
+            links: HashMap::new(),
+            issues: Vec::new(),
+            children: Vec::new(),
+            archives: HashMap::new(),
+            rewrites: HashMap::new(),
+            owners: HashMap::new(),
         };
         let options = PackOptions {
             fonts: FontPolicy::Embed,
@@ -375,7 +391,12 @@ impl Plan {
         plan
     }
 
-    fn build(source: &PackSource<'_>, options: &PackOptions) -> Result<Self, PackageError> {
+    fn local(
+        source: &PackSource<'_>,
+        options: &PackOptions,
+        mut names: Names,
+        mut files: Vec<PlannedFile>,
+    ) -> Result<Self, PackageError> {
         let mut mappings = source
             .manifest
             .map(|m| m.path_mappings.clone())
@@ -390,11 +411,16 @@ impl Plan {
             },
         );
 
-        let mut names = Names::default();
-        let mut files: Vec<PlannedFile> = Vec::new();
-        let mut file_index: HashMap<String, usize> = HashMap::new();
+        names.archive = source.location.map(to_slash).unwrap_or_default();
+        let mut file_index: HashMap<String, usize> = files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.name.clone(), i))
+            .collect();
+        let mut issues = Vec::new();
         let mut items = Vec::with_capacity(inventory.assets.len());
         for entry in &inventory.assets {
+            source.check()?;
             let mut item = PlanItem {
                 entry: entry.clone(),
                 status: AssetStatus::NoFile,
@@ -414,8 +440,14 @@ impl Plan {
                 items.push(item);
                 continue;
             }
-            item.location = locator.locate(file);
-            let sources = locator.files(entry, &item.location)?;
+            item.location = links::location(&locator, file);
+            let sources = links::members(
+                &locator,
+                source.stage,
+                entry,
+                &mut item.location,
+                &mut issues,
+            )?;
             if sources.is_empty() {
                 item.status = AssetStatus::Missing;
                 items.push(item);
@@ -449,7 +481,9 @@ impl Plan {
                     file_index.insert(name.clone(), files.len() - 1);
                     files.len() - 1
                 } else {
-                    file_index[name]
+                    *file_index.get(name).ok_or_else(|| {
+                        PackageError::Unsupported(format!("circular footage: {name}"))
+                    })?
                 };
                 item.files.push(index);
             }
@@ -472,39 +506,28 @@ impl Plan {
             movies: Vec::new(),
             fonts: Vec::new(),
             warnings: Vec::new(),
+            links: HashMap::new(),
+            issues: Vec::new(),
+            children: Vec::new(),
+            archives: HashMap::new(),
+            rewrites: HashMap::new(),
+            owners: HashMap::new(),
         };
+        plan.issues = issues;
         plan.plan_fonts(source.font_finder, source.location, options);
-        plan.warn(options);
-        let needs = crate::effect_files::said(source.stage, &plan.inventory.comps);
-        if !needs.is_empty() {
-            plan.warnings
-                .push(Warning::new(WarningCode::EffectFiles, needs.join("; ")));
-        }
-        if let Some(trim) = &options.trim {
-            plan.plan_trims(source.stage, trim);
-        }
-        let missing: Vec<PrimPath> = plan
-            .items
-            .iter()
-            .filter(|i| i.status == AssetStatus::Missing)
-            .map(|i| i.entry.path.clone())
-            .collect();
-        if options.fail_on_missing && !missing.is_empty() {
-            return Err(PackageError::MissingAssets(missing));
-        }
+        plan.dependencies(source, options)?;
         Ok(plan)
     }
 
     fn warn(&mut self, options: &PackOptions) {
-        let missing = self
-            .items
-            .iter()
-            .filter(|i| i.status == AssetStatus::Missing)
-            .count();
-        if missing > 0 {
+        if !self.issues.is_empty() {
             self.warnings.push(Warning::new(
                 WarningCode::MissingAssets,
-                format!("{missing} asset file(s) could not be found and are not in the package"),
+                self.issues
+                    .iter()
+                    .map(|(_, message)| message.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
             ));
         }
         let names = |keep: &dyn Fn(FontStatus) -> bool| -> Vec<&str> {
@@ -536,15 +559,6 @@ impl Plan {
             self.warnings.push(Warning::new(
                 WarningCode::MissingFonts,
                 format!("fonts not installed here: {missing}"),
-            ));
-        }
-        if !self.inventory.external_projects.is_empty() {
-            self.warnings.push(Warning::new(
-                WarningCode::ExternalProjects,
-                format!(
-                    "referenced projects are not packed: {}",
-                    self.inventory.external_projects.join(", ")
-                ),
             ));
         }
     }
@@ -663,7 +677,7 @@ impl Plan {
     /// The font file's name in the package (`fonts/…`); a file holding several
     /// used faces goes in once.
     fn place_font(&mut self, src: FileSource) -> String {
-        let key = format!("font:{}", source_key(&src));
+        let key = format!("font:{}", self.names.key(&src));
         if let Some(name) = self.names.placed.get(&key) {
             return name.clone();
         }
@@ -1064,6 +1078,7 @@ impl Plan {
         let assets: Vec<AssetReport> = self
             .items
             .iter()
+            .chain(self.children.iter().flat_map(|(_, _, p)| p.items.iter()))
             .map(|i| AssetReport {
                 path: i.entry.path.clone(),
                 name: i.entry.name.clone(),
@@ -1087,7 +1102,7 @@ impl Plan {
         let stats = PackageStats {
             assets: assets.len(),
             packed: count(AssetStatus::Packed),
-            missing: count(AssetStatus::Missing),
+            missing: self.issues.len(),
             excluded: count(AssetStatus::Excluded),
             files: self.packed_files().count() as u64,
             asset_bytes: self.packed_files().map(|f| f.size).sum(),
@@ -1097,6 +1112,8 @@ impl Plan {
                 .sum(),
             project_bytes,
             output_bytes: None,
+            copy_ms: 0,
+            verify_ms: 0,
             trimmed: self
                 .items
                 .iter()
@@ -1122,7 +1139,13 @@ impl Plan {
                     packaged_as: p.packaged_as.clone(),
                 })
                 .collect(),
-            external_projects: self.inventory.external_projects.clone(),
+            external_projects: self
+                .inventory
+                .external_projects
+                .iter()
+                .filter(|k| !self.links.contains_key(*k))
+                .cloned()
+                .collect(),
             warnings: self.warnings.clone(),
             stats,
         }
@@ -1177,6 +1200,9 @@ impl Plan {
         }
         // A prim of the project (`/comps/main`) is no file.
         let file_name = |text: &str| {
+            if let Some(name) = links::rewrite(text, &self.links, from) {
+                return Some(name);
+            }
             let prim = PrimPath::new(text).is_ok_and(|p| stage.has_prim(&p));
             (!prim).then(|| file_name_of(text)).flatten()
         };
@@ -1199,7 +1225,13 @@ impl Plan {
                 .map(|f| f.name.clone())
                 .collect(),
             trimmed: self.trimmed_any(),
-            external_projects: self.inventory.external_projects.clone(),
+            external_projects: self
+                .inventory
+                .external_projects
+                .iter()
+                .filter_map(|k| self.links.get(k))
+                .map(|k| format!("{from}{k}"))
+                .collect(),
             roots: options.roots.clone(),
         };
         project.manifest.extra.insert(
@@ -1238,14 +1270,21 @@ fn drop_paths(tree: &mut PrimTree, file_name: &dyn Fn(&str) -> Option<String>) {
             attr.value = packet::without_people(text, file_name).map(Value::String);
             continue;
         }
+        if let Some(expr) = &mut attr.expression
+            && let Some(s) = file_name(&expr.source)
+        {
+            expr.source = s;
+        }
         attr.value.iter_mut().for_each(short);
         attr.keyframes
             .values_mut()
             .for_each(|k| short(&mut k.value));
     }
     for reference in &mut tree.spec.references {
-        if let Some(project) = reference.project.as_mut().filter(|p| is_absolute(p)) {
-            *project = name_of(project).to_owned();
+        if let Some(project) = reference.project.as_mut()
+            && let Some(name) = file_name(project)
+        {
+            *project = name;
         }
     }
     for child in &mut tree.children {
@@ -1359,11 +1398,19 @@ fn clip_bytes(
 pub(crate) struct Names {
     /// Lowercased taken names (files and sequence folders) → owner key.
     taken: HashMap<String, String>,
+    archive: String,
     /// Owner key → name, for files already placed.
     placed: HashMap<String, String>,
 }
 
 impl Names {
+    fn key(&self, src: &FileSource) -> String {
+        match src {
+            FileSource::Disk(_) => source_key(src),
+            FileSource::Packaged(e) => format!("pkg:{}!/{e}", self.archive),
+        }
+    }
+
     /// Entries that are there already.
     pub(crate) fn reserve(&mut self, entries: &[String]) {
         for name in entries {
@@ -1379,7 +1426,7 @@ impl Names {
     /// `(name, fresh)` for one file; `fresh` is false when the same source was
     /// placed before (two assets sharing a file).
     pub(crate) fn place_file(&mut self, src: &FileSource) -> (String, bool) {
-        let key = source_key(src);
+        let key = self.key(src);
         if let Some(name) = self.placed.get(&key) {
             return (name.clone(), false);
         }
@@ -1406,7 +1453,7 @@ impl Names {
         referenced: &str,
         frames: &[FileSource],
     ) -> Vec<(String, bool)> {
-        let key = format!("seq:{}", source_key(&frames[0]));
+        let key = format!("seq:{}", self.key(&frames[0]));
         let names = names_in_folder(frames);
         if let Some(folder) = self.placed.get(&key) {
             return names
@@ -1570,6 +1617,7 @@ pub fn pack(
         let dir = staging.path()?.join("trimmed");
         plan.cut_movies(source, trimmer, trim, &staging, &dir, false)?;
     }
+    plan.stage_children(options, &staging, None)?;
     let mut project = plan.packaged_project(source, options, "")?;
     let bytes = project_bytes(&project)?;
 
@@ -1589,10 +1637,30 @@ pub fn pack(
     }
     source.check()?;
     source.report(assets.len(), assets.len(), "");
-    project.write_baez(output, &assets)?;
+    let pending = staging.path()?.join("verify.baez");
+    let start = std::time::Instant::now();
+    project.write_package(
+        &pending,
+        &assets,
+        bae_model::WriteJob {
+            progress: None,
+            cancel: source.cancel,
+        },
+    )?;
+    let copied = start.elapsed();
+    let elapsed = plan.verify(source, &pending, &assets, None)?;
+    source.check()?;
+    if write.overwrite {
+        fs::rename(&pending, output)
+    } else {
+        bae_model::durable::publish_new(&pending, output)
+    }
+    .map_err(io_err(output))?;
     drop(staging);
 
     let mut report = plan.report(ReportKind::Baez, Some(output), bytes);
+    report.stats.copy_ms = copied.as_millis() as u64;
+    report.stats.verify_ms = elapsed.as_millis() as u64;
     report.stats.output_bytes = fs::metadata(output).ok().map(|m| m.len());
     Ok(report)
 }
@@ -1620,6 +1688,7 @@ pub fn collect_files(
         let trimmer = source.trimmer.or(installed.as_deref());
         plan.cut_movies(source, trimmer, trim, &staging, &folder, true)?;
     }
+    plan.stage_children(options, &staging, Some(output))?;
     let mut project = plan.packaged_project(source, options, BESIDE)?;
     let bytes = project_bytes(&project)?;
     let mut fonts = Vec::new();
@@ -1654,8 +1723,10 @@ pub fn collect_files(
     source.check()?;
     // Last: the project is there only with everything it needs.
     project.write_baez(output, &fonts)?;
+    let elapsed = plan.verify(source, output, &fonts, Some(&folder))?;
     drop(staging);
     let mut report = plan.report(ReportKind::Folder, Some(output), bytes);
+    report.stats.verify_ms = elapsed.as_millis() as u64;
     report.stats.output_bytes = Some(collected.finish());
     Ok(report)
 }
@@ -1751,19 +1822,12 @@ pub fn unpack(package: &Path, output: &Path) -> Result<UnpackReport, PackageErro
             .fold(collected.folder.clone(), |p, s| p.join(s));
         reader.extract_entry(name, &dest)?;
     }
-    // Next to the project now, not in it.
-    let inventory = collect(&opened.project.stage, &CollectOptions::default());
-    let author = AuthorId::system();
-    opened.project.stage.transact(&author, "Unpack", |tx| {
-        for asset in inventory.assets {
-            let Some(file) = asset.file.filter(AssetFile::is_embedded) else {
-                continue;
-            };
-            let relative = file.relative.as_deref().map(|r| format!("{BESIDE}{r}"));
-            write_stored_file(tx, &asset.path, &AssetFile { relative, ..file })?;
-        }
-        Ok::<_, bae_model::CommandError>(())
-    })?;
+    links::unpack_projects(
+        &mut opened.project.stage,
+        output,
+        &collected.folder,
+        &footage,
+    )?;
     opened
         .project
         .contents()
@@ -1961,7 +2025,10 @@ impl StagingDir {
 
     fn path(&self) -> Result<&Path, PackageError> {
         if !self.created.get() {
-            fs::create_dir_all(&self.path).map_err(io_err(&self.path))?;
+            if let Some(parent) = self.path.parent() {
+                fs::create_dir_all(parent).map_err(io_err(parent))?;
+            }
+            fs::create_dir(&self.path).map_err(io_err(&self.path))?;
             self.created.set(true);
         }
         Ok(&self.path)

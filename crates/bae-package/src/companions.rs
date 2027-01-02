@@ -11,6 +11,16 @@ use serde_json::Value as Json;
 /// The other files the model at `path` reads, as far as they are there.
 /// `pictures`: a folder its pictures are looked for in as well.
 pub(crate) fn companions(path: &Path, pictures: Option<&Path>) -> Vec<PathBuf> {
+    walk(path, pictures, &mut Vec::new())
+}
+
+pub(crate) fn missing(path: &Path, pictures: Option<&Path>) -> Vec<String> {
+    let mut missing = Vec::new();
+    walk(path, pictures, &mut missing);
+    missing
+}
+
+fn walk(path: &Path, pictures: Option<&Path>, missing: &mut Vec<String>) -> Vec<PathBuf> {
     let extension = path
         .extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase());
@@ -49,6 +59,10 @@ pub(crate) fn companions(path: &Path, pictures: Option<&Path>) -> Vec<PathBuf> {
                 .map(|n| dir.join(n))
                 .chain(pictures.map(|p| p.join(&last)))
                 .find(|p| p.is_file())
+                .or_else(|| {
+                    missing.push(n);
+                    None
+                })
         })
         .collect();
     out.cold_sort();
@@ -111,7 +125,15 @@ fn obj_names(path: &Path) -> Vec<String> {
     for line in read(path).unwrap_or_default().lines() {
         for library in words(line, "mtllib").unwrap_or_default() {
             for line in read(&dir.join(&library)).unwrap_or_default().lines() {
-                names.extend(words(line, "map_Kd").and_then(|w| w.last().cloned()));
+                let Some(key) = line.split_whitespace().next() else {
+                    continue;
+                };
+                if (key.starts_with("map_") || matches!(key, "bump" | "disp" | "decal" | "norm"))
+                    && let Some(file) = words(line, key).and_then(|w| w.last().cloned())
+                {
+                    let parent = Path::new(&library).parent().unwrap_or(Path::new(""));
+                    names.push(bae_model::asset::to_slash(&parent.join(file)));
+                }
             }
             names.push(library);
         }
