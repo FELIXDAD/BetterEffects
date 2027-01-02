@@ -1,0 +1,36 @@
+name: Originals dialogs
+on: { push: { branches: ['tmp/originals-020-dialogs'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, BAE_GPU_VALIDATION: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  check:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '5d3ac8737e71a630f178d22f26196812eb2ae20c' }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: '${{ matrix.target }}-build', save-if: false }
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev mesa-vulkan-drivers fonts-noto-cjk
+          df -h .
+          echo CARGO_PROFILE_TEST_DEBUG=0 >> "$GITHUB_ENV"
+          echo CARGO_PROFILE_DEV_DEBUG=0 >> "$GITHUB_ENV"
+      - name: Capture actual dialog on the app renderer
+        run: |
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP"
+          cargo test --locked -p bae-shell --lib -- headless::bilingual_original_offer --exact --nocapture
+          for lang in zh en; do
+            file=$(find crates/bae-shell -name "originals-$lang.png" -print -quit)
+            test -s "$file"
+            sha256sum "$file"
+            base64 -w 2048 "$file" | sed "s/^/ORIGINALS-$lang /"
+          done
