@@ -43,6 +43,12 @@ pub fn software(gpu: &GpuContext) -> bool {
 
 fn create_context() -> Option<Arc<GpuContext>> {
     let ctx = bae_gpu::testing::shared_context()?;
+    let adapter = ctx.adapter_info();
+    eprintln!("STYLE_019_ADAPTER {} {:?} {:?}", adapter.name, adapter.backend, adapter.device_type);
+    assert_eq!(adapter.vendor, 0x10de);
+    assert_eq!(adapter.backend, wgpu::Backend::Dx12);
+    assert_eq!(adapter.device_type, wgpu::DeviceType::DiscreteGpu);
+    assert!(adapter.name.contains("5090"));
     if tolerance_scale(&ctx) > 1.0 {
         eprintln!(
             "GPU tests on software/virtual adapter {:?} ({:?}): tolerances x{}",

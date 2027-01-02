@@ -1,0 +1,51 @@
+name: Build the nine physical GPU checks
+on:
+  push:
+    branches: [tmp/train-019-styles2]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 55
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_TERM_COLOR: never
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - run: git config --global core.autocrlf false
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 2
+        persist-credentials: false
+    - run: rustup toolchain install || rustup show
+    - uses: Swatinem/rust-cache@v2.9.3
+      with:
+        shared-key: x86_64-pc-windows-msvc-build
+        save-if: false
+    - run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD^)" = 054b08da6c847362c24e6e1b2479e83590171cf2
+        mkdir proof
+        git rev-parse HEAD^ > proof/source
+        cargo test --no-run --locked -p bae-effects --test layer_styles --test kept_pictures --message-format=json > compile.ndjson
+        python - <<'PY'
+        import hashlib, json, pathlib, shutil
+        rows=[json.loads(line) for line in open('compile.ndjson', encoding='utf-8')]
+        files={}
+        for name in ('layer_styles','kept_pictures'):
+            src,=[v['executable'] for v in rows if v.get('executable') and v['target']['name']==name and v['target']['kind']==['test']]
+            out=pathlib.Path('proof')/(name+'.exe')
+            shutil.copyfile(src,out)
+            files[name]=hashlib.sha256(out.read_bytes()).hexdigest()
+        pathlib.Path('proof/digests.json').write_text(json.dumps(files))
+        PY
+    - uses: actions/upload-artifact@v4
+      with:
+        name: style-tests
+        path: proof
+        if-no-files-found: error
+        retention-days: 1
