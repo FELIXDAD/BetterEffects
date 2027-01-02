@@ -63,18 +63,11 @@ pub fn with_fonts<T>(f: impl FnOnce(&mut FontSystem) -> T) -> Option<T> {
     Some(f(&mut fonts))
 }
 
-/// The installed fonts changed (the app hears it from the OS): they are
-/// scanned again in the background, then text is laid out and drawn again
-/// (a missing font that is now installed draws) and the font menu lists the
-/// families anew.
-pub fn installed_fonts_changed() {
-    bae_text::reload_system_fonts(|| {
-        bae_gpu::warm_up::request_redraw();
-        // This thread goes on drawing the menu's sample pages.
-        if let Some(fonts) = FONTS.get() {
-            index(fonts);
-        }
-    });
+/// Refresh open font menus when the system has finished a rescan.
+pub fn reindex() {
+    if let Some(fonts) = FONTS.get() {
+        index(fonts);
+    }
 }
 
 /// The font index, once it has the faces of all fonts, those of opened

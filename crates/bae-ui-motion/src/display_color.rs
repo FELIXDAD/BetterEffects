@@ -195,7 +195,7 @@ static EXTENDED: Mutex<Option<ExtendedDisplay>> = Mutex::new(None);
 /// A window of the shell is in its display's extended range (`Some`) or all are in SDR:
 /// viewers then render float frames in that space
 /// ([`bae_render::Renderer::set_extended_output`]). Whether that is new.
-pub(crate) fn set_extended_display(space: Option<ExtendedDisplay>) -> bool {
+pub fn set_extended_display(space: Option<ExtendedDisplay>) -> bool {
     std::mem::replace(&mut *EXTENDED.lock().unwrap(), space) != space
 }
 

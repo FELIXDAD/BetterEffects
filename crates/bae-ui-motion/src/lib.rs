@@ -138,9 +138,13 @@ mod zoom_input;
 use bae_app::{AppBuilder, AppModule};
 use bae_ui::{ActionHandler, ActionInfo, KeymapBindings, MenuItemSpec, PanelKind, tr};
 
+pub use ae_panels::character::installed_fonts_changed;
 pub use bae_effects::registries::ae_effect_lookup;
 pub(crate) use bae_ui::drag as drag_feedback;
+pub use bae_ui::shell_part::ExtendedDisplay;
 pub use bae_ui_panels::dates;
+pub use display_color::set_extended_display;
+pub use import::auto_reload::check_opened as check_opened_footage;
 mod footage_status;
 use bae_ui_panels::{columns as panel_columns, media_library};
 pub use dialogs::{MotionDialogs, SharedDialogs};

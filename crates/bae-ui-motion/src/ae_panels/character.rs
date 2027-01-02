@@ -79,6 +79,7 @@ pub(crate) fn with_fonts<T>(f: impl FnOnce(&mut bae_text::FontSystem) -> T) -> O
 pub fn installed_fonts_changed() {
     bae_text::reload_system_fonts(|| {
         bae_gpu::warm_up::request_redraw();
+        bae_ui_panels::fonts::reindex();
         // This thread goes on drawing the menu's sample pages.
         if let Some(fonts) = FONTS.get() {
             font_menu::index(fonts);

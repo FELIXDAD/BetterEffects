@@ -7884,13 +7884,17 @@ fn follow_displays(view: &mut WindowView, floats: &floating::Floats) {
 
 /// The viewers' frames for a window surface in `space`: float frames in the
 /// display's extended range, 8-bit otherwise.
-fn tell_screen(app: &App, space: wgpu::SurfaceColorSpace) {
+fn extended_display(space: wgpu::SurfaceColorSpace) -> Option<bae_ui::shell_part::ExtendedDisplay> {
     use bae_ui::shell_part::ExtendedDisplay;
-    let extended = match space {
+    match space {
         wgpu::SurfaceColorSpace::ExtendedSrgbLinear => Some(ExtendedDisplay::LinearSrgb),
         wgpu::SurfaceColorSpace::ExtendedDisplayP3 => Some(ExtendedDisplay::DisplayP3),
         _ => None,
-    };
+    }
+}
+
+fn tell_screen(app: &App, space: wgpu::SurfaceColorSpace) {
+    let extended = extended_display(space);
     for part in bae_ui::shell_part::parts(app) {
         part.screen(extended);
     }
