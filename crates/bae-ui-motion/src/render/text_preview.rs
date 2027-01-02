@@ -78,6 +78,7 @@ impl Preview {
         doc: &TextDocument,
         scale: f32,
         raster: bool,
+        layer: Option<&bae_anim::EvaluatedLayer>,
     ) -> Option<Arc<Self>> {
         let scale = bucket(scale);
         let previous = painter.ctx().data(|d| d.get_temp::<Arc<Self>>(id));
@@ -91,7 +92,7 @@ impl Preview {
         let layout = match &previous {
             Some(p) if p.doc == *doc => p.layout.clone(),
             _ => {
-                let Some(layout) = crate::ae_panels::character::hit_layout(doc) else {
+                let Some(layout) = crate::ae_panels::character::edit_layout(doc, layer) else {
                     painter
                         .ctx()
                         .request_repaint_after(std::time::Duration::from_millis(25));

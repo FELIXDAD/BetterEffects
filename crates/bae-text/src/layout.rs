@@ -448,10 +448,15 @@ impl TextLayout {
             .lines
             .iter()
             .min_by(|a, b| distance(a).total_cmp(&distance(b)))?;
-        let chars = &self.chars[line.chars.clone()];
-        chars
-            .iter()
-            .flat_map(|c| {
+        // Animation and paths can move a cluster to another row.
+        let indices = if self.styles.is_empty() {
+            line.chars.clone()
+        } else {
+            0..self.chars.len()
+        };
+        indices
+            .flat_map(|i| {
+                let c = &self.chars[i];
                 let (left, right) = if c.right_to_left {
                     (c.source.end, c.source.start)
                 } else {
@@ -463,10 +468,11 @@ impl TextLayout {
                     right
                 };
                 [(false, left), (true, right)].map(|(end, index)| {
-                    let [a, b] = self.caret_edge(c, end);
-                    let dx = (a.x.min(b.x) - x).max(x - a.x.max(b.x)).max(0.);
-                    let dy = (a.y.min(b.y) - y).max(y - a.y.max(b.y)).max(0.);
-                    (dx * dx + dy * dy, index)
+                    let [a, b] = self.placed_edge(i, end);
+                    let d = b - a;
+                    let p = Point::new(x, y) - a;
+                    let t = (p.dot(d) / d.hypot2().max(f64::MIN_POSITIVE)).clamp(0., 1.);
+                    ((p - d * t).hypot2(), index)
                 })
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
@@ -499,6 +505,27 @@ impl TextLayout {
                 line.baseline + line.descent,
             )
         }
+    }
+
+    /// Caret edge in layer space, after text animation and path placement.
+    pub fn placed_edge(&self, index: usize, end: bool) -> [Point; 2] {
+        let edge = self.caret_edge(&self.chars[index], end);
+        match self.styles.get(index) {
+            Some(style) => edge.map(|p| style.transform * p),
+            None => edge,
+        }
+    }
+
+    /// The full advances include whitespace and empty paragraph space.
+    pub fn editing_bounds(&self) -> Option<Rect> {
+        let mut bounds = self.box_rect;
+        for i in 0..self.chars.len() {
+            let [a, b] = self.placed_edge(i, false);
+            let [c, d] = self.placed_edge(i, true);
+            let rect = Rect::from_points(a, b).union(Rect::from_points(c, d));
+            bounds = Some(bounds.map_or(rect, |r| r.union(rect)));
+        }
+        bounds
     }
 
     /// The two endpoints of a caret at the visual start or end of a cluster.
