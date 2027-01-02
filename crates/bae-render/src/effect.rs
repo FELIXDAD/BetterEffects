@@ -101,6 +101,8 @@ pub struct SceneLayer {
     /// What the comp it shows sounds like, for effects that listen
     /// ([`Effect::listens`]).
     pub comp_sound: Option<Arc<CompSound>>,
+    /// The exact EXR request of this frame, including time remapping and looping.
+    pub exr: Option<Arc<crate::FootageRef>>,
     /// Its prims and their properties, for effects that walk them
     /// ([`LayerDetail::Trees`]).
     pub tree: Option<Arc<TreeNode>>,
