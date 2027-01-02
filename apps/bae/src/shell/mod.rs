@@ -3219,12 +3219,18 @@ impl Shell {
         // These edits may share the person's author and undo stack.
         let before = self.document.stage().revision();
         let _ = self.document.stage().changes_since(before);
+        #[cfg(any(target_os = "macos", windows))]
+        let panel = self.cep.before_script(&self.document);
         let ((), labels) = self.document.with_agent_workspace(&selection, |ws| {
             crate::agent_host::await_saves(ws, app);
             for job in jobs {
                 job(ws);
             }
         });
+        #[cfg(any(target_os = "macos", windows))]
+        if let Some(revision) = panel {
+            self.cep.after_script(&mut self.document, revision);
+        }
         if let Some(session) = session {
             session
                 .lock()

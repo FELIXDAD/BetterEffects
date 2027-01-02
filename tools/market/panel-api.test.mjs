@@ -42,9 +42,17 @@ function page() {
     vm.createContext(context);
     const load = path => vm.runInContext(readFileSync(new URL("../../" + path, import.meta.url), "utf8"), context);
     load("apps/bae/src/shell/cep_views/bridge.js");
-    const fire = (name, detail) => handlers.get(name)?.forEach(listener => listener({detail}));
+    const fire = (name, detail, target) => handlers.get(name)?.forEach(listener => listener({detail, target}));
     return {element, calls, context, bae: context.bae, load, fire};
 }
+
+test("focus on the gain slider returns undo to the host without taking text undo", () => {
+    const {fire, calls} = page();
+    for (const type of ["text", "range", "number"])
+        fire("focusin", null, {type, matches: () => true});
+    fire("focusout");
+    assert.deepEqual(calls, [true, false, true, false]);
+});
 
 test("binary files and frames, errors and a bounded request", async () => {
     const {bae, context, calls} = page();

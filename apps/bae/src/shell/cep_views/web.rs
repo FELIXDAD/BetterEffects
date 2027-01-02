@@ -385,6 +385,38 @@ impl Bridge {
     }
 }
 
+impl super::CepViews {
+    fn drag_owner_drawn(&self, owner: u64) -> bool {
+        self.views.values().any(|v| {
+            v.drawn && matches!(&v.loaded, Page::Panel(p) if p.id == owner && !p.revoked())
+        })
+    }
+
+    // Restore before the next paint, never on a late update or after a tab change.
+    pub(in crate::shell) fn after_script(
+        &mut self,
+        doc: &mut crate::document::Document,
+        before: u64,
+    ) {
+        if let Some(drag) = &self.panel_drag
+            && !doc.stage().has_preview()
+            && self.drag_owner_drawn(drag.owner)
+        {
+            doc.resume_panel_drag_after_script(&mut self.panel_drag, before);
+        }
+    }
+
+    pub(in crate::shell) fn before_script(&self, doc: &crate::document::Document) -> Option<u64> {
+        let drag = self.panel_drag.as_ref()?;
+        if !drag.current(doc) {
+            return None;
+        }
+        let before = doc.stage().revision();
+        let _ = doc.stage().changes_since(before);
+        Some(before)
+    }
+}
+
 impl super::super::Shell {
     pub(in crate::shell) fn run_panel_messages(
         &mut self,
@@ -398,10 +430,7 @@ impl super::super::Shell {
                     .view
                     .as_ref()
                     .is_some_and(|v| v.egui_ctx.input(|i| i.key_pressed(egui::Key::Escape)))
-                || !self.cep.views.values().any(|v| {
-                    v.drawn
-                        && matches!(&v.loaded, Page::Panel(p) if p.id == drag.owner && !p.revoked())
-                })
+                || !self.cep.drag_owner_drawn(drag.owner)
         }) {
             self.document.cancel_panel_drag(&mut self.cep.panel_drag);
             self.request_redraw();
