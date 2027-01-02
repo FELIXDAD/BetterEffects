@@ -117,7 +117,8 @@ pub unsafe extern "C" fn GeneralMain(
         let on_command = hooks.AEGP_RegisterCommandHook.expect("there");
         e |= on_command(id, early, command, Some(chosen), none.cast());
         if only_a_command() {
-            return e;
+            // A static command needs an explicit enable even without an update hook.
+            return e | commands.AEGP_EnableCommand.expect("there")(command);
         }
         let on_menu = hooks.AEGP_RegisterUpdateMenuHook.expect("there");
         e |= on_menu(id, Some(menus), none.cast());
@@ -133,6 +134,94 @@ pub unsafe extern "C" fn GeneralMain(
 /// neither a panel nor idle time.
 fn only_a_command() -> bool {
     std::env::var_os("BAE_TEST_STAYS_COMMAND").is_some()
+}
+
+/// Case 109. Only the second command has an update. Neither needs idle time.
+///
+/// # Safety
+/// The caller supplies the basic suite and the live general plug-in ID.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn MenusMain(
+    basic: *mut ae::SPBasicSuite,
+    _: ae::A_long,
+    _: ae::A_long,
+    id: ae::AEGP_PluginID,
+    _: *mut ae::AEGP_GlobalRefcon,
+) -> ae::A_Err {
+    BASIC.store(basic, Ordering::Relaxed);
+    // SAFETY: persistent callbacks and the public suite versions they use.
+    unsafe {
+        let reg: &ae::AEGP_RegisterSuite5 = suite(c"AEGP Register Suite", 6);
+        let menu: &ae::AEGP_CommandSuite1 = suite(c"AEGP Command Suite", 1);
+        for title in [c"Static", c"Updates"] {
+            let mut command = 0;
+            let rc = menu.AEGP_GetUniqueCommand.unwrap()(&mut command);
+            if rc != 0 {
+                return rc;
+            }
+            let rc = menu.AEGP_InsertMenuCommand.unwrap()(
+                command,
+                title.as_ptr(),
+                ae::AEGP_Menu_WINDOW as _,
+                ae::AEGP_MENU_INSERT_SORTED as _,
+            );
+            if rc != 0 {
+                return rc;
+            }
+            let rc = reg.AEGP_RegisterCommandHook.unwrap()(
+                id,
+                ae::AEGP_HP_BeforeAE as _,
+                command,
+                Some(choose_menu),
+                std::ptr::null_mut(),
+            );
+            if rc != 0 {
+                return rc;
+            }
+            COMMAND.store(command as i32, Ordering::Relaxed);
+        }
+        reg.AEGP_RegisterUpdateMenuHook.unwrap()(id, Some(refresh_menu), std::ptr::null_mut())
+    }
+}
+
+static MISFIRED: AtomicBool = AtomicBool::new(false);
+static CHECKED: AtomicBool = AtomicBool::new(false);
+
+unsafe extern "C" fn refresh_menu(
+    _: ae::AEGP_GlobalRefcon,
+    _: ae::AEGP_UpdateMenuRefcon,
+    _: ae::AEGP_WindowType,
+) -> ae::A_Err {
+    if MISFIRED.load(Ordering::Relaxed) {
+        return 3;
+    }
+    let cmd = COMMAND.load(Ordering::Relaxed) as ae::AEGP_Command;
+    // SAFETY: a hook of this process with its own command ID.
+    unsafe {
+        let menu: &ae::AEGP_CommandSuite1 = suite(c"AEGP Command Suite", 1);
+        menu.AEGP_EnableCommand.unwrap()(cmd)
+            | menu.AEGP_CheckMarkMenuCommand.unwrap()(cmd, CHECKED.load(Ordering::Relaxed).into())
+    }
+}
+
+unsafe extern "C" fn choose_menu(
+    _: ae::AEGP_GlobalRefcon,
+    _: ae::AEGP_CommandRefcon,
+    command: ae::AEGP_Command,
+    _: ae::AEGP_HookPriority,
+    _: ae::A_Boolean,
+    handled: *mut ae::A_Boolean,
+) -> ae::A_Err {
+    if command as i32 != COMMAND.load(Ordering::Relaxed) {
+        MISFIRED.store(true, Ordering::Relaxed);
+        return 3;
+    }
+    CHECKED.fetch_xor(true, Ordering::Relaxed);
+    // SAFETY: a live out parameter supplied by the host.
+    unsafe {
+        *handled = 1;
+    }
+    0
 }
 
 static COMMAND: AtomicI32 = AtomicI32::new(0);

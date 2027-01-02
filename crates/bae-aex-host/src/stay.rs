@@ -92,6 +92,9 @@ pub struct FileFormat {
 /// What a general plug-in asked for when it was started.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stays {
+    /// None until a current runner has checked the old menu cache.
+    #[serde(default)]
+    pub menu_updates: Option<bool>,
     /// Idle time.
     pub idle: bool,
     /// Its commands in the menus.
@@ -99,6 +102,13 @@ pub struct Stays {
     /// None in the cache from before runners reported file formats.
     #[serde(default)]
     pub formats: Option<Vec<FileFormat>>,
+}
+
+impl Stays {
+    /// Update hooks must run before the first choice even without idle hooks.
+    pub fn resident(&self) -> bool {
+        self.idle || self.menu_updates == Some(true)
+    }
 }
 
 /// What BAE does for one of them, on a thread of its own.
