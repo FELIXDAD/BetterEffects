@@ -121,6 +121,11 @@ pub struct FontReport {
 /// Totals.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct PackageStats {
+    /// Time spent writing the archive and reading back the files, respectively.
+    #[serde(default)]
+    pub copy_ms: u64,
+    #[serde(default)]
+    pub verify_ms: u64,
     /// Asset prims in the project.
     pub assets: usize,
     pub packed: usize,
