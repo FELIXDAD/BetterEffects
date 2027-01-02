@@ -1,0 +1,60 @@
+name: Check commit handling and footage timers
+on:
+  push:
+    branches: ['tmp/sdk-019-commit-check*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  focused:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libfreetype-dev libasound2-dev libxkbcommon-dev libwayland-dev libudev-dev libvulkan1 mesa-vulkan-drivers
+      - run: |
+          rustup toolchain install || rustup show
+          cargo fmt -p bae-shell -p bae-aex -p bae-media -p bae-ui-motion -p bae-platform -- --check
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ${{ matrix.target }}-build
+          save-if: false
+      - name: Lints
+        run: cargo clippy --locked -p bae-platform -p bae-aex -p bae-media -p bae-ui-motion -p bae-shell --all-targets -- -D warnings
+      - name: Commit admission, helper lifetime, cache recovery and idle footage
+        if: ${{ !cancelled() }}
+        run: |
+          set -eu
+          cargo test --locked -p bae-platform -p bae-aex -p bae-media -p bae-ui-motion --lib -- \
+            unseen::tests:: commit_recovers_with_room new_runner_leaves_commit no_runner_starts_on_a_full_card \
+            idle_runners_are_stopped there_is_room_for_as_many_runners system_ram_limits_follow_free_bytes \
+            the_ram_budget_shrinks_under_pressure footage_status::tests:: --test-threads=1
+      - name: Existing runner renders identical pixels when it loses parallelism
+        if: runner.os == 'Windows' && !cancelled()
+        env:
+          BAE_GPU_BACKEND: dx12
+          BAE_GPU_ADAPTER: software
+          BAE_GPU_VALIDATION: 0
+          BAE_REQUIRE_GPU: 1
+        run: |
+          cargo build --locked -p bae-aex-runner --example takes_memory
+          cargo test --locked -p bae-aex-runner --test memory_limit --test several -- --test-threads=1 --nocapture
