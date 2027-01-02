@@ -402,3 +402,20 @@ fn no_prompt_while_playing_or_dragging_and_clicking_does_not_close_it() {
     assert!(s.show_offer(now + Duration::from_secs(10), false));
     assert!(s.show_offer(now + Duration::from_secs(11), true));
 }
+
+impl Mounted {
+    // CI fixture only. Display the actual first-join offer after setup.
+    pub fn first_offer(ctx: &egui::Context, home: &std::path::Path) {
+        bae_ui::i18n::register_table!(ZH);
+        let mount = Self::new(&home.join("film.bae"), &bae_platform::AppDirs::under_root(home), || unreachable!());
+        let mut plan = FootagePlan::default();
+        plan.missing.insert(bae_model::PrimPath::new("/plate").unwrap());
+        {
+            let mut s = mount.0.state.lock();
+            s.policy.slow = true;
+            s.plan = Some(Arc::new(plan));
+            s.choice.showing = true;
+        }
+        assert!(mount.dialog(ctx, false));
+    }
+}

@@ -577,3 +577,44 @@ fn split_actions(text: &str) -> Vec<&str> {
     out.push(&text[start..]);
     out
 }
+
+#[test]
+fn bilingual_original_offer() {
+    use bae_ui::i18n::{Lang, set_lang};
+    let temp = tempfile::tempdir().unwrap();
+    let gpu = bae_gpu::testing::shared_context().expect("offscreen renderer");
+    let size = [1080, 448];
+    for (lang, code) in [(Lang::Zh, "zh"), (Lang::En, "en")] {
+        set_lang(lang);
+        let ctx = egui::Context::default();
+        bae_ui::theme::apply(&ctx);
+        let mut renderer = UiRenderer::new(&gpu, wgpu::TextureFormat::Rgba8Unorm);
+        let texture = renderer.offscreen(&gpu, size);
+        let target = texture.create_view(&Default::default());
+        for frame in 0..6 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(540.,224.))),
+                viewports: std::iter::once((egui::ViewportId::ROOT, egui::ViewportInfo {
+                    native_pixels_per_point: Some(2.),
+                    ..Default::default()
+                })).collect(),
+                time: Some(f64::from(frame) * 0.1),
+                max_texture_side: Some(gpu.limits().max_texture_dimension_2d as usize),
+                ..Default::default()
+            };
+            let output = ctx.run_ui(input, |ui| {
+                bae_ui_motion::Mounted::first_offer(ui.ctx(), temp.path());
+            });
+            renderer.render(&gpu, &ctx, UiOutput {
+                shapes: output.shapes,
+                textures_delta: output.textures_delta,
+                pixels_per_point: output.pixels_per_point
+            }, &target, size, egui::Color32::from_gray(25));
+            gpu.poll();
+        }
+        gpu.wait_idle().unwrap();
+        let image = transfer::read_texture(&gpu, &texture).unwrap();
+        assert!(image.data.as_chunks::<4>().0.iter().any(|p| p[2] > 170 && p[0] < 80));
+        bae_render::png_out::write_rgba8(std::path::Path::new(&format!("originals-{code}.png")), &image).unwrap();
+    }
+}
