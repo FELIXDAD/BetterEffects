@@ -1106,8 +1106,10 @@ impl TimelinePanel {
                         s.selected_keys.clear();
                         s.group_anchor = Some(id.clone());
                     }
-                    s.selected_layers = vec![layer.clone()];
-                    s.sync_effects_from_groups();
+                    sync_group_layers(stage, &mut s);
+                    if s.selected_layers.is_empty() {
+                        s.selected_layers.push(layer.clone());
+                    }
                 }
                 // Right-click: AE selects the row; a mask gets the
                 // composition menu (Rename renames the mask), shape contents
@@ -2726,6 +2728,10 @@ fn select_headers(
     }
     s.selected_props.clear();
     s.selected_keys.clear();
+    sync_group_layers(stage, s);
+}
+
+fn sync_group_layers(stage: &Stage, s: &mut Session) {
     s.sync_effects_from_groups();
     s.selected_layers.clear();
     for row in &s.selected_groups {
