@@ -22,63 +22,84 @@ fn three_frames_from_an_exr_depth_channel_match_every_sample() {
         .write()
         .to_file(&file)
         .unwrap();
-    check(dir.path(), file, false);
+    check(dir.path(), file, [17, 5], Probe::Ramp);
 }
 
 #[test]
 fn reverse_mapped_moments_preserve_integer_ids_and_interleave_vectors() {
-    use exr::prelude::{AnyChannel, AnyChannels, Encoding, FlatSamples, Layer, LayerAttributes};
     let dir = tempfile::tempdir().unwrap();
     let file = |n| dir.path().join(format!("Depth{n:04}.exr"));
     for n in 0..3 {
-        let planes = [
-            ("A", 1.),
-            ("B", 0.),
-            ("G", 0.5),
-            ("Motion.X", 2.),
-            ("Motion.Y", -1.),
-            ("Normal.X", 0.5),
-            ("Normal.Y", -0.5),
-            ("Normal.Z", 0.),
-            ("R", 0.25),
-            ("Z", 42.5),
-        ];
-        let mut channels: Vec<_> = planes
-            .into_iter()
-            .map(|(name, value)| {
-                let samples = if name == "Z" && n == 1 {
-                    (0..85).map(|p| 55. + p as f32).collect()
-                } else {
-                    vec![value; 85]
-                };
-                AnyChannel::new(name, FlatSamples::F32(samples))
-            })
-            .collect();
-        let ids = if n == 1 {
-            (3200..3285).collect()
-        } else {
-            vec![16_777_217; 85]
-        };
-        channels.push(AnyChannel::new("ObjectID", FlatSamples::U32(ids)));
-        Image::from_layer(Layer::new(
-            (17, 5),
-            LayerAttributes::default(),
-            Encoding::FAST_LOSSLESS,
-            AnyChannels::sort(channels.into()),
-        ))
-        .write()
-        .to_file(file(n))
-        .unwrap();
+        planes(&file(n), [17, 5], n == 1);
     }
-    check(dir.path(), file(0), true);
+    check(dir.path(), file(0), [17, 5], Probe::Sequence);
 }
 
-fn check(dir: &Path, file: std::path::PathBuf, sequence: bool) {
+#[test]
+fn the_measured_even_and_odd_pass_lists_keep_every_component_and_stride() {
+    for (size, time) in [([16, 4], 0), ([9, 3], 1)] {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("passes.exr");
+        planes(&file, size, false);
+        check(dir.path(), file, size, Probe::Still(time));
+    }
+}
+
+fn planes(file: &Path, [w, h]: [u32; 2], middle: bool) {
+    use exr::prelude::{AnyChannel, AnyChannels, Encoding, FlatSamples, Layer, LayerAttributes};
+    let len = (w * h) as usize;
+    let planes = [
+        ("A", 1.),
+        ("B", 0.),
+        ("G", 0.5),
+        ("Motion.X", 2.),
+        ("Motion.Y", -1.),
+        ("Normal.X", 0.5),
+        ("Normal.Y", -0.5),
+        ("Normal.Z", 0.),
+        ("R", 0.25),
+        ("Z", 42.5),
+    ];
+    let mut channels: Vec<_> = planes
+        .into_iter()
+        .map(|(name, value)| {
+            let samples = if name == "Z" && middle {
+                (0..len).map(|p| 55. + p as f32).collect()
+            } else {
+                vec![value; len]
+            };
+            AnyChannel::new(name, FlatSamples::F32(samples))
+        })
+        .collect();
+    let ids = if middle {
+        (3200..3200 + len as u32).collect()
+    } else {
+        vec![16_777_217; len]
+    };
+    channels.push(AnyChannel::new("ObjectID", FlatSamples::U32(ids)));
+    Image::from_layer(Layer::new(
+        (w as usize, h as usize),
+        LayerAttributes::default(),
+        Encoding::FAST_LOSSLESS,
+        AnyChannels::sort(channels.into()),
+    ))
+    .write()
+    .to_file(file)
+    .unwrap();
+}
+
+enum Probe {
+    Ramp,
+    Sequence,
+    Still(i32),
+}
+
+fn check(dir: &Path, file: std::path::PathBuf, [width, height]: [u32; 2], probe: Probe) {
     let plugin = install::install(dir, "reads_depth", false);
     let mut runner = Runner::start_for(Path::new(install::RUNNER), &plugin).unwrap();
     runner.load(&plugin, 0).unwrap();
     bae_aex::effect::enable_channels(&mut runner);
-    let (width, height) = (17, 5);
+    let sequence = matches!(probe, Probe::Sequence);
     let footage = Footage {
         file: file.to_string_lossy().into_owned(),
         exr: Some(std::sync::Arc::new(ExrFrame {
@@ -172,19 +193,23 @@ fn check(dir: &Path, file: std::path::PathBuf, sequence: bool) {
     }
     let layers = CompList::new(vec![layer], if sequence { 0.04 } else { 0. });
     let input = vec![0; Depth::Eight.world_bytes(width, height)];
-    for time in 0..if sequence { 1 } else { 3 } {
-        let at = if sequence {
-            FrameTime {
+    for time in 0..if matches!(probe, Probe::Ramp) { 3 } else { 1 } {
+        let at = match probe {
+            Probe::Sequence => FrameTime {
                 time: 1024,
                 step: 1024,
                 scale: 25600,
-            }
-        } else {
-            FrameTime {
+            },
+            Probe::Still(time) => FrameTime {
+                time,
+                step: 1,
+                scale: 8,
+            },
+            Probe::Ramp => FrameTime {
                 time,
                 step: 1,
                 scale: 30,
-            }
+            },
         };
         let pixels = runner
             .render(1, at, &[], frame, &input, &[], &layers, &context)
@@ -193,8 +218,18 @@ fn check(dir: &Path, file: std::path::PathBuf, sequence: bool) {
             .chunks_exact(Depth::Eight.row_bytes(width))
             .enumerate()
         {
-            for (x, pixel) in row.as_chunks::<4>().0.iter().take(17).enumerate() {
-                let v = (y * 17 + x) as u8 + if sequence { 55 } else { 0 };
+            for (x, pixel) in row
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .take(width as usize)
+                .enumerate()
+            {
+                let v = if matches!(probe, Probe::Still(_)) {
+                    42
+                } else {
+                    (y * 17 + x) as u8 + if sequence { 55 } else { 0 }
+                };
                 assert_eq!(*pixel, [255, v, v, v], "frame {time} at ({x},{y})");
             }
         }

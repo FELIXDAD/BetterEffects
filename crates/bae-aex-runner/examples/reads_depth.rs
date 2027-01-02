@@ -60,8 +60,8 @@ pub unsafe extern "C" fn EffectMain(
                 return 1;
             }
             let suite = &*p.cast::<ae::PF_ChannelSuite1>();
-            if i.time_scale == 25600 {
-                let code = sequence(i.effect_ref, suite);
+            if matches!(i.time_scale, 8 | 25600) {
+                let code = passes(i, suite, [(*output).width, (*output).height]);
                 if code != 0 {
                     basic.ReleaseSuite.unwrap()(name, 1);
                     return code;
@@ -135,7 +135,13 @@ pub unsafe extern "C" fn EffectMain(
 
 /// AE 26.2.1: eleven scalar passes, then the two vectors. A reversal
 /// swaps the adjacent file frames. The integer ID cannot round-trip via f32.
-unsafe fn sequence(effect: ae::PF_ProgPtr, suite: &ae::PF_ChannelSuite1) -> i32 {
+unsafe fn passes(
+    input: &ae::PF_InData,
+    suite: &ae::PF_ChannelSuite1,
+    [width, height]: [i32; 2],
+) -> i32 {
+    let effect = input.effect_ref;
+    let sequence = input.time_scale == 25600;
     // SAFETY: the suite belongs to the live render. Check each sample's layout
     // and the handle before reading, and release it before the next request.
     unsafe {
@@ -197,28 +203,30 @@ unsafe fn sequence(effect: ae::PF_ProgPtr, suite: &ae::PF_ChannelSuite1) -> i32 
             {
                 return 10 + index;
             }
-            if !matches!(index, 8 | 10..=12) {
+            if sequence && !matches!(index, 8 | 10..=12) {
                 continue;
             }
-            for time in [1024, 0, 2048] {
-                if index > 10 && time != 1024 {
-                    continue;
-                }
+            let times = if sequence && index <= 10 {
+                &[1024, 0, 2048][..]
+            } else {
+                std::slice::from_ref(&input.current_time)
+            };
+            for &time in times {
                 let mut chunk: ae::PF_ChannelChunk = std::mem::zeroed();
                 let get = suite.PF_CheckoutLayerChannel.unwrap()(
                     effect,
                     &mut reference,
                     time,
-                    1024,
-                    25600,
+                    input.time_step,
+                    input.time_scale,
                     ty,
                     &mut chunk,
                 );
                 if get != 0
-                    || chunk.widthL != 17
-                    || chunk.heightL != 5
+                    || chunk.widthL != width
+                    || chunk.heightL != height
                     || chunk.dimensionL != dim
-                    || chunk.row_bytesL != 68 * dim
+                    || chunk.row_bytesL != 4 * width * dim
                     || chunk.data_type != ty
                     || chunk.channel_ref.opaque != reference.opaque
                     || chunk.dataH.is_null()
@@ -226,7 +234,7 @@ unsafe fn sequence(effect: ae::PF_ProgPtr, suite: &ae::PF_ChannelSuite1) -> i32 
                 {
                     return 30 + index;
                 }
-                for sample in 0..85 {
+                for sample in 0..(width * height) as usize {
                     for k in 0..dim as usize {
                         let bits = chunk
                             .dataPV
@@ -234,6 +242,13 @@ unsafe fn sequence(effect: ae::PF_ProgPtr, suite: &ae::PF_ChannelSuite1) -> i32 
                             .add(sample * dim as usize + k)
                             .read_unaligned();
                         let expected = match index {
+                            0 => 1f32.to_bits(),
+                            1 | 7 => 0,
+                            2 | 5 => 0.5f32.to_bits(),
+                            3 => 2f32.to_bits(),
+                            4 => (-1f32).to_bits(),
+                            6 => (-0.5f32).to_bits(),
+                            9 => 0.25f32.to_bits(),
                             8 => {
                                 if time == 1024 {
                                     3200 + sample as u32
@@ -262,6 +277,27 @@ unsafe fn sequence(effect: ae::PF_ProgPtr, suite: &ae::PF_ChannelSuite1) -> i32 
             }
         }
 
+        for code in [*b"DPTH", *b"NRML", *b"MTVR", *b"OBID", *b"BAE?"] {
+            let mut found = 0;
+            let mut reference = std::mem::zeroed();
+            let mut desc: ae::PF_ChannelDesc = std::mem::zeroed();
+            let status = suite.PF_GetLayerChannelTypedRefAndDesc.unwrap()(
+                effect,
+                0,
+                i32::from_be_bytes(code),
+                &mut found,
+                &mut reference,
+                &mut desc,
+            );
+            let present = code == *b"DPTH";
+            if status != 0
+                || found != present as ae::PF_Boolean
+                || desc.dimension != i32::from(present)
+                || reference.opaque.iter().any(|&v| v != 0) != present
+            {
+                return 90;
+            }
+        }
         0
     }
 }
