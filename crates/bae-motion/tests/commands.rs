@@ -6695,3 +6695,48 @@ fn precompose_uses_the_single_moving_sources_exact_rate() {
     }
     std::fs::remove_file(file).unwrap();
 }
+
+#[test]
+fn precompose_moves_full_lengths_to_the_source_clock_but_keeps_trims() {
+    // The movie in t3.aep: 48 frames in a four second, 30 fps comp.
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("clip.mov");
+    std::fs::write(&file, b"x").unwrap();
+    let rate = FrameRate::FPS_29_97;
+    let length = Time::from_seconds(48. / 29.97);
+    for trim in [None, Some(Time(SEC + 123))] {
+        let mut f = Fx::new();
+        let main = f.comp();
+        f.put(&main, "duration", Value::Time(Time(4 * SEC)));
+        f.put(&main, "work_area_duration", Value::Time(Time(4 * SEC)));
+        let item = f.run(
+            "item.import",
+            json!({"files":[{"path":file,"attrs":{
+                "has_audio":Value::Bool(false),"duration":Value::Time(length),
+                "frame_rate":Value::FrameRate(rate)
+            }}]}),
+        );
+        let layer = f.layer(&main, "footage", json!({"source":item["items"][0]}));
+        if let Some(t) = trim {
+            f.put(&layer, "out_point", Value::Time(t));
+        }
+        let made = f.run("layer.precompose", json!({"mode":"move","layers":[layer]}));
+        let child = p(made["comp"].as_str().unwrap());
+        let info = query::comp_info(&f.stage, &child).unwrap();
+        assert_eq!(info.frame_rate, rate);
+        assert_eq!(info.duration, rate.frame_to_time(120));
+        assert_eq!(
+            f.value(&child, "work_area_duration"),
+            Some(Value::Time(info.duration))
+        );
+        let moved = query::comp_layers(&f.stage, &child);
+        assert_eq!(
+            f.value(&moved[0], "out_point"),
+            Some(Value::Time(trim.unwrap_or(rate.frame_to_time(48))))
+        );
+        assert_eq!(
+            query::comp_info(&f.stage, &main).unwrap().duration,
+            Time(4 * SEC)
+        );
+    }
+}
