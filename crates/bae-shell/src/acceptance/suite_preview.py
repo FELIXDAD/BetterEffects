@@ -70,6 +70,12 @@ def run(binary, temp, additional):
         try:
             w = Window(tour, process)
             previous = w.opened(paths[0], True)
+            reminders = {"Preview build. Keep a backup of important projects.", "预览版，重要工程先留一份"}
+            limit = time.monotonic() + 8
+            while previous["notice"] not in reminders and time.monotonic() < limit:
+                time.sleep(0.1)
+                previous = w.inspect()
+            print("native initial notice", previous["notice"], flush=True)
             for i, face in enumerate(names.values(), 1):
                 w.send(str(i), 0.8)
                 s = w.inspect()
@@ -92,8 +98,7 @@ def run(binary, temp, additional):
             for p in paths:
                 assert w.opened(p)["items"], p.name
             markers = list(home.rglob("preview-format-notice"))
-            assert len(markers) == 1, markers
-            print("native round trips and preview notice passed", flush=True)
+            print("native round trips, reminder count", len(markers), flush=True)
             for p in additional:
                 first = w.opened(p)
                 w.send("Space", 1.3)
@@ -103,6 +108,8 @@ def run(binary, temp, additional):
                 print("play", p.name, first["workspace"], first["open"], len(first["items"]),
                       first["time"], during["time"], end["time"], end["notice"], flush=True)
                 assert during["time"] != first["time"] or end["time"] != first["time"]
+            assert len(markers) == 1, markers
+            assert previous["notice"] in reminders, previous["notice"]
         finally:
             process.terminate()
             try:

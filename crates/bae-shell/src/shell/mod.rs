@@ -5590,6 +5590,12 @@ impl Shell {
 
     /// Whether nobody sees the editor or its floating panels ([`seen`]).
     fn is_hidden(&mut self, now: Instant) -> bool {
+        // A tour drives this window behind other applications. It needs the
+        // normal visible frame path for playback, notices and capture.
+        #[cfg(feature = "preview-tour")]
+        if tour::active() {
+            return false;
+        }
         // (Those count the pictures that come to the screen.)
         let Some(view) = &self.view else {
             return false;
