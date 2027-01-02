@@ -700,6 +700,12 @@ impl std::ops::Deref for Ready {
 
 #[derive(Default)]
 struct Mailbox {
+    cycles: bae_render::cycles::Stream,
+    cycles_idle: bae_render::cycles::Stream,
+    raster_root: bool,
+    cycles_active: bool,
+    cycles_missing: bool,
+    tracing_frames: std::collections::HashMap<Time, (bool, Vec<bae_render::cycles::Pending>)>,
     cache: DisplayCache,
     demand: Option<Demand>,
     ready: VecDeque<Ready>,
@@ -815,6 +821,8 @@ impl Mailbox {
 
     /// Whatever is on its way is not wanted any more.
     fn start_over(&mut self) {
+        self.cycles.invalidate();
+        self.cycles_idle.invalidate();
         self.epoch += 1;
         self.done = None;
         self.scrub_from = self.epoch;
@@ -946,7 +954,7 @@ impl Mailbox {
         let (mut index, mut allowance) = (d.idle_index, d.idle_allowance);
         let mut work = Work::CheckMore;
         for _ in 0..64 {
-            let frame = Some(index).filter(|i| (*i as u64) < capacity);
+            let frame = Some(index).filter(|i| self.cycles_active || (*i as u64) < capacity);
             let Some(frame) = frame.and_then(|i| plan.frame(i)) else {
                 work = Work::Wait;
                 break;
@@ -1225,9 +1233,28 @@ impl PlaybackPreview {
         session.lock().cached_preview = Some((scene.path.clone(), scene.revision, spans));
     }
 
+    pub(super) fn set_raster_root(&mut self, raster: bool) {
+        if self.shared.state.lock().unwrap().raster_root != raster {
+            self.purge();
+            self.shared.state.lock().unwrap().raster_root = raster;
+        }
+    }
+
+    pub(super) fn cycles_missing(&self) -> bool {
+        self.shared.state.lock().unwrap().cycles_missing
+    }
+
     /// Changes the idle range and order, or pauses speculative rendering.
     pub(super) fn prefetch(&self, plan: Option<idle::Plan>) {
         let mut state = self.shared.state.lock().unwrap();
+        let plan = if state.cycles_active {
+            plan.map(idle::Plan::forward)
+        } else {
+            plan
+        };
+        if plan.is_none() && state.demand.as_ref().is_some_and(|d| d.idle.is_some()) {
+            state.cycles_idle.invalidate();
+        }
         if let Some(d) = state.demand.as_mut() {
             let changed = d.idle != plan;
             if changed {
@@ -1697,6 +1724,53 @@ impl PlaybackPreview {
             ram_budget_now(&self.shared, reserved_gb, explicit),
             PlayOrder::playing(time, range, looping, reverse, rate),
         );
+        // The rasterized picture is valid only until the path-traced version
+        // of this exact source time has arrived. Do not retain it in RAM
+        // across a loop, and never replace a different frame's annotations.
+        if !kept_scene && state.demand.as_ref().is_none_or(|d| d.scene.key != key) {
+            state.cycles.invalidate();
+            state.cycles_idle.invalidate();
+            state.cycles_missing = false;
+            if state
+                .demand
+                .as_ref()
+                .is_none_or(|d| d.scene.key.path != key.path)
+            {
+                state.cycles_active = false;
+                state.tracing_frames.clear();
+            }
+        }
+        if !state.tracing_frames.is_empty() {
+            let mut replace = Vec::new();
+            let stopped = range.duration() <= rate.frame_duration();
+            let queued = state.queued.clone();
+            state.tracing_frames.retain(|at, (moving, pending)| {
+                if queued.contains(at) {
+                    return true;
+                }
+                if (stopped && *moving) || pending.iter().any(bae_render::cycles::Pending::ready) {
+                    replace.push(*at);
+                    return false;
+                }
+                *moving || pending.iter().any(|t| !t.finished())
+            });
+            for at in replace {
+                let key = key.frame(at);
+                state.cache.frames.remove(&key);
+                state.cache.ram.remove(&key);
+                state.cache.uncached.retain(|t| *t != at);
+                state.ready.retain(|r| r.time != at);
+                state.cache.revision += 1;
+            }
+            if stopped
+                && state
+                    .tracing_frames
+                    .get(&time)
+                    .is_some_and(|(_, pending)| pending.iter().any(|t| !t.finished()))
+            {
+                repaint.request_repaint_after(Duration::from_millis(32));
+            }
+        }
         let frame_key = key.frame(time);
         let replaced = !kept_scene && state.demand.as_ref().is_none_or(|d| d.scene.key != key);
         // While playing, an edit after an edit no frame has followed yet.
@@ -1889,6 +1963,8 @@ impl PlaybackPreview {
                 d.idle = None;
                 d.idle_index = 0;
                 if scrubbed {
+                    state.cycles.invalidate();
+                    state.cycles_idle.invalidate();
                     state.epoch += 1;
                 } else {
                     state.start_over();

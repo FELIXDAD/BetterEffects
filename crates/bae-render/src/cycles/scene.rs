@@ -73,6 +73,7 @@ pub struct Scene {
     layout: u64,
     camera: Fields,
     external: Option<(PathBuf, Fields)>,
+    paint: model::Paint,
     world: Fields,
     materials: Fields,
     geometry: Vec<Geometry>,
@@ -153,7 +154,7 @@ fn mesh_layer(
         return None;
     };
     let playing = crate::anim::playing(stage, l, *time);
-    let key = hash((&file, assets.stamp(&file.path), &playing));
+    let key = hash((&file, model::loaded_stamp(&file), &playing));
     let matrix = l.world_matrix * model.layer_matrix();
     Some(MeshLayer {
         model,
@@ -168,6 +169,14 @@ pub fn enabled(stage: &Stage, comp: &PrimPath) -> bool {
         .prim(comp)
         .and_then(|p| p.value("cycles:enabled")?.as_bool())
         .unwrap_or(false)
+}
+
+/// Instance switches let an occlusion matte stay rasterized when the source
+/// behind it is path traced in a different track.
+pub fn selected(stage: &Stage, comp: &PrimPath, instance: Option<&PrimPath>) -> bool {
+    instance
+        .and_then(|path| stage.prim(path)?.value("cycles:enabled")?.as_bool())
+        .unwrap_or_else(|| enabled(stage, comp))
 }
 
 impl Scene {
@@ -198,6 +207,7 @@ impl Scene {
             layout: 0,
             camera: Fields::default(),
             external: None,
+            paint: Default::default(),
             world: Fields::default(),
             materials: Fields::default(),
             geometry: Vec::new(),
@@ -315,6 +325,14 @@ impl Scene {
                 view.0.extend_from_slice(&scene.camera.0[48..]);
                 scene.external = Some((folder.join("scene.rim"), view));
             }
+            let paint = if let LayerSource::Asset { asset, .. } = &l.source {
+                model::Paint::from_asset(&stage.prim(asset)?)
+            } else {
+                model::Paint::default()
+            };
+            if scene.external.is_some() {
+                scene.paint = paint;
+            }
             let before = objects;
             for (part, p) in model.parts.iter().enumerate() {
                 if p.indices.len() < 3
@@ -325,6 +343,9 @@ impl Scene {
                 }
                 let m = model.materials.get(p.material)?;
                 let mut base = m.base_color;
+                if let Some(rgb) = m.paint_slot.and_then(|slot| paint.color(slot)) {
+                    base[..3].copy_from_slice(&rgb);
+                }
                 base[3] *= l.opacity as f32;
                 let transmission = number("cycles:transmission", m.transmission).clamp(0., 1.);
                 let mut mat = Fields::default();
@@ -385,6 +406,7 @@ impl Scene {
         scene.key = hash((
             scene.layout,
             &scene.external,
+            scene.paint,
             stamp,
             &scene.camera,
             &scene.world,
@@ -404,8 +426,9 @@ impl Scene {
     ) -> Vec<u8> {
         let full = prev.is_none_or(|p| p.layout != self.layout);
         let mut flags = if settings.final_only { 64 } else { 0 };
-        if settings.samples > 1 {
-            flags |= capabilities & 256;
+        flags |= capabilities & 256;
+        if settings.moving {
+            flags |= capabilities & 1024;
         }
         let mut out = Fields::default();
         for n in [
@@ -418,9 +441,17 @@ impl Scene {
         ] {
             out.int(n)
         }
-        let native = capabilities & 128 != 0;
-        if native && let Some((path, camera)) = &self.external {
-            let previous = prev.and_then(|s| s.external.as_ref());
+        // An older helper cannot tint an imported shader. Use our translated
+        // GLB in that case, and reload the native scene on undo.
+        let native = |s: &Self| {
+            capabilities & 128 != 0
+                && (capabilities & 512 != 0 || s.paint == model::Paint::default())
+                && s.external.is_some()
+        };
+        if native(self)
+            && let Some((path, camera)) = &self.external
+        {
+            let previous = prev.filter(|s| native(s)).and_then(|s| s.external.as_ref());
             if previous.is_none_or(|(p, _)| p != path) {
                 flags |= 128;
                 let name = path.to_string_lossy();
@@ -431,8 +462,28 @@ impl Scene {
                 flags |= 1;
                 out.0.extend_from_slice(&camera.0);
             }
+            let previous_color = if flags & 128 != 0 {
+                model::Paint::default()
+            } else {
+                prev.map(|p| p.paint).unwrap_or_default()
+            };
+            if capabilities & 512 != 0 && self.paint != previous_color {
+                flags |= 512;
+                out.int(
+                    (0..model::PAINT_NAMES.len())
+                        .filter(|&i| self.paint.color(i).is_some())
+                        .count() as u32,
+                );
+                for (i, name) in model::PAINT_NAMES.iter().enumerate() {
+                    if let Some(rgb) = self.paint.color(i) {
+                        out.int(name.len() as u32);
+                        out.0.extend_from_slice(name.as_bytes());
+                        out.floats(&rgb);
+                    }
+                }
+            }
         } else {
-            let full = full || (native && prev.is_some_and(|s| s.external.is_some()));
+            let full = full || prev.is_some_and(native);
             fn fields(s: &Scene) -> [&Fields; 5] {
                 [&s.camera, &s.world, &s.materials, &s.objects, &s.lights]
             }
@@ -454,5 +505,43 @@ impl Scene {
         out.count((out.0.len() - 4) as u32);
         out.0[4..8].copy_from_slice(&flags.to_le_bytes());
         out.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn native_paint_is_incremental_and_can_be_reverted() {
+        let (stage, ec, camera) = super::super::tests::walkthrough();
+        let package = || {
+            let mut s =
+                Scene::evaluate(&stage, &ec, camera, &AssetFiles::open(None), true).unwrap();
+            Arc::get_mut(&mut s).unwrap().external =
+                Some(("scene.rim".into(), Fields(vec![0; 52])));
+            s
+        };
+        let original = package();
+        let mut painted = package();
+        Arc::get_mut(&mut painted).unwrap().paint =
+            model::Paint::from_srgb([Some([0.5, 0., 1.]), None]);
+        let quick = Settings::preview(&painted, true);
+        let bytes = painted.packet(Some(&original), 9, quick, 2047);
+        let word =
+            |bytes: &[u8], at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+        assert_eq!(word(&bytes, 4), 64 | 256 | 512 | 1024);
+        assert_eq!(word(&bytes, 24), 1);
+        let n = word(&bytes, 28) as usize;
+        assert_eq!(&bytes[32..32 + n], "01  车漆".as_bytes());
+        assert_eq!(bytes.len(), 32 + n + 12);
+        assert!((f32::from_bits(word(&bytes, 32 + n)) - 0.21404114).abs() < 0.00001);
+        assert_eq!(word(&bytes, 32 + n + 8), 1f32.to_bits());
+        let next = painted.packet(Some(&painted), 10, quick, 2047);
+        assert_eq!(next.len(), 24);
+        let undo = original.packet(Some(&painted), 11, quick, 2047);
+        assert_eq!(undo.len(), 28);
+        assert_eq!(word(&undo, 24), 0);
+        let old = original.packet(Some(&original), 12, quick, 511);
+        assert_eq!(word(&old, 4), 64 | 256);
     }
 }

@@ -28,6 +28,8 @@ pub(crate) use theme::backdrop;
 pub(crate) use viewport_ui::{outline, overlay};
 
 pub(crate) const ZH: &[(&str, &str)] = &[
+    ("Body paint", "车漆"),
+    ("Roof paint", "顶漆"),
     ("New Scene", "新建场景"),
     ("Scene", "场景"),
     ("Sphere", "球"),
@@ -140,6 +142,7 @@ pub(crate) fn text(en: &str) -> String {
 pub(crate) fn register(app: &mut AppBuilder) {
     file::register(app);
     bae_ui::i18n::register(ZH);
+    bae_ui::i18n::register(bae_ui_panels::cycles::ZH);
     crate::register_panel(app, "blend.objects", outliner::kind());
     crate::register_panel(app, "blend.properties", properties::kind());
 }
@@ -223,7 +226,6 @@ struct View {
     saved: Option<(PrimPath, View3d, Tool)>,
     drag: Option<Drag>,
     mesh: bool,
-    last: Option<View3d>,
 }
 
 /// Before the AE keymap sees letters used for modal transforms.
@@ -256,7 +258,6 @@ pub fn viewport(ctx: &Context, cx: &mut PanelContext<'_>, workspace: &str, modal
             && (!active || comp.as_ref() != Some(old))
         {
             let current = s.views3d.entry(old.clone()).or_default();
-            view.last = Some(current.current);
             current.switch(*was);
             tools.lock().set(*tool);
             view.saved = None;
@@ -267,7 +268,7 @@ pub fn viewport(ctx: &Context, cx: &mut PanelContext<'_>, workspace: &str, modal
         {
             let current = s.views3d.entry(p.clone()).or_default();
             view.saved = Some((p.clone(), current.current, tools.current()));
-            current.switch(view.last.unwrap_or(View3d::Custom(1)));
+            current.switch(View3d::Active);
             tools.lock().set(Tool::Selection);
         }
         (comp, s.selected_layers.first().cloned(), s.active_time())

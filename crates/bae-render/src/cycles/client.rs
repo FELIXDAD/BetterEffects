@@ -15,6 +15,14 @@ type Input = std::process::ChildStdin;
 const PING: u32 = u32::MAX;
 const ACK: u32 = u32::MAX - 1;
 
+fn top_down(data: &[u8], width: u32) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(data.len());
+    for line in data.rchunks_exact(width as usize * 8) {
+        bytes.extend_from_slice(line);
+    }
+    bytes
+}
+
 struct Process {
     child: Child,
     input: Input,
@@ -162,8 +170,17 @@ impl Process {
                 self.command(ACK)?;
                 continue;
             }
-            let pixels =
-                bytemuck::cast_slice::<u8, [f32; 4]>(&self.buffer.map[..s.bytes()]).to_vec();
+            let (pixels, half) = if s.moving && self.capabilities & 1024 != 0 {
+                (
+                    Vec::new(),
+                    top_down(&self.buffer.map[..s.bytes() / 2], s.width),
+                )
+            } else {
+                (
+                    bytemuck::cast_slice::<u8, [f32; 4]>(&self.buffer.map[..s.bytes()]).to_vec(),
+                    Vec::new(),
+                )
+            };
             self.command(ACK)?;
             receive(Image {
                 size: [s.width, s.height],
@@ -171,6 +188,7 @@ impl Process {
                 done,
                 device: self.device.clone(),
                 pixels,
+                half,
             });
             if done {
                 return Ok(());
@@ -215,7 +233,7 @@ impl Client {
             let result = (|| {
                 if self.0.is_none() {
                     self.0 = Some(Process::start(
-                        s.bytes().max(1024 * 1024 * 16),
+                        s.bytes().max(1920 * 1080 * 16),
                         if attempt == 0 { device } else { "CPU" },
                     )?);
                 }
@@ -236,4 +254,28 @@ impl Client {
         }
         unreachable!()
     }
+}
+
+#[cfg(test)]
+#[test]
+fn half_readback_preserves_columns_and_premultiplication() {
+    let pixel = |r: f32, a: f32| [r, 0., 0., a].map(|v| half::f16::from_f32(v).to_bits());
+    let data = [
+        pixel(0., 0.),
+        pixel(1., 1.),
+        pixel(0.125, 0.5),
+        pixel(0., 1.),
+    ];
+    let image = Image {
+        size: [2, 2],
+        samples: 1,
+        done: true,
+        device: String::new(),
+        pixels: vec![],
+        half: top_down(bytemuck::cast_slice(&data), 2),
+    };
+    let display = image.display();
+    assert_eq!(&display[..8], &[137, 0, 0, 128, 0, 0, 0, 255]);
+    assert_eq!(&display[8..12], &[0, 0, 0, 0]);
+    assert!(display[12] > 220);
 }
