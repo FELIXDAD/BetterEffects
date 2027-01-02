@@ -9,9 +9,9 @@
 //!
 //! A project from AE brings its meshes along ([`MESHES`]) and deforms as
 //! there for as long as the pins, Density and Expansion stay what they were
-//! made for. Otherwise the mesh covers where the layer is opaque (AE's
-//! auto-traced shapes): the first render without a traced outline reads the
-//! layer's alpha back once, asynchronously and at mesh precision
+//! made for. The first pin can also bind a mask directly. If neither was
+//! provided, the first render reads the effect input's alpha back once,
+//! asynchronously and at mesh precision
 //! ([`take_trace`]); the viewer stores it in Auto-traced Shapes
 //! (`puppet.set_mesh`, AE's Create Puppet Mesh), and from then on the mesh is
 //! built from it, the same in every render. Separate parts get separate
@@ -102,8 +102,6 @@ enum Trace {
     },
     /// Read back, waiting for [`take_trace`].
     Ready { bounds: IRect, outlines: Value },
-    /// Taken: not read again for these bounds.
-    Taken { bounds: IRect },
 }
 
 const COPIED: u8 = 0;
@@ -191,11 +189,12 @@ pub fn take_trace(effect: &PrimPath) -> Option<Value> {
     {
         traces.remove(effect);
     }
-    let bounds = match traces.get(effect) {
-        Some(Trace::Ready { bounds, .. }) => *bounds,
-        _ => return None,
-    };
-    match traces.insert(effect.clone(), Trace::Taken { bounds }) {
+    // A reset or undo can reuse this path before another draw reads the
+    // stored outline. Leave no marker that would block the new binding.
+    if !matches!(traces.get(effect), Some(Trace::Ready { .. })) {
+        return None;
+    }
+    match traces.remove(effect) {
         Some(Trace::Ready { outlines, .. }) => Some(outlines),
         _ => None,
     }
@@ -576,7 +575,8 @@ impl TargetEffect for Puppet {
         if roi.is_empty() {
             return Ok(input.clone());
         }
-        if outlined(Params::new(&self.def, p).value(OUTLINES)) {
+        let values = Params::new(&self.def, p);
+        if outlined(values.value(OUTLINES)) || outlined(values.value(MESHES)) {
             // Undone, it is traced anew.
             TRACES.lock().unwrap().remove(&p.effect.path);
         } else {
@@ -635,9 +635,7 @@ fn trace(
     let rt = gpu::runtime(target.gpu());
     let mut traces = TRACES.lock().unwrap();
     let same = |t: &Trace| match t {
-        Trace::Pending { bounds: b, .. }
-        | Trace::Ready { bounds: b, .. }
-        | Trace::Taken { bounds: b } => *b == bounds,
+        Trace::Pending { bounds: b, .. } | Trace::Ready { bounds: b, .. } => *b == bounds,
     };
     if let Some(t) = traces.get_mut(effect)
         && same(t)
