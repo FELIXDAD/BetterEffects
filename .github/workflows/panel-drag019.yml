@@ -1,0 +1,77 @@
+name: Test panel slider in the host WebView
+on:
+  push:
+    branches: [tmp/panel-drag019-6]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_DEV_DEBUG_ASSERTIONS: "false"
+  CARGO_PROFILE_TEST_DEBUG: 0
+  BAE_GPU_VALIDATION: 0
+  BAE_REQUIRE_GPU: 1
+  PYTHONUTF8: '1'
+jobs:
+  drag:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, cache: x86_64-pc-windows-msvc-build, exe: bae.exe }
+          - { os: macos-latest, cache: aarch64-apple-darwin-build, exe: bae }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 4 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: '${{ matrix.cache }}', save-if: false }
+      - name: Prepare Windows desktop
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install --quiet comtypes
+      - name: Build a test host with native extension panel
+        run: |
+          set -euo pipefail
+          python -m pip install --quiet pillow
+          cp tools/ci/panel_trace.py "$RUNNER_TEMP/"
+          git switch --detach HEAD~1
+          python "$RUNNER_TEMP/panel_trace.py"
+
+          python apps/bae/src/acceptance/panel_drag.py --instrument
+          cargo --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.package.bae-track.opt-level=0' build --locked -p bae
+      - name: Drag in both window types
+        run: |
+          set -euo pipefail
+          status=0
+          for mode in docked floating; do
+            python -u apps/bae/src/acceptance/panel_drag.py target/debug/${{ matrix.exe }} "$mode" "$mode" 2>&1 | tee "$mode.log" || status=1
+          done
+          exit "$status"
+      - name: Run document regressions and strict lint on the exact product sources
+        if: runner.os == 'Windows' && always() && !cancelled()
+        run: |
+          set -euo pipefail
+          git restore --worktree -- apps/bae/src/shell/mod.rs apps/bae/src/document/panels.rs apps/bae/src/shell/cep_views/web.rs crates/bae-model/src/stage.rs
+          git diff --exit-code HEAD -- apps/bae/src/shell/mod.rs apps/bae/src/shell/cep_views/web.rs apps/bae/src/document/panels.rs crates/bae-model/src/stage.rs
+          cargo --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.package.bae-track.opt-level=0' test --locked -p bae-shell --lib -- document::panels::tests:: --test-threads=1 2>&1 | tee docs-drag.log
+          grep -q 'a_collaborator_edit_cancels_the_drag_and_rejects_late_updates ... ok' docs-drag.log
+          cargo --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.package.bae-track.opt-level=0' clippy --locked -p bae-shell --all-targets --no-deps -- -D warnings
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: panel-${{ runner.os }}
+          path: |
+            *.log
+            docked/*.png
+            floating/*.png
+            docked/result.json
+            floating/result.json
+          retention-days: 5
