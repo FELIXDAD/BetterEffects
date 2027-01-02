@@ -365,7 +365,7 @@ impl Puppet {
                 }
             },
             v.f(DENSITY),
-            v.f(EXPANSION).max(0.0),
+            v.f(EXPANSION),
         );
         let refinement = v.f(REFINEMENT);
         let same = |k: &Arc<Posed>| {

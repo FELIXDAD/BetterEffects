@@ -442,6 +442,20 @@ impl EncodeSettings {
         self
     }
 
+    /// Alpha representation of the stored samples. PNG and PSD store straight
+    /// colour and EXR stores associated colour, regardless of the caller's
+    /// working representation. RGB-only output stays opaque.
+    pub fn file_alpha(&self) -> AlphaMode {
+        if !self.has_alpha() {
+            return self.alpha;
+        }
+        match self.codec {
+            VideoCodec::Png | VideoCodec::Psd => AlphaMode::Straight,
+            VideoCodec::Exr(_) => AlphaMode::Premultiplied,
+            _ => self.alpha,
+        }
+    }
+
     /// `true` if the output carries an alpha channel.
     pub fn has_alpha(&self) -> bool {
         self.alpha.has_alpha()
@@ -1048,7 +1062,7 @@ pub fn sequence_input_format(s: &EncodeSettings) -> (PixelFormat, AlphaMode) {
         (VideoCodec::Exr(_), 16) => PixelFormat::Rgba16Float,
         _ => PixelFormat::Rgba32Float,
     };
-    (format, s.alpha)
+    (format, s.file_alpha())
 }
 
 impl WriterPool {
@@ -1302,7 +1316,7 @@ impl SequenceWriter {
             } else {
                 PixelFormat::Rgba8
             },
-            s.alpha,
+            s.file_alpha(),
         );
         // 8-bit RGBA (the usual case) is written straight from the frame.
         let data: std::borrow::Cow<'_, [u8]> = match (sixteen, s.has_alpha()) {
@@ -1517,7 +1531,7 @@ impl SequenceWriter {
             } else {
                 PixelFormat::Rgba32Float
             },
-            s.alpha,
+            s.file_alpha(),
         );
         let width = s.width as usize;
         // `CpuFrame::data` is a byte vector: reinterpret when aligned, copy

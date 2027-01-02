@@ -29,6 +29,7 @@ use bae_ui::theme::{self, color};
 use bae_ui::{Panel, PanelContext, TabInfo, tr, widgets};
 use egui::{Color32, Rect, Sense, Stroke, Ui, pos2, vec2};
 
+use crate::args;
 use crate::common::{self, EvalCache};
 use crate::gpu_preview::{GpuPreview, PreviewImage};
 use crate::render::{self, Affine, View};
@@ -52,6 +53,7 @@ struct Drawn {
     points: Vec<DVec2>,
     times: Vec<f64>,
     started: std::time::Instant,
+    preview: Option<bae_anim::EvaluatedEffect>,
 }
 
 impl Drawn {
@@ -60,6 +62,7 @@ impl Drawn {
             points: vec![at],
             times: vec![0.0],
             started: std::time::Instant::now(),
+            preview: None,
         }
     }
 
@@ -139,11 +142,7 @@ pub struct LayerPanel {
 
 /// The newest stroke of `layer`'s Paint effect if it was made with `tool`
 /// (`brush`, `clone`, `eraser`).
-fn last_stroke(
-    stage: &bae_model::Stage,
-    layer: &PrimPath,
-    tool: &serde_json::Value,
-) -> Option<PrimPath> {
+fn last_stroke(stage: &bae_model::Stage, layer: &PrimPath, tool: &str) -> Option<PrimPath> {
     let effect = bae_motion::effect::effects_of(stage, layer)
         .into_iter()
         .find(|e| {
@@ -159,7 +158,7 @@ fn last_stroke(
         .prim(&last)
         .and_then(|v| query::static_value(&v, "tool"))
         .and_then(|t| t.as_str().map(str::to_owned));
-    (made.as_deref() == tool.as_str()).then_some(last)
+    (made.as_deref() == Some(tool)).then_some(last)
 }
 
 /// Asks the Composition viewer to edit `layer`'s text, all of it selected.
@@ -557,6 +556,14 @@ impl Panel for LayerPanel {
             self.show = Show::Effect(index);
             self.render = true;
         }
+        if !matches!(group, Group::Brush | Group::CloneStamp | Group::Eraser)
+            || self
+                .pictured
+                .as_ref()
+                .is_some_and(|(_, path)| path != &layer)
+        {
+            self.stroke = None;
+        }
         let effects = match (self.show, self.render) {
             (Show::Effect(i), true) => i + 1,
             _ => 0,
@@ -581,6 +588,35 @@ impl Panel for LayerPanel {
             if let Some(e) = matte.and_then(|i| one.layers[0].effects.get_mut(i)) {
                 panel.roto.view.apply(e);
             }
+            if let Some(preview) = panel.stroke.as_ref().and_then(|s| s.preview.as_ref()) {
+                let l = &mut one.layers[0];
+                l.effects = comp
+                    .layer(&layer)?
+                    .effects
+                    .iter()
+                    .take_while(|e| e.match_name != bae_motion::paint::PAINT)
+                    .cloned()
+                    .collect();
+                l.effects.push(preview.clone());
+            }
+            // Keep every Clone Stamp source available both during the drag
+            // and after the stroke becomes part of the project.
+            let sources = one.layers[0]
+                .effects
+                .iter()
+                .filter(|e| e.match_name == bae_motion::paint::PAINT)
+                .flat_map(|e| &e.children)
+                .filter_map(|p| p.get("clone:source")?.as_prim_ref().cloned())
+                .collect::<Vec<_>>();
+            for source in sources {
+                if one.layer(&source).is_none()
+                    && let Some(src) = comp.layer(&source)
+                {
+                    let mut src = src.clone();
+                    src.visible = false;
+                    one.layers.push(src);
+                }
+            }
             Some((one, min))
         };
         let mut late = false;
@@ -598,7 +634,15 @@ impl Panel for LayerPanel {
                     g.blank();
                 }
             }
-            let image = self.render_picture(ui, cx, &one);
+            // At Fit, do not shade millions of invisible pixels for each pointer sample.
+            let step = if self.stroke.is_some() {
+                let size = vec2(one.width as f32, one.height as f32);
+                let (_, mag) = self.view(area, size, ui.ctx().pixels_per_point());
+                (1. / mag).floor().clamp(1., 8.) as u32
+            } else {
+                1
+            };
+            let image = self.render_picture(ui, cx, &one, step);
             // While its frame is being decoded the last picture stays, and
             // everything drawn over it belongs to that picture's time.
             let earlier = self.gpu.as_ref().and_then(|g| g.shown_time);
@@ -784,7 +828,7 @@ impl Panel for LayerPanel {
     }
 
     fn save_state(&self) -> Option<serde_json::Value> {
-        Some(serde_json::json!({ "render": self.render, "display": self.display }))
+        Some(args!({ "render": self.render, "display": self.display }))
     }
 }
 
@@ -835,6 +879,11 @@ impl LayerPanel {
     fn ready(&self) -> bool {
         let late = |g: &GpuPreview| g.preparing || g.waiting_for_samples() || g.awaits_picture();
         !self.gpu.as_ref().is_some_and(late)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn draft(&self) -> Option<&bae_anim::EvaluatedEffect> {
+        self.stroke.as_ref()?.preview.as_ref()
     }
 
     /// The picture in the window, if there is one, and where the first track
@@ -994,6 +1043,7 @@ impl LayerPanel {
         ui: &Ui,
         cx: &PanelContext<'_>,
         one: &EvaluatedComp,
+        step: u32,
     ) -> Option<PreviewImage> {
         if self.gpu.is_none() && !self.gpu_tried {
             self.gpu_tried = true;
@@ -1003,7 +1053,11 @@ impl LayerPanel {
         g.never_waits = true;
         g.keep_shown = true;
         g.plays = common::session(cx.resources).lock().is_playing();
-        let image = g.frame_alone(cx.resources, cx.stage, one, [1; 2]);
+        if self.stroke.is_some() {
+            // frame_alone compares the draft layers. Unchanged drafts do not submit new work.
+            g.live_edit = Some(false);
+        }
+        let image = g.frame_alone(cx.resources, cx.stage, one, [step; 2]);
         if g.waiting_for_samples() {
             ui.ctx().request_repaint();
         }
@@ -1377,6 +1431,7 @@ impl LayerPanel {
             }
             return true;
         }
+        let before = self.stroke.as_ref().map_or(0, |s| s.points.len());
         if let Some(drawn) = &mut self.stroke {
             for pos in bae_ui::clicks::passed(ui.ctx(), egui::PointerButton::Primary) {
                 drawn.to(to_layer(pos));
@@ -1419,7 +1474,9 @@ impl LayerPanel {
                 Stroke::new(1.0, color::ACCENT),
             );
         }
-        if let Some(Drawn { points, .. }) = &self.stroke {
+        if self.gpu.is_none()
+            && let Some(Drawn { points, .. }) = &self.stroke
+        {
             let to = |v: f64| (v.clamp(0.0, 1.0) * 255.0) as u8;
             let c = match tool {
                 Tool::Brush if !self.erasing_last => Color32::from_rgb(
@@ -1435,73 +1492,84 @@ impl LayerPanel {
                 Stroke::new((2.0 * radius).max(1.0), c),
             ));
         }
-        if !ui.input(|i| i.pointer.primary_down())
-            && let Some(drawn) = self.stroke.take()
-        {
-            let Drawn {
-                points,
-                times,
-                started,
-            } = drawn;
-            let temporary = std::mem::take(&mut self.erasing_last);
-            let (tool, erase) = if temporary {
+        if let Some(drawn) = self.stroke.as_mut() {
+            use bae_motion::paint::{AddStrokeParams, StrokeDuration};
+            let down = ui.input(|i| i.pointer.primary_down());
+            if down && drawn.preview.is_some() && drawn.points.len() == before {
+                return true;
+            }
+            let (tool, erase) = if self.erasing_last {
                 (Tool::Eraser, "last_stroke")
             } else {
                 (tool, p.erase.as_str())
             };
-            let first = points[0];
-            let offset = match (tool, self.clone_point) {
-                (Tool::CloneStamp, Some(c)) => {
-                    let o = c - first;
-                    // Aligned: later strokes keep this offset.
-                    if p.aligned {
-                        self.clone_point = None;
-                        shared.lock().options.paint.clone_offset = [o.x, o.y];
-                    }
-                    o
-                }
-                _ => DVec2::from_array(p.clone_offset),
+            let offset = if let (Tool::CloneStamp, Some(c)) = (tool, self.clone_point) {
+                (c - drawn.points[0]).to_array()
+            } else {
+                p.clone_offset
             };
-            let flicks = |s: f64| Time::from_seconds(s).0;
-            let params = serde_json::json!({
-                "layer": layer.path,
-                "tool": match tool { Tool::CloneStamp => "clone", Tool::Eraser => "eraser", _ => "brush" },
-                "points": points.iter().map(|q| [q.x, q.y]).collect::<Vec<_>>(),
-                "times": times,
-                "time": layer.layer_time.0,
-                "duration": p.duration,
-                "frames": p.frames,
-                "draw_time": flicks(started.elapsed().as_secs_f64()),
-                "color": [p.foreground[0], p.foreground[1], p.foreground[2], 1.0],
-                "diameter": p.diameter,
-                "angle": p.angle,
-                "hardness": p.hardness,
-                "roundness": p.roundness,
-                "spacing": p.spacing,
-                "opacity": p.opacity,
-                "flow": p.flow,
-                "channels": p.channels,
-                "mode": p.mode,
-                "erase": (tool == Tool::Eraser).then_some(erase),
-                "clone_source": p.clone_source,
-                "clone_offset": [offset.x, offset.y],
-                "clone_time_shift": flicks(p.clone_time_shift),
-                "clone_lock_time": p.lock_source_time,
-                "clone_time": flicks(p.clone_source_time),
-            });
-            // Shift-drag continues the previous stroke of the same tool.
-            match self
+            let params = AddStrokeParams {
+                layer: layer.path.clone(),
+                tool: match tool {
+                    Tool::CloneStamp => "clone",
+                    Tool::Eraser => "eraser",
+                    _ => "brush",
+                }
+                .into(),
+                points: drawn.points.iter().map(|q| q.to_array()).collect(),
+                times: drawn.times.clone(),
+                time: layer.layer_time,
+                duration: match p.duration.as_str() {
+                    "write_on" => StrokeDuration::WriteOn,
+                    "custom" => StrokeDuration::Custom,
+                    "single_frame" => StrokeDuration::SingleFrame,
+                    _ => StrokeDuration::Constant,
+                },
+                frames: p.frames,
+                draw_time: Time::from_seconds(drawn.started.elapsed().as_secs_f64()),
+                color: [p.foreground[0], p.foreground[1], p.foreground[2], 1.],
+                diameter: Some(p.diameter),
+                angle: p.angle,
+                hardness: p.hardness,
+                roundness: p.roundness,
+                spacing: Some(p.spacing),
+                opacity: p.opacity,
+                flow: p.flow,
+                channels: Some(p.channels),
+                mode: Some(p.mode),
+                erase: (tool == Tool::Eraser).then(|| erase.to_owned()),
+                clone_source: p.clone_source,
+                clone_offset: offset,
+                clone_time_shift: Time::from_seconds(p.clone_time_shift),
+                clone_lock_time: p.lock_source_time,
+                clone_time: Time::from_seconds(p.clone_source_time),
+            };
+            let last = self
                 .continuing
-                .then(|| last_stroke(cx.stage, &layer.path, &params["tool"]))
-                .flatten()
-            {
+                .then(|| last_stroke(cx.stage, &layer.path, &params.tool))
+                .flatten();
+            if down {
+                drawn.preview = Some(draft_effect(layer, &params, last.as_ref()));
+                ui.ctx().request_repaint();
+                return true;
+            }
+            if tool == Tool::CloneStamp && p.aligned && self.clone_point.take().is_some() {
+                shared.lock().options.paint.clone_offset = offset;
+            }
+            self.stroke = None;
+            self.erasing_last = false;
+            self.continuing = false;
+            match last {
                 Some(last) => cx.invoke_with(
                     "paint.extend_stroke",
-                    serde_json::json!({ "stroke": last, "points": params["points"] }),
+                    args!({"stroke":last,"points":params.points}),
                 ),
-                None => cx.invoke_with("paint.add_stroke", params),
+                None => cx.invoke_with(
+                    "paint.add_stroke",
+                    serde_json::to_value(params).expect("paint parameters"),
+                ),
             }
-            self.continuing = false;
+            self.render = true;
             // AE shows the Paint effect once there is paint.
             let paint = layer
                 .effects
@@ -1512,6 +1580,49 @@ impl LayerPanel {
         }
         true
     }
+}
+
+/// Only the isolated layer sees this effect. No project edits, readbacks or
+/// per-event history entries. The GPU uses the same dabs and source as on release.
+fn draft_effect(
+    layer: &bae_anim::EvaluatedLayer,
+    p: &bae_motion::paint::AddStrokeParams,
+    last: Option<&PrimPath>,
+) -> bae_anim::EvaluatedEffect {
+    use bae_motion::paint::PAINT;
+    let mut fx = layer
+        .effects
+        .iter()
+        .find(|e| e.match_name == PAINT)
+        .cloned()
+        .unwrap_or_else(|| bae_anim::EvaluatedEffect {
+            path: layer.path.child("PaintPreview").unwrap(),
+            match_name: PAINT.into(),
+            enabled: true,
+            params: Default::default(),
+            children: vec![],
+            mask: None,
+            additional_masks: None,
+            opacity: 1.,
+        });
+    if let Some(previous) = fx.children.last_mut()
+        && Some(&previous.path) == last
+        && let Some(Value::Bezier(path)) = previous.get("path")
+    {
+        let mut path = (**path).clone();
+        path.vertices.extend_from_slice(&p.points);
+        path.in_tangents.resize(path.vertices.len(), [0.; 2]);
+        path.out_tangents.resize(path.vertices.len(), [0.; 2]);
+        previous.attrs.insert("path", Value::Bezier(path.into()));
+        return fx;
+    }
+    fx.children.push(bae_anim::EvaluatedPrim {
+        path: fx.path.child("Draft").unwrap(),
+        prim_type: Some(bae_model::PrimType::PAINT_STROKE),
+        attrs: p.attributes(p.time + Time(1)).into_iter().collect(),
+        children: Default::default(),
+    });
+    fx
 }
 
 /// A trim the ruler or a button asks for (comp time; the out point exclusive).

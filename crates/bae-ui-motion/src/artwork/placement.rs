@@ -17,6 +17,7 @@ use bae_ui::Invocation;
 use serde_json::{Value as Json, json};
 
 use super::{CANCELLED, Job, Progress};
+use crate::args;
 use crate::common;
 use crate::session::SharedSession;
 
@@ -217,7 +218,7 @@ impl Placement {
                 true => COMPS,
                 false => NESTED_COMPS,
             };
-            let new = json!({
+            let new = args!({
                 "name": name,
                 "folder": self.target.filed.then_some(folder),
                 "width": width,
@@ -253,7 +254,7 @@ impl Placement {
         } else if !sheet.hidden.is_empty() {
             let hidden = std::mem::take(&mut sheet.hidden);
             let show: Vec<_> = hidden.iter().filter_map(|i| sheet.paths.get(i)).collect();
-            let show = json!({ "show": show });
+            let show = args!({ "show": show });
             self.run("layer.add_artwork", show, run)?;
         } else if let Some((text, kept)) = sheet.texts.pop() {
             let layers = json!({ "layers": [sheet.paths.get(&text)] });
@@ -261,7 +262,7 @@ impl Placement {
             let shapes = read_paths(&made["layers"])?;
             for path in &shapes {
                 for (attr, value) in &kept {
-                    let set = json!({"path": path, "attr": attr, "value": value});
+                    let set = args!({"path": path, "attr": attr, "value": value});
                     self.run("attr.set", set, run)?;
                 }
             }
@@ -278,7 +279,7 @@ impl Placement {
             let mattes: Vec<_> = sheet.mattes.iter().filter_map(of).collect();
             for (layer, matte) in mattes {
                 let matte = json!(Value::PrimRef(matte));
-                let set = json!({"path": layer, "attr": MATTE, "value": matte});
+                let set = args!({"path": layer, "attr": MATTE, "value": matte});
                 self.run("attr.set", set, run)?;
             }
         }
@@ -476,7 +477,7 @@ fn sheet(
             .map(|(i, (layer, _))| [layer - start, i])
             .collect();
         let here: Vec<_> = here.map(|(_, file)| file).collect();
-        let params = json!({
+        let params = args!({
             "layers": layers[start..end],
             "pictures": here,
             "shown": shown,

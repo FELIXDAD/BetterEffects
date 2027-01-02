@@ -565,3 +565,47 @@ fn embedded_rgb_profiles_round_trip_without_changing_samples() {
         }
     }
 }
+
+/// A half-covered edge stored as associated RGB in a PNG would be multiplied
+/// by alpha a second time on import. Check raw colour as well as interpretation.
+#[test]
+fn alpha_edges_match_the_file_representation() {
+    let dir = tempfile::tempdir().unwrap();
+    let pre = AlphaMode::Premultiplied;
+    let straight = AlphaMode::Straight;
+    for (ext, codec, bits, fixed) in [
+        ("png", VideoCodec::Png, 8, Some(straight)),
+        ("png", VideoCodec::Png, 16, Some(straight)),
+        ("exr", VideoCodec::Exr(ExrCompression::Piz), 16, Some(pre)),
+        ("exr", VideoCodec::Exr(ExrCompression::Piz), 32, Some(pre)),
+        (
+            "tif",
+            VideoCodec::Tiff(bae_media::TiffCompression::None),
+            8,
+            None,
+        ),
+        (
+            "tif",
+            VideoCodec::Tiff(bae_media::TiffCompression::None),
+            16,
+            None,
+        ),
+    ] {
+        for requested in [pre, straight] {
+            let path = dir.path().join(format!("edge-{bits}-{requested:?}.{ext}"));
+            let mut s = EncodeSettings::new(path.clone(), codec, 8, 4, FrameRate::FPS_24)
+                .with_alpha(requested);
+            s.bit_depth = bits;
+            let stored = fixed.unwrap_or(requested);
+            assert_eq!(bae_media::export::sequence_input_format(&s).1, stored);
+            bae_media::export::write_image_file(&s, &path, &test_frame(3, 8, 4)).unwrap();
+            let mut reader = MediaFormats::builtin()
+                .open(&path, &OpenOptions::default())
+                .unwrap();
+            let f = reader.decode_cpu(&FrameRequest::new(0)).unwrap();
+            assert_eq!(f.alpha, stored, "{path:?}");
+            let k = if stored == pre { 0.5 } else { 1. };
+            assert_close(f.pixel_f32(7, 2), [k, 0.25 * k, 0.3 * k, 0.5], 0.01);
+        }
+    }
+}

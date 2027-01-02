@@ -34,6 +34,7 @@ use bae_ui::menu::{MenuItemSpec, MenuPos};
 use bae_ui::{ActionHandler, Invocation, PanelContext};
 use serde_json::json;
 
+use crate::args;
 use crate::common;
 use crate::session::SharedSession;
 use crate::why;
@@ -170,7 +171,7 @@ pub(crate) fn open_controls(cx: &mut PanelContext<'_>, layer: &PrimPath) {
                 format!("effect_controls:layer-{stamp}")
             }
         });
-    cx.invoke_with(bae_ui::action::ids::OPEN_PANEL, json!({ "id": id }));
+    cx.invoke_with(bae_ui::action::ids::OPEN_PANEL, args!({ "id": id }));
 }
 
 /// Whether the applied effect `effect` has no definition: its plug-in is not
@@ -275,7 +276,7 @@ pub fn picked_colors(
         let time = bae_motion::query::to_key_time(stage, path, now(path));
         edits.extend(sliders.map(|(id, v)| {
             let attr = bae_model::effect::param_attr(id);
-            serde_json::json!({"path": path, "attr": attr, "time": time, "value": bae_model::Value::Float(v)})
+            args!({"path": path, "attr": attr, "time": time, "value": bae_model::Value::Float(v)})
         }));
     }
     edits
@@ -766,7 +767,7 @@ pub(crate) fn put_on(
     }
     cx.invoke_with(
         "effect.apply",
-        json!({"layers": layers, "match_name": match_name}),
+        args!({"layers": layers, "match_name": match_name}),
     );
     common::session(cx.resources).lock().last_effect = Some(match_name.to_owned());
     layers.first().cloned()
@@ -782,11 +783,11 @@ pub(crate) fn apply_to_new_layer(cx: &mut PanelContext<'_>, match_name: &str, ad
     };
     cx.invoke_with(
         "effect.apply",
-        json!({"match_name": match_name, "new_layer": new_layer}),
+        args!({"match_name": match_name, "new_layer": new_layer}),
     );
     cx.invoke_with(
         bae_ui::action::ids::OPEN_PANEL,
-        json!({"id": "effect_controls"}),
+        args!({"id": "effect_controls"}),
     );
     common::session(cx.resources).lock().last_effect = Some(match_name.to_owned());
 }
@@ -865,7 +866,7 @@ impl ActionHandler for EffectActions {
             }
             REMOVE_ALL => {
                 if !layers.is_empty() {
-                    cx.invoke_with("effect.remove_all", json!({"layers": layers}));
+                    cx.invoke_with("effect.remove_all", args!({"layers": layers}));
                 }
                 true
             }
@@ -1051,7 +1052,7 @@ fn menu_effects(
 /// submenu for each category. Choosing an effect puts it on the selected layers.
 pub(crate) fn layer_menu(ui: &mut egui::Ui, cx: &mut PanelContext<'_>) {
     if let Some(name) = choose_effect(ui, cx) {
-        cx.invoke_with(APPLY, json!({"match_name": name}));
+        cx.invoke_with(APPLY, args!({"match_name": name}));
     }
 }
 
@@ -1095,7 +1096,7 @@ pub(crate) fn native_layer_menu(
             let [own, more] = menu_effects(category, &plugins, defs.as_deref());
             let line = !own.is_empty() && !more.is_empty();
             let item = |effect: InMenu| {
-                let params = json!({"match_name": effect.match_name});
+                let params = args!({"match_name": effect.match_name});
                 let run = bae_ui::action::Invocation::with_params(APPLY, params);
                 Item::command(&effect.title, may && effect.there, run)
             };
@@ -1135,7 +1136,7 @@ pub(crate) fn publish_plugin_menu(
             let spec = MenuItemSpec::new(&submenu, def.name.clone(), APPLY)
                 .literal_in_group(standard_category(listed_category(&def.category)))
                 .workspace(workspace)
-                .params(json!({"match_name": match_name}))
+                .params(args!({"match_name": match_name}))
                 .at(at)
                 .enabled_when(move |cx| {
                     registries(cx.resources).is_some_and(|r| r.def(&check).is_some())
@@ -1177,7 +1178,7 @@ pub(crate) fn menu_items(
             let match_name = e.match_name;
             let spec = MenuItemSpec::new(path, e.name, APPLY)
                 .workspace(workspace)
-                .params(json!({"match_name": match_name}))
+                .params(args!({"match_name": match_name}))
                 .at(at)
                 .enabled_when(move |cx| {
                     registries(cx.resources).is_some_and(|r| r.def(match_name).is_some())

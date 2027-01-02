@@ -6636,3 +6636,62 @@ fn feedback019_an_insert_between_two_easy_eases_follows_the_old_curve() {
         assert_eq!(keys[&Time(3 * SEC)].ease_in[0].speed, 0.);
     }
 }
+
+#[test]
+fn precompose_uses_the_single_moving_sources_exact_rate() {
+    let dir = std::env::temp_dir();
+    let file = dir.join(format!("bae-precompose-{}.mov", std::process::id()));
+    std::fs::write(&file, b"x").unwrap();
+    let parent = FrameRate::from_fps(23.976);
+    let movie = FrameRate::new(18417927, 100000);
+    for mode in ["leave", "move"] {
+        for kind in ["movie", "still", "solid", "pre_comp", "multi"] {
+            if mode == "leave" && kind == "multi" {
+                continue;
+            }
+            let mut f = Fx::new();
+            let main = f.comp();
+            f.run("comp.set_settings", json!({"comp":main,"fps":23.976}));
+            let layer = match kind {
+                "pre_comp" => {
+                    let item = f.comp();
+                    f.layer(&main, kind, json!({"source":item}))
+                }
+                "solid" => f.layer(&main, kind, json!({})),
+                _ => {
+                    let mut attrs =
+                        json!({"has_audio":Value::Bool(false),"duration":Value::Time(Time(SEC))});
+                    if kind != "still" {
+                        attrs["frame_rate"] = json!(Value::FrameRate(movie));
+                    }
+                    let item = f.run(
+                        "item.import",
+                        json!({"files":[{"path":file,"attrs":attrs}]}),
+                    );
+                    f.layer(&main, "footage", json!({"source":item["items"][0]}))
+                }
+            };
+            let mut layers = vec![layer];
+            if kind == "multi" {
+                layers.push(f.layer(&main, "solid", json!({})));
+            }
+            let made = f.run("layer.precompose", json!({"mode":mode,"layers":layers}));
+            let child = p(made["comp"].as_str().unwrap());
+            let expected = match kind {
+                "movie" => movie,
+                "pre_comp" => FrameRate::FPS_30,
+                _ => parent,
+            };
+            assert_eq!(
+                query::comp_info(&f.stage, &child).unwrap().frame_rate,
+                expected,
+                "{mode} {kind}"
+            );
+            assert_eq!(
+                query::comp_info(&f.stage, &main).unwrap().frame_rate,
+                parent
+            );
+        }
+    }
+    std::fs::remove_file(file).unwrap();
+}

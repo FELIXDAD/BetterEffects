@@ -16,6 +16,40 @@ use crate::util::{child, create, ensure_unlocked, fail, set};
 /// The Puppet effect's matchName.
 pub const PUPPET: &str = "ADBE FreePin3";
 
+/// A trace can finish between Copy and Paste. Complete that snapshot once,
+/// only when the original Puppet and all its pins are otherwise unchanged.
+pub fn finish_copy(stage: &bae_model::Stage, item: &mut crate::content::CopiedContent) {
+    let attrs = &item.tree.spec.attrs;
+    if attrs
+        .get("match_name")
+        .and_then(|a| a.value.as_ref())
+        .and_then(Value::as_str)
+        != Some(PUPPET)
+    {
+        return;
+    }
+    let key = bae_model::effect::param_attr(6);
+    let old = attrs.get(&key);
+    if old.is_some_and(|a| match &a.value {
+        Some(Value::FloatList(v)) => !v.is_empty(),
+        Some(Value::Bytes(v)) => !v.is_empty(),
+        _ => false,
+    }) || !stage.has_prim(&item.path)
+    {
+        return;
+    }
+    let mut source = crate::util::composed_tree(stage, &item.path);
+    let Some((name, trace)) = source.spec.attrs.remove_entry(&key) else {
+        return;
+    };
+    if let Some(old) = old {
+        source.spec.attrs.insert(name.clone(), old.clone());
+    }
+    if source == item.tree && matches!(&trace.value, Some(Value::FloatList(v)) if !v.is_empty()) {
+        item.tree.spec.attrs.insert(name, trace);
+    }
+}
+
 fn position() -> String {
     "position".to_owned()
 }
@@ -264,7 +298,7 @@ fn puppet_effect(
     set(tx, &path, "name", Value::String("Puppet".to_owned()))?;
     // Each engine remembers its own mesh control when switching engines.
     for (id, v) in [
-        (4, expansion),
+        (4, expansion.map(|n| n.clamp(-2000., 2000.))),
         (5, Some(density.unwrap_or(10.).clamp(0., 12.))),
         (8, Some(50.)),
     ] {

@@ -169,8 +169,15 @@ impl Mask {
         Value::FloatList(f)
     }
 
-    /// The cells inside `outline`, of a layer that spans `min .. max`.
-    fn from_outline(outline: &[DVec2], [min, max]: [DVec2; 2]) -> Mask {
+    /// AE stores the outline in layer pixels. Rasterizing against the
+    /// destination layer would clip a pasted shape or change its resolution.
+    fn from_outline(outline: &[DVec2]) -> Mask {
+        let (mut min, mut max) = (DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY));
+        for &p in outline {
+            min = min.min(p);
+            max = max.max(p);
+        }
+        let (min, max) = (min.floor(), max.ceil());
         let size = (max - min).max(DVec2::ONE);
         let step = (size.max_element() / TRACE_CELLS).max(1.0);
         let (cols, rows) = (
@@ -232,17 +239,25 @@ impl Mask {
 
     /// The mask grown by `grow` pixels, to whole cells, with the room it takes.
     pub fn grown(&self, grow: f64) -> Mask {
-        let by = (grow / self.step).ceil();
-        if by.is_nan() || by <= 0.0 {
+        if !grow.is_finite() || grow == 0.0 {
             return self.clone();
         }
-        let room = by as usize + 1;
-        let (cols, rows) = (self.cols + 2 * room, self.rows + 2 * room);
-        // The squares of how far the closest cell inside is: in each cell's
-        // row, then over all rows.
-        let mut away = vec![(cols * cols + rows * rows) as f64; cols * rows];
+        // Keep the padding within trace resolution even at AE's maximum
+        // on a tiny source. Combine occupied cells instead of dropping thin parts.
+        let shrink = grow < 0.;
+        let stride = (grow / (0.5 * TRACE_CELLS) / self.step).ceil().max(1.) as usize;
+        let step = self.step * stride as f64;
+        let by = (grow.abs() / step).ceil();
+        let room = if shrink { 1 } else { by as usize + 1 };
+        let cols = self.cols.div_ceil(stride) + 2 * room;
+        let rows = self.rows.div_ceil(stride) + 2 * room;
+        // Distance to the nearest occupied cell, or for erosion to the
+        // nearest empty cell, including the space just outside the image.
+        let far = (cols * cols + rows * rows) as f64;
+        let mut away = vec![if shrink { 0. } else { far }; cols * rows];
         for i in (0..self.on.len()).filter(|i| self.on[*i]) {
-            away[(i / self.cols + room) * cols + i % self.cols + room] = 0.0;
+            let at = (i / self.cols / stride + room) * cols + i % self.cols / stride + room;
+            away[at] = if shrink { far } else { 0. };
         }
         away.chunks_exact_mut(cols).for_each(nearest);
         let mut column = vec![0.0; rows];
@@ -256,11 +271,11 @@ impl Mask {
             }
         }
         Mask {
-            origin: self.origin - room as f64 * self.step,
-            step: self.step,
+            origin: self.origin - room as f64 * step,
+            step,
             cols,
             rows,
-            on: away.into_iter().map(|d| d <= by * by).collect(),
+            on: away.into_iter().map(|d| (d <= by * by) != shrink).collect(),
         }
     }
 }
@@ -296,7 +311,7 @@ fn nearest(f: &mut [f64]) {
 
 /// How far (layer pixels) a mesh reaches past the outline, by its Expansion.
 pub fn reach(expansion: f64, legacy: bool) -> f64 {
-    expansion.max(0.0) * if legacy { 1.0 } else { 1.5 }
+    expansion.clamp(-2000., 2000.) * if legacy { 1.0 } else { 1.5 }
 }
 
 /// The two engine controls are independent. Older BAE documents used
@@ -364,7 +379,8 @@ pub fn mesh_for(
         // From AE, as it keeps them.
         Some(Value::Bytes(b)) => outlines_of_ae(b)
             .iter()
-            .map(|o| Mask::from_outline(o, bounds))
+            .filter(|o| o.len() >= 3 && o.iter().all(|p| p.is_finite()))
+            .map(|o| Mask::from_outline(o))
             .filter(|m| m.area() > 0.0)
             .collect(),
         Some(v) => match Mask::from_value(v) {
@@ -404,6 +420,9 @@ pub fn grid(min: DVec2, max: DVec2, density: f64) -> Mesh {
 }
 
 fn grid_at(min: DVec2, max: DVec2, budget: MeshSize) -> Mesh {
+    if min.x >= max.x || min.y >= max.y {
+        return Mesh::default();
+    }
     let size = (max - min).max(DVec2::ONE);
     build(
         min,
@@ -571,6 +590,28 @@ mod tests {
     }
 
     #[test]
+    fn puppet_expansion_covers_ae_limits_and_erodes_at_negative_values() {
+        let square = mask(&["#####"; 5]);
+        assert_eq!(square.grown(-1.).area(), 9.);
+        assert_eq!(square.grown(-2.).area(), 1.);
+        assert_eq!(square.grown(-2000.).area(), 0.);
+        assert!(
+            mesh_of(None, [DVec2::ZERO, DVec2::splat(5.)], -3., 10.)
+                .tris
+                .is_empty()
+        );
+        for legacy in [true, false] {
+            let limit = if legacy { 2000. } else { 3000. };
+            assert_eq!(reach(-2001., legacy), -limit);
+            assert_eq!(reach(2000., legacy), limit);
+            let wide = square.grown(limit);
+            assert!(wide.cols <= 520 && wide.rows <= 520);
+            assert!(wide.at(DVec2::new(-limit + wide.step, 1.)));
+            assert!(!wide.at(DVec2::splat(-limit)));
+        }
+    }
+
+    #[test]
     fn growing_reaches_all_cells_within() {
         let small = mask(&["#......", ".......", "......#", "...#..."]);
         for by in [1i32, 2, 3, 5] {
@@ -709,7 +750,11 @@ mod tests {
             }
         }
         let bounds = [DVec2::ZERO, DVec2::new(100.0, 60.0)];
-        let mesh = mesh_of(Some(&Value::Bytes(data.into())), bounds, 0.0, 10.0);
+        let outlines = Value::Bytes(data.into());
+        let mesh = mesh_of(Some(&outlines), bounds, 0.0, 10.0);
+        let copied = mesh_of(Some(&outlines), [DVec2::ZERO, DVec2::splat(18.)], 0.0, 10.0);
+        assert_eq!(copied.rest, mesh.rest);
+        assert_eq!(copied.tris, mesh.tris);
         let in_one = |p: &DVec2, left: f64| {
             p.x > left - 2.0 && p.x < left + 32.0 && (p.x - left) / 30.0 + p.y / 60.0 < 1.1
         };
