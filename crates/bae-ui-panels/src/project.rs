@@ -679,10 +679,6 @@ impl ProjectPanel {
         // clicks of a double-click) land on the same row whatever
         // selecting it changes above.
         let id = ui.make_persistent_id(("project_row", row.path.as_str()));
-        if self.scroll_to.as_ref() == Some(&row.path) {
-            ui.scroll_to_rect(rect, Some(egui::Align::Center));
-            self.scroll_to = None;
-        }
         let visible = rect.intersect(ui.clip_rect()).intersect(list.panel);
         if !visible.is_positive() {
             return;
@@ -975,6 +971,34 @@ impl ProjectPanel {
         });
     }
 
+    /// Allocate the entire scroll extent once and visit only the visible bands.
+    /// A pending reveal can address an off-screen item without instantiating its row.
+    fn visible_bands(
+        &mut self,
+        ui: &mut Ui,
+        rows: &[Row],
+        across: usize,
+        width: f32,
+        height: f32,
+    ) -> (Rect, std::ops::Range<usize>) {
+        let count = rows.len().div_ceil(across);
+        let (_, area) = ui.allocate_space(vec2(width, height * count as f32));
+        if let Some(target) = self.scroll_to.as_ref()
+            && let Some(i) = rows.iter().position(|row| row.path == *target)
+        {
+            let at = area.min + vec2(0., (i / across) as f32 * height);
+            ui.scroll_to_rect(
+                Rect::from_min_size(at, vec2(width, height)),
+                Some(egui::Align::Center),
+            );
+            self.scroll_to = None;
+        }
+        let clip = ui.clip_rect();
+        let first = ((clip.top() - area.top()) / height).floor() as usize;
+        let end = ((clip.bottom() - area.top()) / height).ceil() as usize;
+        (area, first.min(count)..end.min(count))
+    }
+
     /// The items as pictures with their names.
     fn icons(
         &mut self,
@@ -994,10 +1018,11 @@ impl ProjectPanel {
                 let width = ui.available_width();
                 let cell = CELL + PICTURE * (self.icon_scale - 1.0);
                 let across = ((width / cell.x).floor() as usize).max(1);
-                for line in list.rows.chunks(across) {
-                    let (_, band) = ui.allocate_space(vec2(width, cell.y));
-                    for (i, row) in line.iter().enumerate() {
-                        let at = band.min + vec2(cell.x * i as f32, 0.0);
+                let (area, visible) = self.visible_bands(ui, list.rows, across, width, cell.y);
+                for band in visible {
+                    let line = &list.rows[band * across..];
+                    for (i, row) in line.iter().take(across).enumerate() {
+                        let at = area.min + vec2(cell.x * i as f32, band as f32 * cell.y);
                         let at = Rect::from_min_size(at, cell);
                         self.cell(ui, cx, list, row, at, selected, done);
                     }
@@ -1020,10 +1045,6 @@ impl ProjectPanel {
     ) {
         let stage = cx.stage;
         let id = ui.make_persistent_id(("project_cell", row.path.as_str()));
-        if self.scroll_to.as_ref() == Some(&row.path) {
-            ui.scroll_to_rect(rect, Some(egui::Align::Center));
-            self.scroll_to = None;
-        }
         let visible = rect.intersect(ui.clip_rect()).intersect(list.panel);
         if !visible.is_positive() {
             return;
@@ -1340,9 +1361,11 @@ impl Panel for ProjectPanel {
                         .show(ui, |ui| {
                             // Rows touch: each is 18 pt plus its line (AE).
                             ui.spacing_mut().item_spacing.y = 0.0;
-                            for row in &*rows {
-                                let (_, rect) = ui.allocate_space(vec2(width, look.row));
-                                self.row(ui, cx, &list, row, rect, &mut selected, &mut done);
+                            let (area, visible) = self.visible_bands(ui, &rows, 1, width, look.row);
+                            for i in visible {
+                                let at = area.min + vec2(0., i as f32 * look.row);
+                                let rect = Rect::from_min_size(at, vec2(width, look.row));
+                                self.row(ui, cx, &list, &rows[i], rect, &mut selected, &mut done);
                             }
                             self.blank(ui, cx, &mut selected);
                         });
