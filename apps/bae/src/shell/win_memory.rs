@@ -88,8 +88,8 @@ fn stop(code: u32) -> ! {
 
 fn wait() {
     while FAULT.load(Ordering::Acquire) == 0 {
-        // SAFETY: both words remain valid for the duration of the wait.
         let zero = 0u32;
+        // SAFETY: both words remain valid for the duration of the wait.
         let _ = unsafe {
             WaitOnAddress(
                 FAULT.as_ptr().cast(),
