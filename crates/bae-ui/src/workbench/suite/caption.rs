@@ -40,7 +40,7 @@ const BUTTON: f32 = 46.;
 
 impl Workbench {
     pub(in crate::workbench) fn caption(
-        &self,
+        &mut self,
         ui: &mut Ui,
         title: &str,
         modal: bool,
