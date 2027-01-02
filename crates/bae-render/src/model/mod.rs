@@ -13,6 +13,7 @@ pub(crate) mod fbx;
 mod gltf;
 pub mod motion;
 mod obj;
+pub mod objects;
 pub mod shapes;
 pub mod surface;
 
@@ -29,6 +30,7 @@ pub const UNIT_PIXELS: f64 = 512.0;
 /// A model ready to draw.
 #[derive(Debug)]
 pub struct Model {
+    pub objects: objects::Tree,
     /// Triangle lists, one per material.
     pub parts: Vec<Part>,
     pub materials: Vec<Material>,
@@ -183,8 +185,11 @@ impl Model {
         let parts: usize = self.parts.iter().map(Part::byte_size).sum();
         let textures: usize = self.textures.iter().map(|t| t.rgba.len()).sum();
         let motion = self.motion.as_ref().map_or(0, motion::Motion::byte_size);
-        (parts + textures + motion + self.surface_index.get().map_or(0, surface::Index::bytes))
-            as u64
+        (parts
+            + textures
+            + motion
+            + self.objects.byte_size()
+            + self.surface_index.get().map_or(0, surface::Index::bytes)) as u64
     }
 
     /// The box around its triangles (model space): min and max corners.
@@ -222,6 +227,7 @@ impl Model {
             parts,
             materials,
             textures,
+            objects: Default::default(),
             bounds_cache: Default::default(),
             surface_index: Default::default(),
             centre: [0.0; 3],
@@ -239,6 +245,8 @@ impl Model {
 /// A model as a layer shows it at a moment.
 #[derive(Clone, Debug)]
 pub struct Shown {
+    pub(crate) subset: Option<Arc<[usize]>>,
+    pub(crate) slots: Arc<FxHashMap<usize, bae_anim::model_objects::Slot>>,
     pub model: Arc<Model>,
     /// Where a clip has it; none: as the file left it.
     pub pose: Option<Arc<motion::Pose>>,
@@ -246,7 +254,12 @@ pub struct Shown {
 
 impl From<Arc<Model>> for Shown {
     fn from(model: Arc<Model>) -> Self {
-        Self { model, pose: None }
+        Self {
+            model,
+            pose: None,
+            subset: None,
+            slots: Default::default(),
+        }
     }
 }
 
@@ -266,9 +279,13 @@ impl PartialEq for Shown {
 
 impl Shown {
     /// The model in memory and the moment.
-    pub fn key(&self) -> (usize, Option<u64>) {
+    pub fn key(&self) -> (usize, Option<u64>, Option<&[usize]>) {
         let model = Arc::as_ptr(&self.model) as usize;
-        (model, self.pose.as_ref().map(|p| p.key))
+        (
+            model,
+            self.pose.as_ref().map(|p| p.key),
+            self.subset.as_deref(),
+        )
     }
 
     /// The 8 corners of the box around it, in comp space by `matrix`.
@@ -410,21 +427,28 @@ pub enum AlphaMode {
     Auto,
 }
 
-/// Named colours on the asset, shared by every instance and renderer.
-pub const PAINT_NAMES: [&str; 2] = ["01  车漆", "02  顶漆"];
-pub const PAINT_ATTRS: [&str; 2] = ["model:body_color", "model:roof_color"];
+/// The two named colour controls supported by older scene packages.
+/// Editable values live only in the same slot opinions as other materials.
+pub const PAINT_NAMES: [&str; 2] = [
+    bae_anim::model_objects::LEGACY[0].1,
+    bae_anim::model_objects::LEGACY[1].1,
+];
 #[derive(Clone, Copy, Debug, Hash, Default, PartialEq, Eq)]
 pub struct Paint([Option<[u32; 3]>; 2]);
 
 impl Paint {
-    pub fn from_asset(asset: &bae_model::PrimView<'_>) -> Self {
-        Self::from_srgb(PAINT_ATTRS.map(|attr| {
-            let bae_model::Value::Color([r, g, b, _]) = asset.value(attr)? else {
-                return None;
-            };
-            Some([*r, *g, *b])
+    pub fn from_slots(edits: &[bae_anim::model_objects::ObjectState]) -> Self {
+        let shared = edits.iter().find(|e| e.source.path.is_empty());
+        Self(PAINT_NAMES.map(|name| {
+            shared?
+                .materials
+                .iter()
+                .find(|s| s.key.name == name)?
+                .base
+                .map(|v| v.map(f32::to_bits))
         }))
     }
+    #[cfg(test)]
     pub(crate) fn from_srgb(values: [Option<[f64; 3]>; 2]) -> Self {
         Self(values.map(|rgb| rgb.map(|rgb| rgb.map(|c| shapes::srgb(c as f32).to_bits()))))
     }
@@ -436,7 +460,7 @@ impl Paint {
 /// A metallic-roughness material (glTF's PBR model; OBJ materials map onto it).
 #[derive(Clone, Debug)]
 pub struct Material {
-    pub paint_slot: Option<usize>,
+    pub name: String,
     /// Linear RGBA.
     pub base_color: [f32; 4],
     pub base_texture: Option<TextureMap>,
@@ -463,7 +487,7 @@ pub struct Material {
 impl Default for Material {
     fn default() -> Self {
         Self {
-            paint_slot: None,
+            name: String::new(),
             base_color: [0.8, 0.8, 0.8, 1.0],
             base_texture: None,
             normal_texture: None,
@@ -688,12 +712,14 @@ impl Model {
                 *p = [0, 1, 2].map(|k| (p[k] - centre[k]) / size);
             }
         }
+        use glam::{Mat4, Vec3};
+        let to_model = Mat4::from_scale(Vec3::splat(1.0 / size))
+            * Mat4::from_translation(-Vec3::from(centre))
+            * Mat4::from_scale(Vec3::new(1.0, -1.0, -1.0))
+            * back;
+        self.objects.to_model = to_model.as_dmat4();
         if let Some(motion) = &mut self.motion {
-            use glam::{Mat4, Vec3};
-            motion.to_model = Mat4::from_scale(Vec3::splat(1.0 / size))
-                * Mat4::from_translation(-Vec3::from(centre))
-                * Mat4::from_scale(Vec3::new(1.0, -1.0, -1.0))
-                * back;
+            motion.to_model = to_model;
         }
     }
 }
@@ -986,7 +1012,15 @@ fn read((path, pictures, top): &Key) -> State {
         top: *top,
     };
     match load_file(&file) {
-        Ok(model) => State::Ready(Arc::new(model)),
+        Ok(model) => {
+            if !model.objects.nodes.is_empty() {
+                // Construct this on the model loader, before the first pick.
+                model
+                    .surface_index
+                    .get_or_init(|| surface::Index::build(&model));
+            }
+            State::Ready(Arc::new(model))
+        }
         Err(e) => State::Failed(e),
     }
 }

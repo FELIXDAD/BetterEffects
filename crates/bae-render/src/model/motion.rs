@@ -178,6 +178,7 @@ impl Shape {
 /// key shows.
 #[derive(Debug, PartialEq)]
 pub struct Pose {
+    pub world: Vec<Mat4>,
     pub bodies: Vec<BodyPose>,
     /// A box around it (the model's space; it can be larger than the model).
     pub bounds: [[f32; 3]; 2],
@@ -296,6 +297,7 @@ impl Motion {
             }
         }
         Pose {
+            world,
             bodies,
             bounds,
             key: key.finish(),

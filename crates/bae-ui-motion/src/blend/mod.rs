@@ -17,6 +17,8 @@ pub(crate) fn selects(ctx: &egui::Context) -> bool {
                 .unwrap_or_default()
         })
 }
+mod objects;
+pub(crate) use objects::isolate;
 mod outliner;
 mod properties;
 mod scene;
@@ -60,6 +62,12 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Scene view", "场景视图"),
     ("Edit Mode", "编辑模式"),
     ("Local", "局部"),
+    ("Unlinked", "未连接"),
+    ("Material slot", "材质槽"),
+    ("Base color", "基础色"),
+    ("Opacity", "不透明度"),
+    ("Hidden", "隐藏"),
+    ("Relink to selected object", "改连到选中的物体"),
     ("Edit Mode requires a mesh.", "编辑模式需要选中网格。"),
     ("Object mode", "物体模式"),
     ("Object Mode", "物体模式"),
@@ -280,6 +288,20 @@ struct View {
 
 /// Before the AE keymap sees letters used for modal transforms.
 pub fn viewport(ctx: &Context, cx: &mut PanelContext<'_>, workspace: &str, modal: bool) {
+    let revision = cx.stage.revision();
+    let loaded = ctx.data_mut(|d| {
+        let id = Id::new("blend.stage");
+        let before = d.get_temp::<u64>(id);
+        d.insert_temp(id, revision);
+        before.is_none_or(|old| old != revision && cx.stage.changes_since(old).is_none())
+    });
+    if loaded
+        && bae_anim::model_objects::LEGACY
+            .iter()
+            .any(|(attr, _)| !cx.stage.prims_with(attr).is_empty())
+    {
+        cx.invoke_with("model.migrate_paint", serde_json::json!({}));
+    }
     let blender = workspace == "blender";
     theme::sync(ctx, blender);
     ctx.data_mut(|d| d.insert_temp(Id::new("blend.nav"), blender));
@@ -493,6 +515,14 @@ fn shortcuts(
 ) {
     let hit = |k| ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
     let shift = |k| ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, k));
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, Key::H)) {
+        objects::visibility(ctx, cx, comp, t, true);
+    } else if hit(Key::H) {
+        objects::visibility(ctx, cx, comp, t, false);
+    }
+    if hit(Key::Slash) || hit(Key::F22) {
+        objects::toggle_local(ctx, comp);
+    }
     if shift(Key::D) {
         if let Some(p) = layer {
             let before = query::comp_layers(cx.stage, comp);
@@ -510,6 +540,7 @@ fn shortcuts(
     }
     if hit(Key::X)
         && let Some(p) = layer
+        && objects::Selection::get(ctx).for_layer(p).is_empty()
     {
         cx.invoke_with("layer.delete", json!({"layers": [p], "time": t}));
         session.lock().selected_layers.clear();
@@ -527,6 +558,13 @@ fn shortcuts(
             widgets::notice(cx, "Select an object");
             return;
         };
+        if let Some(batch) = ctx
+            .data(|d| d.get_temp::<keys::Target>(Id::new(("blend.target", p))))
+            .and_then(|target| target.objects)
+        {
+            batch.keyframe(cx, p, t);
+            return;
+        }
         let mut edits = Vec::new();
         for attr in [
             "transform:position",

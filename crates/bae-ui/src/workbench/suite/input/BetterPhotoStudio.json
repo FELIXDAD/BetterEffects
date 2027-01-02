@@ -2,13 +2,411 @@
   "switch_to": "Cmd+Alt+4",
   "base": "ps",
   "bindings": {},
-  "pointer": {},
+  "pointer": {
+    "tool_columns": "click",
+    "dock_collapse": "click",
+    "tool_group": "secondary_click",
+    "brush_resize": "alt_secondary",
+    "brush_sample": "alt_primary",
+    "brush_line": "shift_primary"
+  },
   "measurements": {
     "threshold": null,
     "wheel": null,
     "middle": null,
     "modifiers": null,
     "cursor": null,
-    "cancel": null
-  }
+    "cancel": null,
+    "toolbar_width": 40,
+    "toolbar_double": 73.33,
+    "dock_collapsed": 116.67,
+    "tool_width": 33,
+    "tool_height": 26,
+    "tool_top": 17.33,
+    "flyout_hold": null,
+    "brush_size_per_point": 2,
+    "brush_hardness_per_point": 0.25,
+    "flyout_move": 123.33,
+    "flyout_height_move": 42.67,
+    "flyout_marquee": 150.0,
+    "flyout_height_marquee": 80.67,
+    "flyout_selection_brush": 159.33,
+    "flyout_height_selection_brush": 80.67,
+    "flyout_object_selection": 151.33,
+    "flyout_height_object_selection": 61.33,
+    "flyout_crop": 148.0,
+    "flyout_height_crop": 80.67,
+    "flyout_eyedropper": 158.0,
+    "flyout_height_eyedropper": 99.33,
+    "flyout_healing_spot": 171.33,
+    "flyout_height_healing_spot": 118.67,
+    "flyout_brush": 160.67,
+    "flyout_height_brush": 80.67,
+    "flyout_clone": 148.0,
+    "flyout_height_clone": 42.67,
+    "flyout_history_brush": 198.0,
+    "flyout_height_history_brush": 42.67,
+    "flyout_eraser": 160.0,
+    "flyout_height_eraser": 61.33,
+    "flyout_gradient": 136.67,
+    "flyout_height_gradient": 42.67,
+    "flyout_blur": 112.67,
+    "flyout_height_blur": 61.33,
+    "flyout_dodge": 124.67,
+    "flyout_height_dodge": 61.33,
+    "flyout_pen": 148.0,
+    "flyout_height_pen": 118.67,
+    "flyout_type": 172.67,
+    "flyout_height_type": 80.67,
+    "flyout_path_selection": 148.0,
+    "flyout_height_path_selection": 42.67,
+    "flyout_rectangle": 148.67,
+    "flyout_height_rectangle": 137.33,
+    "flyout_hand": 149.33,
+    "flyout_height_hand": 42.67,
+    "flyout_edit_toolbar": 135.33,
+    "flyout_height_edit_toolbar": 23.33
+  },
+  "sources": [
+    "docs/reference/ps/interaction/toolbar.md",
+    "docs/reference/ps/interaction/workspace.md",
+    "crates/bae-ui-photo/windows/tools.txt",
+    "docs/reference/ps/interaction/tool-groups.md",
+    "docs/reference/ps/interaction/brush-tool.md"
+  ],
+  "commands": [
+    {
+      "key": "V",
+      "action": "photo.tool",
+      "params": {
+        "id": "move"
+      }
+    },
+    {
+      "key": "M",
+      "action": "photo.tool",
+      "params": {
+        "id": "marquee"
+      }
+    },
+    {
+      "key": "L",
+      "action": "photo.tool",
+      "params": {
+        "id": "selection_brush"
+      }
+    },
+    {
+      "key": "W",
+      "action": "photo.tool",
+      "params": {
+        "id": "object_selection"
+      }
+    },
+    {
+      "key": "C",
+      "action": "photo.tool",
+      "params": {
+        "id": "crop"
+      }
+    },
+    {
+      "key": "K",
+      "action": "photo.tool",
+      "params": {
+        "id": "frame"
+      }
+    },
+    {
+      "key": "I",
+      "action": "photo.tool",
+      "params": {
+        "id": "eyedropper"
+      }
+    },
+    {
+      "key": "J",
+      "action": "photo.tool",
+      "params": {
+        "id": "healing_spot"
+      }
+    },
+    {
+      "key": "B",
+      "action": "photo.tool",
+      "params": {
+        "id": "brush"
+      }
+    },
+    {
+      "key": "S",
+      "action": "photo.tool",
+      "params": {
+        "id": "clone"
+      }
+    },
+    {
+      "key": "Y",
+      "action": "photo.tool",
+      "params": {
+        "id": "history_brush"
+      }
+    },
+    {
+      "key": "E",
+      "action": "photo.tool",
+      "params": {
+        "id": "eraser"
+      }
+    },
+    {
+      "key": "G",
+      "action": "photo.tool",
+      "params": {
+        "id": "gradient"
+      }
+    },
+    {
+      "key": "O",
+      "action": "photo.tool",
+      "params": {
+        "id": "dodge"
+      }
+    },
+    {
+      "key": "P",
+      "action": "photo.tool",
+      "params": {
+        "id": "pen"
+      }
+    },
+    {
+      "key": "T",
+      "action": "photo.tool",
+      "params": {
+        "id": "type"
+      }
+    },
+    {
+      "key": "A",
+      "action": "photo.tool",
+      "params": {
+        "id": "path_selection"
+      }
+    },
+    {
+      "key": "U",
+      "action": "photo.tool",
+      "params": {
+        "id": "rectangle"
+      }
+    },
+    {
+      "key": "H",
+      "action": "photo.tool",
+      "params": {
+        "id": "hand"
+      }
+    },
+    {
+      "key": "R",
+      "action": "photo.tool",
+      "params": {
+        "id": "rotate_view"
+      }
+    },
+    {
+      "key": "Z",
+      "action": "photo.tool",
+      "params": {
+        "id": "zoom"
+      }
+    },
+    {
+      "key": "X",
+      "action": "photo.swap_colors"
+    },
+    {
+      "key": "D",
+      "action": "photo.default_colors"
+    },
+    {
+      "key": "[",
+      "action": "photo.brush_size",
+      "params": {
+        "by": -1
+      }
+    },
+    {
+      "key": "]",
+      "action": "photo.brush_size",
+      "params": {
+        "by": 1
+      }
+    },
+    {
+      "key": "Shift+[",
+      "action": "photo.brush_hardness",
+      "params": {
+        "by": -1
+      }
+    },
+    {
+      "key": "Shift+]",
+      "action": "photo.brush_hardness",
+      "params": {
+        "by": 1
+      }
+    },
+    {
+      "key": "0",
+      "action": "photo.opacity_digit",
+      "params": {
+        "digit": 0
+      }
+    },
+    {
+      "key": "Shift+0",
+      "action": "photo.opacity_digit",
+      "params": {
+        "digit": 0,
+        "flow": true
+      }
+    },
+    {
+      "key": "1",
+      "action": "photo.opacity_digit",
+      "params": {
+        "digit": 1
+      }
+    },
+    {
+      "key": "Shift+1",
+      "action": "photo.opacity_digit",
+      "params": {
+        "digit": 1,
+        "flow": true
+      }
+    },
+    {
+      "key": "2",
+      "action": "photo.opacity_digit",
+      "params": {
+        "digit": 2
+      }
+    },
+    {
+      "key": "Shift+2",
+      "action": "photo.opacity_digit",
+      "params": {
+        "digit": 2,
+        "flow": true
+      }
+    },
+    {
+      "key": "3",
+      "action": "photo.opacity_digit",
+      "params": {
+        "digit": 3
+      }
+    },
+    {
+      "key": "Shift+3",
+      "action": "photo.opacity_digit",
+      "params": {
+        "digit": 3,
+        "flow": true
+      }
+    },
+    {
+      "key": "4",
+      "action": "photo.opacity_digit",
+      "params": {
+        "digit": 4
+      }
+    },
+    {
+      "key": "Shift+4",
+      "action": "photo.opacity_digit",
+      "params": {
+        "digit": 4,
+        "flow": true
+      }
+    },
+    {
+      "key": "5",
+      "action": "photo.opacity_digit",
+      "params": {
+        "digit": 5
+      }
+    },
+    {
+      "key": "Shift+5",
+      "action": "photo.opacity_digit",
+      "params": {
+        "digit": 5,
+        "flow": true
+      }
+    },
+    {
+      "key": "6",
+      "action": "photo.opacity_digit",
+      "params": {
+        "digit": 6
+      }
+    },
+    {
+      "key": "Shift+6",
+      "action": "photo.opacity_digit",
+      "params": {
+        "digit": 6,
+        "flow": true
+      }
+    },
+    {
+      "key": "7",
+      "action": "photo.opacity_digit",
+      "params": {
+        "digit": 7
+      }
+    },
+    {
+      "key": "Shift+7",
+      "action": "photo.opacity_digit",
+      "params": {
+        "digit": 7,
+        "flow": true
+      }
+    },
+    {
+      "key": "8",
+      "action": "photo.opacity_digit",
+      "params": {
+        "digit": 8
+      }
+    },
+    {
+      "key": "Shift+8",
+      "action": "photo.opacity_digit",
+      "params": {
+        "digit": 8,
+        "flow": true
+      }
+    },
+    {
+      "key": "9",
+      "action": "photo.opacity_digit",
+      "params": {
+        "digit": 9
+      }
+    },
+    {
+      "key": "Shift+9",
+      "action": "photo.opacity_digit",
+      "params": {
+        "digit": 9,
+        "flow": true
+      }
+    }
+  ]
 }

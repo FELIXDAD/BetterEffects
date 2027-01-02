@@ -259,9 +259,29 @@ impl Look<'_> {
             (true, _) => format!("{name} [{}%]", round(place.speed)),
             _ => name,
         };
+        let font = FontId::proportional(11.0);
+        // Leave the original text budget intact on short clips and collapsed tracks.
+        if kind == TrackKind::Video
+            && body.height() >= 18.
+            && seen.width() >= 66.
+            && let Some(source) = clip.source.as_ref()
+            && let Some(icon) = bae_ui::file_icon::source(self.stage, source)
+            && p.layout_no_wrap(name.clone(), font.clone(), Color32::WHITE)
+                .size()
+                .x
+                + text_from
+                + 25.
+                <= seen.width()
+        {
+            let at = Rect::from_min_size(
+                pos2(seen.left() + text_from, body.top() + 1.),
+                vec2(16., 16.),
+            );
+            icon.paint(&p, at);
+            text_from += 18.;
+        }
         let at = pos2(seen.left() + text_from, body.top() + 3.0);
         let inside = p.with_clip_rect(seen.shrink2(vec2(3.0, 0.0)).intersect(p.clip_rect()));
-        let font = FontId::proportional(11.0);
         inside.text(
             at,
             Align2::LEFT_TOP,

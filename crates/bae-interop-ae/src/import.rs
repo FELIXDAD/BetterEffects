@@ -252,6 +252,19 @@ pub fn plan_import(
             }
             _ => ctx.rewrite_tree(&mut t, &[], None),
         }
+        // Keep only the format when a project turns into native sequences or comps.
+        if matches!(*kind, "comp" | "sequence")
+            && let Some(ext) = file.extension().and_then(|e| e.to_str())
+            && ["aep", "aepx", "prproj", "drp", "drt"]
+                .iter()
+                .any(|e| ext.eq_ignore_ascii_case(e))
+        {
+            set(
+                &mut t.spec,
+                "source:format",
+                Value::String(ext.to_ascii_lowercase()),
+            );
+        }
         match *kind {
             "comp" => ctx.report.comps.push(new.clone()),
             "sequence" => ctx.report.sequences.push(new.clone()),

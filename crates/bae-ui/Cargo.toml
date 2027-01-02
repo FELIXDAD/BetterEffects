@@ -17,6 +17,7 @@ bae-actions.workspace = true
 bae-app.workspace = true
 bae-i18n.workspace = true
 bae-model.workspace = true
+bae-platform.workspace = true
 bae-prefs.workspace = true
 egui.workspace = true
 # Inflates the embedded icon data (icons/vector.rs); already linked through bae-model's zip.

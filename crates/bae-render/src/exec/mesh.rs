@@ -68,6 +68,7 @@ fn vertex_layouts() -> [Option<wgpu::VertexBufferLayout<'static>>; 2] {
 }
 
 struct GpuPart {
+    source: usize,
     /// [`MOVING`] as the file left it.
     rest: wgpu::Buffer,
     /// [`FIXED`].
@@ -79,10 +80,111 @@ struct GpuPart {
 }
 
 struct GpuMaterial {
-    uniform: wgpu::Buffer,
     group: wgpu::BindGroup,
     blend: bool,
     double_sided: bool,
+}
+
+fn bind_material(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    white: &wgpu::TextureView,
+    textures: &[(wgpu::TextureView, wgpu::TextureView)],
+    model: &Model,
+    m: &crate::model::Material,
+) -> GpuMaterial {
+    use crate::model::AlphaMode;
+    let blend = match m.alpha_mode {
+        AlphaMode::Auto => {
+            m.base_color[3] < 1.
+                || m.base_texture
+                    .and_then(|t| model.textures.get(t.index))
+                    .is_some_and(|t| t.rgba.as_chunks::<4>().0.iter().any(|c| c[3] < 255))
+        }
+        AlphaMode::Blend => true,
+        _ => false,
+    };
+    let cutoff = match m.alpha_mode {
+        AlphaMode::Mask(v) => v.max(0.),
+        _ if blend => -2.,
+        _ => -1.,
+    };
+    let mut data = Vec::<f32>::with_capacity(64);
+    data.extend(m.base_color);
+    data.extend([
+        m.metallic,
+        m.roughness,
+        m.normal_scale,
+        m.occlusion_strength,
+    ]);
+    data.extend(m.emissive);
+    data.push(m.ior);
+    let flags = [m.double_sided, m.srgb_colors].map(f32::from);
+    data.extend([cutoff, m.transmission, flags[0], flags[1]]);
+    let maps = [
+        m.base_texture,
+        m.metallic_roughness_texture,
+        m.normal_texture,
+        m.emissive_texture,
+        m.occlusion_texture,
+        m.transmission_texture,
+    ];
+    let mut entries = Vec::with_capacity(8);
+    for (i, map) in maps.into_iter().enumerate() {
+        let mut view = white;
+        if let Some(t) = map
+            && let Some((linear, color)) = textures.get(t.index)
+        {
+            view = if i == 3 { color } else { linear };
+            data.extend(t.transform[0]);
+            data.push(f32::from(t.uv1));
+            data.extend(t.transform[1]);
+            data.push(1.);
+        } else {
+            data.extend([0.; 8]);
+        }
+        entries.push(wgpu::BindGroupEntry {
+            binding: i as u32 + 2,
+            resource: wgpu::BindingResource::TextureView(view),
+        });
+    }
+    let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("bae-render.mesh.material"),
+        contents: bytemuck::cast_slice(&data),
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+    });
+    entries.push(wgpu::BindGroupEntry {
+        binding: 0,
+        resource: uniform.as_entire_binding(),
+    });
+    entries.push(wgpu::BindGroupEntry {
+        binding: 1,
+        resource: wgpu::BindingResource::Sampler(sampler),
+    });
+    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("bae-render.mesh.material"),
+        layout,
+        entries: &entries,
+    });
+    GpuMaterial {
+        group,
+        blend: blend || m.transmission > 0.,
+        double_sided: m.double_sided,
+    }
+}
+impl GpuModel {
+    fn material(&self, shown: &Shown, part: &GpuPart) -> &GpuMaterial {
+        if let Some(slot) = shown.slots.get(&part.source)
+            && let Some(changed) = self
+                .overrides
+                .get(&part.material)
+                .and_then(|values| values.get(slot))
+        {
+            return changed;
+        }
+        &self.materials[part.material]
+    }
 }
 
 fn draw_part(
@@ -100,7 +202,8 @@ fn draw_part(
 
 /// A model on the GPU.
 struct GpuModel {
-    paint: crate::model::Paint,
+    textures: Vec<(wgpu::TextureView, wgpu::TextureView)>,
+    overrides: FxHashMap<usize, FxHashMap<bae_anim::model_objects::Slot, GpuMaterial>>,
     model: Weak<Model>,
     parts: Vec<GpuPart>,
     materials: Vec<GpuMaterial>,
@@ -938,94 +1041,23 @@ impl MeshPipelines {
             .materials
             .iter()
             .map(|m| {
-                use crate::model::AlphaMode;
-                let blend = match m.alpha_mode {
-                    AlphaMode::Auto => {
-                        m.base_color[3] < 1.
-                            || m.base_texture
-                                .and_then(|t| model.textures.get(t.index))
-                                .is_some_and(|t| {
-                                    t.rgba.as_chunks::<4>().0.iter().any(|c| c[3] < 255)
-                                })
-                    }
-                    AlphaMode::Blend => true,
-                    _ => false,
-                };
-                let cutoff = match m.alpha_mode {
-                    AlphaMode::Mask(v) => v.max(0.),
-                    _ if blend => -2.,
-                    _ => -1.,
-                };
-                let mut data = Vec::<f32>::with_capacity(64);
-                data.extend(m.base_color);
-                data.extend([
-                    m.metallic,
-                    m.roughness,
-                    m.normal_scale,
-                    m.occlusion_strength,
-                ]);
-                data.extend(m.emissive);
-                data.push(m.ior);
-                let flags = [m.double_sided, m.srgb_colors].map(f32::from);
-                data.extend([cutoff, m.transmission, flags[0], flags[1]]);
-                let maps = [
-                    m.base_texture,
-                    m.metallic_roughness_texture,
-                    m.normal_texture,
-                    m.emissive_texture,
-                    m.occlusion_texture,
-                    m.transmission_texture,
-                ];
-                let mut entries = Vec::with_capacity(8);
-                for (i, map) in maps.into_iter().enumerate() {
-                    let mut view = &white;
-                    if let Some(t) = map
-                        && let Some((linear, color)) = textures.get(t.index)
-                    {
-                        view = if i == 3 { color } else { linear };
-                        data.extend(t.transform[0]);
-                        data.push(f32::from(t.uv1));
-                        data.extend(t.transform[1]);
-                        data.push(1.);
-                    } else {
-                        data.extend([0.; 8]);
-                    }
-                    entries.push(wgpu::BindGroupEntry {
-                        binding: i as u32 + 2,
-                        resource: wgpu::BindingResource::TextureView(view),
-                    });
-                }
-                let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("bae-render.mesh.material"),
-                    contents: bytemuck::cast_slice(&data),
-                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                });
-                entries.push(wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: uniform.as_entire_binding(),
-                });
-                entries.push(wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
-                });
-                let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("bae-render.mesh.material"),
-                    layout: &self.material_layout,
-                    entries: &entries,
-                });
-                GpuMaterial {
-                    uniform,
-                    group,
-                    blend: blend || m.transmission > 0.,
-                    double_sided: m.double_sided,
-                }
+                bind_material(
+                    device,
+                    &self.material_layout,
+                    &self.sampler,
+                    &white,
+                    &textures,
+                    model,
+                    m,
+                )
             })
             .collect();
         let parts = model
             .parts
             .iter()
-            .filter(|p| !p.indices.is_empty())
-            .map(|p| {
+            .enumerate()
+            .filter(|(_, p)| !p.indices.is_empty())
+            .map(|(source, p)| {
                 let mut fixed: Vec<f32> = Vec::with_capacity(p.positions.len() * FIXED_FLOATS);
                 for i in 0..p.positions.len() {
                     fixed.extend(p.uvs[i]);
@@ -1045,6 +1077,7 @@ impl MeshPipelines {
                     usage: wgpu::BufferUsages::INDEX,
                 });
                 GpuPart {
+                    source,
                     rest: vertices(&pose::moving(p)),
                     fixed: vertices(&fixed),
                     indices: ib,
@@ -1067,7 +1100,8 @@ impl MeshPipelines {
         self.models.insert(
             key,
             GpuModel {
-                paint: Default::default(),
+                textures,
+                overrides: Default::default(),
                 model: Arc::downgrade(model),
                 parts,
                 materials,
@@ -1088,6 +1122,29 @@ impl MeshPipelines {
         model: &Shown,
     ) -> Drawn {
         let key = self.upload(device, queue, &model.model);
+        if !model.slots.is_empty() {
+            let gpu = self.models.get_mut(&key).expect("uploaded above");
+            for (&source, slot) in model.slots.iter() {
+                if !model.includes(source) {
+                    continue;
+                }
+                let id = model.parts[source].material;
+                let cache = gpu.overrides.entry(id).or_default();
+                if !cache.contains_key(slot) {
+                    let m = model.materials[id].overridden(slot);
+                    let material = bind_material(
+                        device,
+                        &self.material_layout,
+                        &self.sampler,
+                        self.white.as_ref().unwrap(),
+                        &gpu.textures,
+                        model,
+                        &m,
+                    );
+                    cache.insert(slot.clone(), material);
+                }
+            }
+        }
         let (Some(motion), Some(pose)) = (&model.motion, &model.pose) else {
             return (key, None);
         };
@@ -1426,19 +1483,6 @@ pub(crate) fn encode(
     let mut draws = Vec::with_capacity(node.models.len());
     for (i, model) in node.models.iter().enumerate() {
         let drawn = p.ready(device, queue, encoder, owner, &model.model);
-        let gpu = p.models.get_mut(&drawn.0).expect("prepared above");
-        if gpu.paint != model.paint {
-            for (material, uploaded) in model.model.materials.iter().zip(&gpu.materials) {
-                if let Some(slot) = material.paint_slot
-                    && gpu.paint.color(slot) != model.paint.color(slot)
-                {
-                    let [r, g, b, _] = material.base_color;
-                    let rgb = model.paint.color(slot).unwrap_or([r, g, b]);
-                    queue.write_buffer(&uploaded.uniform, 0, bytemuck::bytes_of(&rgb));
-                }
-            }
-            gpu.paint = model.paint;
-        }
         let map = match (
             &model.environment,
             environments.get(i).and_then(Option::as_ref),
@@ -1512,7 +1556,9 @@ pub(crate) fn encode(
         let gpu = &p.models[key];
         let matrix = node.models[i].matrix;
         for (part_id, part) in gpu.parts.iter().enumerate() {
-            if gpu.materials[part.material].blend {
+            if node.models[i].model.includes(part.source)
+                && gpu.material(&node.models[i].model, part).blend
+            {
                 let z = (node.camera.view() * matrix)
                     .transform_point3(part.centre)
                     .z;
@@ -1556,12 +1602,15 @@ pub(crate) fn encode(
     pass.set_scissor_rect(0, 0, w.max(1), h.max(1));
     pass.set_pipeline(&p.pipelines[&(format, None, samples)]);
     let mut count = map_draws;
-    for (drawn, frame, env_group) in &draws {
+    for ((drawn, frame, env_group), m) in draws.iter().zip(&node.models) {
         pass.set_bind_group(0, frame, &[]);
         pass.set_bind_group(2, env_group, &[]);
         let gpu = &p.models[&drawn.0];
         for (part, moving) in p.parts(*drawn) {
-            let material = &gpu.materials[part.material];
+            if !m.model.includes(part.source) {
+                continue;
+            }
+            let material = gpu.material(&m.model, part);
             if !material.blend {
                 draw_part(&mut pass, part, moving, material);
                 count += 1;
@@ -1576,7 +1625,7 @@ pub(crate) fn encode(
         let Some((part, moving)) = p.parts(*drawn).nth(part_id) else {
             continue;
         };
-        let material = &gpu.materials[part.material];
+        let material = gpu.material(&node.models[i].model, part);
         pass.set_bind_group(0, frame, &[]);
         pass.set_bind_group(2, env_group, &[]);
         for back in [true, false] {
@@ -1620,6 +1669,9 @@ pub(crate) fn encode_sky(
 impl MeshPipelines {
     /// Starts a frame for the environment maps.
     pub(crate) fn begin_frame(&mut self) {
+        for gpu in self.models.values_mut() {
+            gpu.overrides.retain(|_, values| values.len() <= 32);
+        }
         self.env.begin_frame();
         self.frame += 1;
         let frame = self.frame;
@@ -1687,7 +1739,7 @@ pub(crate) fn encode_shadows(
                     resource: uniform.as_entire_binding(),
                 }],
             });
-            draws.push((slot, *drawn, group));
+            draws.push((slot, *drawn, group, &m.model));
         }
     }
     if draws.is_empty() {
@@ -1712,12 +1764,15 @@ pub(crate) fn encode_shadows(
     pass.set_pipeline(&pipeline);
     let [w, h] = size;
     let mut count = 0;
-    for (slot, drawn, group) in &draws {
+    for (slot, drawn, group, model) in &draws {
         pass.set_viewport((slot * w) as f32, 0.0, w as f32, h as f32, 0.0, 1.0);
         pass.set_scissor_rect(slot * w, 0, w, h);
         pass.set_bind_group(0, group, &[]);
         for (part, moving) in p.parts(*drawn) {
-            let material = &p.models[&drawn.0].materials[part.material];
+            if !model.includes(part.source) {
+                continue;
+            }
+            let material = p.models[&drawn.0].material(model, part);
             draw_part(&mut pass, part, moving, material);
             count += 1;
         }
@@ -1978,10 +2033,13 @@ fn draw_light_maps(
             multiview_mask: None,
         });
         pass.set_pipeline(&pipeline);
-        for (drawn, group) in &groups {
+        for ((drawn, group), (_, caster)) in groups.iter().zip(&casters) {
             pass.set_bind_group(0, group, &[]);
             for (part, moving) in p.parts(*drawn) {
-                let material = &p.models[&drawn.0].materials[part.material];
+                if !caster.model.includes(part.source) {
+                    continue;
+                }
+                let material = p.models[&drawn.0].material(&caster.model, part);
                 draw_part(&mut pass, part, moving, material);
                 draws += 1;
             }

@@ -223,6 +223,17 @@ impl Command for OpenPhoto {
         };
         let name = p.name.filter(|n| !n.trim().is_empty()).unwrap_or_else(own);
         let made = stage::put(tx, &opened.doc, &name, Some(&opened.of))?;
+        if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("psb"))
+        {
+            bae_model::making::set(
+                tx,
+                &made,
+                "source:format",
+                bae_model::Value::String("psb".into()),
+            )?;
+        }
         let kept = opened.notes.into_iter().filter_map(|note| {
             let (what, seen) = match note.what {
                 What::AsItWas(key) => (key, true),

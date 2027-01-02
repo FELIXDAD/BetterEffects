@@ -542,6 +542,8 @@ pub struct TabInfo {
     pub name: Option<String>,
     /// Label color swatch before the title (Effect Controls, comps, timelines).
     pub label: Option<Color32>,
+    /// A local source marker in the title swatch slot. Never serialized.
+    pub source_icon: Option<crate::file_icon::Source>,
     /// Lock toggle on viewer tabs; `None` hides it.
     pub locked: Option<bool>,
     /// Viewers (Composition, Layer, Footage, Timeline) always show the close button.
@@ -1636,11 +1638,14 @@ impl Dock {
     }
 
     fn frame_ui(&mut self, ui: &mut Ui, rect: Rect, frame: &Frame, host: &mut impl PanelHost) {
+        let photo = crate::suite::workspace(ui.ctx()).as_deref() == Some("photo");
         let p = ui.painter();
         p.rect_filled(
             rect,
             0.0,
-            if self.blend_chrome {
+            if photo {
+                crate::suite::photo::PANEL
+            } else if self.blend_chrome {
                 color::APP_BG
             } else {
                 color::PANEL
@@ -1663,6 +1668,18 @@ impl Dock {
         if frame.tabs.is_empty() {
             return;
         }
+        let rect = if photo {
+            let (r, select, compact) = crate::suite::photo::right(ui, rect, frame, host);
+            if let Some(panel) = select {
+                self.focus_panel(&panel);
+            }
+            if compact {
+                return;
+            }
+            r
+        } else {
+            rect
+        };
         if crate::suite::leonardo::active(ui.ctx())
             && let Some(panel) = frame.active_panel()
         {
@@ -1719,6 +1736,10 @@ impl Dock {
         tab: &FrameTab,
         host: &mut impl PanelHost,
     ) -> Rect {
+        let kind = frame.tabs[tab.panel_index].kind();
+        if self.suite_paint.is_some() && matches!(kind, "ps.tools" | "ps.rail") {
+            return crate::suite::photo::grip(ui, rect, kind);
+        }
         let (grip, content) = rect.split_top_bottom_at_y(rect.top() + geom::BARE_TOP);
         let id = self.id.with(("tab", &frame.tabs[tab.panel_index]));
         let resp = ui
@@ -1744,7 +1765,11 @@ impl Dock {
     ) -> Rect {
         let compact = if frame.small_tabs { 4.0 } else { 0.0 };
         let bar = Rect::from_min_size(rect.min, vec2(rect.width(), metrics::TAB_BAR_H - compact));
-        theme::bar_fill(ui.painter(), bar, color::PANEL);
+        if crate::suite::workspace(ui.ctx()).as_deref() == Some("photo") {
+            ui.painter().rect_filled(bar, 0., crate::suite::photo::BAR);
+        } else {
+            theme::bar_fill(ui.painter(), bar, color::PANEL);
+        }
         let font = theme::body();
         let baseline = bar.top() + geom::BASELINE - compact * 0.5;
         let mut tab_rects = Vec::new();
@@ -1782,7 +1807,7 @@ impl Dock {
                 if info.close_slot() {
                     w += geom::CLOSE_W + geom::CLOSE_GAP;
                 }
-                if info.label.is_some() {
+                if info.label.is_some() || info.source_icon.is_some() {
                     w += geom::SWATCH + geom::SWATCH_GAP;
                 }
                 // AE shows the lock on the active tab only, but inactive tabs
@@ -1932,7 +1957,13 @@ impl Dock {
                     self.actions.push(Action::Close(panel.clone()));
                 }
             }
-            if let Some(label) = info.label {
+            if let Some(icon) = info.source_icon {
+                icon.paint(
+                    &painter,
+                    Rect::from_center_size(pos2(cx + 7., mid_y), Vec2::splat(16.)),
+                );
+                cx += geom::SWATCH + geom::SWATCH_GAP;
+            } else if let Some(label) = info.label {
                 let r = Rect::from_min_size(pos2(cx, mid_y - 5.5), Vec2::splat(geom::SWATCH));
                 painter.rect_filled(r, 0.0, label);
                 cx += geom::SWATCH + geom::SWATCH_GAP;
@@ -2376,7 +2407,13 @@ impl Dock {
         let galley = painter.layout_no_wrap(tr(&info.title).to_owned(), theme::body(), tc);
         let top = y + baseline_off - theme::baseline_offset(&galley);
         let mut title_x = header.left() + 13.0;
-        if let Some(label) = info.label {
+        if let Some(icon) = info.source_icon {
+            icon.paint(
+                &painter,
+                Rect::from_center_size(pos2(title_x + 7., header.center().y), Vec2::splat(16.)),
+            );
+            title_x += geom::SWATCH + geom::SWATCH_GAP;
+        } else if let Some(label) = info.label {
             painter.rect_filled(
                 Rect::from_center_size(
                     pos2(title_x + geom::SWATCH / 2.0, header.center().y),

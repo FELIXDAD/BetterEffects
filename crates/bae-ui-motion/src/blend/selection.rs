@@ -1,5 +1,5 @@
 //! Object picking and edit-mode vertex selection for the 3D viewport.
-use super::{input::Action, keys::Target, scene, theme};
+use super::{input::Action, keys::Target, objects, scene, theme};
 use crate::{common, render::View};
 use bae_anim::{
     EvaluatedComp,
@@ -64,7 +64,7 @@ fn hit(
     comp: &EvaluatedComp,
     view: &View,
     pos: Pos2,
-) -> Option<PrimPath> {
+) -> Option<(PrimPath, Option<bae_model::asset::ObjectKey>)> {
     let (camera, size) = view.camera?;
     let p = view.to_comp(pos);
     let (origin, dir) = match camera.projection {
@@ -77,11 +77,16 @@ fn hit(
     if let Some(hit) = bae_render::model::surface::pick(
         cx.stage,
         comp,
-        &|p| crate::import::footage_file(cx.stage, p),
+        &|p| {
+            crate::import::asset_files(common::project_place(cx.resources).as_deref())
+                .file(&cx.stage.prim(p)?)
+                .ok()
+                .flatten()
+        },
         origin,
         dir,
     ) {
-        return Some(hit.layer);
+        return Some((hit.layer, hit.object));
     }
     comp.layers
         .iter()
@@ -92,7 +97,7 @@ fn hit(
             (d < 9.).then_some((d, l.path.clone()))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, path)| path)
+        .map(|(_, path)| (path, None))
 }
 
 pub(crate) fn select(
@@ -117,6 +122,11 @@ pub(crate) fn select(
     ctx.data_mut(|d| d.remove::<Action>(Id::new("blend.select")));
     let session = common::session(cx.resources);
     let mut selected = session.lock().selected_layers.clone();
+    let mut parts = objects::Selection::get(ctx);
+    if parts.layer.as_ref().is_some_and(|l| !selected.contains(l)) {
+        parts = objects::Selection::default();
+        parts.clone().save(ctx);
+    }
     let (mouse, mods, down, release, now) = ui.input(|i| {
         (
             i.pointer.interact_pos(),
@@ -185,6 +195,7 @@ pub(crate) fn select(
             action,
             Some(Action::SelectAll | Action::Invert | Action::Deselect)
         ) {
+            parts = objects::Selection::default();
             selected = objects()
                 .filter(|l| {
                     action == Some(Action::SelectAll)
@@ -195,8 +206,36 @@ pub(crate) fn select(
         } else if let Some(area) = area {
             if !mods.shift && !subtract {
                 selected.clear();
+                parts = objects::Selection::default();
             }
             for l in objects() {
+                if let Some(model) = objects::model(cx, &l.path) {
+                    let matrix = l.world_matrix * model.layer_matrix();
+                    for (node, item) in model
+                        .objects
+                        .nodes
+                        .iter()
+                        .zip(objects::state(&model, l, cx.stage))
+                    {
+                        if item.hidden || node.parts.is_empty() {
+                            continue;
+                        }
+                        let [lo, hi] = node.bounds.map(|p| DVec3::from_array(p.map(f64::from)));
+                        let point = (matrix * item.world).transform_point3((lo + hi) * 0.5);
+                        if view.project(point, true).is_some_and(|p| area.contains(p))
+                            && parts.for_layer(&l.path).contains(&node.key) == subtract
+                        {
+                            parts.toggle(&l.path, node.key.clone(), true);
+                        }
+                    }
+                    if parts.layer.as_ref() == Some(&l.path) {
+                        selected.retain(|p| *p != l.path);
+                        if !parts.keys.is_empty() {
+                            selected.insert(0, l.path.clone())
+                        }
+                    }
+                    continue;
+                }
                 if view
                     .project(l.world_matrix.w_axis.truncate(), true)
                     .is_some_and(|p| area.contains(p))
@@ -208,17 +247,27 @@ pub(crate) fn select(
                 }
             }
         } else if let Some(pos) = click {
-            let picked = hit(cx, comp, view, pos).filter(|p| !query::is_locked(cx.stage, p));
+            let picked = hit(cx, comp, view, pos).filter(|(p, _)| !query::is_locked(cx.stage, p));
             if !mods.shift {
                 selected.clear();
+                parts = objects::Selection::default();
             }
-            if let Some(path) = picked {
+            if let Some((path, Some(key))) = &picked {
+                parts.toggle(path, key.clone(), mods.shift);
+                selected.retain(|p| p != path);
+                if !parts.keys.is_empty() {
+                    selected.insert(0, path.clone())
+                }
+            } else if let Some((path, None)) = picked {
                 let toggle = mods.shift && selected.first() == Some(&path);
                 selected.retain(|p| *p != path);
                 if !toggle {
                     selected.insert(0, path);
                 }
             }
+        }
+        if click.is_some() || area.is_some() || action.is_some() {
+            parts.clone().save(ctx);
         }
         let mut s = session.lock();
         if s.selected_layers != selected {
@@ -227,6 +276,7 @@ pub(crate) fn select(
             ctx.request_repaint();
         }
     }
+    ctx.data_mut(|d| d.remove::<(DVec3, f64)>(Id::new("blend.object_focus")));
     if let Some(layer) = selected.first().and_then(|path| comp.layer(path)) {
         let world = layer.world_matrix;
         let parent = layer
@@ -237,7 +287,11 @@ pub(crate) fn select(
             parent,
             world,
             vertices: None,
+            objects: None,
         };
+        if !edit && let Some(bounds) = objects::target(cx, layer, &parts, &mut target) {
+            ctx.data_mut(|d| d.insert_temp(Id::new("blend.object_focus"), bounds));
+        }
         if edit
             && let Some(shape) = &layer.mesh
             && let Some(model) = bae_render::model::shapes::cached(shape)
@@ -321,10 +375,26 @@ pub(crate) fn select(
     #[cfg(feature = "preview-tour")]
     if ctx.data(|d| d.get_temp::<String>(Id::new("tour.inspect")).is_some())
         && let Some((camera, _)) = view.camera
-        && let Some(layer) = comp.layers.iter().find(|l| l.mesh.is_some())
+        && let Some(layer) = comp
+            .layers
+            .iter()
+            .find(|l| l.mesh.is_some())
+            .or_else(|| comp.layers.first())
     {
         let origin = view.project(layer.world_matrix.w_axis.truncate(), true);
+        let imported=comp.layers.iter().find_map(|l| {
+            let model=objects::model(cx,&l.path)?;
+            let matrix=l.world_matrix*model.layer_matrix();
+            let nodes=model.objects.nodes.iter().zip(objects::state(&model,l,cx.stage)).filter_map(|(node,item)| {
+                if node.parts.is_empty(){return None}
+                let [lo,hi]=node.bounds.map(|p| DVec3::from_array(p.map(f64::from)));
+                let point=(matrix*item.world).transform_point3((lo+hi)*0.5);
+                Some(serde_json::json!([node.key.path,view.project(point,true).map(|p|[p.x,p.y]),item.hidden]))
+            }).take(12).collect::<Vec<_>>();
+            Some(serde_json::json!({"nodes":nodes,"edits":l.objects,"selection":parts.for_layer(&l.path)}))
+        });
         let probe = serde_json::json!({
+            "imported":imported,
             "selected":selected, "edit":edit,
             "vertices":state.vertices.iter().filter(|v| **v).count(),
             "mesh":layer.path, "matrix":layer.world_matrix.to_cols_array(),

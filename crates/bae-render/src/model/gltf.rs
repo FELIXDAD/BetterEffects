@@ -34,7 +34,31 @@ pub(super) fn load(path: &Path, pictures: Option<&Path>) -> Result<Model, String
         .unwrap_or_default()
         .to_string_lossy()
         .into();
-    reader.model()
+    let mut model = reader.model()?;
+    model.objects.package = package_index(dir).unwrap_or_default();
+    Ok(model)
+}
+
+// Read only the optional, bounded RSC1 instance index. Older scene packages
+// still supply their untouched view, with local edits using the GLB stream.
+fn package_index(dir: &Path) -> Option<rustc_hash::FxHashMap<String, Vec<String>>> {
+    use std::io::{BufRead, Read};
+    let mut file = std::fs::File::open(dir.join("scene.rim")).ok()?;
+    let mut header = [0; 8];
+    file.read_exact(&mut header).ok()?;
+    if &header[..4] != b"RSC1" {
+        return None;
+    }
+    let bytes = u32::from_le_bytes(header[4..].try_into().ok()?).min(4 << 20);
+    let mut file = std::io::BufReader::new(file.take(u64::from(bytes)));
+    let mut start = Vec::new();
+    file.read_until(b'>', &mut start).ok()?;
+    let encoded = std::str::from_utf8(&start)
+        .ok()?
+        .strip_prefix("<scene objects=\"1\" index=\"")?
+        .split_once('"')?
+        .0;
+    bae_model::read_json(&base64(encoded).ok()?).ok()
 }
 
 /// Optional extensions with complete fallback data can still be displayed.
@@ -536,6 +560,7 @@ impl<'a> Reader<'a> {
         let default_material = materials.len() - 1;
         let roots = top_nodes(self.doc);
         let mut motion = Motion::default();
+        let mut objects = super::objects::Tree::default();
         // Where each node of the file is in `motion`.
         let mut place: Vec<Option<usize>> = vec![None; arr(self.doc, "nodes").len()];
         let (mut skinned, mut morphed) = (Vec::new(), Vec::new());
@@ -641,6 +666,12 @@ impl<'a> Reader<'a> {
                     motion.bodies.push(body);
                 }
             }
+            let collections = node
+                .pointer("/extras/rim_collections")
+                .and_then(Json::as_str)
+                .and_then(|v| serde_json::from_str(v).ok())
+                .unwrap_or_default();
+            objects.push(name, above, world, &motion.bodies, collections);
             for c in arr(node, "children").iter().rev().filter_map(Json::as_u64) {
                 stack.push((c as usize, Some(at), world, depth + 1));
             }
@@ -669,6 +700,7 @@ impl<'a> Reader<'a> {
         let mut left_out = LeftOut::default();
         let textures = self.textures(&mut left_out.pictures);
         let mut model = Model::moving(motion, materials, textures, left_out);
+        model.objects = objects;
         model.cameras = cameras;
         model.lights = lights;
         model.top = top_node(self.doc);
@@ -923,9 +955,7 @@ fn material(m: &Json) -> Material {
         1.,
     ) as f32;
     Material {
-        paint_slot: m["name"]
-            .as_str()
-            .and_then(|name| super::PAINT_NAMES.iter().position(|v| *v == name)),
+        name: m["name"].as_str().unwrap_or_default().into(),
         base_color: [0, 1, 2, 3].map(|i| pbr["baseColorFactor"][i].as_f64().unwrap_or(1.) as f32),
         base_texture: texture_map(&pbr["baseColorTexture"]),
         metallic: num(pbr, "metallicFactor", 1.) as f32,

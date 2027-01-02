@@ -170,17 +170,23 @@ impl PhotoshopDialog {
         }
         let title = self.path.file_name().unwrap_or_default().to_string_lossy();
         let outcome = dialog::window(ctx, id, &title, |ui| {
-            egui::ComboBox::from_label(tr("Import Kind"))
-                .selected_text(tr(label(self.kind)))
-                .show_ui(ui, |ui| {
-                    for k in [
-                        ImportKind::Footage,
-                        ImportKind::Composition,
-                        ImportKind::RetainSize,
-                    ] {
-                        ui.selectable_value(&mut self.kind, k, tr(label(k)));
-                    }
-                });
+            ui.horizontal(|ui| {
+                if let Some(source) = bae_ui::file_icon::for_name(&title) {
+                    let (r, _) = ui.allocate_exact_size(egui::vec2(16., 16.), egui::Sense::hover());
+                    source.paint(ui.painter(), r);
+                }
+                egui::ComboBox::from_label(tr("Import Kind"))
+                    .selected_text(tr(label(self.kind)))
+                    .show_ui(ui, |ui| {
+                        for k in [
+                            ImportKind::Footage,
+                            ImportKind::Composition,
+                            ImportKind::RetainSize,
+                        ] {
+                            ui.selectable_value(&mut self.kind, k, tr(label(k)));
+                        }
+                    });
+            });
             if self.kind == ImportKind::Footage {
                 ui.add_enabled_ui(doc.merged, |ui| {
                     bae_ui::widgets::radio_value(ui, &mut self.single, false, tr("Merged Layers"));

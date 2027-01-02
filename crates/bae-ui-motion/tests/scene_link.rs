@@ -130,3 +130,110 @@ fn the_surface_point_hides_behind_its_moving_parent() {
         .unwrap();
     assert_eq!(frame.layer(&label).unwrap().opacity, 0.);
 }
+
+#[test]
+fn imported_object_keys_expressions_and_pin_survive_reopen() {
+    bae_render::model::surface::install();
+    let mut commands = CommandRegistry::with_builtins();
+    bae_motion::register_commands(&mut commands);
+    let mut rig = Rig {
+        commands,
+        stage: Stage::new(),
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let gltf = dir.path().join("part.gltf");
+    let points = [0f32, 0., 0., 1., 0., 0., 0., 1., 0.];
+    std::fs::write(
+        dir.path().join("tri.bin"),
+        points.map(f32::to_le_bytes).concat(),
+    )
+    .unwrap();
+    std::fs::write(
+        &gltf,
+        json!({
+            "asset":{"version":"2.0"},"scenes":[{"nodes":[0]}],"scene":0,
+            "nodes":[{"name":"Rig","children":[1]},{"name":"Wheel","mesh":0}],
+            "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],
+            "buffers":[{"uri":"tri.bin","byteLength":36}],
+            "bufferViews":[{"buffer":0,"byteLength":36}],
+            "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let bae_render::model::State::Ready(model) = bae_render::model::get(&gltf, true) else {
+        panic!()
+    };
+    let key = &model.objects.nodes[1].key;
+    let comp = rig.create(
+        "comp.create",
+        json!({"name":"Parts","width":1920,"height":1080,"fps":30}),
+    );
+    let asset = PrimPath::new("/model").unwrap();
+    rig.run("prim.create", json!({"path":asset,"prim_type":"Asset"}));
+    rig.set(&asset, "kind", Value::Enum("model".into()));
+    rig.set(
+        &asset,
+        "file:original",
+        Value::String(gltf.to_string_lossy().to_string()),
+    );
+    let layer = rig.create(
+        "layer.create",
+        json!({"comp":comp,"kind":"footage","source":asset}),
+    );
+    rig.set(
+        &asset,
+        "model:body_color",
+        Value::Color([0.5, 0.2, 0.4, 1.]),
+    );
+    rig.run("model.migrate_paint", json!({}));
+    assert!(
+        rig.stage
+            .prim(&asset)
+            .unwrap()
+            .value("model:body_color")
+            .is_none()
+    );
+    rig.run("model.edit_objects",json!({"layer":layer,"edits":[{"source":key,"slot":{"name":""},"values":[["slot:roughness",Value::Float(0.65)],["slot:metallic",Value::Float(0.25)],["slot:opacity",Value::Float(0.7)],["slot:base",Value::Color([0.2,0.1,0.,1.])]]}]}));
+    let pin = rig.create(
+        "scene.place_point",
+        json!({"parent":layer,"object":key,"position":[0.,0.,0.]}),
+    );
+    let node = rig
+        .stage
+        .prim(&pin)
+        .unwrap()
+        .value("scene:object")
+        .unwrap()
+        .as_prim_ref()
+        .unwrap()
+        .clone();
+    for (time, x) in [(Time::ZERO, 0.), (Time::ONE_SECOND, 1.)] {
+        rig.run("model.edit_objects",json!({"layer":layer,"time":time,"auto_key":true,"edits":[{"source":key,"values":[["transform:position",Value::Vec3([x,0.,0.])]]}]}));
+    }
+    rig.run("attr.set_expression",json!({"path":node,"attr":"transform:position","source":"value + [0, time, 0]","enabled":true}));
+    let file = dir.path().join("objects.bae");
+    Project::from_stage(rig.stage).save_as(&file).unwrap();
+    let stage = Project::open(&file).unwrap().stage;
+    let mut eval = Evaluator::new();
+    let mut places = Vec::new();
+    for time in [Time::ZERO, Time::ONE_SECOND] {
+        let c = eval.evaluate_comp(&stage, &comp, time).unwrap();
+        assert!(c.errors.is_empty(), "{:?}", c.errors);
+        let edits = &c.layer(&layer).unwrap().objects;
+        let object = &edits[0];
+        let paint = edits.last().unwrap().materials[0].base.unwrap();
+        assert!((paint[0] - 0.21404114).abs() < 0.00001);
+        let slots = model.slots(edits, &model.objects.instances(edits, None));
+        let m = model.materials[0].overridden(&slots[&0]);
+        assert_eq!(m.base_color, [0.2, 0.1, 0.0, 0.7]);
+        assert_eq!((m.roughness, m.metallic), (0.65, 0.25));
+        let n = time.as_seconds();
+        assert_eq!(object.position, [n, n, 0.]);
+        places.push(c.layer(&pin).unwrap().world_matrix.w_axis.truncate());
+    }
+    assert!(
+        (places[1] - places[0]).abs_diff_eq(DVec3::new(512., -512., 0.), 0.001),
+        "{places:?}"
+    );
+}

@@ -29,6 +29,7 @@ mod error;
 mod eval;
 mod evaluated;
 mod expr;
+pub mod model_objects;
 pub mod puppet;
 mod reads;
 mod rename;

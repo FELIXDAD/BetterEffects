@@ -30,7 +30,7 @@ pub(crate) struct Viewport {
     status: String,
     pending: bool,
     last_change: Option<Instant>,
-    last_scene: Option<(PrimPath, Camera, bae_model::Time, u64)>,
+    last_scene: Option<(PrimPath, Camera, bae_model::Time, u64, u64)>,
     assets: Option<AssetFiles>,
     shown: Option<std::sync::Arc<cycles::Scene>>,
 }
@@ -113,7 +113,19 @@ impl Viewport {
         rect: Rect,
         editing: bool,
     ) {
-        let key = (comp.path.clone(), camera, comp.time, cx.stage.revision());
+        use std::hash::{Hash, Hasher};
+        let mut objects = std::hash::DefaultHasher::new();
+        for layer in &comp.layers {
+            layer.visible.hash(&mut objects);
+            layer.objects.hash(&mut objects);
+        }
+        let key = (
+            comp.path.clone(),
+            camera,
+            comp.time,
+            cx.stage.revision(),
+            objects.finish(),
+        );
         let project = common::project_place(cx.resources);
         if self
             .assets

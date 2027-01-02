@@ -91,6 +91,12 @@ impl Command for ImportScene {
             .and_then(Value::as_str)
             .map(bae_model::asset::parse_model_clips)
             .unwrap_or_default();
+        let blender = p
+            .file
+            .name
+            .as_deref()
+            .and_then(|s| std::path::Path::new(s).extension())
+            .is_some_and(|e| e.eq_ignore_ascii_case("blend"));
         let comp = if let Some(comp) = p.comp.filter(|c| is_scene(tx.stage(), c)) {
             comp
         } else {
@@ -103,12 +109,19 @@ impl Command for ImportScene {
                 .unwrap_or(10.);
             let fps = p.scene.as_ref().map_or(30., |s| s.fps).clamp(1., 999.);
             let settings = json!({"name": p.file.name,"fps":fps,"duration":Time::from_seconds(duration.max(1./fps))});
-            CreateComp
+            let created = CreateComp
                 .run(
                     tx,
                     serde_json::from_value(settings).map_err(|e| fail(e.to_string()))?,
                 )?
-                .path
+                .path;
+            set(
+                tx,
+                &created,
+                "source:format",
+                Value::String(if blender { "blend" } else { "bblend" }.into()),
+            )?;
+            created
         };
         // One scale for all meshes, lights and cameras. Do not apply a single
         // top-level glTF transform twice or recenter the individual meshes.
@@ -140,6 +153,9 @@ impl Command for ImportScene {
                 footage_markers: None,
             },
         )?;
+        if blender && let Some(asset) = result.items.first() {
+            set(tx, asset, "source:format", Value::String("blend".into()))?;
+        }
         let layer = result
             .layers
             .into_iter()

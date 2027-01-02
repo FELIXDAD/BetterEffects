@@ -838,12 +838,9 @@ impl AnimEvaluator {
         out.pace = l.pace;
         if let LayerSource::Asset { asset, info, .. } = &l.source
             && info.kind == "model"
-            && let Some(view) = stage.prim(asset)
+            && let Some(reads) = self.frame_reads.as_mut()
         {
-            out.paint = crate::model::Paint::from_asset(&view);
-            if let Some(reads) = self.frame_reads.as_mut() {
-                reads.sample_layer(asset, l.layer_time);
-            }
+            reads.sample_layer(asset, l.layer_time);
         }
         // Advanced 3D extrudes 3D text and shape layers.
         out.extrusion = match (&l.geometry, ec.advanced_3d, l.switches.three_d) {
@@ -1372,6 +1369,7 @@ impl AnimEvaluator {
                     })
                 }
                 "model" => LayerContent::Model(crate::input::ModelRef {
+                    objects: l.objects.clone(),
                     asset: asset.clone(),
                     file: stage
                         .prim(asset)

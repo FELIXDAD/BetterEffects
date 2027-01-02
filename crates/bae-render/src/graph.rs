@@ -277,7 +277,6 @@ pub struct PlaneCaster {
 /// One model layer of a [`MeshNode`].
 #[derive(Debug)]
 pub struct MeshModel {
-    pub paint: crate::model::Paint,
     /// The layer (diagnostics).
     pub layer: PrimPath,
     pub model: crate::model::Shown,
@@ -3529,6 +3528,8 @@ impl Builder<'_, '_> {
         let pose = mesh.motion.as_ref().zip(model.playing.as_ref());
         let pose = pose.and_then(|(motion, playing)| playing.pose(motion));
         let shown = crate::model::Shown {
+            subset: None,
+            slots: Default::default(),
             pose: pose.map(Arc::new),
             model: mesh,
         };
@@ -3570,7 +3571,18 @@ impl Builder<'_, '_> {
         let mut lo = DVec2::splat(f64::MAX);
         let mut hi = DVec2::splat(f64::MIN);
         let mut everywhere = false;
-        for c in mesh.corners(&matrix) {
+        let edits = match &layer.content {
+            LayerContent::Model(m) => m.objects.as_ref(),
+            _ => &[],
+        };
+        let groups = mesh.groups(matrix, edits);
+        if groups.is_empty() {
+            return Ok(None);
+        }
+        for c in groups
+            .iter()
+            .flat_map(|(mesh, matrix)| mesh.corners(matrix))
+        {
             match camera.project(c, size) {
                 Some(p) => {
                     lo = lo.min(p);
@@ -3599,10 +3611,9 @@ impl Builder<'_, '_> {
             .collect();
         let key = hash_of(&(
             "3d model",
-            layer.paint,
             &layer.path,
-            mesh.key(),
-            matrix.to_cols_array().map(f64::to_bits),
+            groups[0].0.key(),
+            hash_of(&(matrix.to_cols_array().map(f64::to_bits), edits)),
             comp.view_camera().world.to_cols_array().map(f64::to_bits),
             comp.view_camera().zoom.to_bits(),
             lights.len(),
@@ -3619,19 +3630,22 @@ impl Builder<'_, '_> {
         let node = self.push(Node {
             kind: NodeKind::Mesh(Box::new(MeshNode {
                 msaa: self.mesh_aa(scale) && !self.float_output,
-                models: vec![MeshModel {
-                    paint: layer.paint,
-                    layer: layer.path.clone(),
-                    model: mesh,
-                    material: layer.material,
-                    matrix,
-                    lights,
-                    opacity: opacity.clamp(0.0, 1.0),
-                    environment,
-                    casts_shadows: layer.material.casts_shadows != crate::light::ShadowMode::Off,
-                    accepts_shadows: layer.material.accepts_shadows
-                        != crate::light::ShadowMode::Off,
-                }],
+                models: groups
+                    .into_iter()
+                    .map(|(mesh, matrix)| MeshModel {
+                        layer: layer.path.clone(),
+                        model: mesh,
+                        material: layer.material,
+                        matrix,
+                        lights: lights.clone(),
+                        opacity: opacity.clamp(0.0, 1.0),
+                        environment,
+                        casts_shadows: layer.material.casts_shadows
+                            != crate::light::ShadowMode::Off,
+                        accepts_shadows: layer.material.accepts_shadows
+                            != crate::light::ShadowMode::Off,
+                    })
+                    .collect(),
                 planes: Vec::new(),
                 camera,
                 comp_size: [comp.width, comp.height],

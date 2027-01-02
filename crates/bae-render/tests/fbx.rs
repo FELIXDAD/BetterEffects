@@ -288,6 +288,7 @@ fn scene(name: &str) -> RenderComp {
     let mut layer = RenderLayer::new(
         path("/comps/main/layers/model"),
         LayerContent::Model(ModelRef {
+            objects: Default::default(),
             asset: path("/assets/model"),
             file: Some(in_layer(name)),
             playing: None,
