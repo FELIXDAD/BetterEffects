@@ -103,6 +103,10 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
 
 const ASSOCIATE: &str = r#"
 fn rgba(argb: vec4<f32>) -> vec4<f32> {
+    if (p.native_height != 0u) {
+        if (p.alpha == 1u) { return argb.yzwx; }
+        if (p.alpha == 2u) { return vec4<f32>(argb.yzw, 1.0); }
+    }
     return vec4<f32>(argb.yzw * argb.x, argb.x);
 }
 "#;
@@ -456,7 +460,7 @@ impl FramePasses {
         depth: Depth,
         dst: &wgpu::Texture,
         origin: [u32; 2],
-        native_rgba: bool,
+        native_alpha: Option<u8>,
     ) {
         self.import(
             gpu,
@@ -467,8 +471,8 @@ impl FramePasses {
             depth,
             dst,
             origin,
-            [0; 3],
-            native_rgba,
+            [0, 0, u32::from(native_alpha.unwrap_or(0))],
+            native_alpha.is_some(),
         );
     }
 
@@ -509,7 +513,8 @@ impl FramePasses {
         alpha: [u32; 3],
         native_rgba: bool,
     ) {
-        let pipeline = self.pipeline_from_ae(gpu, depth, dst.format(), alpha[2] != 0);
+        let pipeline =
+            self.pipeline_from_ae(gpu, depth, dst.format(), !native_rgba && alpha[2] != 0);
         let view = dst.create_view(&wgpu::TextureViewDescriptor::default());
         let row_bytes = depth.row_bytes(size[0]) as u64;
         for (y0, n, at, len) in self.bands(offset, row_bytes, size[1]) {
@@ -867,12 +872,15 @@ mod tests {
             .collect();
         let image = bae_render::testing::upload(&gpu, rect, 1.0, &pixels).unwrap();
         let device = gpu.device();
-        for (depth, native) in [
-            (Depth::Eight, false),
-            (Depth::Sixteen, false),
-            (Depth::Float, false),
-            (Depth::Float, true),
+        for (depth, mode) in [
+            (Depth::Eight, None),
+            (Depth::Sixteen, None),
+            (Depth::Float, None),
+            (Depth::Float, Some(0)),
+            (Depth::Float, Some(1)),
+            (Depth::Float, Some(2)),
         ] {
+            let native = mode.is_some();
             let row = depth.row_bytes(size[0]);
             assert_eq!(row, if depth == Depth::Float { 128 } else { 64 });
             let len = depth.world_bytes(size[0], size[1]) as u64;
@@ -911,7 +919,7 @@ mod tests {
                 depth,
                 &back.texture,
                 [0, 0],
-                native,
+                mode,
             );
             gpu.queue().submit([encoder.finish()]);
             let slice = read.slice(..);
@@ -949,7 +957,20 @@ mod tests {
                 assert!(!padding.is_empty() && padding.iter().all(|b| *b == 0));
             }
             let there = bae_render::testing::read_pixels(&gpu, &back).unwrap();
-            for (is, was) in there.iter().zip(&pixels) {
+            for (is, mut was) in there.iter().zip(pixels.iter().copied()) {
+                // The input pass emitted straight RGB. Modes 1 and 2 import
+                // those channels as-is, with either the original or opaque alpha.
+                if matches!(mode, Some(1 | 2)) {
+                    let a = was[3];
+                    if a != 0. {
+                        for v in &mut was[..3] {
+                            *v /= a;
+                        }
+                    }
+                    if mode == Some(2) {
+                        was[3] = 1.;
+                    }
+                }
                 assert!(
                     (0..4).all(|k| (is[k] - was[k]).abs() < 0.003),
                     "{is:?} {was:?}"

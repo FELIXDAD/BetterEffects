@@ -114,6 +114,9 @@ fn render(module: &mut Module, q: &Sample, map: &mut [u8]) -> Result<Reply, Stri
             return Ok(Reply::Cancelled);
         }
         status?;
+        // Matched by FrameHold::native_alpha. Preserve premultiplied and
+        // opaque GPU outputs directly in the editor's import pass.
+        *bytes.last_mut().unwrap() = module.output_alpha(id) as u8;
         return rendered(module, id);
     }
     let mut frames = Vec::new();

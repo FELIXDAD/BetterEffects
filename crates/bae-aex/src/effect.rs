@@ -3681,7 +3681,7 @@ impl AexEffect {
             depth,
             &image.texture,
             [0, 0],
-            self.ofx_gpu(),
+            self.ofx_gpu().then(|| hold.native_alpha()),
         );
         // The direct buffer aliases this mapping. The staged upload and
         // conversion also have to finish before the same buffers are reused.

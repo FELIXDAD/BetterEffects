@@ -2303,6 +2303,16 @@ pub struct FrameHold {
 }
 
 impl FrameHold {
+    /// The native RGBA helper writes the output alpha convention just before
+    /// the cancellation byte, outside every aligned pixel region. Read only
+    /// after the command queue has finished and before reusing the mapping.
+    pub fn native_alpha(&self) -> u8 {
+        self.memory
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .map[self.len - 2]
+    }
+
     fn available(&self) -> bool {
         Arc::strong_count(&self.memory) == 1
     }
