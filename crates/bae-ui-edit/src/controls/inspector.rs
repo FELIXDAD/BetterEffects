@@ -240,14 +240,7 @@ fn control(
                     skin::MUTED,
                 );
                 ui.painter().rect_filled(field, 2., skin::BAR);
-                if let Some((v, commit)) = number(
-                    ui,
-                    field,
-                    id.with(i),
-                    shown,
-                    if scale { 3 } else { 1 },
-                    skin::TEXT,
-                ) {
+                if let Some((v, commit)) = number(ui, field, id.with(i), shown, 3, skin::TEXT) {
                     let mut next = *xy;
                     next[i] = if scale {
                         (100. * v).clamp(-100000., 100000.)

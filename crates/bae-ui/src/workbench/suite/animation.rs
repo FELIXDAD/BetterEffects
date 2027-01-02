@@ -167,7 +167,7 @@ impl Navigator {
                             if opacity < 1. {
                                 egui::epaint::shape_transform::adjust_colors(
                                     &mut item.shape,
-                                    |c| {
+                                    move |c| {
                                         if *c != egui::Color32::PLACEHOLDER {
                                             *c = c.gamma_multiply(opacity);
                                         }

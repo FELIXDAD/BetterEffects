@@ -169,7 +169,13 @@ pub(crate) fn number(
     ink: C,
 ) -> Option<(f64, bool)> {
     let profile = bae_ui::suite::input::profile(4);
-    let shown = format!("{value:.precision$}");
+    // Normalize only the displayed zero. Keep the unrounded value for scrubs.
+    let visible = if value.abs() < 0.5 * 10f64.powi(-(precision as i32)) {
+        0.
+    } else {
+        value
+    };
+    let shown = format!("{visible:.precision$}");
     if let Some((mut text, fresh)) = ui.data(|d| d.get_temp::<(String, bool)>(id)) {
         let mut input = ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(cell));
         let widget = egui::TextEdit::singleline(&mut text)
