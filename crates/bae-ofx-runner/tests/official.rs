@@ -532,3 +532,6 @@ fn other_times_two_inputs_cancel_crash_and_timeout() {
 
 #[path = "official/overlays.rs"]
 mod overlays;
+
+#[path = "official/gpu.rs"]
+mod gpu;

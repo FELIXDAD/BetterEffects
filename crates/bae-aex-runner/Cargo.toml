@@ -60,6 +60,7 @@ objc2.workspace = true
 objc2-metal = { workspace = true, features = [
     "MTLAllocation",
     "MTLBuffer",
+    "block2",
     "MTLCommandBuffer",
     "MTLCommandQueue",
     "MTLDevice",

@@ -2327,6 +2327,7 @@ impl AexEffect {
         let own = Self::own_place(params);
         FrameContext {
             animation: self.animation(params),
+            native_rgba: self.ofx_gpu(),
             fixed_layer: own.is_some_and(|(layer, _)| layer.fixed_layer),
             comp: params.comp.map(|c| comp_info(c, params.scale)),
             masks: masks(params),
@@ -2570,10 +2571,14 @@ impl AexEffect {
         }
     }
 
+    fn ofx_gpu(&self) -> bool {
+        self.caps.gpu_render_f32 && self.plugin.match_name.starts_with("ofx/")
+    }
+
     /// The project's depth, or the deepest below it the plug-in renders
     /// (float needs SmartFX).
     fn depth(&self, params: &EffectParams<'_>) -> Depth {
-        if params.float && self.caps.float_color && self.caps.smart_render {
+        if self.ofx_gpu() || (params.float && self.caps.float_color && self.caps.smart_render) {
             Depth::Float
         } else if (params.float || params.sixteen_bpc) && self.caps.deep_color {
             Depth::Sixteen
@@ -3372,6 +3377,7 @@ impl AexEffect {
                 (from_texel(origin, &image), texels),
                 [w, h],
                 alpha,
+                self.ofx_gpu(),
                 depth,
                 frames.target(),
                 layout.input.start as u64,
@@ -3675,6 +3681,7 @@ impl AexEffect {
             depth,
             &image.texture,
             [0, 0],
+            self.ofx_gpu(),
         );
         // The direct buffer aliases this mapping. The staged upload and
         // conversion also have to finish before the same buffers are reused.
@@ -3870,6 +3877,7 @@ impl AexEffect {
                     (from_texel(origin, input), texels),
                     [w, h],
                     (input.alpha, params.hidden_colors),
+                    self.ofx_gpu(),
                     depth,
                     frames.target(),
                     layout.input.start as u64,
@@ -3930,6 +3938,7 @@ impl AexEffect {
                     ([0, 0], [o.width, o.height]),
                     [o.width, o.height],
                     (image.alpha, hidden),
+                    self.ofx_gpu(),
                     depth,
                     frames.target(),
                     r.start as u64,

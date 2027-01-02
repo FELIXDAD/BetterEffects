@@ -1214,6 +1214,8 @@ fn serve(ofx: bool) -> u8 {
         std::fs::File::from(handle)
     };
     if ofx {
+        #[cfg(any(windows, target_os = "macos"))]
+        bae_aex_runner::install_ofx_device();
         let mut state = bae_ofx_runner::State::default();
         let _last = SetDown;
         while let Ok(bytes) = read_message(&mut input) {

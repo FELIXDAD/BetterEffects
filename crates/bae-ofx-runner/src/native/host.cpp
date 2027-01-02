@@ -12,7 +12,7 @@ static const char *channels[] = {kOfxImageComponentRGBA, kOfxImageComponentRGB,
                                  kOfxImageComponentAlpha};
 static constexpr unsigned output = ~0u;
 
-extern "C" OfxHost *ofx_host() {
+extern "C" OfxHost *ofx_host(unsigned gpu) {
     auto &h = hostProps;
     h.set(kOfxPropType, kOfxTypeImageEffectHost);
     h.set(kOfxPropName, "rimfx");
@@ -24,10 +24,11 @@ extern "C" OfxHost *ofx_host() {
     h.set(kOfxImageEffectPropColourManagementAvailableConfigs, kOfxConfigIdentifier);
     h.set(kOfxImageEffectHostPropNativeOrigin, kOfxHostNativeOriginTopLeft);
     h.set(kOfxImageEffectPropCPURenderSupported, "true");
-    for (auto key :
-         {kOfxImageEffectPropOpenGLRenderSupported, kOfxImageEffectPropCudaRenderSupported,
-          kOfxImageEffectPropMetalRenderSupported, kOfxImageEffectPropOpenCLRenderSupported})
-        h.set(key, "false");
+    h.set(kOfxImageEffectPropCudaRenderSupported, gpu & 1 ? "true" : "false");
+    h.set(kOfxImageEffectPropCudaStreamSupported, gpu & 1 ? "true" : "false");
+    h.set(kOfxImageEffectPropMetalRenderSupported, gpu & 2 ? "true" : "false");
+    h.set(kOfxImageEffectPropOpenCLRenderSupported, gpu & 4 ? "true" : "false");
+    h.set(kOfxImageEffectPropOpenCLSupported, "false");
     h.set(kOfxImageEffectPropOpenGLRenderSupported, gl.available() ? "true" : "false");
     h.set(kOfxImageEffectPropSupportsTiles, 0);
     h.set(kOfxImageEffectPropSupportsOverlays, 1);
@@ -62,6 +63,7 @@ struct Module {
     OfxPlugin *plugin;
     Fx descriptor;
     bool loaded = false;
+    unsigned accelerator = 0;
     std::map<uint64_t, Fx> instances;
     std::map<uint64_t, std::map<std::pair<uint64_t, unsigned>, OfxInteract>> panels;
     explicit Module(OfxPlugin *p) : plugin(p) {}
@@ -88,6 +90,8 @@ struct Description {
     const char *id, *label, *context, *group;
     unsigned major, minor, count;
     int depth, overlay;
+    unsigned accelerator;
+    int cpu;
 };
 extern "C" const char *ofx_reason() { return diagnostic.c_str(); }
 extern "C" void ofx_close(Module *m) { delete m; }
@@ -121,7 +125,19 @@ extern "C" Module *ofx_open(OfxPlugin *p, const char *path, Description *out) {
     if (!success(status))
         return fail("OpenFX Describe failed", status);
     bool legacy = d.has(kOfxImageEffectPropOpenGLRenderSupported, "needed");
-    if ((d.has(kOfxImageEffectPropCPURenderSupported, "false") || legacy) &&
+    bool cpu = d.has(kOfxImageEffectPropCPURenderSupported, "true") && !legacy;
+    if (!legacy && d.has(kOfxImageEffectPropSupportedPixelDepths, kOfxBitDepthFloat)) {
+        auto accepts = [&](const char *name) {
+            return hostProps.has(name, "true") && d.has(name, "true");
+        };
+        if (accepts(kOfxImageEffectPropMetalRenderSupported))
+            m->accelerator = 2;
+        else if (accepts(kOfxImageEffectPropCudaRenderSupported))
+            m->accelerator = 1;
+        else if (accepts(kOfxImageEffectPropOpenCLRenderSupported))
+            m->accelerator = 4;
+    }
+    if (!cpu && !m->accelerator &&
         !((legacy || d.has(kOfxImageEffectPropOpenGLRenderSupported, "true")) && gl.available()))
         return fail("GPU rendering required");
     if (d.has(kOfxImageEffectPropColourManagementStyle, kOfxImageEffectColourManagementFull) ||
@@ -190,6 +206,11 @@ extern "C" Module *ofx_open(OfxPlugin *p, const char *path, Description *out) {
             }
         if (!format)
             return fail("No supported components");
+        if (m->accelerator && std::strcmp(format, kOfxImageComponentRGBA)) {
+            if (!cpu)
+                return fail("GPU requires float RGBA clips");
+            m->accelerator = 0;
+        }
         c.set(kOfxImageEffectPropComponents, format);
         c.set(kOfxImageEffectPropPixelDepth, depths[depth]);
     }
@@ -204,7 +225,9 @@ extern "C" Module *ofx_open(OfxPlugin *p, const char *path, Description *out) {
             unsigned(d.controls.params.size()),
             depth,
             entry(d, kOfxImageEffectPluginPropOverlayInteractV2) ||
-                entry(d, kOfxImageEffectPluginPropOverlayInteractV1)};
+                entry(d, kOfxImageEffectPluginPropOverlayInteractV1),
+            m->accelerator,
+            int(cpu)};
     return m.release();
 }
 
@@ -568,7 +591,7 @@ static bool copyIdentity(Fx &f, const Plane *planes, unsigned n, const Props &id
     return false;
 }
 extern "C" int ofx_render(Module *m, uint64_t id, const Plane *planes, unsigned n,
-                          const unsigned char *cancel) {
+                          const unsigned char *cancel, void *queue) {
     auto &f = m->instances.at(id);
     f.sample.cancel = cancel;
     ResetCancel reset{f};
@@ -584,8 +607,28 @@ extern "C" int ofx_render(Module *m, uint64_t id, const Plane *planes, unsigned 
                      kOfxImageEffectPropMetalEnabled, kOfxImageEffectPropOpenCLEnabled})
         in.set(key, 0);
     Surface surface;
-    bool useGL = gl.available() && (f.has(kOfxImageEffectPropOpenGLRenderSupported, "true") ||
-                                    f.has(kOfxImageEffectPropOpenGLRenderSupported, "needed"));
+    if (queue) {
+        switch (m->accelerator) {
+        case 1:
+            in.set(kOfxImageEffectPropCudaEnabled, 1);
+            if (f.has(kOfxImageEffectPropCudaStreamSupported, "true"))
+                in.set(kOfxImageEffectPropCudaStream, queue);
+            break;
+        case 2:
+            in.set(kOfxImageEffectPropMetalEnabled, 1);
+            in.set(kOfxImageEffectPropMetalCommandQueue, queue);
+            break;
+        case 4:
+            in.set(kOfxImageEffectPropOpenCLEnabled, 1);
+            in.set(kOfxImageEffectPropOpenCLCommandQueue, queue);
+            break;
+        default:
+            return kOfxStatErrMissingHostFeature;
+        }
+    }
+    bool useGL = !queue && gl.available() &&
+                 (f.has(kOfxImageEffectPropOpenGLRenderSupported, "true") ||
+                  f.has(kOfxImageEffectPropOpenGLRenderSupported, "needed"));
     int targetDepth = 0;
     for (auto &clip : f.clips) {
         clip.images.clear();
@@ -647,7 +690,8 @@ extern "C" int ofx_render(Module *m, uint64_t id, const Plane *planes, unsigned 
     int status = call(m->plugin, kOfxImageEffectActionBeginSequenceRender, &f, &seq);
     if (success(status)) {
         status = call(m->plugin, kOfxImageEffectActionIsIdentity, &f, &in, &identity);
-        if ((status == kOfxStatOK && !copyIdentity(f, planes, n, identity)) ||
+        if ((status == kOfxStatOK &&
+             (queue || planes[n - 1].stride > 0 || !copyIdentity(f, planes, n, identity))) ||
             status == kOfxStatReplyDefault || status == kOfxStatFailed) {
             rendered = true;
             status = call(m->plugin, kOfxImageEffectActionRender, &f, &in);

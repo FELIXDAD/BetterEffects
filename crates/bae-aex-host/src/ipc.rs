@@ -430,6 +430,9 @@ impl OtherFrame {
 /// its parameters over time, its comp and its layer's masks.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct FrameContext {
+    /// The external image passes have already produced bottom-up RGBA32F.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub native_rgba: bool,
     /// The parameters over time.
     pub animation: Animation,
     /// The layer's own properties and its parents are constant. On a solid
@@ -578,6 +581,7 @@ impl FrameContext {
     /// All of it but the sounds.
     pub fn silent(&self) -> Self {
         FrameContext {
+            native_rgba: self.native_rgba,
             animation: self.animation.clone(),
             fixed_layer: self.fixed_layer,
             comp: self.comp.clone(),

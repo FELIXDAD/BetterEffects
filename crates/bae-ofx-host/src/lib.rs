@@ -155,6 +155,8 @@ pub struct Edit {
 #[derive(Deserialize)]
 pub struct Context {
     #[serde(default)]
+    pub native_rgba: bool,
+    #[serde(default)]
     pub animation: bae_aex_host::ipc::Animation,
 }
 

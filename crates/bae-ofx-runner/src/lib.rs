@@ -1,4 +1,5 @@
 //! OpenFX helper. One loaded bundle per process, one instance per effect Prim.
+pub mod gpu;
 mod native;
 mod pixels;
 
@@ -105,6 +106,14 @@ fn render(module: &mut Module, q: &Sample, map: &mut [u8]) -> Result<Reply, Stri
     let s = sample(q, flag)?;
     let id = q.instance;
     module.prepare(id, &s, &q.values, &q.context.animation, None)?;
+    if q.context.native_rgba {
+        let status = gpu::render(module, q, &s, &layout, bytes);
+        if flag.is_some_and(|f| f.load(Ordering::Relaxed) != 0) {
+            return Ok(Reply::Cancelled);
+        }
+        status?;
+        return rendered(module, id);
+    }
     let mut frames = Vec::new();
     let mut add =
         |port, time, origin, size: [u32; 2], range: std::ops::Range<usize>| -> Result<(), String> {
@@ -147,6 +156,9 @@ fn render(module: &mut Module, q: &Sample, map: &mut [u8]) -> Result<Reply, Stri
         f.depth,
         Some(module.output_alpha(id)),
     );
+    rendered(module, id)
+}
+fn rendered(module: &Module, id: u64) -> Result<Reply, String> {
     let asked = module.asked(id);
     if asked.is_empty() {
         Ok(Reply::Rendered)
@@ -237,6 +249,7 @@ impl State {
                     controls: dialog.controls,
                     context: bae_ofx_host::Context {
                         animation: dialog.context.animation,
+                        native_rgba: false,
                     },
                 }),
             },
@@ -250,6 +263,7 @@ impl State {
             } => Request::Bounds(Sample {
                 context: bae_ofx_host::Context {
                     animation: context.animation,
+                    native_rgba: context.native_rgba,
                 },
                 instance,
                 at,
@@ -272,6 +286,7 @@ impl State {
             } => Request::Render(Sample {
                 context: bae_ofx_host::Context {
                     animation: context.animation,
+                    native_rgba: context.native_rgba,
                 },
                 instance,
                 at,

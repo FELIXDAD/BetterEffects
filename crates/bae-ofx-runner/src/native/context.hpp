@@ -52,28 +52,12 @@ struct Context {
 #ifdef __APPLE__
 #define GL_SILENCE_DEPRECATION
 #include <OpenGL/OpenGL.h>
+static CGLContextObj borrowed = nullptr;
+extern "C" void ofx_set_gl(void *handle) { borrowed = static_cast<CGLContextObj>(handle); }
 struct Context {
-    CGLContextObj gl = nullptr;
-    bool open() {
-        CGLPixelFormatObj fmt = nullptr;
-        GLint n = 0;
-        CGLPixelFormatAttribute attributes[] = {kCGLPFAAllowOfflineRenderers, kCGLPFAColorSize,
-                                                CGLPixelFormatAttribute(32),
-                                                CGLPixelFormatAttribute(0)};
-        if (CGLChoosePixelFormat(attributes, &fmt, &n) != kCGLNoError || !fmt)
-            return false;
-        auto result = CGLCreateContext(fmt, nullptr, &gl);
-        CGLReleasePixelFormat(fmt);
-        return result == kCGLNoError && current();
-    }
-    bool current() { return CGLSetCurrentContext(gl) == kCGLNoError; }
+    bool open() { return borrowed && current(); }
+    bool current() { return CGLSetCurrentContext(borrowed) == kCGLNoError; }
     static void *find(const char *name) { return dlsym(RTLD_DEFAULT, name); }
-    ~Context() {
-        if (gl) {
-            CGLSetCurrentContext(nullptr);
-            CGLReleaseContext(gl);
-        }
-    }
 };
 #else
 // Load EGL at runtime. Machines with no EGL can still run CPU-only plug-ins.

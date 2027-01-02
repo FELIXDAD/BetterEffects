@@ -30,7 +30,8 @@ struct Params {
     first_row: u32,
     // Pixels from one row of the plug-in's to the next.
     row: u32,
-    unused: u32,
+    // A nonzero height selects bottom-up straight RGBA for native GPU effects.
+    native_height: u32,
 };
 @group(0) @binding(2) var<uniform> p: Params;
 "#;
@@ -77,7 +78,9 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     if (id.x >= p.size.x || id.y >= p.size.y) {
         return;
     }
-    let at = bitcast<vec2<i32>>(p.origin) + vec2<i32>(id.xy + vec2<u32>(0u, p.first_row));
+    let y = id.y + p.first_row;
+    let row = select(y, p.native_height - 1u - y, p.native_height != 0u);
+    let at = bitcast<vec2<i32>>(p.origin) + vec2<i32>(id.x, row);
     let there = all(at >= vec2<i32>(0)) && all(at < vec2<i32>(p.texels));
     let c = select(vec4<f32>(0.0), textureLoad(src, at, 0), there);
     var a = clamp(c.a, 0.0, 1.0);
@@ -93,7 +96,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     } else if (p.alpha == 3u && c.a > 0.0) {
         rgb /= c.a;
     }
-    let argb = vec4<f32>(a, rgb);
+    let argb = select(vec4<f32>(a, rgb), vec4<f32>(rgb,a), p.native_height != 0u);
     dst[id.y * p.row + id.x] = pack_pixel(argb);
 }
 "#;
@@ -144,8 +147,11 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     if (id.x >= p.size.x || id.y >= p.size.y) {
         return;
     }
-    let argb = unpack_pixel(src[id.y * p.row + id.x]);
-    textureStore(dst, vec2<i32>(p.origin + vec2<u32>(id.x, id.y + p.first_row)), rgba(argb));
+    let pixel = unpack_pixel(src[id.y * p.row + id.x]);
+    let argb = select(pixel, pixel.wxyz, p.native_height != 0u);
+    let y = id.y + p.first_row;
+    let row = select(y, p.native_height - 1u - y, p.native_height != 0u);
+    textureStore(dst, vec2<i32>(p.origin + vec2<u32>(id.x, row)), rgba(argb));
 }
 "#;
 
@@ -403,6 +409,7 @@ impl FramePasses {
         (origin, texels): ([i32; 2], [u32; 2]),
         size: [u32; 2],
         (alpha, hidden): (ImageAlpha, bool),
+        native_rgba: bool,
         depth: Depth,
         dst: &wgpu::Buffer,
         offset: u64,
@@ -427,7 +434,7 @@ impl FramePasses {
                 alpha,
                 y0,
                 (row_bytes / depth.pixel_bytes() as u64) as u32,
-                0,
+                if native_rgba { size[1] } else { 0 },
             ];
             let range = buffer_range(dst, at, len);
             let bindings = [wgpu::BindingResource::TextureView(&view), range];
@@ -449,8 +456,20 @@ impl FramePasses {
         depth: Depth,
         dst: &wgpu::Texture,
         origin: [u32; 2],
+        native_rgba: bool,
     ) {
-        self.import(gpu, encoder, src, offset, size, depth, dst, origin, [0; 3]);
+        self.import(
+            gpu,
+            encoder,
+            src,
+            offset,
+            size,
+            depth,
+            dst,
+            origin,
+            [0; 3],
+            native_rgba,
+        );
     }
 
     pub(super) fn import_movie(
@@ -472,6 +491,7 @@ impl FramePasses {
             dst,
             [0; 2],
             alpha.params(),
+            false,
         );
     }
 
@@ -487,6 +507,7 @@ impl FramePasses {
         dst: &wgpu::Texture,
         origin: [u32; 2],
         alpha: [u32; 3],
+        native_rgba: bool,
     ) {
         let pipeline = self.pipeline_from_ae(gpu, depth, dst.format(), alpha[2] != 0);
         let view = dst.create_view(&wgpu::TextureViewDescriptor::default());
@@ -502,7 +523,7 @@ impl FramePasses {
                 alpha[2],
                 y0,
                 (row_bytes / depth.pixel_bytes() as u64) as u32,
-                0,
+                if native_rgba { size[1] } else { 0 },
             ];
             let range = buffer_range(src, at, len);
             let bindings = [range, wgpu::BindingResource::TextureView(&view)];
@@ -793,6 +814,7 @@ fn probe(gpu: &Arc<GpuContext>) -> Result<(), String> {
         ([0, 0], [1, 1]),
         [1, 1],
         (ImageAlpha::Premultiplied, false),
+        false,
         Depth::Float,
         &buffer,
         0,
@@ -845,7 +867,12 @@ mod tests {
             .collect();
         let image = bae_render::testing::upload(&gpu, rect, 1.0, &pixels).unwrap();
         let device = gpu.device();
-        for depth in [Depth::Eight, Depth::Sixteen, Depth::Float] {
+        for (depth, native) in [
+            (Depth::Eight, false),
+            (Depth::Sixteen, false),
+            (Depth::Float, false),
+            (Depth::Float, true),
+        ] {
             let row = depth.row_bytes(size[0]);
             assert_eq!(row, if depth == Depth::Float { 128 } else { 64 });
             let len = depth.world_bytes(size[0], size[1]) as u64;
@@ -869,6 +896,7 @@ mod tests {
                 ([0, 0], size),
                 size,
                 (ImageAlpha::Premultiplied, false),
+                native,
                 depth,
                 &world,
                 0,
@@ -883,6 +911,7 @@ mod tests {
                 depth,
                 &back.texture,
                 [0, 0],
+                native,
             );
             gpu.queue().submit([encoder.finish()]);
             let slice = read.slice(..);
@@ -891,7 +920,7 @@ mod tests {
             for y in 0..size[1] {
                 let at = |x: u32| &bytes[y as usize * row + x as usize * depth.pixel_bytes()..];
                 for x in 0..size[0] {
-                    let [r, g, b, a] = pixel(x, y);
+                    let [r, g, b, a] = pixel(x, if native { size[1] - 1 - y } else { y });
                     let is = |k: usize| match depth {
                         Depth::Eight => f32::from(at(x)[k]) / 255.0,
                         Depth::Sixteen => {
@@ -903,10 +932,11 @@ mod tests {
                         }
                     };
                     let straight = |v: f32| if a == 0.0 { 0.0 } else { v / a };
-                    for (k, v) in [a, straight(r), straight(g), straight(b)]
-                        .into_iter()
-                        .enumerate()
-                    {
+                    let mut packed = [a, straight(r), straight(g), straight(b)];
+                    if native {
+                        packed.rotate_left(1);
+                    }
+                    for (k, v) in packed.into_iter().enumerate() {
                         assert!(
                             (is(k) - v).abs() < 0.003,
                             "{depth:?} {x},{y} {k}: {}",

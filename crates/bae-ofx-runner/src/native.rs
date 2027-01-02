@@ -30,6 +30,8 @@ struct Description {
     count: u32,
     depth: i32,
     overlay: i32,
+    accelerator: u32,
+    cpu: i32,
 }
 #[derive(Default)]
 #[repr(C)]
@@ -97,7 +99,7 @@ pub struct Plan {
     pub frames: [f64; 256],
 }
 unsafe extern "C" {
-    fn ofx_host() -> Handle;
+    fn ofx_host(gpu: u32) -> Handle;
     fn ofx_open(plugin: Handle, path: Text, out: *mut Description) -> Handle;
     fn ofx_close(module: Handle);
     fn ofx_forget(module: Handle, id: u64);
@@ -113,7 +115,14 @@ unsafe extern "C" {
     ) -> i32;
     fn ofx_output_alpha(module: Handle, id: u64) -> i32;
     fn ofx_channels(module: Handle, id: u64, port: u32, depth: *mut i32) -> i32;
-    fn ofx_render(module: Handle, id: u64, planes: *const Plane, n: u32, cancel: *const u8) -> i32;
+    fn ofx_render(
+        module: Handle,
+        id: u64,
+        planes: *const Plane,
+        n: u32,
+        cancel: *const u8,
+        queue: Handle,
+    ) -> i32;
 }
 
 #[unsafe(no_mangle)]
@@ -149,7 +158,7 @@ impl Bundle {
         // ofxCore.h, and the library is kept alive past the last use of the entry point.
         unsafe {
             let library = Library::new(path).map_err(|e| e.to_string())?;
-            let host = ofx_host();
+            let host = ofx_host(crate::gpu::supported());
             if let Ok(set) = library.get::<unsafe extern "C" fn(Handle) -> i32>(b"OfxSetHost\0")
                 && set(host) == 1
             {
@@ -357,7 +366,7 @@ impl Module {
             }),
             params: defs,
             thread_safe: false,
-            gpu: false,
+            gpu: d.accelerator != 0,
         };
         let custom_ui = d.overlay != 0 || params.iter().any(|p| p.custom_ui_size.is_some());
         Ok(EffectInfo {
@@ -368,6 +377,7 @@ impl Module {
             match_name,
             params,
             caps: EffectCaps {
+                gpu_render_f32: d.accelerator != 0,
                 custom_ui,
                 smart_render: true,
                 deep_color: true,
@@ -472,6 +482,21 @@ impl Module {
         (depth, channels as usize)
     }
     pub fn render(&mut self, id: u64, planes: &[Plane], sample: &Sample) -> Result<(), String> {
+        if self.d.cpu == 0 && self.d.accelerator != 0 {
+            return Err("OpenFX requires GPU frame memory".into());
+        }
+        self.render_on(id, planes, sample, ptr::null_mut())
+    }
+    pub fn accelerator(&self) -> u32 {
+        self.d.accelerator
+    }
+    pub fn render_on(
+        &mut self,
+        id: u64,
+        planes: &[Plane],
+        sample: &Sample,
+        queue: Handle,
+    ) -> Result<(), String> {
         // SAFETY: the planes, pixel storage and optional flag live through this call.
         check(unsafe {
             ofx_render(
@@ -480,6 +505,7 @@ impl Module {
                 planes.as_ptr(),
                 planes.len() as u32,
                 sample.cancel,
+                queue,
             )
         })
     }
