@@ -913,6 +913,7 @@ impl State {
                 }
             }
             Request::Catalog(_) => Reply::Failed("Unexpected catalog request".into()),
+            Request::DeviceFrame(_) => Reply::Failed("Unexpected device allocation".into()),
             Request::Describe { plugin } => match describe(&plugin) {
                 Ok(e) => Reply::Described(e),
                 Err(e) => Reply::Failed(e),

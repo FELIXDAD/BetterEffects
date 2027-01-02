@@ -553,6 +553,9 @@ fn words_bytes(v: &[u32; 10]) -> &[u8] {
 /// A runner's frame memory as the GPU sees it.
 #[derive(Clone)]
 pub enum FrameBuffers {
+    /// Dedicated device memory. The host mapping carries only control bytes
+    /// while the device and plug-in exchange ownership of this buffer.
+    Resident(wgpu::Buffer),
     /// The memory itself.
     Direct(wgpu::Buffer),
     /// Where the GPU cannot use the memory itself ([`direct_frames`]):
@@ -606,7 +609,7 @@ impl FrameBuffers {
     /// The buffer the passes read and write.
     pub fn target(&self) -> &wgpu::Buffer {
         match self {
-            FrameBuffers::Direct(b) => b,
+            FrameBuffers::Direct(b) | FrameBuffers::Resident(b) => b,
             FrameBuffers::Staged { gpu, .. } => gpu,
         }
     }

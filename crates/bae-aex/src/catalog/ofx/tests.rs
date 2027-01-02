@@ -326,3 +326,133 @@ fn opencl_external_frame_and_registered_draw_handles() {
     );
     assert_eq!(done.effects, 2);
 }
+
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+#[ignore = "requires an external-memory-capable adapter and a matching CUDA or OpenCL driver"]
+fn resident_device_plugin_round_trip() {
+    use bae_aex_host::ipc::{Depth, Frame, FrameContext, FrameLayout, FrameTime, LayerInfo, Rect};
+    use bae_gpu::{external::transfer_frame, wgpu};
+    let plugin = std::env::var_os("BAE_OFX_DEVICE_TEST").expect("path to the GPU-only fixture");
+    let path = PathBuf::from(plugin);
+    let mut runner = Runner::start_for(&helper().unwrap(), &path).unwrap();
+    let info = runner.load(&path, 0).unwrap();
+    assert!(info.caps.gpu_render_f32);
+    let f = Frame {
+        width: 7,
+        height: 5,
+        origin: [0; 2],
+        depth: Depth::Float,
+        scale: 1.,
+        output: Rect::sized(7, 5),
+        asked: None,
+        linear: false,
+        layer: LayerInfo {
+            start: 0.,
+            in_point: 0.,
+            out_point: 1.,
+            duration: 1.,
+            stretch: 1.,
+            pixel_aspect: 1.,
+            draft: false,
+            adjustment: false,
+            three_d: false,
+            solid: false,
+            bounds: [0., 0., 7., 5.],
+            comp_background: [0.; 3],
+            to_world: None,
+            kind: Default::default(),
+            id: 1,
+        },
+    };
+    let ctx = FrameContext {
+        native_rgba: true,
+        ..Default::default()
+    };
+    let at = FrameTime {
+        time: 0,
+        step: 1,
+        scale: 30,
+    };
+    let comp = Default::default();
+    runner.bounds(1, at, &[], f, &comp, &ctx).unwrap();
+    let gpu = bae_gpu::testing::shared_context().unwrap();
+    let layout = FrameLayout::new(&f, &[]).for_transport(true);
+    let host = runner.frame_memory(layout.len).unwrap();
+    let frame = gpu.export_device_frame(host.len as u64).unwrap();
+    let mut wrong = frame.adapter;
+    wrong[3] ^= 0x80;
+    assert!(
+        !runner
+            .share_device_frame(&frame.file, frame.allocation, host.len as u64, wrong)
+            .unwrap()
+    );
+    assert!(
+        runner
+            .share_device_frame(
+                &frame.file,
+                frame.allocation,
+                host.len as u64,
+                frame.adapter
+            )
+            .unwrap(),
+        "the test requires a real device import, mapped host pages do not count"
+    );
+    // SAFETY: the editor holds these disjoint mapping regions until render.
+    unsafe { host.ptr.write_bytes(0xab, layout.output.end) };
+    let mut expected = vec![0u8; f.input_len()];
+    for (i, p) in expected.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        *p = (i as f32 * 0.125).to_ne_bytes();
+    }
+    gpu.queue()
+        .write_buffer(&frame.buffer, layout.input.start as u64, &expected);
+    gpu.queue().submit([]);
+    // SAFETY: the buffer belongs to this GPU. Release it exactly until
+    // the plug-in has returned and drained its own queue.
+    unsafe { transfer_frame(&gpu, &frame.buffer, true) }.unwrap();
+    runner
+        .render_in_place(1, at, &[], f, &[], &comp, &ctx)
+        .unwrap();
+    // SAFETY: the preceding release and reply cover the complete allocation.
+    unsafe { transfer_frame(&gpu, &frame.buffer, false) }.unwrap();
+    // SAFETY: the reply returned the same mapping. No render is in flight.
+    assert!(
+        unsafe { std::slice::from_raw_parts(host.ptr, layout.output.end) }
+            .iter()
+            .all(|v| *v == 0xab)
+    );
+    let staging = gpu.device().create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: expected.len() as u64,
+        mapped_at_creation: false,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+    });
+    let mut encoder = gpu.device().create_command_encoder(&Default::default());
+    encoder.copy_buffer_to_buffer(
+        &frame.buffer,
+        layout.output.start as u64,
+        &staging,
+        0,
+        expected.len() as u64,
+    );
+    gpu.queue().submit([encoder.finish()]);
+    staging
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, |r| r.unwrap());
+    gpu.device()
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
+    let view = staging.slice(..).get_mapped_range().unwrap();
+    for (dst, v) in expected
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip([0.75f32, 0.5, 0.25, 1.])
+    {
+        *dst = v.to_ne_bytes();
+    }
+    for (i, &v) in view.iter().enumerate() {
+        assert_eq!(v, expected[i], "device output at byte {i}");
+    }
+    runner.give_frame_memory_back().unwrap();
+}

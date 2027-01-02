@@ -1731,6 +1731,8 @@ pub enum FileRead {
 /// A request to the runner.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Request {
+    /// Attempt to import the device allocation belonging to the next frame mapping.
+    DeviceFrame(bae_ipc::shm::DeviceFrame),
     /// A cache operation in the native index helper.
     Catalog(crate::catalog::Query),
     /// Start a general plug-in in a dedicated file I/O process.
@@ -2451,6 +2453,38 @@ impl Runner {
     /// and sends misses back to the supervising editor.
     pub fn start_catalog(program: &Path) -> Result<Runner, RunnerError> {
         Self::started(program, None, false, true)
+    }
+
+    /// Offer an allocation to a device-aware image helper before converting
+    /// any pixels. A declined import leaves the ordinary frame path untouched.
+    pub fn share_device_frame(
+        &mut self,
+        file: &std::fs::File,
+        allocation: u64,
+        bytes: u64,
+        adapter: [u8; 16],
+    ) -> Result<bool, RunnerError> {
+        let Ok(frame) =
+            bae_ipc::shm::DeviceFrame::new(allocation, bytes, adapter, file, &self.child)
+        else {
+            return Ok(false);
+        };
+        self.send(&Request::DeviceFrame(frame))?;
+        #[cfg(unix)]
+        if let Err(e) =
+            bae_ipc::shm::send_file(file, self.stdin.as_ref().expect("open until dropped"))
+        {
+            return Err(self.stop(format!("cannot share the GPU frame: {e}")));
+        }
+        match self.receive(self.load_timeout) {
+            Ok(Reply::Done) => {
+                self.told_where = true;
+                Ok(true)
+            }
+            Err(RunnerError::Failed(_)) => Ok(false),
+            Err(e) => Err(e),
+            _ => Err(self.stop("Invalid device import response".into())),
+        }
     }
     /// Query the trusted index without loading any plug-in into its process.
     pub fn catalog(

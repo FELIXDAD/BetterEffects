@@ -122,6 +122,7 @@ pub fn identity(id: &str, major: u32, context: &str) -> String {
 
 #[derive(Deserialize)]
 pub enum Request {
+    DeviceFrame(bae_ipc::shm::DeviceFrame),
     Describe {
         plugin: PathBuf,
     },

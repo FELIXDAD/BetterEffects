@@ -5,6 +5,8 @@ use super::{
     opencl,
 };
 use std::{ffi::c_void, sync::OnceLock};
+#[path = "import.rs"]
+mod import;
 
 pub(super) fn available() -> Vec<&'static dyn Device> {
     static CL: OnceLock<Option<opencl::OpenCl>> = OnceLock::new();
@@ -27,6 +29,14 @@ fn check(status: i32) -> Result<(), String> {
     }
 }
 impl Device for opencl::OpenCl {
+    #[cfg(target_os = "linux")]
+    fn import(
+        &'static self,
+        desc: bae_ipc::shm::DeviceFrame,
+        file: std::fs::File,
+    ) -> Option<Box<dyn super::ofx_api::Resident>> {
+        import::opencl(self, desc, file)
+    }
     fn api(&self) -> Api {
         Api::OpenCl
     }
@@ -132,6 +142,13 @@ impl Device for opencl::OpenCl {
     }
 }
 impl Device for cuda::Cuda {
+    fn import(
+        &'static self,
+        desc: bae_ipc::shm::DeviceFrame,
+        file: std::fs::File,
+    ) -> Option<Box<dyn super::ofx_api::Resident>> {
+        import::cuda(self, desc, file)
+    }
     fn api(&self) -> Api {
         Api::Cuda
     }

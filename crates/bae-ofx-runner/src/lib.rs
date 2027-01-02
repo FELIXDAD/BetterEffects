@@ -96,7 +96,12 @@ fn bounds(module: &mut Module, q: &Sample) -> Result<Reply, String> {
     }))
 }
 
-fn render(module: &mut Module, q: &Sample, map: &mut [u8]) -> Result<Reply, String> {
+fn render(
+    module: &mut Module,
+    q: &Sample,
+    map: &mut [u8],
+    mut resident: Option<&mut (dyn gpu::Resident + 'static)>,
+) -> Result<Reply, String> {
     let f = q.frame;
     let layout = FrameLayout::new(&f, &q.others).for_transport(q.context.native_rgba);
     if map.len() < layout.len {
@@ -109,7 +114,7 @@ fn render(module: &mut Module, q: &Sample, map: &mut [u8]) -> Result<Reply, Stri
     let id = q.instance;
     module.prepare(id, &s, &q.values, &q.context.animation, None)?;
     if q.context.native_rgba {
-        let status = gpu::render(module, q, &s, &layout, bytes);
+        let status = gpu::render(module, q, &s, &layout, bytes, resident.as_deref_mut());
         if flag.is_some_and(|f| f.load(Ordering::Relaxed) != 0) {
             return Ok(Reply::Cancelled);
         }
@@ -120,6 +125,9 @@ fn render(module: &mut Module, q: &Sample, map: &mut [u8]) -> Result<Reply, Stri
             return rendered(module, id);
         }
         // CPU fallback normalizes any output to straight RGBA.
+        if let Some(frame) = &resident {
+            frame.read(&mut bytes[..layout.output.start])?;
+        }
         *bytes.last_mut().unwrap() = 0;
     }
     let mut frames = Vec::new();
@@ -160,11 +168,14 @@ fn render(module: &mut Module, q: &Sample, map: &mut [u8]) -> Result<Reply, Stri
     }
     status?;
     frames.last_mut().unwrap().transfer(
-        &mut bytes[layout.output],
+        &mut bytes[layout.output.clone()],
         f.depth,
         Some(module.output_alpha(id)),
         q.context.native_rgba,
     );
+    if let Some(frame) = resident {
+        frame.write(&bytes[..layout.output.end])?;
+    }
     rendered(module, id)
 }
 fn rendered(module: &Module, id: u64) -> Result<Reply, String> {
@@ -181,11 +192,21 @@ pub struct State {
     module: Option<Module>,
     editor: Option<(std::path::PathBuf, u32, Module)>,
     map: Option<Mapping>,
+    resident: Option<(u64, Box<dyn gpu::Resident>)>,
 }
 impl State {
     pub fn serve(&mut self, request: Request) -> Result<Reply, String> {
         let module = self.module.as_mut().ok_or("No OpenFX module loaded");
         match request {
+            Request::DeviceFrame(desc) => {
+                // SAFETY: the editor duplicates one handle for this request.
+                // Consume it even when the device or format is unsupported.
+                let file = unsafe { desc.receive() }.map_err(|e| e.to_string())?;
+                self.resident = None;
+                let frame = gpu::import(module?, desc, file).ok_or("Device import unavailable")?;
+                self.resident = Some((desc.bytes, frame));
+                Ok(Reply::Done)
+            }
             Request::Describe { plugin } => {
                 let bundle = Rc::new(Bundle::open(&plugin)?);
                 Ok(Reply::Described(
@@ -219,13 +240,25 @@ impl State {
                 if let Some(spec) = &q.shm {
                     self.map = Some(spec.open().map_err(|e| e.to_string())?)
                 }
-                render(module?, &q, self.map.as_mut().ok_or("No frame mapping")?)
+                let module = module?;
+                let map = self.map.as_mut().ok_or("No frame mapping")?;
+                let Some((bytes, frame)) = &mut self.resident else {
+                    return render(module, &q, map, None);
+                };
+                if *bytes != map.len() as u64 || !q.context.native_rgba {
+                    return Err("Mismatched device frame".into());
+                }
+                frame.acquire()?;
+                let result = render(module, &q, map, Some(frame.as_mut()));
+                frame.release()?;
+                result
             }
             Request::Forget { instance } => {
                 module?.forget(instance);
                 Ok(Reply::Done)
             }
             Request::Unmap => {
+                self.resident = None;
                 self.map = None;
                 Ok(Reply::Done)
             }
@@ -238,6 +271,7 @@ impl State {
     pub fn exchange(&mut self, q: bae_aex_host::ipc::Request) -> bae_aex_host::ipc::Reply {
         use bae_aex_host::ipc::{Reply as R, Request as Q};
         let short = match q {
+            Q::DeviceFrame(desc) => Request::DeviceFrame(desc),
             Q::Describe { plugin } => Request::Describe { plugin },
             Q::Load { plugin, effect } => Request::Load { plugin, effect },
             Q::Unmap => Request::Unmap,

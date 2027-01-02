@@ -808,6 +808,7 @@ dependencies = [
 name = "bae-gpu"
 version = "0.2.19"
 dependencies = [
+ "ash",
  "bae-app",
  "bae-platform",
  "flate2",

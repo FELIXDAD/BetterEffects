@@ -14,10 +14,27 @@ pub enum Api {
     OpenCl = 4,
 }
 
+/// One import of an editor allocation. Plane handles only live between
+/// acquire and release. CPU copies are reserved for a failed GPU render.
+pub trait Resident {
+    fn acquire(&mut self) -> Result<(), String>;
+    fn plane(&mut self, offset: usize, len: usize) -> Result<*mut c_void, String>;
+    fn release(&mut self) -> Result<(), String>;
+    fn read(&self, bytes: &mut [u8]) -> Result<(), String>;
+    fn write(&self, bytes: &[u8]) -> Result<(), String>;
+}
+
 /// Implemented by the AE helper's existing device. Handles never leave its process.
 pub trait Device: Send + Sync {
     fn api(&self) -> Api;
     fn queue(&self) -> *mut c_void;
+    fn import(
+        &'static self,
+        _desc: bae_ipc::shm::DeviceFrame,
+        _file: std::fs::File,
+    ) -> Option<Box<dyn Resident>> {
+        None
+    }
     fn scoped(&self, action: &mut dyn FnMut() -> Result<(), String>) -> Result<(), String> {
         action()
     }
@@ -91,6 +108,20 @@ pub(crate) fn supported() -> u32 {
     devices().iter().fold(0, |mask, d| mask | d.api() as u32)
 }
 
+pub(crate) fn import(
+    module: &Module,
+    desc: bae_ipc::shm::DeviceFrame,
+    file: std::fs::File,
+) -> Option<Box<dyn Resident>> {
+    if desc.bytes == 0 || desc.bytes > desc.allocation || desc.adapter == [0; 16] {
+        return None;
+    }
+    devices()
+        .iter()
+        .find(|d| d.api() as u32 == module.accelerator())?
+        .import(desc, file)
+}
+
 struct Buffer {
     device: &'static dyn Device,
     handle: *mut c_void,
@@ -124,9 +155,10 @@ pub(crate) fn render(
     s: &Sample,
     layout: &FrameLayout,
     map: &mut [u8],
+    resident: Option<&mut (dyn Resident + 'static)>,
 ) -> Result<bool, String> {
     let mut submitted = false;
-    let result = run(module, q, s, layout, map, &mut submitted);
+    let result = run(module, q, s, layout, map, resident, &mut submitted);
     if !submitted && result.is_err() && module.cpu_supported() {
         // No GPU action ran. A driver may have gone away after discovery
         // or the instance may have requested a non-RGBA clip format.
@@ -141,6 +173,7 @@ fn run(
     s: &Sample,
     layout: &FrameLayout,
     map: &mut [u8],
+    mut resident: Option<&mut (dyn Resident + 'static)>,
     submitted: &mut bool,
 ) -> Result<bool, String> {
     let device = *devices()
@@ -182,16 +215,21 @@ fn run(
         rest = tail;
         position = range.start + len;
         let output = port == u32::MAX;
-        // SAFETY: disjoint, page-aligned mapping retained in this render. The
-        // cancellation byte is after all pixel regions and outside this slice.
-        let handle = unsafe { device.bind(bytes.as_mut_ptr(), len, used, output) }?;
-        buffers.push(Buffer {
-            device,
-            handle,
-            ptr: bytes.as_mut_ptr(),
-            used,
-            output,
-        });
+        let handle = if let Some(frame) = &mut resident {
+            frame.plane(range.start, used)?
+        } else {
+            // SAFETY: disjoint, page-aligned mapping retained in this render. The
+            // cancellation byte is after all pixel regions and outside this slice.
+            let handle = unsafe { device.bind(bytes.as_mut_ptr(), len, used, output) }?;
+            buffers.push(Buffer {
+                device,
+                handle,
+                ptr: bytes.as_mut_ptr(),
+                used,
+                output,
+            });
+            handle
+        };
         planes.push(Plane {
             port,
             x: origin[0],
