@@ -1,0 +1,41 @@
+name: Originals verify
+on: { push: { branches: ['tmp/originals-020-verify'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, BAE_GPU_VALIDATION: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  check:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: 'dd7f999ec9ad32b82176b9161d3a516a26b54de4' }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: '${{ matrix.target }}-build', save-if: false }
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev mesa-vulkan-drivers
+          df -h .
+          echo CARGO_PROFILE_TEST_DEBUG=0 >> "$GITHUB_ENV"
+          echo CARGO_PROFILE_DEV_DEBUG=0 >> "$GITHUB_ENV"
+      - name: Targeted checks
+        run: |
+          cargo fmt --all --check
+          cargo clippy --keep-going --locked -p bae-shell -p bae-model -p bae-package -p bae-prefs -p bae-render -p bae-ui-collab -p bae-ui-motion --all-targets --no-deps -- -D warnings
+      - name: Tests
+        if: '!cancelled()'
+        run: |
+          cargo test --locked -p bae-model -p bae-package -p bae-prefs -p bae-render -p bae-ui-motion -p bae-ui-collab -p bae-shell --lib --no-fail-fast -- mounted:: the_current_network_choice quiet_can_suppress_original_copy_progress agent_checks_every_requested_instant setup::tests shell::network:: solo_originals_check queued_originals_use_the_completed_local_copy --nocapture
+          cargo test --locked -p bae-package --test trim queued_range_only_requires
+      - name: Two processes, loopback hub, recover and compare PNG exports
+        if: '!cancelled()'
+        run: |
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP"
+          df -h .
+          cargo test --locked -p bae-shell --lib -- document::originals_tests::originals_across_processes --ignored --exact --nocapture
