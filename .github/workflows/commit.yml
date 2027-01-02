@@ -1,0 +1,89 @@
+name: Windows commit recovery in release builds
+on:
+  push:
+    branches: ['tmp/sdk-019-commit-native*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 195
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 28
+          persist-credentials: false
+      - name: Pinned tools
+        run: |
+          rustup toolchain install || rustup show
+          python -m pip install -q pywin32 psutil pillow uiautomation
+          python -c "import uiautomation as a, inspect;print(inspect.signature(a.WalkControl))"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Identical release flags and target for both builds
+        run: |
+          set -euo pipefail
+          base=4677ea67e4b62f73ef0ab35aebf1336dde41ddb1
+          git cat-file -e "$base^{commit}"
+          for kind in base trial; do
+            if [[ "$kind" == base ]]; then
+              git restore --source="$base" -- apps crates
+            else
+              git restore --source=HEAD -- apps crates
+              git diff --exit-code HEAD -- apps crates
+            fi
+            mkdir "$kind"
+            cargo xtask size --no-breakdown --json "$kind/size.json" >"$kind/build.log" 2>&1 || { tail -22 "$kind/build.log"; test -f "$kind/size.json"; }
+            cp target/release/{bae,bae-aex-runner}.exe "$kind/"
+            tail -8 "$kind/build.log"
+            wc -c "$kind"/*.exe
+          done
+          python -c "from pathlib import Path;print('Release delta bytes',[(p.name,p.stat().st_size-(Path('base')/p.name).stat().st_size) for p in Path('trial').glob('*.exe')])"
+      - name: Check shared deallocation if the pair still exceeds the size target
+        run: |
+          set -eu
+          before=$(wc -c <base/bae.exe)
+          after=$(wc -c <trial/bae.exe)
+          if (( after - before > 7488 || (after > 55574528 && after > before) )); then
+            sed -i '/^    unsafe fn dealloc/i\    #[inline(never)]' apps/bae/src/shell/win_memory.rs
+            git diff --stat HEAD
+            cargo xtask size --no-breakdown --json smaller.json >smaller.log 2>&1 || { tail -12 smaller.log; test -f smaller.json; }
+            small=$(wc -c <target/release/bae.exe)
+            echo "Shared deallocation size $small delta $((small - before))"
+            if (( small < after )); then
+              echo 'Testing shared deallocation'
+              cp target/release/bae.exe trial/
+            else
+              git restore --source=HEAD -- apps/bae/src/shell/win_memory.rs
+            fi
+          fi
+      - name: Build only the synthetic effect
+        run: |
+          set -eu
+          mkdir fx
+          cd fx
+          printf '[workspace]\n[package]\nname="commit_case"\nversion="0.0.0"\nedition="2024"\n[lib]\npath="effect.rs"\ncrate-type=["cdylib"]\n[dependencies]\nafter-effects-sys="=0.4.0"\nwindows-sys={version="0.61.2",features=["Win32_System_Memory"]}\n' >Cargo.toml
+          cp ../.github/effect.rs .
+          cargo build --quiet
+          mkdir plugins
+          cp target/debug/commit_case.dll plugins/Commit.aex
+      - name: Constrain only the GUI and two synthetic effect processes and restart after the dialog
+        if: ${{ !cancelled() && hashFiles('trial/bae.exe') != '' }}
+        run: python -u .github/green.py stress
+      - name: Time the steady UI loop in alternating order
+        if: ${{ !cancelled() && hashFiles('trial/bae.exe') != '' }}
+        run: python -u .github/green.py bench
+      - name: Check the allocation wrappers
+        if: ${{ !cancelled() }}
+        run: |
+          cargo fmt -p bae-shell -- --check
+          cargo clippy --locked -p bae-shell --all-targets -- -D warnings
