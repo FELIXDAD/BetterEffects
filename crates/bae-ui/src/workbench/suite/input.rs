@@ -64,6 +64,12 @@ impl Profile {
                 && !own.is_some_and(|b| b.values().any(|c| *c == k.chord))
         });
     }
+    pub(super) fn uses_alt(&self, page: &str, key: egui::Key) -> bool {
+        self.bindings.get(page).is_some_and(|b| {
+            b.values()
+                .any(|chord| chord.matches(key, None, egui::Modifiers::ALT))
+        })
+    }
     pub(super) fn destination_label(&self) -> String {
         self.switch_to.display()
     }

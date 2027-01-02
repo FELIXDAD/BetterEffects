@@ -1158,6 +1158,17 @@ impl Drop for WindowView {
     }
 }
 
+fn suite_caption() -> bool {
+    if !bae_platform::is_suite() {
+        return false;
+    }
+    #[cfg(feature = "preview-tour")]
+    if tour::active() && std::env::var_os("BETTER_CAPTION").is_some() {
+        return true;
+    }
+    cfg!(windows) && std::env::var_os("BETTER_NATIVE_FRAME").is_none()
+}
+
 impl Shell {
     fn create_window(&self, event_loop: &ActiveEventLoop) -> anyhow::Result<Arc<Window>> {
         // `bae-ui` draws its own title bar on macOS; the window keeps native
@@ -1178,6 +1189,11 @@ impl Shell {
         let attributes = {
             let (title, _) = menu::native_themes(bae_ui::theme::is_light());
             with_exe_icon(attributes.with_theme(Some(title)))
+        };
+        let attributes = if suite_caption() {
+            attributes.with_decorations(false)
+        } else {
+            attributes
         };
         let window = event_loop
             .create_window(attributes)
@@ -2744,6 +2760,9 @@ impl Shell {
             .map_or(0, |r| r.generation());
         self.menu_craft = self.menu_identity().to_owned();
         let contributed = self.workspace.contributed_menus(&self.app);
+        if suite_caption() {
+            bae_ui::suite::caption::install(&view.egui_ctx, &contributed);
+        }
         let actions = self.workspace.handled_actions(&self.app);
         #[cfg(windows)]
         if let Some(menu) = &mut self.menu {
@@ -4554,6 +4573,12 @@ impl Shell {
         let Some(view) = self.view.as_ref() else {
             return;
         };
+        if let Some((index, pos)) = bae_ui::suite::caption::take_menu(&view.egui_ctx)
+            && let Some(menu) = &self.menu
+        {
+            menu.show_heading(&view.window, index, pos, view.egui_ctx.zoom_factor());
+            return;
+        }
         // A menu whose choice did not come: closed without one.
         if let Some((owner, viewport, _)) = self.native_menu_shown.take() {
             bae_ui::native_menu::deliver(&view.egui_ctx, owner, None);

@@ -44,7 +44,12 @@ pub fn show(ctx: &Context, cx: &mut PanelContext<'_>) {
     if h < 12.0 || screen.width() < 80.0 {
         return;
     }
-    let bar = Rect::from_min_size(screen.min, vec2((screen.width() - 104.).max(0.), h));
+    let caption = bae_ui::suite::caption::height(ctx);
+    let reserved = if caption > 0. { 0. } else { 104. };
+    let bar = Rect::from_min_size(
+        screen.min + vec2(0., caption),
+        vec2((screen.width() - reserved).max(0.), h),
+    );
     egui::Area::new(Id::new("blend.top"))
         .order(egui::Order::Foreground)
         .fixed_pos(bar.min)
