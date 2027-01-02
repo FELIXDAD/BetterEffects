@@ -131,13 +131,14 @@ impl Evaluator {
             // (Each clip says it.)
             frame_blending: true,
             advanced_3d: false,
+            default_camera: None,
             places: Arc::new(places(&paths)),
             layers,
             timings,
             markers: Arc::from([]),
             deps: Deps::default(),
         });
-        let mut out = self.evaluate_compiled(stage, &compiled, (time, time), None);
+        let mut out = self.evaluate_compiled(stage, &compiled, (time, time), None, None);
         let one = s.frame_rate.frame_duration();
         // Those of a transition that needs more than there is of them show the
         // frame at their end again.
@@ -199,6 +200,8 @@ impl Evaluator {
                     params: Arc::new(params.collect()),
                     children: Vec::new(),
                     mask: None,
+                    additional_masks: None,
+                    opacity: 1.0,
                 },
                 progress,
                 step,

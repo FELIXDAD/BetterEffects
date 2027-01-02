@@ -511,7 +511,7 @@ fn occlusion(ctx: &Ctx<'_>, comp: &CompiledComp, c: usize, li: usize, ct: Time) 
     let scene = match cached {
         Some(Err(value)) => return value,
         Some(Ok(scene)) => scene,
-        None => Arc::new(comp.evaluate(ct, ct, c, Some(ctx), None)),
+        None => Arc::new(comp.evaluate(ct, ct, c, Some(ctx), None, None)),
     };
     let value = depth.occlusion(&scene, li).clamp(0., 1.);
     SCOPE.with(|s| {

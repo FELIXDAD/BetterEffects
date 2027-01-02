@@ -1134,6 +1134,7 @@ fn first_tab(node: &Node) -> Option<PanelId> {
 pub(crate) struct Measured {
     pub frames: Vec<(FrameId, Rect)>,
     splitters: Vec<Splitter>,
+    mins: Vec<(FrameId, Vec2)>,
     area: Rect,
 }
 
@@ -1142,10 +1143,11 @@ impl Measured {
         let mut pass = Self {
             frames: Vec::new(),
             splitters: Vec::new(),
+            mins: frame_mins(root, host),
             area,
         };
         let mut out = LayoutOut {
-            mins: &frame_mins(root, host),
+            mins: &pass.mins,
             viewers: &viewer_frames(root, host),
             frames: &mut pass.frames,
             splitters: &mut pass.splitters,
@@ -1875,7 +1877,7 @@ impl Dock {
                     crate::a11y::context(&[tr("Resize Panels"), &format!("{a} / {b}")])
                 })
                 .collect();
-            if self.drag_splitters(ui, tree, &splitters, &names, &mins)
+            if self.drag_splitters(ui, tree, &splitters, &names, &measured.mins)
                 && let Some(root) = self.tree(tree).cloned()
             {
                 frames = Measured::new(&root, rect, gap, host).frames;
@@ -2056,7 +2058,7 @@ impl Dock {
             .labeled(egui::WidgetType::SelectableLabel, tab.info.spoken());
         if resp.drag_started() {
             let title = tab.info.title.clone();
-            self.start_drag(ui, Dragged::Group(frame.id), frame.id, title);
+            self.start_drag(ui, Dragged::Group(frame.id), frame.id, title, None);
         }
         self.panel_menu(&resp, frame, tab.panel_index, host, true);
         self.store_tab_rects(ui, frame.id, Vec::new());
