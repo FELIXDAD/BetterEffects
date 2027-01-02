@@ -105,6 +105,7 @@ pub mod layer_styles;
 pub mod light_background;
 pub mod markers;
 pub mod matte;
+pub mod model_objects;
 pub mod names;
 pub mod orient;
 pub mod paint;
@@ -297,6 +298,7 @@ pub fn register_commands(r: &mut CommandRegistry) {
         r.register(SetAnimated),
         r.register(SetAt),
         r.register(SetMany),
+        r.register(model_objects::EditObjects),
         r.register(ResetMany),
         r.register(Constrain),
         r.register(EaseKeys),

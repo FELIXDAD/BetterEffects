@@ -536,6 +536,7 @@ impl<'a> Reader<'a> {
         let default_material = materials.len() - 1;
         let roots = top_nodes(self.doc);
         let mut motion = Motion::default();
+        let mut objects = super::objects::Tree::default();
         // Where each node of the file is in `motion`.
         let mut place: Vec<Option<usize>> = vec![None; arr(self.doc, "nodes").len()];
         let (mut skinned, mut morphed) = (Vec::new(), Vec::new());
@@ -641,6 +642,12 @@ impl<'a> Reader<'a> {
                     motion.bodies.push(body);
                 }
             }
+            let collections = node
+                .pointer("/extras/rim_collections")
+                .and_then(Json::as_str)
+                .and_then(|v| serde_json::from_str(v).ok())
+                .unwrap_or_default();
+            objects.push(name, above, world, &motion.bodies, collections);
             for c in arr(node, "children").iter().rev().filter_map(Json::as_u64) {
                 stack.push((c as usize, Some(at), world, depth + 1));
             }
@@ -669,6 +676,7 @@ impl<'a> Reader<'a> {
         let mut left_out = LeftOut::default();
         let textures = self.textures(&mut left_out.pictures);
         let mut model = Model::moving(motion, materials, textures, left_out);
+        model.objects = objects;
         model.cameras = cameras;
         model.lights = lights;
         model.top = top_node(self.doc);

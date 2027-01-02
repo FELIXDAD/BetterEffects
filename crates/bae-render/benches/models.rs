@@ -152,6 +152,7 @@ fn main() {
         let mut layer = RenderLayer::new(
             path("/comps/main/layers/model"),
             LayerContent::Model(ModelRef {
+                objects: Default::default(),
                 asset: path("/assets/model"),
                 file: Some(file.as_path().into()),
                 playing,
