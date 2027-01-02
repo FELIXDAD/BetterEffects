@@ -1,0 +1,15 @@
+name: Compare range capture in WKWebView
+on:
+  push:
+    branches: [tmp/panel-drag019-5]
+permissions: { contents: read }
+jobs:
+  compare:
+    runs-on: macos-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: |
+          clang -fobjc-arc -framework Cocoa -framework WebKit tools/ci/range.m -o "$RUNNER_TEMP/range"
+          "$RUNNER_TEMP/range"
