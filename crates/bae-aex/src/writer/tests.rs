@@ -358,6 +358,61 @@ fn measured_writer() -> (PathBuf, MediaEncoders, EncodeSettings) {
     (folder, set, s)
 }
 
+/// AE 26.2.1, the writer's OutputInfoChanged callback for a 64 by 34 movie.
+/// Keep the measured inputs and the order separate from the 4:3 ICC case.
+#[test]
+#[ignore = "uses the isolated B3ow options comparison kit"]
+fn square_pixel_output_matches_each_observed_option_in_order() {
+    let (folder, set, mut settings) = measured_writer();
+    fs::write(folder.join("audio-test-mode"), "timing").unwrap();
+    fs::write(folder.join("measure-setters"), b"").unwrap();
+    settings.start_number = 37;
+    settings.frame_rate = FrameRate::FPS_23_976;
+    settings.frames = Some(3);
+    settings.audio = Some(bae_media::export::AudioEncodeSettings {
+        sample_rate: 48000,
+        channels: 2,
+        codec: "pcm_s16le".into(),
+    });
+    let writer = set.create(&settings).unwrap();
+    let log = fs::read_to_string(folder.join("answers.tsv")).unwrap();
+    let mut calls = log
+        .lines()
+        .filter_map(|row| row.strip_prefix("AEGP IO Out Suite\t"));
+    for (name, value) in [
+        ("HSF", "A_Ratio { num: 1, den: 1 }"),
+        (
+            "InterlaceLabel",
+            "FIEL_Label { signature: 1179206988, version: 1, type_: 0, order: 0, reserved: 0 }",
+        ),
+        ("NativeFPS", "1571293"),
+        ("Depth", "24"),
+        (
+            "AlphaLabel",
+            "AEIO_AlphaLabel { version: 0, flags: 1, red: 0, green: 0, blue: 0, alpha: 1 }",
+        ),
+        ("SoundRate", "48000.0"),
+        ("SoundEncoding", "2"),
+        ("SoundSampleSize", "2"),
+        ("SoundChannels", "2"),
+    ] {
+        let expected =
+            format!("AEGP_SetOutSpec{name}\tOutputInfoChanged\t0\t{value} read=0 {value}");
+        let got = calls.find(|row| {
+            row.starts_with("AEGP_SetOutSpec") && row.contains("\tOutputInfoChanged\t")
+        });
+        assert_eq!(got, Some(expected.as_str()), "{log}");
+    }
+    for expected in [
+        "AEGP_GetOutSpecDuration\tchanged\t0\t0/0",
+        "AEGP_SetOutSpecDuration\tchanged\t0\t1001/24000",
+        "AEGP_GetOutSpecDuration\tafter setter\t0\tA_Time { value: 1001, scale: 24000 }",
+    ] {
+        assert_eq!(calls.next(), Some(expected), "{log}");
+    }
+    drop(writer);
+}
+
 #[test]
 #[ignore = "uses the isolated B3ow comparison kit"]
 fn b3ow_keeps_the_first_frame_and_exact_rate_for_both_movie_specs() {
