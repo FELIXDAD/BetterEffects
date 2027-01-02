@@ -775,10 +775,20 @@ pub fn draw_cpu(ctx: &mut vello_cpu::RenderContext, text: &TextLayout, transform
 /// a render, `scale` pixels per layer pixel (the screen's, so it stays sharp
 /// on Retina and zoomed in), at most 4096 pixels on a side.
 pub fn preview_image(layout: &TextLayout, scale: f64) -> Option<(Rect, vello_cpu::Pixmap)> {
+    preview_image_limited(layout, scale, 4096)
+}
+
+/// The editor's texture atlas may have a lower limit than the compositor.
+pub fn preview_image_limited(
+    layout: &TextLayout,
+    scale: f64,
+    max_side: usize,
+) -> Option<(Rect, vello_cpu::Pixmap)> {
     let ink = layout.bounds(true)?.inflate(1., 1.).expand();
-    let scale = (4096. / ink.width().max(ink.height())).min(scale.max(0.01));
-    let width = (ink.width() * scale).ceil() as u16;
-    let height = (ink.height() * scale).ceil() as u16;
+    let limit = max_side.min(4096) as f64;
+    let scale = (limit / ink.width().max(ink.height())).min(scale.max(0.01));
+    let width = (ink.width() * scale).ceil().min(limit) as u16;
+    let height = (ink.height() * scale).ceil().min(limit) as u16;
     if width == 0 || height == 0 {
         return None;
     }

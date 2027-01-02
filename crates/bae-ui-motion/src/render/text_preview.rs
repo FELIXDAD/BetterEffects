@@ -40,21 +40,22 @@ pub(crate) fn start_worker(init_fonts: impl FnOnce() + Send + 'static) {
                         continue;
                     };
                     let scale = f64::from(preview.scale);
-                    let image = bae_text::render::preview_image(&preview.layout, scale).map(
-                        |(b, image)| {
-                            let size = [usize::from(image.width()), usize::from(image.height())];
-                            let pixels = egui::ColorImage::from_rgba_premultiplied(
-                                size,
-                                image.data_as_u8_slice(),
-                            );
-                            let texture = ctx.load_texture(
-                                "text preview",
-                                pixels,
-                                egui::TextureOptions::LINEAR,
-                            );
-                            (texture, [b.x0, b.y0, b.x1, b.y1])
-                        },
-                    );
+                    let limit = ctx.input(|i| i.max_texture_side);
+                    let image = bae_text::render::preview_image_limited(
+                        &preview.layout,
+                        scale,
+                        limit,
+                    )
+                    .map(|(b, image)| {
+                        let size = [usize::from(image.width()), usize::from(image.height())];
+                        let pixels = egui::ColorImage::from_rgba_premultiplied(
+                            size,
+                            image.data_as_u8_slice(),
+                        );
+                        let texture =
+                            ctx.load_texture("text preview", pixels, egui::TextureOptions::LINEAR);
+                        (texture, [b.x0, b.y0, b.x1, b.y1])
+                    });
                     let _ = preview.image.set(image);
                     ctx.request_repaint();
                 }
