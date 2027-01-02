@@ -112,9 +112,11 @@ $("#sample").onclick = async () => {
         $("p").textContent = "RGB " + rgb;
     } catch (error) { report(error); }
 };
+let dragPointer;
 amount.onpointerdown = event => {
-    if (!effect) return;
-    amount.setPointerCapture(event.pointerId);
+    if (!effect || dragging) return;
+    // Explicit capture on the input prevents WebKit's native thumb from moving.
+    dragPointer = event.pointerId;
     dragging = true;
     bae.drag("begin").catch(error => { dragging = false; report(error); });
 };
@@ -128,11 +130,15 @@ async function finish(commit) {
     dragging = false;
     await edit(() => bae.drag(commit ? "end" : "cancel", commit ? change(1, gain) : undefined));
 }
-amount.onpointerup = () => finish(true).catch(report);
-amount.onpointercancel = () => finish(false).catch(report);
-amount.onkeydown = event => {
+addEventListener("pointerup", event => {
+    if (event.pointerId === dragPointer) finish(true).catch(report);
+});
+addEventListener("pointercancel", event => {
+    if (event.pointerId === dragPointer) finish(false).catch(report);
+});
+addEventListener("keydown", event => {
     if (event.key === "Escape") finish(false).catch(report);
-};
+});
 amount.onchange = () => {
     if (!dragging && !busy) edit(() => bae.run(change(1, gain))).catch(report);
 };
