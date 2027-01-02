@@ -48,6 +48,44 @@ impl Serves for Bae {
     }
 }
 
+#[test]
+fn a_menu_only_plugin_can_enable_a_command_before_the_first_click() {
+    let _one = alone();
+    let folder = tempfile::tempdir().unwrap();
+    let plugin = install::install_entry(folder.path(), "stays", Some("MenusMain"));
+    let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
+    let startup = runner.stay(&plugin, 0).unwrap();
+    assert!(!startup.idle && startup.resident());
+    assert_eq!(startup.commands.len(), 2);
+    assert!(startup.commands.iter().all(|c| !c.enabled));
+    let (ended, _end) = channel();
+    let (commands, changes) = channel();
+    let live = Resident::new(runner, Bae { ended, commands }).unwrap();
+    live.tell(Now {
+        front: true,
+        active_comp: None,
+        stamp: 1,
+        selected: 0,
+        chinese: false,
+        kept: Vec::new(),
+        rests: false,
+    });
+    for checked in [false, true] {
+        let menu = changes.recv_timeout(Duration::from_secs(8)).unwrap();
+        assert_eq!(menu.len(), 2);
+        let at = |name: &str| menu.iter().find(|c| c.name == name).unwrap();
+        assert!(!at("Static").enabled);
+        let choice = at("Updates");
+        assert!(choice.enabled);
+        assert_eq!(choice.checked, checked);
+        if !checked {
+            // Simulate a stale queued click, followed by a valid one.
+            live.choose(at("Static").id);
+            live.choose(choice.id);
+        }
+    }
+}
+
 /// The plug-in, started, and what it writes down.
 struct Trial {
     resident: Resident,
