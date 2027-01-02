@@ -304,6 +304,43 @@ unsafe fn open_movie(data: Basic, path: *const u16, spec: Spec, labeled: bool) -
             } else {
                 event("NoAlphaLabel", "depth=32");
             }
+            // The readback fixture asks during InitInSpecFromFile, as in AE.
+            if labeled && &bytes[4..8] == b"info" {
+                let (mut width, mut height, mut bits, mut fps, mut size) = (0, 0, 0, 0, 0);
+                let mut duration: ae::A_Time = std::mem::zeroed();
+                let mut label: ae::AEIO_AlphaLabel = std::mem::zeroed();
+                set!(AEGP_GetInSpecDimensions, &mut width, &mut height);
+                set!(AEGP_GetInSpecDepth, &mut bits);
+                set!(AEGP_GetInSpecNativeFPS, &mut fps);
+                set!(AEGP_GetInSpecDuration, &mut duration);
+                set!(AEGP_GetInSpecAlphaLabel, &mut label);
+                set!(AEGP_SetInSpecSize, bytes.len() as ae::AEIO_FileSize);
+                set!(AEGP_GetInSpecSize, &mut size);
+                if (width, height, bits, fps) != (65, 33, 32, (RATE << 16) as i32)
+                    || (duration.value, duration.scale) != (3, RATE)
+                    || label.alpha != ae::AEIO_Alpha_STRAIGHT as u8
+                    || size != bytes.len() as u64
+                {
+                    return BAD;
+                }
+                let scale = ae::AEIO_RationalScale {
+                    x: ae::A_Ratio { num: 1, den: 2 },
+                    y: ae::A_Ratio { num: 1, den: 3 },
+                };
+                let mut rect = std::mem::zeroed();
+                set!(
+                    AEGP_InSpecGetRationalDimensions,
+                    &scale,
+                    &mut width,
+                    &mut height,
+                    &mut rect
+                );
+                if (width, height) != (33, 11)
+                    || (rect.left, rect.top, rect.right, rect.bottom) != (0, 0, 33, 11)
+                {
+                    return BAD;
+                }
+            }
             let mut filename = null_mut();
             log::at("AEGP_GetInSpecFilePath");
             let err = io.AEGP_GetInSpecFilePath.unwrap()(spec, &mut filename);
