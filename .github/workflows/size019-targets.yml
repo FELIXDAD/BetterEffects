@@ -1,0 +1,38 @@
+name: Run the three desktop-only queue and layout regressions
+on:
+  push:
+    branches: [tmp/size-019-tabs-mac2]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  PYTHONUTF8: '1'
+  BAE_GPU_VALIDATION: 0
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            cache: aarch64-apple-darwin-build
+            py: python3
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 139
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 12 }
+      - run: |
+          git switch --detach HEAD~1
+          rustup show
+          printf '[profile.dev.package."*"]\nopt-level=0\n[profile.dev.package.bae-track]\nopt-level=0\n' > "$RUNNER_TEMP/fast.toml"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: '${{ matrix.cache }}', save-if: false }
+      - name: Verify the three layout cases and the saved project
+        run: |
+          set -euo pipefail
+          cargo --config "$RUNNER_TEMP/fast.toml" test --locked -p bae-shell --lib -- acceptance::layout::feedback019_only_render_items_scroll_below_current_render acceptance::layout::narrow_windows_scroll_instead_of_clipping acceptance::layout::render_queue_content_is_inset_from_the_panel_edges view_state::tests::saved_comps_and_times_come_back --exact --test-threads=1 2>&1 | tee "$RUNNER_TEMP/desktop.log"
+          grep -F 'test result: ok. 4 passed;' "$RUNNER_TEMP/desktop.log"
