@@ -195,7 +195,7 @@ impl Navigator {
             return;
         }
         ui.ctx().request_repaint();
-        let t = spring(seconds / if reduce { 0.1 } else { 0.31 });
+        let t = spring(seconds / duration);
         for (panel, shapes) in &a.leaving {
             let Some(rect) = a.from.get(panel).copied() else {
                 continue;
@@ -218,7 +218,10 @@ impl Navigator {
             };
             let tr = motion(rect, dest, t, main);
             let clip_bounds = if main {
-                tr.mul_rect(rect).intersect(area)
+                // The outgoing picture shares the incoming viewer's moving
+                // viewport. Keep it off the timeline as the canvas shrinks.
+                let slot = rect.lerp_towards(&focus.unwrap_or(rect), t);
+                tr.mul_rect(rect).intersect(slot).intersect(area)
             } else {
                 rect.intersect(area)
             };

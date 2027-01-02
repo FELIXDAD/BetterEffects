@@ -237,7 +237,12 @@ fn nodes_ui(
     );
     let mut bar = skin::child(ui, row, "nodes.actions");
     bar.horizontal(|ui| {
-        if ui.button(format!("+ {}", tr("Add node"))).clicked() || insert {
+        if ui
+            .button(format!("+ {}", tr("Add node")))
+            .on_hover_text(input.hint(ui.ctx(), "node.after", tr("Add node")))
+            .clicked()
+            || insert
+        {
             let index = chosen
                 .and_then(|selected| nodes.iter().position(|p| p == selected))
                 .map_or(nodes.len(), |i| i + 1);
@@ -251,8 +256,10 @@ fn nodes_ui(
             && let Some(index) = nodes.iter().position(|p| p == node)
         {
             let on = enabled(cx.stage, node);
+            let label = tr(if on { "Bypass" } else { "Enable node" });
             if ui
-                .button(tr(if on { "Bypass" } else { "Enable node" }))
+                .button(label)
+                .on_hover_text(input.hint(ui.ctx(), "node.toggle", label))
                 .clicked()
                 || toggle
             {

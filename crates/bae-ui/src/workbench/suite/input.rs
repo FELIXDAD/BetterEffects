@@ -58,13 +58,20 @@ pub(super) fn destination(ctx: &Context) -> Option<usize> {
 }
 impl Profile {
     pub(in crate::workbench) fn filter(&self, page: &str, base: &str, keys: &mut Keymap) {
-        if base != self.base {
-            return;
-        }
-        if let Some(own) = self.bindings.get(page) {
-            keys.bindings
-                .retain(|k| !own.values().any(|c| *c == k.chord));
-        }
+        let own = self.bindings.get(page).filter(|_| base == self.base);
+        keys.bindings.retain(|k| {
+            !PROFILES.iter().any(|p| p.switch_to == k.chord)
+                && !own.is_some_and(|b| b.values().any(|c| *c == k.chord))
+        });
+    }
+    pub(super) fn destination_label(&self) -> String {
+        self.switch_to.display()
+    }
+    pub fn hint(&self, ctx: &Context, action: &str, title: &str) -> String {
+        super::workspace(ctx)
+            .and_then(|page| self.bindings.get(&page))
+            .and_then(|b| b.get(action))
+            .map_or_else(|| title.to_owned(), |c| format!("{title}  {}", c.display()))
     }
     pub fn pressed(&self, ctx: &Context, action: &str) -> bool {
         if crate::panel::modal_open(ctx) || ctx.text_edit_focused() || egui::Popup::is_any_open(ctx)

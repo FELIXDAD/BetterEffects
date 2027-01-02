@@ -347,7 +347,9 @@ impl Workbench {
                     let size = vec2(cell - 1., 63.);
                     let target = Rect::from_min_size(bounds.min + start, size);
                     let r = Rect::from_min_size(origin + start * k, size * k);
-                    let res = ui.interact(target, id.with(i), Sense::click());
+                    let res = ui
+                        .interact(target, id.with(i), Sense::click())
+                        .on_hover_text(super::input::profile(i).destination_label());
                     if res.hovered() && ui.input(|i| i.pointer.delta().length_sq() > 0.) {
                         menu.cursor = i;
                         menu.keyboard = false;

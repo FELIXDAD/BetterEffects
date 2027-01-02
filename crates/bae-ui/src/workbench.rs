@@ -745,14 +745,16 @@ impl Workbench {
 
     fn rebuild_keymap(&mut self) {
         let id = self.keymap_id();
-        let mut base = self.extended_keymap_logged(&id);
-        if self.suite.is_some() {
-            suite::input::profile(self.suite_index()).filter(&self.active, &id, &mut base);
-        }
+        let base = self.extended_keymap_logged(&id);
         self.keymap = match self.state.keymaps.get(&id) {
             Some(overrides) => base.with_overrides(overrides),
             None => base,
         };
+        // The native menu reads this same map, including the user's overrides.
+        // Leave suite navigation and page actions to their own input handlers.
+        if self.suite.is_some() {
+            suite::input::profile(self.suite_index()).filter(&self.active, &id, &mut self.keymap);
+        }
     }
 
     /// Keymap `id` with the modules' extensions, without the user's changes.
