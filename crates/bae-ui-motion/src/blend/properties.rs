@@ -2,7 +2,7 @@
 
 use super::{scene, text, theme, widgets};
 use crate::common;
-use bae_model::{PrimPath, Time, Value};
+use bae_model::{PrimPath, Stage, Time, Value};
 use bae_motion::query;
 use bae_ui::{Panel, PanelContext, PanelKind};
 use egui::{Align2, Color32, Rect, Sense, Stroke, Ui, pos2, vec2};
@@ -130,21 +130,7 @@ impl Panel for Properties {
             return;
         };
         let name = scene::object_label(&query::display_name_of(cx.stage, &layer));
-        let at = col.cursor().min + vec2(4., 4.);
-        let has_icon = bae_ui::file_icon::paint(
-            col.painter(),
-            cx.stage,
-            &layer,
-            egui::Rect::from_min_size(at, vec2(16., 16.)),
-        );
-        widgets::text_at(
-            &col,
-            col.cursor().min + vec2(if has_icon { 24. } else { 4. }, 8.0),
-            Align2::LEFT_TOP,
-            &name,
-            theme::TEXT,
-        );
-        col.add_space(18.0);
+        object_heading(&mut col, cx.stage, &layer, &name);
         let kind = query::layer_kind(cx.stage, &layer);
         let active_comp = session.lock().active_comp.clone();
         if let Some(chosen) = super::objects::Selection::get(ui.ctx())
@@ -554,6 +540,54 @@ fn read_vec3(
     }
 }
 
+/// One line of the property font at the current interface zoom.
+/// The extra fraction keeps the next fill off the glyphs at every scale.
+fn glyph_span(ui: &Ui, sample: &str) -> f32 {
+    let font = egui::FontId::proportional(theme::FONT);
+    let row = ui.painter().fonts_mut(|fonts| fonts.row_height(&font));
+    let galley = ui
+        .painter()
+        .layout_no_wrap(sample.to_owned(), font, theme::TEXT);
+    let logical = row.max(galley.size().y);
+    let above = (galley.rect.min.y - galley.mesh_bounds.min.y).max(0.0);
+    let below = (galley.mesh_bounds.max.y - galley.rect.max.y).max(0.0);
+    let h = logical + above + below;
+    h + h * 0.12
+}
+
+fn heading(ui: &mut Ui, label: &str, color: Color32, left: f32) {
+    let h = glyph_span(ui, label);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
+    widgets::text_at(
+        ui,
+        pos2(rect.left() + left, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        color,
+    );
+}
+
+fn object_heading(ui: &mut Ui, stage: &Stage, layer: &PrimPath, name: &str) {
+    let icon = 16.0;
+    let h = glyph_span(ui, name).max(icon);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
+    let at = pos2(rect.left() + 4.0, rect.center().y - icon * 0.5);
+    let has_icon = bae_ui::file_icon::paint(
+        ui.painter(),
+        stage,
+        layer,
+        Rect::from_min_size(at, vec2(icon, icon)),
+    );
+    let x = if has_icon { 4.0 + icon + 4.0 } else { 4.0 };
+    widgets::text_at(
+        ui,
+        pos2(rect.left() + x, rect.center().y),
+        Align2::LEFT_CENTER,
+        name,
+        theme::TEXT,
+    );
+}
+
 fn vec3_row(
     ui: &mut Ui,
     label: &str,
@@ -562,15 +596,7 @@ fn vec3_row(
     decimals: usize,
     unit: &str,
 ) -> Option<bool> {
-    ui.add_space(4.0);
-    widgets::text_at(
-        ui,
-        ui.cursor().min + vec2(4.0, 2.0),
-        Align2::LEFT_TOP,
-        label,
-        theme::TEXT_DIM,
-    );
-    ui.add_space(14.0);
+    heading(ui, label, theme::TEXT_DIM, 4.0);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 3.0;
         let width = ((ui.available_width() - 6.0) / 3.0).max(36.0);
