@@ -95,6 +95,8 @@ panel ps.tools "Tools" "工具" cell=28
     tool rotate_view "Rotate View Tool" "旋转视图工具" key=R icon=rotate_view
   slot
     tool zoom "Zoom Tool" "缩放工具" key=Z icon=Zoom runs=photo.actual_pixels
+  slot
+    tool edit_toolbar "Edit Toolbar..." "编辑工具栏..." icon=Menu
   line
   # Above the two colors, small: the default colors, and switching them.
   own colors "Foreground and Background" "前景色和背景色" high=54

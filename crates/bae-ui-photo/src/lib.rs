@@ -16,6 +16,7 @@ mod names;
 mod open;
 pub use open::{open as open_document, prepare_drop};
 mod painting;
+mod palette;
 mod pictures;
 pub use pictures::footage;
 mod properties;
@@ -86,6 +87,13 @@ impl AppModule for PhotoUiModule {
             }
         }
         let suite = app.resource::<bae_ui::suite::Suite>().is_some();
+        if suite {
+            let rail = PanelKind::new("History", |_| Box::new(palette::Rail));
+            app.register("ps.rail", rail.hidden_from_window_menu())
+                .expect("photo rail");
+            app.register_arc::<dyn bae_ui::Toolbar>(KEYMAP, Arc::new(tools::OptionStrip))
+                .expect("photo options");
+        }
         if let Err(error) = app.register(WORKSPACE, workspace(suite)) {
             debug_assert!(false, "workspace: {error}");
         }
@@ -190,7 +198,7 @@ impl ActionHandler for Views {
 /// column, at the right colors, properties and layers one below the other.
 fn workspace(suite: bool) -> WorkspacePreset {
     let (tools, dock, options, [colors, props, layers]) = if suite {
-        (41.33, 323.33, 37.33, [165.33, 367.33, 783.33])
+        (36., 323., 36., [304., 302., 328.])
     } else {
         (76.0, 290.0, 36.0, [260.0, 250.0, 480.0])
     };
@@ -212,15 +220,23 @@ fn workspace(suite: bool) -> WorkspacePreset {
             },
         ),
     ]);
-    let middle = Node::row(vec![
+    let mut columns = vec![
         (tools, Node::tabs(&[tools::TOOLS])),
-        (1390.0, Node::tabs(&[CANVAS])),
-        (dock, right),
-    ]);
-    let all = Node::column(vec![
-        (options, Node::tabs(&[tools::OPTIONS])),
-        (960.0, middle),
-    ]);
+        (if suite { 1321. } else { 1390. }, Node::tabs(&[CANVAS])),
+    ];
+    if suite {
+        columns.push((36., Node::tabs(&["ps.rail"])));
+    }
+    columns.push((dock, right));
+    let middle = Node::row(columns);
+    let all = if suite {
+        middle
+    } else {
+        Node::column(vec![
+            (options, Node::tabs(&[tools::OPTIONS])),
+            (960., middle),
+        ])
+    };
     WorkspacePreset::new(TITLE, KEYMAP, all)
         .order(0)
         .craft(WORKSPACE)

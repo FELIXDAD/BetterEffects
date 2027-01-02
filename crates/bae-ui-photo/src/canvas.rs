@@ -259,7 +259,11 @@ impl Canvas {
                         Err(why) => cx.notice(why),
                         Ok(()) => {
                             let last = self.last.take().filter(|(p, _)| *p == info.path);
-                            if let (Some((_, at)), true) = (last, modifiers.shift) {
+                            if let (Some((_, at)), true) = (last, modifiers.shift)
+                                && (!bae_ui::suite::enabled(ui.ctx())
+                                    || bae_ui::suite::input::profile(3)
+                                        .gesture("brush_line", "shift_primary"))
+                            {
                                 points.push(pen(at));
                             }
                             points.push(pen(on(screen, pos)));
@@ -363,7 +367,13 @@ impl Canvas {
     fn pick(&self, ui: &Ui, response: &egui::Response, blocks: &Blocks, screen: Screen) {
         let alone = |m: egui::Modifiers| m.alt && !m.ctrl;
         let (alt, down) = ui.input(|i| (alone(i.modifiers), i.pointer.primary_down()));
-        if !alt || !down || self.painting.is_down() || self.sizes.is_some() {
+        if !alt
+            || !down
+            || self.painting.is_down()
+            || self.sizes.is_some()
+            || (bae_ui::suite::enabled(ui.ctx())
+                && !bae_ui::suite::input::profile(3).gesture("brush_sample", "alt_primary"))
+        {
             return;
         }
         let Some(pos) = response.interact_pointer_pos() else {
@@ -379,9 +389,14 @@ impl Canvas {
     /// right the brush is larger, down it is harder (PS-BRUSHTOOL-017 to 020).
     fn resize(&mut self, ui: &Ui, response: &egui::Response, tool: &'static str) {
         let (m, pointer) = ui.input(|i| (i.modifiers, i.pointer.clone()));
+        let suite = bae_ui::suite::enabled(ui.ctx());
+        let profile = bae_ui::suite::input::profile(3);
         let button = match m.mac_cmd || cfg!(target_os = "macos") {
             true => m.ctrl && pointer.primary_down(),
-            false => pointer.secondary_down(),
+            false => {
+                pointer.secondary_down()
+                    && (!suite || profile.gesture("brush_resize", "alt_secondary"))
+            }
         };
         if !m.alt || !button {
             self.sizes = None;
@@ -394,9 +409,17 @@ impl Canvas {
             let by = pointer.delta();
             let mut state = self.state.lock();
             let mut set = state.set_of(tool);
-            let size = set.brush.size + f64::from(by.x) * 2.0;
+            let delta = |name, default| {
+                if suite {
+                    profile.measured(name).unwrap_or(default)
+                } else {
+                    default
+                }
+            };
+            let size = set.brush.size + f64::from(by.x) * delta("brush_size_per_point", 2.0);
             set.brush.size = size.clamp(1.0, bae_photo::brush::MAX_SIZE);
-            let hardness = set.brush.hardness + f64::from(by.y) * 0.25;
+            let hardness =
+                set.brush.hardness + f64::from(by.y) * delta("brush_hardness_per_point", 0.25);
             set.brush.hardness = hardness.clamp(0.0, 100.0);
             state.sets.insert(tool, set);
         }

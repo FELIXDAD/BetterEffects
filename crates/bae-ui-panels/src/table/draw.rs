@@ -58,7 +58,8 @@ pub fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, window: &Window, side: &mut 
                 area.show(ui, |ui| {
                     let pad = if bae_ui::suite::enabled(ui.ctx()) {
                         match window.id {
-                            "ai.tools" | "ps.tools" => 3,
+                            "ai.tools" => 3,
+                            "ps.tools" => 1,
                             "edit_tools" => 7,
                             _ => metrics::PANEL_PADDING as i8,
                         }

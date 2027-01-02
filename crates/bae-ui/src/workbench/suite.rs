@@ -3,6 +3,7 @@ mod animation;
 pub mod caption;
 pub mod input;
 pub mod leonardo;
+pub(crate) mod photo;
 mod switcher;
 pub(crate) use switcher::icon as face_icon;
 mod toolbar;
@@ -545,6 +546,26 @@ impl Workbench {
         );
         let index = self.suite_index();
         let depth = self.suite.as_ref().unwrap().trail.len();
+        if index == 3 && depth == 0 {
+            ui.painter().rect_filled(rect, 0., photo::PANEL);
+            let home = Rect::from_center_size(rect.left_center() + vec2(23., 0.), vec2(28., 28.));
+            icons::paint(ui.painter(), home.shrink(5.), Icon::Home, color::ICON);
+            if ui
+                .interact(home, ui.id().with("ps.home"), egui::Sense::click())
+                .on_hover_text(tr("Open Project"))
+                .clicked()
+            {
+                self.requests
+                    .invocations
+                    .push(Invocation::new(ids::OPEN_PROJECT));
+            }
+            let mut center = rect.with_min_x(home.right() + 4.);
+            center.max.x -= if switch_in_caption { 8. } else { 42. };
+            if center.width() > 200. {
+                center.max.x = self.application_tools(ui, center, index);
+            }
+            return center;
+        }
         let mut back = None;
         if bar.add_enabled(depth > 0, egui::Button::new("←")).clicked() {
             back = Some(depth - 1);

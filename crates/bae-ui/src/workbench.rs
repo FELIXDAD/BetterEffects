@@ -899,12 +899,18 @@ impl Workbench {
         // AE 26: the toolbar right under the title bar's line, 40 pt, then a
         // 2 pt black gap above the panels.
         let blender_face = self.active == "blender";
-        let toolbar_h = if blender_face {
+        let photo_face = self.suite.is_some() && self.active == "photo";
+        if photo_face {
+            suite::photo::prepare(ui.ctx(), &mut self.dock.layout.root);
+        }
+        let toolbar_h = if photo_face {
+            36.
+        } else if blender_face {
             (32.0 - titlebar::height()).max(0.)
         } else {
             metrics::TOOLBAR_H
         };
-        let toolbar_gap = if blender_face {
+        let toolbar_gap = if blender_face || photo_face {
             0.0
         } else {
             metrics::TOOLBAR_GAP
@@ -1169,9 +1175,10 @@ impl Workbench {
             self.toolbars_loaded.push(keymap_id.to_owned());
         }
         // AE 26: a grip at the far left, the first tool centered 24 pt in.
+        let photo = keymap_id == "ps" && self.suite.is_some();
         let grip_x = toolbar.left() + 6.0;
         let mut y = toolbar.top() + 12.0;
-        while y < toolbar.bottom() - 12.0 {
+        while !photo && y < toolbar.bottom() - 12.0 {
             ui.painter().rect_filled(
                 Rect::from_min_size(pos2(grip_x, y), vec2(1.0, 1.0)),
                 0.0,
@@ -1179,10 +1186,14 @@ impl Workbench {
             );
             y += 2.0;
         }
-        let area = Rect::from_min_max(
-            toolbar.min + vec2(12.0, 4.0),
-            pos2(right - 8.0, toolbar.bottom() - 4.0),
-        );
+        let area = if photo {
+            toolbar.with_max_x(right)
+        } else {
+            Rect::from_min_max(
+                toolbar.min + vec2(12.0, 4.0),
+                pos2(right - 8.0, toolbar.bottom() - 4.0),
+            )
+        };
         let mut row = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(area)
@@ -1908,7 +1919,14 @@ impl PanelHost for Host<'_, '_> {
             // Keep the side docks in logical points while the document grows.
             match panel.kind() {
                 "canvas" | "ps.canvas" => tab.viewer = true,
-                "ai.tools" | "ps.tools" => {
+                "ps.rail" | "ps.tools" => {
+                    tab.bare = true;
+                    tab.min_size.x = 36.;
+                }
+                id if id.starts_with("ps.") && id != "ps.options" => {
+                    tab.min_size.x = tab.min_size.x.min(70.);
+                }
+                "ai.tools" => {
                     tab.bare = true;
                     tab.min_size.x = 41.;
                 }
