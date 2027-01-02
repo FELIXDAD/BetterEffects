@@ -521,6 +521,16 @@ fn describe(desc: &CMFormatDescription, video: &mut VideoInfo) {
     }
 }
 
+pub(crate) fn software_frame(path: &Path, request: &FrameRequest) -> Result<CpuFrame, MediaError> {
+    let mut source = AvSource::open(path)?;
+    // A regular AVAssetReader may pick hardware again. Only use the buffer
+    // retained by our software-only VideoToolbox session for this frame.
+    source
+        .direct_seek(request.index, true)?
+        .ok_or(MediaError::Canceled)?;
+    source.decode_cpu(request)
+}
+
 impl AvSource {
     fn open_checked(path: &Path) -> Result<Self, MediaError> {
         let mut source = AvSource::open(path)?;
@@ -977,7 +987,11 @@ impl AvSource {
     /// Frame `index` decoded without a reader, or `None` when this movie (or
     /// this frame) needs one. A running reader is cancelled: it sits
     /// elsewhere, and playing on from here starts an open-ended one.
-    fn direct_seek(&mut self, index: i64) -> Result<Option<CFRetained<CVPixelBuffer>>, MediaError> {
+    fn direct_seek(
+        &mut self,
+        index: i64,
+        software: bool,
+    ) -> Result<Option<CFRetained<CVPixelBuffer>>, MediaError> {
         if matches!(self.direct, Direct::Untried) {
             let video = self.info.video.as_ref().expect("movies have a picture");
             let settings = self.output_settings();
@@ -987,6 +1001,7 @@ impl AvSource {
                 &self.info.path,
                 video,
                 &settings,
+                software,
             ) {
                 Ok(decoder) => Direct::Ready(Box::new(decoder)),
                 Err(reason) => {
@@ -1117,7 +1132,7 @@ impl AvSource {
                         return Ok(buffer);
                     }
                     self.seek_to(index, false)?;
-                } else if let Some(buffer) = self.direct_seek(index)? {
+                } else if let Some(buffer) = self.direct_seek(index, false)? {
                     return Ok(buffer);
                 } else {
                     self.seek_to(index, true)?;
@@ -1189,7 +1204,7 @@ impl AvSource {
             "{}: the reader skipped frame {index}",
             self.info.path.display()
         );
-        if let Some(buffer) = self.direct_seek(index)? {
+        if let Some(buffer) = self.direct_seek(index, false)? {
             return Ok(buffer);
         }
         let second = (self.rate.as_f64().ceil() as i64).max(1);

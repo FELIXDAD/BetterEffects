@@ -1950,6 +1950,53 @@ impl MediaLibrary {
         alone(source.as_mut())
     }
 
+    /// This source has no other users. A canceled delivery here cannot
+    /// have been a scrub or a playhead interrupting another one.
+    #[cold]
+    fn last_frame(
+        &self,
+        source: &mut dyn MediaSource,
+        path: &Path,
+        options: &OpenOptions,
+        request: &FrameRequest,
+        time: Time,
+        gpu: &MediaGpu,
+    ) -> Result<GpuFrame, MediaError> {
+        let index = clamp_index(source.info(), frame_at(source.info(), time));
+        let request = FrameRequest { index, ..*request };
+        let file = self.file(path, options)?;
+        let key = FrameKey::new(file.id, &request);
+        let movie = file.info.kind == MediaKind::Movie;
+        let result = whole(|| source.decode_gpu(&request, gpu));
+        let frame = match result {
+            Err(MediaError::Canceled) => {
+                let attempts = self.cache.rejected(key);
+                if attempts < 5 {
+                    return Err(MediaError::Canceled);
+                }
+                if movie
+                    && attempts == 5
+                    && let Ok(picture) = software_frame(source, path, &request)
+                    && let Ok(frame) = whole(|| gpu.upload(&picture, &request))
+                {
+                    frame
+                } else {
+                    let why = if movie {
+                        "Five frame requests failed. Software decoding could not recover the frame."
+                    } else {
+                        "The GPU could not load this image after five attempts."
+                    };
+                    let error = MediaError::Reader(why.into());
+                    self.failed(path, options, &error);
+                    return Err(error);
+                }
+            }
+            other => other?,
+        };
+        self.cache.insert(key, frame.clone(), movie);
+        Ok(frame)
+    }
+
     /// The GPU frame shown at footage time `time` (see [`Self::frame_index`]),
     /// from the cache or decoded. `request.index` is ignored.
     pub fn frame_at(
@@ -1964,7 +2011,7 @@ impl MediaLibrary {
             path,
             options,
             || self.shared_frame_at(path, options, request, time, gpu),
-            |source| shown_at(source, request, time, gpu),
+            |source| self.last_frame(source, path, options, request, time, gpu),
         )
     }
 
@@ -2222,12 +2269,7 @@ impl MediaLibrary {
         time: Time,
         gpu: &Arc<MediaGpu>,
     ) -> Result<GpuFrame, MediaError> {
-        self.whoever_interrupts(
-            path,
-            options,
-            || self.shared_frame_at_ahead(path, options, request, time, false, gpu),
-            |source| shown_at(source, request, time, gpu),
-        )
+        self.preview_frame(path, options, request, time, false, gpu)
     }
 
     /// [`Self::frame_at_ahead`] of a frame that plays, which one frame alone
@@ -2240,11 +2282,23 @@ impl MediaLibrary {
         time: Time,
         gpu: &Arc<MediaGpu>,
     ) -> Result<GpuFrame, MediaError> {
+        self.preview_frame(path, options, request, time, true, gpu)
+    }
+
+    fn preview_frame(
+        &self,
+        path: &Path,
+        options: &OpenOptions,
+        request: &FrameRequest,
+        time: Time,
+        plays: bool,
+        gpu: &Arc<MediaGpu>,
+    ) -> Result<GpuFrame, MediaError> {
         self.whoever_interrupts(
             path,
             options,
-            || self.shared_frame_at_ahead(path, options, request, time, true, gpu),
-            |source| shown_at(source, request, time, gpu),
+            || self.shared_frame_at_ahead(path, options, request, time, plays, gpu),
+            |source| self.last_frame(source, path, options, request, time, gpu),
         )
     }
 
@@ -2709,15 +2763,22 @@ fn same_sequence(key: &SourceKey, path: &Path) -> bool {
     }
 }
 
-/// The frame `source` shows at `time`.
-fn shown_at(
+/// CPU readback from a hardware decoder would still use the same broken
+/// reference pictures. Only this last attempt gets a software decoder.
+#[cold]
+fn software_frame(
     source: &mut dyn MediaSource,
+    path: &Path,
     request: &FrameRequest,
-    time: Time,
-    gpu: &MediaGpu,
-) -> Result<GpuFrame, MediaError> {
-    let index = clamp_index(source.info(), frame_at(source.info(), time));
-    whole(|| source.decode_gpu(&FrameRequest { index, ..*request }, gpu))
+) -> Result<CpuFrame, MediaError> {
+    match source.info().format.as_str() {
+        #[cfg(windows)]
+        "mediafoundation" => crate::media_foundation::software_frame(path, request),
+        #[cfg(target_os = "macos")]
+        "avfoundation" => crate::apple::software_frame(path, request),
+        "ffmpeg" => crate::component::movie(path, false)?.decode_cpu(request),
+        _ => source.decode_cpu(request),
+    }
 }
 
 fn clamp_index(info: &MediaInfo, index: i64) -> i64 {
@@ -3627,6 +3688,27 @@ mod tests {
             let state = library.queue.state.lock();
             assert!(state.failures.is_empty(), "{ext}: {:?}", state.failures);
         }
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn the_last_attempt_reads_the_requested_video_frame_in_software() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/h264-192x128.mp4");
+        let read = |index| {
+            let req = FrameRequest::new(index);
+            #[cfg(windows)]
+            let frame = crate::media_foundation::software_frame(&path, &req);
+            #[cfg(target_os = "macos")]
+            let frame = crate::apple::software_frame(&path, &req);
+            let frame = frame.unwrap();
+            assert_eq!((frame.width, frame.height), (192, 128));
+            let [r, g, b, _] = frame.pixel_f32(110, 60);
+            assert!(r > 0.85 && g < 0.15 && b < 0.15);
+            let top = (24 + index * 41 % 208) as f32;
+            assert!((frame.pixel_f32(0, 0)[0] * 255.0 - top).abs() < 6.0);
+        };
+        read(21);
+        read(4);
     }
 
     /// A decoder that is interrupted, whoever by, is asked again; one that

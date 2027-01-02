@@ -124,6 +124,10 @@ impl MediaFormat for MediaFoundationFormat {
     }
 }
 
+pub(crate) fn software_frame(path: &Path, request: &FrameRequest) -> Result<CpuFrame, MediaError> {
+    Source::open_with_hardware(path, false)?.decode_cpu(request)
+}
+
 struct Source {
     reader: IMFSourceReader,
     info: MediaInfo,
