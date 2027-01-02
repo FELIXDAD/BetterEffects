@@ -793,11 +793,24 @@ impl TimelinePanel {
         let keys = ui.input(|i| i.modifiers);
         let own = *session.habits.held;
         let tool = session.tool;
+        let leo = bae_ui::suite::leonardo::active(ui.ctx());
+        let profile = bae_ui::suite::input::profile(4);
+        let mut edges = *session.habits.ends;
+        if leo {
+            let at = |name, default: f32| profile.measured(name).map_or(default, |v| v as f32);
+            edges.left = at("trim_left", edges.left);
+            edges.right = at("trim_right", edges.right);
+            edges.both = (
+                at("trim_roll_start", edges.both.0),
+                at("trim_roll_end", edges.both.1),
+            );
+        }
         let taking = ends::Taking {
             x: at.x,
             tool,
             other: own.other_trim.on(keys),
-            ends: &session.habits.ends,
+            center_roll: leo && profile.gesture("trim_both", "roll"),
+            ends: &edges,
         };
         let row = rows.at(at.y).filter(|_| tool == Tool::Selection);
         // (What is locked is not taken hold of: PR-TIMELINE-132.)
@@ -904,6 +917,13 @@ impl TimelinePanel {
             (_, Tool::Zoom) if own.zoom.on(keys) => CursorIcon::ZoomOut,
             (_, Tool::Zoom) => CursorIcon::ZoomIn,
             (_, Tool::Razor) if cut.is_some() => CursorIcon::Crosshair,
+            (Some(h), _) if leo && h.points.is_some() => {
+                match h.points.as_ref().map(|p| p.ends.as_slice()) {
+                    Some([(_, bae_edit::Edge::In)]) => CursorIcon::ResizeEast,
+                    Some([(_, bae_edit::Edge::Out)]) => CursorIcon::ResizeWest,
+                    _ => CursorIcon::ResizeHorizontal,
+                }
+            }
             (Some(h), _) if h.points.is_some() => CursorIcon::ResizeHorizontal,
             _ => CursorIcon::Default,
         });

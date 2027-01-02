@@ -4,6 +4,61 @@ use bae_model::effect::grade as graph;
 
 pub(super) struct Mix(pub Arc<Registry<EffectDef>>);
 
+pub(super) struct Layout;
+
+#[derive(Deserialize, JsonSchema)]
+pub(super) struct LayoutParams {
+    clip: PrimPath,
+    node: PrimPath,
+    /// Offset in logical points. Omitting it reconnects the program output.
+    #[serde(default)]
+    offset: Option<[f64; 2]>,
+}
+
+impl bae_model::Command for Layout {
+    type Params = LayoutParams;
+    type Output = ();
+    const ID: &'static str = "grade.layout";
+    const TITLE: &'static str = "Move or connect a grade node";
+    const DESCRIPTION: &'static str =
+        "Move a node in the graph or replace the connection to the clip output.";
+    fn run(&self, tx: &mut Transaction<'_>, p: LayoutParams) -> Result<(), CommandError> {
+        if !is_clip(tx.stage(), &p.clip)? {
+            return Err(fail("Expected a sequence clip"));
+        }
+        ensure_unlocked(tx.stage(), [&p.clip])?;
+        let root = child(&p.clip, "grade")?;
+        let is_mixer =
+            p.node.parent().as_ref() == Some(&root) && graph::mode(tx.stage(), &p.node).is_some();
+        let main = if is_mixer {
+            child(&child(&p.clip, "effects")?, p.node.name())?
+        } else {
+            graph::anchor(&p.clip, &p.node).ok_or_else(|| fail("Not a node of this clip"))?
+        };
+        if !is_mixer && !graph::nodes(tx.stage(), &p.clip).contains(&p.node) {
+            return Err(fail("Missing node"));
+        }
+        if let Some(offset) = p.offset {
+            if !offset.iter().all(|v| v.is_finite() && v.abs() <= 1.0e6) {
+                return Err(fail("Invalid position"));
+            }
+            return set(tx, &p.node, "grade:offset", Value::Vec2(offset));
+        }
+        if !graph::is_grade(tx.stage(), &main) {
+            return Err(fail("Expected a color node"));
+        }
+        folder(tx, &root)?;
+        let name = if is_mixer {
+            format!("{}/", main.name())
+        } else if main != p.node {
+            format!("{}/{}", main.name(), p.node.name())
+        } else {
+            main.name().to_owned()
+        };
+        set(tx, &root, "grade:output", Value::String(name))
+    }
+}
+
 #[derive(Deserialize, JsonSchema)]
 pub(super) struct Params {
     clip: PrimPath,

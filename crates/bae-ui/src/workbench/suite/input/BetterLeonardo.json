@@ -2,10 +2,14 @@
   "switch_to": "Cmd+Alt+5",
   "base": "pr",
   "bindings": {
+    "leonardo": { "viewer.cinema": "Cmd+F" },
     "leonardo_color": {
       "node.after": "Alt+S",
       "node.parallel": "Alt+P",
       "node.layer": "Alt+L",
+      "node.reset": "Shift+Home",
+      "grade.reset": "Cmd+Home",
+      "viewer.cinema": "Cmd+F",
       "node.toggle": "Cmd+D"
     }
   },
@@ -16,6 +20,9 @@
     "number_input": "double_click",
     "reset_label": "double_click",
     "node_select": "click",
+    "node_move": "primary_drag",
+    "node_connect": "green_to_output",
+    "trim_both": "roll",
     "timeline_clip_double": "source",
     "timeline_wheel": "pan_x",
     "wheel_reset": "double_click"
@@ -31,6 +38,11 @@
     "wheel_gain": 0.1,
     "roller_gain": null,
     "number_gain": null,
+    "node_drag": 1,
+    "trim_left": -13,
+    "trim_roll_start": -3,
+    "trim_roll_end": 5,
+    "trim_right": 15,
     "timeline_clip_drag": 14,
     "timeline_horizontal_line": 120,
     "timeline_unsnapped_frames": 2,
@@ -41,7 +53,7 @@
     "lift_up_green": -0.0004,
     "gamma_right_blue": 0.0008
   },
-  "source": "25fcfbf04 / docs/reference/resolve/interaction",
+  "source": "25fcfbf04 and docs/reference/resolve/interaction/follow-up.md",
   "commands": [
     {"command":"帮助 / 附加资源下载管理器…","key":null},
     {"command":"帮助 / 欢迎使用DaVinci Resolve","key":null},
@@ -761,7 +773,7 @@
     {"command":"修剪 / 修剪到所选","key":null},
     {"command":"修剪 / 修剪结尾","key":"Shift+]","page":"leonardo","action":"edit.trim_to_playhead","params":{"side":"tail"}},
     {"command":"修剪 / 修剪开头","key":"Shift+[","page":"leonardo","action":"edit.trim_to_playhead","params":{"side":"head"}},
-    {"command":"修剪 / 修剪模式","key":"T","page":"leonardo","action":"edit.trim"},
+    {"command":"修剪 / 修剪模式","key":"T","page":"leonardo","action":"edit.tool","params":{"tool":"ripple"}},
     {"command":"修剪 / 选择播放头下的所有片段","key":"Alt+Shift+V","page":"leonardo","action":"edit.select_at_playhead","when":"edit_timeline"},
     {"command":"修剪 / 选择最近的","key":null},
     {"command":"修剪 / 选择最近的编辑点以进行","key":null},

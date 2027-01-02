@@ -101,6 +101,25 @@ fn grade_forks_keep_the_serial_path_undo_and_save() {
     let path = std::env::var_os("GRADE_TEST_WRITE")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| dir.path().join("fork.bae"));
+    run(
+        &mut stage,
+        "grade.layout",
+        json!({"clip":clip,"node":first,"offset":[1.0,12.0]}),
+    );
+    run(
+        &mut stage,
+        "grade.layout",
+        json!({"clip":clip,"node":first}),
+    );
+    assert_eq!(grade::output(&stage, &clip), Some(first.clone()));
+    run(
+        &mut stage,
+        "grade.layout",
+        json!({"clip":clip,"node":trunk[0]}),
+    );
+    assert_eq!(grade::output(&stage, &clip), Some(trunk[0].clone()));
+    stage.undo(&user).unwrap();
+    assert_eq!(grade::output(&stage, &clip), Some(first.clone()));
     let mut project = Project::from_stage(stage);
     project.save_as(&path).unwrap();
     let read = std::env::var_os("GRADE_TEST_READ")

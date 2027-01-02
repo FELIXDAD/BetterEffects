@@ -338,11 +338,22 @@ fn nodes_ui(
             if ui.button("×").on_hover_text(tr("Remove node")).clicked() || remove {
                 cx.invoke_with("effect.remove", json!({"effects":[node]}));
             }
-            if is_grade(cx.stage, node) && ui.button(tr("Reset node grade")).clicked() {
+            if is_grade(cx.stage, node)
+                && (ui
+                    .button(tr("Reset node grade"))
+                    .on_hover_text(input.hint(ui.ctx(), "node.reset", tr("Reset node grade")))
+                    .clicked()
+                    || input.pressed(ui.ctx(), "node.reset"))
+            {
                 s.scrub = None;
                 cx.invoke_with("grade.reset", json!({"clip":clip.path, "node":node}));
             }
-            if nodes.iter().any(|n| is_grade(cx.stage, n)) && ui.button(tr("Reset grade")).clicked()
+            if nodes.iter().any(|n| is_grade(cx.stage, n))
+                && (ui
+                    .button(tr("Reset grade"))
+                    .on_hover_text(input.hint(ui.ctx(), "grade.reset", tr("Reset grade")))
+                    .clicked()
+                    || input.pressed(ui.ctx(), "grade.reset"))
             {
                 s.scrub = None;
                 s.effects.clear();

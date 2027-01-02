@@ -1852,6 +1852,7 @@ fn register(r: &mut CommandRegistry, defs: Arc<Registry<EffectDef>>) -> bae_inte
         r.register(ResetEffects::new(defs.clone())),
         r.register(ResetGrade(defs.clone())),
         r.register(grade::Mix(defs.clone())),
+        r.register(grade::Layout),
         r.register(crate::stereo_rig::CreateStereoRig { defs: defs.clone() }),
         r.register(crate::light_background::CreateEnvironmentBackground { defs: defs.clone() }),
         r.register(crate::layer_instance::Create3dInstance { defs: defs.clone() }),
