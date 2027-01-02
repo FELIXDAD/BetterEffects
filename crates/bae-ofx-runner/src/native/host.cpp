@@ -225,7 +225,7 @@ extern "C" Module *ofx_open(OfxPlugin *p, const char *path, Description *out) {
             unsigned(d.controls.params.size()),
             depth,
             entry(d, kOfxImageEffectPluginPropOverlayInteractV2) ||
-                entry(d, kOfxImageEffectPluginPropOverlayInteractV1),
+                (entry(d, kOfxImageEffectPluginPropOverlayInteractV1) && gl.available()),
             m->accelerator,
             int(cpu)};
     return m.release();

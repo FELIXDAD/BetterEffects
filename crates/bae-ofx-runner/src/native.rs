@@ -368,7 +368,9 @@ impl Module {
             thread_safe: false,
             gpu: d.accelerator != 0,
         };
-        let custom_ui = d.overlay != 0 || params.iter().any(|p| p.custom_ui_size.is_some());
+        // The viewport and parameter interact callbacks are independent.
+        // Parameter UI sizes are carried on individual descriptors.
+        let custom_ui = d.overlay != 0;
         Ok(EffectInfo {
             native: Some(Box::new(native)),
             version: None,

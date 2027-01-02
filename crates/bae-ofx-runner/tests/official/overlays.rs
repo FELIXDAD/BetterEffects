@@ -59,7 +59,11 @@ fn plugin(name: &str) -> (Runner, PathBuf) {
     let exe = test_runner();
     let mut scan = Runner::start_for(exe, &path).unwrap();
     let info = scan.describe(&path).unwrap().remove(0).unwrap();
-    assert!(info.caps.custom_ui);
+    if name == "Interact" {
+        assert!(!info.caps.custom_ui && info.params[0].custom_ui_size.is_some());
+    } else {
+        assert!(info.caps.custom_ui);
+    }
     (Runner::start_for(exe, &path).unwrap(), path)
 }
 
