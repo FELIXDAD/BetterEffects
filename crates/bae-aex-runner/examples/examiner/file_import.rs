@@ -2,6 +2,7 @@
 use super::*;
 
 const FIM: &str = "AEGP File Import Manager Suite";
+static OWNER: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
 fn observed(name: &str, stage: &str, rc: i32) -> i32 {
     log::note(FIM, name, stage, rc, "");
@@ -28,6 +29,7 @@ pub unsafe extern "C" fn ImportMain(
         let Some(s) = manager(&*basic) else {
             return BAD;
         };
+        OWNER.store(id, Ordering::Release);
         let mut flavor = 0;
         let kind = ae::AEIO_FileKind {
             ext: ae::AEIO_FileExt {
@@ -53,8 +55,17 @@ pub unsafe extern "C" fn ImportMain(
             io.AEGP_RegisterImportFlavor.unwrap()(c"BAE Link".as_ptr(), &mut flavor),
         ) != 0
             || flavor <= 0
-            || io.AEGP_RegisterImportFlavorFileTypes.unwrap()(flavor, 2, legacy.as_ptr(), 1, &kind)
-                != 0
+            || observed(
+                "AEGP_RegisterImportFlavorFileTypes",
+                "startup",
+                io.AEGP_RegisterImportFlavorFileTypes.unwrap()(
+                    flavor,
+                    2,
+                    legacy.as_ptr(),
+                    1,
+                    &kind,
+                ),
+            ) != 0
             || observed(
                 "AEGP_RegisterImportFlavorImportCallbacks",
                 "footage",
@@ -201,7 +212,16 @@ unsafe extern "C" fn import(
         let mut added = null_mut();
         let new = f.table.AEGP_NewFootage.unwrap();
         let add = f.table.AEGP_AddFootageToProject.unwrap();
-        if new(0, target.as_ptr(), null(), &seq, 0, null_mut(), &mut kept) != 0
+        let owner = OWNER.load(Ordering::Acquire);
+        if new(
+            owner,
+            target.as_ptr(),
+            null(),
+            &seq,
+            0,
+            null_mut(),
+            &mut kept,
+        ) != 0
             || add(kept, null_mut(), &mut added) != 0
             || added.is_null()
             || (log::is_bae() && select(null_mut(), added) == 0)
