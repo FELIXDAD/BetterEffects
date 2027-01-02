@@ -1,0 +1,133 @@
+name: Check sdk-s4-compare-map
+on:
+  push:
+    branches: ['tmp/sdk-s4-compare-map']
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  BAE_GPU_BACKEND: vulkan
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 95
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 80
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers fonts-dejavu-core
+          rustup toolchain install 1.100 --profile minimal -c clippy,rustfmt --no-self-update
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          mkdir -m700 "$RUNNER_TEMP/xdg"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/xdg" >> "$GITHUB_ENV"
+          mkdir results
+          git rev-parse HEAD^ >results/source.txt
+      - name: Prepare linker diagnostics
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/linker"
+          cat >"$RUNNER_TEMP/linker/cc" <<'PY'
+          #!/usr/bin/env python3
+          import os, sys, pathlib, subprocess as sp
+          args = sys.argv[1:]
+          cc = os.environ["REAL_CC"]
+          if "-o" not in args or "SYMBOL_DIR" not in os.environ:
+              os.execv(cc, [cc,*args])
+          file = pathlib.Path(args[args.index("-o")+1])
+          prefix = file.name.split("-")[0]
+          if prefix not in ("bae", "bae_aex_runner") or "-c" in args:
+              os.execv(cc, [cc,*args])
+          out = os.environ["SYMBOL_DIR"] + "/" + prefix
+          pathlib.Path(out+".invocation").write_text(" ".join([str(file)]+[a for a in args if "strip" in a])+"\n")
+          sp.run([cc,*args,"-Wl,-Map="+out+".map"], check=True)
+          # Retain exactly the same LTO objects for a diagnostic second link.
+          unstripped = [a for a in args if a not in ("-s", "-Wl,-s", "-Wl,--strip-all","-Wl,--strip-debug")]
+          unstripped[unstripped.index("-o")+1] = out+".elf"
+          sp.run([cc,*unstripped,"-Wl,-Map="+out+".symbols.map"],check=True)
+          with open(out+".nm","wb") as target:
+              sp.run(["nm","-anS","--defined-only",out+".elf"],stdout=target,check=True)
+          for exe,suffix in [(file,"stripped"), (out+".elf","unstripped")]:
+              sp.run(["objcopy","--dump-section",f".text={out}.{suffix}",str(exe),out+".copy"],check=True)
+          pathlib.Path(out+".copy").unlink()
+          import hashlib
+          def digest(label):
+              f=pathlib.Path(out+"."+label)
+              h=hashlib.sha256(f.read_bytes()).hexdigest()
+              f.unlink()
+              return h
+          one,two=digest("stripped"), digest("unstripped")
+          pathlib.Path(out+".digest").write_text(f"{one}  .text\n{two}  .text (with symbols)\n")
+          pathlib.Path(out+".elf").unlink()
+          PY
+          chmod +x "$RUNNER_TEMP/linker/cc"
+          echo "REAL_CC=$(command -v cc)" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=$RUNNER_TEMP/linker/cc" >> "$GITHUB_ENV"
+          printf '%s\n' 'CARGO_BUILD_JOBS=2' >> "$GITHUB_ENV"
+          rustc --version --verbose
+      - name: Verify the installed effect and EXR mapping bounds
+        run: |
+          set -euo pipefail
+          bash tools/ci/aex_linux.sh
+          sed -i 's/match self.backend {/match \&self.backend {/' crates/bae-aex-runner/src/gpu.rs
+          mkdir results/checks
+          cargo build --locked -p bae-aex-runner --bin bae-aex-runner --example arbitrary_answers --example polls_abort --example reads_depth 2>&1 |tee results/checks/build.log
+          cargo test --locked -p bae-aex-runner --lib --test input_events --test suites --test depth --no-fail-fast -- --test-threads=1 the_measured_even_and_odd_pass_lists_keep_every_component_and_stride channel_handles_exclude_shared_memory_page_padding native_planes_keep_bits_and_interleave_without_reading_past_a_truncated_mapping comparing_an_edit_uses_two_private_copies_and_releases_the_three_temporaries an_equal_comparison_never_discards_new_serialized_bytes a_cancelled_effect_can_release_its_handle_and_draw_the_next_frame 2>&1 |tee results/checks/recheck.log
+          grep -F '3 passed; 0 failed' results/checks/recheck.log
+          test "$(grep -cF '1 passed; 0 failed' results/checks/recheck.log)" -eq 3
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: s4-confirm
+          path: results/checks
+          retention-days: 7
+          if-no-files-found: error
+      - name: Record release both ways for aefbda738c3
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          revision=aefbda738c3
+          git merge-base --is-ancestor "$revision" HEAD
+          export SYMBOL_DIR="$PWD/results/$revision"
+          mkdir -p "$SYMBOL_DIR"
+          git rev-parse "$revision" > "$SYMBOL_DIR/source.txt"
+          git restore --source="$revision" --worktree -- crates apps Cargo.toml Cargo.lock
+          bash tools/ci/aex_linux.sh
+          sed -i 's/match self.backend {/match \&self.backend {/' crates/bae-aex-runner/src/gpu.rs
+          for tool in bae-aex-runner bae; do
+            cargo build --release --locked -p "$tool" --bin "$tool" 2>&1 |tee "$SYMBOL_DIR/$tool.log"
+            stat -c "$revision %n %s" "target/release/$tool" |tee -a "$SYMBOL_DIR/sizes.tsv"
+            size -A "target/release/$tool" > "$SYMBOL_DIR/$tool.sections"
+            prefix="${tool//-/_}"
+            cat "$SYMBOL_DIR/$prefix.invocation" || true
+            if ! test -s "$SYMBOL_DIR/$prefix.nm" || ! grep -q 'bae_aex' "$SYMBOL_DIR/$prefix.nm"; then
+              echo "No diagnostic symbols in first link, request a forced map via cargo rustc"
+              cargo rustc --release --locked -p "$tool" --bin "$tool" -- -C strip=none "-C" "link-arg=-Wl,-Map=$SYMBOL_DIR/$prefix.explicit.map"
+              nm -anS --defined-only "target/release/$tool" > "$SYMBOL_DIR/$prefix.nm"
+              size -A "target/release/$tool" > "$SYMBOL_DIR/$tool.debug.sections"
+              echo diagnostic >"$SYMBOL_DIR/$prefix.fallback"
+            fi
+            test -s "$SYMBOL_DIR/$prefix.nm"
+          done
+          cargo xtask size --no-build --json "$SYMBOL_DIR/app.json" 2>&1 |tee "$SYMBOL_DIR/size.log" || test -s "$SYMBOL_DIR/app.json"
+          for file in "$SYMBOL_DIR"/*.nm; do
+            wc -l "$file"
+            c++filt -s rust < "$file" > "$file.demangled"
+            grep -c 'bae_aex' "$file.demangled" || true
+          done
+          cat "$SYMBOL_DIR"/*.digest || true
+
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: checks
+          path: results
+          retention-days: 3
+          if-no-files-found: error
