@@ -115,6 +115,13 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
     }
     let prefs = std::sync::Arc::new(if global.smoke_test.is_some() {
         bae_prefs::PrefsStore::default()
+    } else if global.safe_mode && interactive {
+        // Safe Mode has an in-memory preference store. Keep only the language
+        // so the relaunched window speaks the language the user just chose.
+        let (saved,_) = bae_prefs::PrefsStore::open(dirs.config_file(bae_prefs::FILE_NAME));
+        let mut defaults = bae_prefs::Preferences::default();
+        defaults.set(bae_prefs::keys::LANGUAGE,saved.current().str(bae_prefs::keys::LANGUAGE));
+        bae_prefs::PrefsStore::new(defaults)
     } else {
         let (store, fresh) = bae_host::prefs::open_for_launch(&dirs);
         if fresh && matches!(invocation, Invocation::Gui(_)) {

@@ -910,7 +910,8 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         .unwrap_or_default();
     app.insert_resource(PanelStartup::new(
         file,
-        crate::session::ended_badly().is_some(),
+        crate::session::ended_badly().is_some()
+            || std::env::var_os(crate::ui::crash_repair::SKIP_SHIFT).is_some_and(|s|s=="interrupted"),
         &workspace.open_panels(),
     ));
     let mut shell = Shell {
@@ -1134,7 +1135,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
             command.env_remove(crate::ui::crash_repair::SKIP_SHIFT);
             if let Some(pending) = pending {
                 command
-                    .env(crate::ui::crash_repair::SKIP_SHIFT, "1")
+                    .env(crate::ui::crash_repair::SKIP_SHIFT, if crate::session::ended_badly().is_some() {"interrupted"} else {"1"})
                     .args(pending.paths);
             } else {
                 command.args(project);

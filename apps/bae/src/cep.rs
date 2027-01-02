@@ -492,6 +492,16 @@ impl Frame {
 
 /// The extension folders: CEP's, or for a relocated BAE (`BAE_HOME`, tests)
 /// `<data>/CEP/extensions` only.
+pub(crate) fn repair_inventory(dirs:&AppDirs,rows:&mut Vec<bae_platform::discovered::Product>){
+    use bae_platform::discovered::{CEP,Product};
+    let rules=Rules{host_version:HOST_VERSION,debug_mode:debug_mode(),locale:locale()};
+    for bundle in bae_cep::discover::scan(&folders(dirs),&rules).bundles {
+        let mut row=Product::file(CEP,&bundle.folder);
+        row.id=format!("cep:{}",bundle.id);
+        rows.push(row);
+    }
+}
+
 fn folders(dirs: &AppDirs) -> Vec<PathBuf> {
     if dirs.portable {
         return vec![dirs.data.join("CEP/extensions")];

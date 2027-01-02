@@ -56,18 +56,6 @@ impl Startup {
         }
     }
 
-    /// Disable even an uncached file that failed before it could publish a product.
-    pub fn disable_file(dirs: &bae_platform::AppDirs, path: &Path) -> std::io::Result<()> {
-        let startup = Self::new(dirs.config_file("plug-in-startup.json"));
-        startup.begin();
-        startup.failed(path, DISABLED, &[]);
-        let mut rows = startup.rows();
-        for row in &mut rows {
-            row.enabled = false;
-        }
-        startup.save(&rows).map(|_| ())
-    }
-
     pub(crate) fn begin(&self) {
         let saved = self
             .file

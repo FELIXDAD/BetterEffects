@@ -116,6 +116,19 @@ fn in_time<T: Send + 'static>(
     asked.into_iter().map(answer).collect()
 }
 
+/// Static inventory for the repair dialog. Reject every file before reading
+/// its PiPL or starting a helper, including general plug-ins.
+pub fn repair_inventory(
+    dirs: &bae_platform::AppDirs,
+    rows: &mut Vec<bae_platform::discovered::Product>,
+) {
+    use bae_platform::discovered::{NATIVE, Product};
+    bae_aex_host::scan::scan_if(&searched(dirs), |path| {
+        rows.push(Product::file(NATIVE, path));
+        false
+    });
+}
+
 /// How many plug-in files are in `folder`.
 pub fn count_plugins(folder: &std::path::Path) -> usize {
     bae_aex_host::scan::count(folder)

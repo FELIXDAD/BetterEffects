@@ -246,10 +246,11 @@ impl Index {
             folders,
             |probe| {
                 let path = probe.path();
+                // Repair can disable a local file before its first successful scan.
+                if view.skip(NATIVE, path) {
+                    return false;
+                }
                 if self.external(path) && !packages.iter().any(|p| path.starts_with(p)) {
-                    if view.skip(NATIVE, path) {
-                        return false;
-                    }
                     files.stamps.insert(path.to_owned(), Watch::observe(probe));
                 }
                 startup.enabled(path)

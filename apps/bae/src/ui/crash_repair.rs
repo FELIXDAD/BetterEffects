@@ -15,7 +15,7 @@ use std::{io, path::PathBuf, sync::Arc};
 pub const START_IN_SAFE_MODE: &str = "crash_repair.start_in_safe_mode";
 pub const CONTINUE: &str = "crash_repair.continue";
 pub const MESSAGE: &str = "We detected a crash in your last session. Crashes can potentially be caused by plug-ins, scripts, extensions or faulty preferences.";
-pub const SAFE: &str = "We recommend starting a Safe Mode session to diagnose the problem. During a Safe Mode session, scripts and extensions will not be loaded and third-party effects will be disabled.";
+pub const SAFE: &str = "We recommend starting a Safe Mode session to diagnose the problem. During a Safe Mode session, default preferences will be used, scripts and extensions will not be loaded, and third-party effects will be disabled.";
 pub const CARD_MESSAGE: &str =
     "The graphics driver stopped in your last session, and BAE had to end.";
 pub const MEMORY: &str = "BAE ran out of memory in your last session.";
@@ -84,18 +84,16 @@ fn disable(note: &Incident, dirs: &AppDirs, resources: &bae_app::Resources) -> b
         PACKAGE => bae_market::Store::new(dirs)
             .enable(&product.id, false)
             .is_ok(),
-        discovered::NATIVE => product
-            .files
-            .first()
-            .is_some_and(|path| bae_aex::startup::Startup::disable_file(dirs, path).is_ok()),
-        discovered::PANEL | discovered::SCRIPT | discovered::CEP => {
+        discovered::NATIVE | discovered::PANEL | discovered::SCRIPT | discovered::CEP => {
             let Some(list) = resources.get::<Discoveries>() else {
                 return false;
             };
             if list.get().excluded(&product.id) {
                 return true;
             }
-            list.publish(&[], vec![product.clone()]);
+            if !list.get().active.iter().any(|item|item.id==product.id) {
+                list.publish(&[], vec![product.clone()]);
+            }
             list.set_removed(&[product.id.clone()].into(), true)
         }
         _ => false,

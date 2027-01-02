@@ -84,7 +84,9 @@ impl Incident {
 
     /// An ordinary close breaks a streak, the repair dialog's relaunch does not.
     pub fn end() {
-        if let Some(state) = STATE.get() {
+        if let Some(state) = STATE.get()
+            && !state.join(HELPER).exists()
+        {
             let _ = std::fs::remove_file(state.join(LAST));
         }
     }

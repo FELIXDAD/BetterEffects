@@ -262,6 +262,22 @@ pub fn installed_scripts(dir: &Path) -> Vec<PathBuf> {
 
 pub use bae_aex::Whose;
 
+/// Inventory for the repair dialog. Do not register commands or load scripts.
+pub fn repair_inventory(
+    dirs: &bae_platform::AppDirs,
+    rows: &mut Vec<bae_platform::discovered::Product>,
+) {
+    use bae_platform::discovered::{PANEL, Product, SCRIPT};
+    for (_, dir) in bae_aex::script_folders(dirs, &bae_aex::added_folders()) {
+        for file in scripts_below(&dir) {
+            rows.push(Product::file(SCRIPT, &file));
+        }
+        for file in installed_scripts(&dir.join(crate::scriptui::PANELS_FOLDER)) {
+            rows.push(Product::file(PANEL, &file));
+        }
+    }
+}
+
 /// How many scripts and panels are in a folder of scripts.
 pub fn count_scripts(dir: &Path) -> usize {
     let panels = installed_scripts(&dir.join(crate::scriptui::PANELS_FOLDER));

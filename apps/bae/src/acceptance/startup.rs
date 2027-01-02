@@ -1194,6 +1194,7 @@ fn crash_repair_repeat_uses_the_same_plugin_and_escape_does_not_disable_it() {
     for k in [Key::Escape, Key::Enter] {
         let mut g = Gui::new();
         g.app.insert_resource(dirs.clone());
+        g.app.insert_resource(bae_platform::discovered::Discoveries::new(&dirs));
         g.app.insert_resource(crash_repair::Pending {
             paths: vec![],
             shift: false,
@@ -1218,7 +1219,7 @@ fn crash_repair_repeat_uses_the_same_plugin_and_escape_does_not_disable_it() {
             [crash_repair::CONTINUE]
         );
         assert_eq!(
-            dirs.config_file("plug-in-startup.json").exists(),
+            bae_platform::discovered::Discoveries::new(&dirs).get().skip(NATIVE,&path),
             k == Key::Enter
         );
         assert_eq!(std::fs::read(&path).unwrap(), b"not executed");

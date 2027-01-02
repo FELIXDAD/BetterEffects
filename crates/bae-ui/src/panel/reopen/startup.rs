@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 const SCRIPT: u8 = 3;
 
 struct Opening {
+    // The host may be recording this initialization for crash recovery.
+    _activity: Box<dyn Send + Sync>,
     key: String,
     began: Instant,
     reported: bool,
@@ -72,9 +74,10 @@ impl Startup {
 
     /// ScriptUI can yield to the event loop many times before showing its
     /// first window. Keep this slot until the script shows it or ends.
-    pub fn script_started(&self, key: &str, began: Instant) {
+    pub fn script_started(&self, key: &str, began: Instant, activity: impl Send + Sync + 'static) {
         self.frames.store(SCRIPT, Relaxed);
         *self.script.lock().unwrap() = Some(Opening {
+            _activity: Box::new(activity),
             key: key.to_owned(),
             began,
             reported: false,
@@ -172,7 +175,7 @@ mod tests {
         let read = || Startup::new(file.clone(), false, &[]);
         let starts = read();
         let id = "scriptui.1";
-        starts.script_started(id, Instant::now() - Duration::from_secs(4));
+        starts.script_started(id, Instant::now() - Duration::from_secs(4), ());
         for _ in 0..3 {
             starts.presented();
             starts.observe_script(|key| (key == id).then_some(("test.jsx", true)));
@@ -184,10 +187,10 @@ mod tests {
         assert!(!starts.take());
         starts.presented();
         assert!(starts.take());
-        starts.script_started(id, Instant::now());
+        starts.script_started(id, Instant::now(), ());
         starts.observe_script(|_| None);
         assert!(starts.held(id) && read().held(id));
-        starts.script_started(id, Instant::now());
+        starts.script_started(id, Instant::now(), ());
         starts.observe_script(|_| Some(("test.jsx", false)));
         assert!(!read().held(id));
         std::fs::remove_file(file).unwrap();

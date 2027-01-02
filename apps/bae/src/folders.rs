@@ -208,7 +208,9 @@ pub fn connect(app: &bae_app::App, market: &Arc<bae_ui_market::Service>) {
         },
         change: Box::new(move |request| {
             let before = list.get();
+            let repair = scripts.is_none() && extensions.is_none() && native.is_none();
             let ids = match request {
+                Request::Check if repair => None,
                 Request::Check => return native.as_ref().is_some_and(|n| n.check_versions()),
                 Request::Search => None,
                 Request::Restore(ids) => {
@@ -239,6 +241,16 @@ pub fn connect(app: &bae_app::App, market: &Arc<bae_ui_market::Service>) {
                     return true;
                 }
             };
+            if repair {
+                // Market worker only. Browsing Installed in a protected session
+                // must never populate the menus or start a plug-in process.
+                let mut rows=Vec::new();
+                bae_aex::repair_inventory(&dirs,&mut rows);
+                crate::cep::repair_inventory(&dirs,&mut rows);
+                bae_ui_motion::scripts::repair_inventory(&dirs,&mut rows);
+                list.publish(&[NATIVE,SCRIPT,PANEL,CEP],rows);
+                return true;
+            }
             let touched = |kind| {
                 ids.as_ref().is_none_or(|ids| {
                     before

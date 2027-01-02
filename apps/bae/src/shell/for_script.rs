@@ -88,7 +88,7 @@ impl Shell {
             .and_then(|id| id.as_str())
             .filter(|_| inv.params.get("file").is_some())
             .map(|id| (id, std::time::Instant::now()));
-        let _script = inv.params["file"].as_str().map(|file| {
+        let activity = inv.params["file"].as_str().map(|file| {
             use bae_platform::discovered::{PANEL, Product, SCRIPT, incident};
             let (kind, step) = if opening.is_some() {
                 (PANEL, "ScriptUI initialization")
@@ -116,7 +116,7 @@ impl Shell {
             if matches!(answer.0, Outcome::Unchanged | Outcome::Changed)
                 && answer.1["error"].is_null()
             {
-                startup.script_started(id, began);
+                startup.script_started(id, began, activity.and_then(|(_,note)|note));
             } else {
                 startup.finished(id, began.elapsed(), false);
             }
