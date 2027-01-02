@@ -1,0 +1,135 @@
+name: Measure app and helper release link maps
+on:
+  push:
+    branches: ['tmp/aex-020-s3-linux-*']
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  BAE_GPU_BACKEND: vulkan
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 140
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers fonts-dejavu-core
+          rustup toolchain install 1.100 --profile minimal -c clippy,rustfmt --no-self-update
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          mkdir -m700 "$RUNNER_TEMP/xdg"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/xdg" >> "$GITHUB_ENV"
+          mkdir results
+          git rev-parse HEAD^ >results/source.txt
+          mkdir -p "$RUNNER_TEMP/linker"
+          cat >"$RUNNER_TEMP/linker/cc" <<'PY'
+          #!/usr/bin/env python3
+          import os, sys, pathlib, subprocess as sp
+          args = sys.argv[1:]
+          cc = os.environ["REAL_CC"]
+          if "-o" not in args or "SYMBOL_DIR" not in os.environ:
+              os.execv(cc, [cc,*args])
+          file = pathlib.Path(args[args.index("-o")+1])
+          prefix = file.name.split("-")[0]
+          if prefix not in ("bae", "bae_aex_runner") or "release/deps/" not in str(file):
+              os.execv(cc, [cc,*args])
+          out = os.environ["SYMBOL_DIR"] + "/" + prefix
+          sp.run([cc,*args,"-Wl,-Map="+out+".map"], check=True)
+          # Retain exactly the same LTO objects for a diagnostic second link.
+          unstripped = [a for a in args if a not in ("-s", "-Wl,-s", "-Wl,--strip-all","-Wl,--strip-debug")]
+          unstripped[unstripped.index("-o")+1] = out+".elf"
+          sp.run([cc,*unstripped,"-Wl,-Map="+out+".symbols.map"],check=True)
+          with open(out+".nm","wb") as target:
+              sp.run(["nm","-anS","--defined-only",out+".elf"],stdout=target,check=True)
+          for exe,suffix in [(file,"stripped"), (out+".elf","unstripped")]:
+              sp.run(["objcopy","--dump-section",f".text={out}.{suffix}",str(exe),out+".copy"],check=True)
+          pathlib.Path(out+".copy").unlink()
+          import hashlib
+          def digest(label):
+              f=pathlib.Path(out+"."+label)
+              h=hashlib.sha256(f.read_bytes()).hexdigest()
+              f.unlink()
+              return h
+          one,two=digest("stripped"), digest("unstripped")
+          pathlib.Path(out+".digest").write_text(f"{one}  .text\n{two}  .text (with symbols)\n")
+          pathlib.Path(out+".elf").unlink()
+          PY
+          cat >"$RUNNER_TEMP/wrapper" <<'BASH'
+          #!/bin/bash
+          if [[ " $* " == *" --crate-name bae "* || " $* " == *" --crate-name bae_aex_runner "* ]]; then
+              exec "$@" -C "linker=$RUNNER_TEMP/linker/cc"
+          fi
+          exec "$@"
+          BASH
+          chmod +x "$RUNNER_TEMP/wrapper" "$RUNNER_TEMP/linker/cc"
+          echo "REAL_CC=$(command -v cc)" >> "$GITHUB_ENV"
+          echo "RUSTC_WORKSPACE_WRAPPER=$RUNNER_TEMP/wrapper" >> "$GITHUB_ENV"
+          printf '%s\n' 'CARGO_BUILD_JOBS=2' >> "$GITHUB_ENV"
+          rustc --version --verbose
+      - name: Record release both ways for 671e3daa7b7
+        run: |
+          set -euo pipefail
+          revision=671e3daa7b7
+          git merge-base --is-ancestor "$revision" HEAD
+          export SYMBOL_DIR="$PWD/results/$revision"
+          mkdir -p "$SYMBOL_DIR"
+          git rev-parse "$revision" > "$SYMBOL_DIR/source.txt"
+          git restore --source="$revision" --worktree -- crates apps Cargo.toml Cargo.lock
+          bash tools/ci/aex_linux.sh
+          for tool in bae-aex-runner bae; do
+            cargo build --release --locked -p "$tool" --bin "$tool" 2>&1 |tee "$SYMBOL_DIR/$tool.log"
+            stat -c "$revision %n %s" "target/release/$tool" |tee -a "$SYMBOL_DIR/sizes.tsv"
+            size -A "target/release/$tool" > "$SYMBOL_DIR/$tool.sections"
+          done
+          cargo xtask size --no-build --json "$SYMBOL_DIR/app.json" 2>&1 |tee "$SYMBOL_DIR/size.log" || test -s "$SYMBOL_DIR/app.json"
+          for file in "$SYMBOL_DIR"/*.nm; do
+            wc -l "$file"
+            c++filt -s rust < "$file" > "$file.demangled"
+            grep -c 'bae_aex' "$file.demangled" || true
+          done
+          cat "$SYMBOL_DIR"/*.digest
+      - if: always() && hashFiles('results/671e3daa7b7/*') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: s3-map-671e3daa7b7
+          path: results/671e3daa7b7
+          retention-days: 3
+          if-no-files-found: error
+      - name: Record release both ways for 38e384a6662
+        run: |
+          set -euo pipefail
+          revision=38e384a6662
+          git merge-base --is-ancestor "$revision" HEAD
+          export SYMBOL_DIR="$PWD/results/$revision"
+          mkdir -p "$SYMBOL_DIR"
+          git rev-parse "$revision" > "$SYMBOL_DIR/source.txt"
+          git restore --source="$revision" --worktree -- crates apps Cargo.toml Cargo.lock
+          bash tools/ci/aex_linux.sh
+          for tool in bae-aex-runner bae; do
+            cargo build --release --locked -p "$tool" --bin "$tool" 2>&1 |tee "$SYMBOL_DIR/$tool.log"
+            stat -c "$revision %n %s" "target/release/$tool" |tee -a "$SYMBOL_DIR/sizes.tsv"
+            size -A "target/release/$tool" > "$SYMBOL_DIR/$tool.sections"
+          done
+          cargo xtask size --no-build --json "$SYMBOL_DIR/app.json" 2>&1 |tee "$SYMBOL_DIR/size.log" || test -s "$SYMBOL_DIR/app.json"
+          for file in "$SYMBOL_DIR"/*.nm; do
+            wc -l "$file"
+            c++filt -s rust < "$file" > "$file.demangled"
+            grep -c 'bae_aex' "$file.demangled" || true
+          done
+          cat "$SYMBOL_DIR"/*.digest
+      - if: always() && hashFiles('results/38e384a6662/*') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: s3-map-38e384a6662
+          path: results/38e384a6662
+          retention-days: 3
+          if-no-files-found: error
