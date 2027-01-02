@@ -603,14 +603,18 @@ unsafe extern "C" fn query(
     }
 }
 
-unsafe fn inspect_view(io: &ae::AEGP_CanvasSuite8, r: Render) -> i32 {
+unsafe fn inspect_view(
+    basic: *const ae::SPBasicSuite,
+    io: &ae::AEGP_CanvasSuite8,
+    r: Render,
+) -> i32 {
     // SAFETY: exact outputs borrowed during this interactive render.
     unsafe {
         macro_rules! read {
             ($name:ident, $($arg:expr),+) => {{
                 let code = slot!(io.$name)(r, $($arg),+);
                 event("view", stringify!($name), code, number(r));
-
+                code
             }};
         }
         let mut window = null_mut();
@@ -623,7 +627,42 @@ unsafe fn inspect_view(io: &ae::AEGP_CanvasSuite8, r: Render) -> i32 {
         read!(AEGP_GetViewportRect, &mut rect);
         read!(AEGP_GetFallowColor, &mut fallow);
         let mut last = null_mut();
-        read!(AEGP_GetInteractiveCachedBuffer, &mut last);
+        let cached = read!(AEGP_GetInteractiveCachedBuffer, &mut last);
+        if cached == 0 && !last.is_null() {
+            let code = suite::<ae::AEGP_WorldSuite3>(basic, ae::kAEGPWorldSuite, 3, |w| {
+                let (mut width, mut height, mut depth) = (0, 0, 0);
+                let dims = slot!(w.AEGP_GetSize)(last, &mut width, &mut height);
+                let kind = slot!(w.AEGP_GetType)(last, &mut depth);
+                event(
+                    "view",
+                    "CachedSize",
+                    dims,
+                    format!("{width}x{height} type={depth} err={kind}"),
+                );
+                if dims != 0 || kind != 0 || width <= 0 || height <= 0 {
+                    return BAD;
+                }
+                macro_rules! first {
+                    ($get:ident, $ty:ty) => {{
+                        let mut addr = null_mut();
+                        let result = slot!(w.$get)(last, &mut addr);
+                        if result != 0 || addr.is_null() {
+                            return BAD;
+                        }
+                        let pixel = std::ptr::read_unaligned(addr.cast::<[$ty; 4]>());
+                        event("view", "CachedPixel", result, format!("{pixel:?}"));
+                        result
+                    }};
+                }
+                match depth as u32 {
+                    1 => first!(AEGP_GetBaseAddr8, u8),
+                    2 => first!(AEGP_GetBaseAddr16, u16),
+                    3 => first!(AEGP_GetBaseAddr32, f32),
+                    _ => BAD,
+                }
+            });
+            event("view", "ReadCached", code, number(last));
+        }
         event(
             "view",
             "Viewport",
@@ -740,6 +779,14 @@ unsafe extern "C" fn draw(
             let empty = slot!(io.AEGP_IsBlankCanvas)(r, &mut blank);
             event(role, "Blank", empty, blank);
             let sample = time;
+            if t == 0 && sample.scale > 0 {
+                let mut selected = null_mut();
+                let code =
+                    suite::<ae::AEGP_CameraSuite2>(basic, ae::kAEGPCameraSuite, 2, |camera| {
+                        slot!(camera.AEGP_GetCamera)(r, &sample, &mut selected)
+                    });
+                event(role, "AEGP_GetCamera", code, number(selected));
+            }
             let shutter = slot!(io.AEGP_GetCompShutterTime)(r, &mut time, &mut step);
             event(role, "Shutter", shutter, format!("{time:?} {step:?}"));
             let mut ds = std::mem::zeroed();
@@ -908,7 +955,7 @@ unsafe extern "C" fn draw(
             }
             let mut world = null_mut();
             let result = if role == "view" {
-                let view = inspect_view(io, r);
+                let view = inspect_view(basic, io, r);
                 let code = slot!(io.AEGP_GetInteractiveBuffer)(r, &mut world);
                 event("view", "AEGP_GetInteractiveBuffer", code, number(world));
                 if code != 0 { code } else { view }
@@ -996,11 +1043,19 @@ unsafe fn paint(w: &ae::AEGP_WorldSuite3, world: ae::AEGP_WorldH, role: &str) ->
                     [$one, $zero, $one, $zero]
                 };
                 let size = std::mem::size_of_val(&pixel);
-                if addr.is_null() || width as usize > row as usize / size {
+                let Ok(stride) = usize::try_from(row) else {
+                    return BAD;
+                };
+                if addr.is_null()
+                    || width as usize > stride / size
+                    || stride
+                        .checked_mul(height as usize)
+                        .is_none_or(|n| n > isize::MAX as usize)
+                {
                     return BAD;
                 }
                 for y in 0..height as usize {
-                    let start = addr.byte_add(y * row as usize);
+                    let start = addr.byte_add(y * stride);
                     for x in 0..width as usize {
                         std::ptr::write_unaligned(start.byte_add(x * size).cast(), pixel);
                     }

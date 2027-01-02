@@ -89,7 +89,7 @@ pub(super) unsafe extern "C" fn fallow(r: Render, out: *mut ae::PF_Pixel8) -> i3
     unsafe { output(r, out, |c| Some(pixel(c.scene.view.as_ref()?.fallow))) }
 }
 
-pub(super) unsafe extern "C" fn buffer<const CACHED: bool>(
+pub(super) unsafe extern "C" fn interactive_buffer<const CACHED: bool>(
     r: Render,
     out: *mut super::World,
 ) -> i32 {

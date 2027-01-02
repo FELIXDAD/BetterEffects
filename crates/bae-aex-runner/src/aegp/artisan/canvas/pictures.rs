@@ -13,6 +13,7 @@ pub(in crate::aegp::artisan) struct Pictures {
     target: Box<Buffer>,
     cached: Option<Box<Buffer>>,
     inputs: Vec<(Picture, Buffer)>,
+    downsample: [i16; 2],
     lent: Vec<(Key, Box<Buffer>, bool)>,
 }
 
@@ -43,6 +44,7 @@ impl Pictures {
             target,
             cached: None,
             inputs,
+            downsample: draw.scene.downsample,
             lent: Vec::new(),
         }
     }
@@ -169,6 +171,11 @@ unsafe fn checkout(r: Render, key: Key, layer: Option<Handle>, hints: u32, out: 
         let Some(p) = &mut c.pictures else {
             return bad();
         };
+        // An overridden factor must never return the original pixels
+        // labelled as a different resolution.
+        if p.downsample != c.scene.downsample {
+            return bad();
+        }
         let Some(input) = p.input(i, layer.is_some()) else {
             return bad();
         };

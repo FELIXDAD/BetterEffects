@@ -515,10 +515,14 @@ pub(crate) fn suite(version: i32) -> Option<*const c_void> {
         callback!("AEGP_GetViewportScale", scale, *mut f64, *mut f64),
         callback!("AEGP_GetViewportOrigin", origin, *mut i32, *mut i32),
         callback!("AEGP_GetViewportRect", viewport, *mut ae::A_LegacyRect),
-        callback!("AEGP_GetInteractiveBuffer", buffer::<false>, *mut World),
+        callback!(
+            "AEGP_GetInteractiveBuffer",
+            interactive_buffer::<false>,
+            *mut World
+        ),
         callback!(
             "AEGP_GetInteractiveCachedBuffer",
-            buffer::<true>,
+            interactive_buffer::<true>,
             *mut World
         ),
         callback!("AEGP_GetInteractiveCheckerboard", checker, *mut u8),
@@ -775,8 +779,10 @@ mod tests {
             size: [5, 3],
             origin: [0; 2],
         };
+        let mut scene = layered();
+        scene.downsample = [1, 1];
         let draw = Draw {
-            scene: layered(),
+            scene,
             inputs: vec![pic, Picture { whole: true, ..pic }],
             output: pic,
             depth: bae_aex_host::ipc::Depth::Eight,
@@ -801,6 +807,15 @@ mod tests {
             assert_eq!(layer_handle::<false>(r, k, &mut h), 0);
             let mut raw = null_mut();
             let mut placed = null_mut();
+            let mut ds = ae::AEGP_DownsampleFactor { xS: 3, yS: 2 };
+            assert_eq!(reduction::<true>(r, &mut ds), 0);
+            assert_ne!(
+                texture(r, k, 0, null_mut(), null_mut(), null_mut(), &mut raw),
+                0
+            );
+            assert!(raw.is_null());
+            ds = ae::AEGP_DownsampleFactor { xS: 1, yS: 1 };
+            assert_eq!(reduction::<true>(r, &mut ds), 0);
             assert_eq!(
                 texture(r, k, 0, null_mut(), null_mut(), null_mut(), &mut raw),
                 0

@@ -121,7 +121,7 @@ pub fn set_layers(
         .layers
         .iter()
         .map(|l| {
-            let three_d = l.matrix_3d.is_some();
+            let three_d = l.matrix_3d.is_some() || l.world_3d.is_some();
             let facts = if matches!(l.content, LayerContent::None) {
                 frames.and_then(|f| f.layer_facts(&l.path))
             } else {

@@ -213,6 +213,12 @@ fn interactive_draws_controls_between_prepare_and_swap() {
         .map(|v| !v.ends_with("cached=0"))
         .collect();
     assert_eq!(hits, [false, true, false]);
+    let samples: Vec<_> = log
+        .lines()
+        .filter(|v| v.contains("\tCachedPixel\t"))
+        .collect();
+    assert_eq!(samples.len(), 1);
+    assert!(samples[0].ends_with("\t0\t[255, 0, 0, 255]"));
 }
 
 #[test]
@@ -455,6 +461,7 @@ fn scene_probe_observes_bin_geometry_receipts_and_the_two_source_pixels() {
         ("ROI", "top: 0, left: 0, bottom: 33, right: 65"),
         ("Field", "0"),
         ("Blank", "0"),
+        ("AEGP_GetCamera", ""),
         (
             "Shutter",
             "A_Time { value: 1781760, scale: 8847360 } A_Time { value: 138240, scale: 8847360 }",
