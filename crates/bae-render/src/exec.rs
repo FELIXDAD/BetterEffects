@@ -954,6 +954,7 @@ pub(crate) fn execute(
                 let (cover, weight) = match mix.coverage {
                     MixCoverage::Alpha(id) => (id, None),
                     MixCoverage::Weight(w) => (mix.base, Some(w)),
+                    MixCoverage::Grade(source, mode) => (source, Some(-2.0 - f32::from(mode))),
                 };
                 let alpha = mix.alpha.map(input).transpose()?;
                 let images = [input(mix.base)?, input(mix.over)?, input(cover)?];

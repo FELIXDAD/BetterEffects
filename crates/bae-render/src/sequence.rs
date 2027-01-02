@@ -121,6 +121,13 @@ fn masks_last(
     inner.duration = layer.duration;
     inner.active = layer.active;
     inner.effects = std::mem::take(&mut layer.effects);
+    if inner.effects.iter().any(|e| {
+        e.params
+            .last()
+            .is_some_and(|(id, _)| *id == crate::graph::GRADE_ROUTE)
+    }) {
+        inner.effect_limits = std::mem::take(&mut layer.effect_limits);
+    }
     let mut picture = RenderComp::new(layer.path.clone(), width, height);
     picture.time = layer.time;
     picture.pixel_aspect = layer.pixel_aspect;

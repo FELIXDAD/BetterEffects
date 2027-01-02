@@ -210,3 +210,6 @@ pub(crate) fn encode(
     pass.set_scissor_rect(0, 0, w.max(1), h.max(1));
     pass.draw(0..3, 0..1);
 }
+
+#[cfg(test)]
+mod grade;

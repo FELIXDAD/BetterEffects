@@ -79,6 +79,9 @@ pub(crate) fn content_keys(graph: &RenderGraph, salt: u64) -> Vec<Option<u64>> {
                             let weight = match m.coverage {
                                 MixCoverage::Alpha(_) => None,
                                 MixCoverage::Weight(w) => Some(w.to_bits()),
+                                MixCoverage::Grade(_, mode) => {
+                                    Some((-2. - f32::from(mode)).to_bits())
+                                }
                             };
                             ("mix", weight, m.alpha.is_some()).hash(&mut h);
                         }

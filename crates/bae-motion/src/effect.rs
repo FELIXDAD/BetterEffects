@@ -14,6 +14,7 @@
 //! app's `Registry<EffectDef>` (built-in and plugin effects), so they are
 //! constructed with it ([`effect_commands`]).
 
+mod grade;
 use std::sync::Arc;
 
 use bae_app::Registry;
@@ -1185,7 +1186,7 @@ impl bae_model::Command for RemoveEffects {
             let layer = require_effect(tx.stage(), e)?;
             ensure_unlocked(tx.stage(), [&layer])?;
         }
-        delete_all(tx, &p.effects)
+        grade::remove(tx, &p.effects)
     }
 }
 
@@ -1236,7 +1237,7 @@ impl bae_model::Command for RemoveAllEffects {
         for layer in &p.layers {
             all.extend(effects_of(tx.stage(), layer));
         }
-        delete_all(tx, &all)
+        grade::remove(tx, &all)
     }
 }
 
@@ -1310,7 +1311,14 @@ impl bae_model::Command for SetEffectMasks {
         use bae_model::effect::mask_attr;
         let layer = require_effect(tx.stage(), &p.effect)?;
         ensure_unlocked(tx.stage(), [&layer])?;
-        let folder = child(&layer, "masks")?;
+        let owner = layer
+            .parent()
+            .filter(|root| root.name() == "grade")
+            .and_then(|root| root.parent())
+            .filter(|p| tx.stage().prim(p).is_some_and(|v| v.is_a(&PrimType::CLIP)))
+            .unwrap_or(layer);
+        is_clip(tx.stage(), &owner)?;
+        let folder = child(&owner, "masks")?;
         for mask in &p.masks {
             if mask.parent().as_ref() != Some(&folder)
                 || !tx
@@ -1397,7 +1405,7 @@ impl bae_model::Command for ResetGrade {
             return Err(fail("grade.reset requires a clip"));
         }
         ensure_unlocked(tx.stage(), [&p.clip])?;
-        let nodes: Vec<_> = effects_of(tx.stage(), &p.clip)
+        let nodes: Vec<_> = bae_model::effect::grade::nodes(tx.stage(), &p.clip)
             .into_iter()
             .filter(|path| {
                 tx.stage()
@@ -1418,7 +1426,16 @@ impl bae_model::Command for ResetGrade {
                 let Some((first, rest)) = nodes.split_first() else {
                     return Ok(());
                 };
-                delete_all(tx, rest)?;
+                let trunk: Vec<_> = rest
+                    .iter()
+                    .filter(|n| layer_of_effect(n).as_ref() == Some(&p.clip))
+                    .cloned()
+                    .collect();
+                delete_all(tx, &trunk)?;
+                let root = child(&p.clip, "grade")?;
+                if tx.stage().has_prim(&root) {
+                    delete_all(tx, &[root])?;
+                }
                 first
             }
         };
@@ -1834,6 +1851,7 @@ fn register(r: &mut CommandRegistry, defs: Arc<Registry<EffectDef>>) -> bae_inte
         r.register(crate::point_nulls::NullControllers { defs: defs.clone() }),
         r.register(ResetEffects::new(defs.clone())),
         r.register(ResetGrade(defs.clone())),
+        r.register(grade::Mix(defs.clone())),
         r.register(crate::stereo_rig::CreateStereoRig { defs: defs.clone() }),
         r.register(crate::light_background::CreateEnvironmentBackground { defs: defs.clone() }),
         r.register(crate::layer_instance::Create3dInstance { defs: defs.clone() }),
