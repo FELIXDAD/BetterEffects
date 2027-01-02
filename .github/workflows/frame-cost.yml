@@ -1,0 +1,25 @@
+name: Isolate decoded frame cost from pressure hysteresis
+on: { push: { branches: ['tmp/green019-cost-m*'] } }
+permissions: { contents: read }
+defaults: { run: { shell: bash } }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_RELEASE_LTO: 'off', CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16', BAE_GPU_VALIDATION: '0' }
+jobs:
+  cost:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 3 }
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aarch64-apple-darwin-build, save-if: false }
+      - name: Build paired timing probe
+        run: |
+          set -eo pipefail
+          python3 tools/ci/observe-frames.py
+          BAE_CHECK_ID=$(git rev-parse HEAD^) cargo build --release --locked -p bae-render --example frame_cost
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frame-cost
+          path: target/release/examples/frame_cost
+          retention-days: 1
