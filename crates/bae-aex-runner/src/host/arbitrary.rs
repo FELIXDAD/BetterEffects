@@ -16,8 +16,8 @@ const END: &str = "End of Keyframe Data";
 
 /// Conversion is atomic. Internal copies retain the original bytes and easing.
 pub(crate) fn key_column(data: Json) -> Option<Json> {
-    let (plugin, effect, disk, labels, values): (PathBuf, u32, u32, [String; 2], Json) =
-        serde_json::from_value(data).ok()?;
+    type Column = (PathBuf, u32, u32, [String; 2], Json);
+    let (plugin, effect, disk, labels, values): Column = serde_json::from_value(data).ok()?;
     if labels
         .iter()
         .any(|label| label.contains(['\t', '\n', '\r', '\0']))
@@ -39,7 +39,8 @@ pub(crate) fn key_column(data: Json) -> Option<Json> {
         };
         return serde_json::to_value(seconds.into_iter().zip(data).collect::<Vec<_>>()).ok();
     }
-    let (fps, width, height, aspect, keys): (f64, u32, u32, f64, Vec<(f64, Bytes)>) =
+    type KeyTimes = Vec<(f64, Bytes)>;
+    let (fps, width, height, aspect, keys): (f64, u32, u32, f64, KeyTimes) =
         serde_json::from_value(values).ok()?;
     if keys.is_empty() || fps <= 0. || aspect <= 0. {
         return None;
