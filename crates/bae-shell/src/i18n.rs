@@ -1032,6 +1032,10 @@ const ZH: &[(&str, &str)] = &[
         "GPU-first painting and photo editing.",
         "以 GPU 为基础的绘画和修图应用。",
     ),
+    (
+        "Preview build. Keep a backup of important projects.",
+        "预览版，重要工程先留一份",
+    ),
     // Packages to try.
     ("{name} Trial {day}", "{name} 试用 {day}"),
     (

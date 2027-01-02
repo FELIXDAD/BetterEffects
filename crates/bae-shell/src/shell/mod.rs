@@ -699,7 +699,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     // Whether this version is new, waits for a newer one, or has to make room for the old one
     // again: before there is a window. (Not another BAE beside the one that runs.)
     let updates = match (&dirs, &instance) {
-        (Some(dirs), Some(_)) => {
+        (Some(dirs), Some(_)) if *bae_platform::product() == bae_platform::BAE => {
             let proxy = std::sync::Mutex::new(proxy.clone());
             let changed = move || drop(proxy.lock().unwrap().send_event(UserEvent::Updates));
             match crate::updates::Updates::start(
@@ -1008,6 +1008,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
             }
         });
     }
+    let preview_notice = PreviewNotice::new(app.resource::<AppDirs>());
     let mut shell = Shell {
         loading_skins: None,
         skin_notice,
@@ -1076,6 +1077,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         agents: None,
         illustrator: None,
         works: Default::default(),
+        preview_notice,
         frame_shown: false,
         turned: None,
         covered: false,
@@ -1338,6 +1340,62 @@ impl SmokeTest {
     }
 }
 
+/// Show one non-modal reminder when a project first uses suite-only content.
+/// Only inspect changed prims after the initial read, even during playback.
+struct PreviewNotice {
+    marker: std::path::PathBuf,
+    checked: Option<(u64, u64)>,
+}
+
+impl PreviewNotice {
+    fn new(dirs: Option<&AppDirs>) -> Option<Self> {
+        if !bae_platform::is_suite() {
+            return None;
+        }
+        let marker = dirs?.state_file("preview-format-notice");
+        (!marker.exists()).then_some(Self {
+            marker,
+            checked: None,
+        })
+    }
+
+    fn needed(&mut self, doc: &Document) -> bool {
+        use bae_model::{PrimType, Value};
+        let stage = doc.stage();
+        let now = (doc.generation(), stage.revision());
+        if self.checked == Some(now) {
+            return false;
+        }
+        // The built-in welcome project is an untitled template. Wait until it is edited.
+        if doc.location().is_none() && !doc.is_dirty() {
+            return false;
+        }
+        let preview = |path: &bae_model::PrimPath| {
+            stage.prim(path).is_some_and(|prim| {
+                prim.is_a(&PrimType::SEQUENCE)
+                    || prim.is_a(&PrimType::DRAWING)
+                    || prim.is_a(&PrimType::PHOTO)
+                    || prim.value("cycles:enabled").and_then(Value::as_bool) == Some(true)
+            })
+        };
+        if let Some((generation, revision)) = self.checked.replace(now)
+            && generation == now.0
+            && let Some(events) = stage.changes_since(revision)
+        {
+            for change in events.flat_map(|event| &event.changes) {
+                if matches!(change, bae_model::Change::Resynced { .. }) {
+                    return stage.traverse().iter().any(preview);
+                }
+                if preview(change.path()) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        stage.traverse().iter().any(preview)
+    }
+}
+
 struct Shell {
     // While the worker runs, remember a picker request made after it started.
     loading_skins: Option<bool>,
@@ -1495,6 +1553,7 @@ struct Shell {
     /// ([`Document::generation`]) they are of.
     works: std::collections::VecDeque<(u64, Box<dyn bae_ui::work::Work>)>,
     /// A frame reached the screen since the last of that.
+    preview_notice: Option<PreviewNotice>,
     frame_shown: bool,
     /// When that was last worked on, since it began.
     turned: Option<Instant>,
@@ -5576,6 +5635,18 @@ impl Shell {
             locks.set_caps_lock(caps_lock::on());
         }
         self.show_plugin_notices();
+        if !hidden
+            && let Some(check) = self.preview_notice.as_mut()
+            && let Some(view) = self.view.as_mut()
+            && view.status.is_free()
+            && !view.status.notice_stays
+            && check.needed(&self.document)
+        {
+            view.status
+                .say(tr("Preview build. Keep a backup of important projects.").to_owned());
+            let _ = std::fs::File::create_new(&check.marker);
+            self.preview_notice = None;
+        }
         self.free_memory();
         self.show_waiting_plugins();
         self.show_misplaced();

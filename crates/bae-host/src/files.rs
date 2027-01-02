@@ -222,10 +222,11 @@ pub fn is_foreign_folder(path: &Path) -> bool {
 /// Whether the project `path` names is another program's, and this one is a package to try
 /// ([`bae_platform::trial`]): it opens a copy, and saves under a name of its own.
 pub fn leaves_alone(path: &Path) -> bool {
-    if bae_platform::is_suite() {
-        return bae_model::project::is_named_project_or_package(&project_path(path));
-    }
-    bae_platform::trial().is_some() && of_another(&project_path(path), bae_platform::product())
+    // The suite edits its own six native formats in place. Only single-pack
+    // trials keep projects of other programs read-only.
+    !bae_platform::is_suite()
+        && bae_platform::trial().is_some()
+        && of_another(&project_path(path), bae_platform::product())
 }
 
 fn of_another(project: &Path, program: &bae_platform::Product) -> bool {
@@ -248,9 +249,7 @@ pub fn with_project_extension(path: PathBuf) -> PathBuf {
             .find(|k| e.eq_ignore_ascii_case(k))
     });
     match known {
-        Some(_) if !bae_platform::is_suite() && leaves_alone(&path) => {
-            path.with_extension(bae_platform::product().extension)
-        }
+        Some(_) if leaves_alone(&path) => path.with_extension(bae_platform::product().extension),
         Some(ext) => path.with_extension(ext),
         None => {
             let mut name = path.into_os_string();
