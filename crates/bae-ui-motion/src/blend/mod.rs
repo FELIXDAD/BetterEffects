@@ -17,6 +17,7 @@ pub(crate) fn selects(ctx: &egui::Context) -> bool {
                 .unwrap_or_default()
         })
 }
+mod objects;
 mod outliner;
 mod properties;
 mod scene;
@@ -55,6 +56,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Scene view", "场景视图"),
     ("Edit Mode", "编辑模式"),
     ("Local", "局部"),
+    ("Unlinked", "未连接"),
+    ("Relink to selected object", "改连到选中的物体"),
     ("Edit Mode requires a mesh.", "编辑模式需要选中网格。"),
     ("Object mode", "物体模式"),
     ("Object Mode", "物体模式"),
@@ -452,6 +455,13 @@ fn shortcuts(
             widgets::notice(cx, "Select an object");
             return;
         };
+        if let Some(batch) = ctx
+            .data(|d| d.get_temp::<keys::Target>(Id::new(("blend.target", p))))
+            .and_then(|target| target.objects)
+        {
+            batch.keyframe(cx, p, t);
+            return;
+        }
         let mut edits = Vec::new();
         for attr in [
             "transform:position",
