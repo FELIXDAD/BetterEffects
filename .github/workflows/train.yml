@@ -1,0 +1,210 @@
+name: Windows benchmark for cand-0.2.19-2
+'on': {push: {branches: ['tmp/train-plain30-cand-0.2.19-2-054b08da6c']}}
+permissions: {}
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions: {contents: write}
+    defaults: {run: {shell: bash}}
+    steps:
+      - name: Fetch public source at the frozen revision
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = FELIXDAD/BetterEffects
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/FELIXDAD/BetterEffects.git 054b08da6c847362c24e6e1b2479e83590171cf2
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 054b08da6c847362c24e6e1b2479e83590171cf2
+      - name: Download the two exact full packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh release view cand-0.2.19-2 -R "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,targetCommitish --jq 'select(.isDraft and .isPrerelease) | .targetCommitish')" = '054b08da6c847362c24e6e1b2479e83590171cf2'
+          gh release download cand-0.2.19-2 -R "$GITHUB_REPOSITORY" -p BAE-0.2.19-x86_64-windows.zip
+          gh release download v0.2.18 -R "$GITHUB_REPOSITORY" -p BAE-0.2.18-x86_64-windows.zip
+          test "$(stat -c %s BAE-0.2.19-x86_64-windows.zip)" = 33280173
+          test "$(stat -c %s BAE-0.2.18-x86_64-windows.zip)" = 32777129
+          echo "950015314f8a36db71d2dc213e61746d6893849bd4263e085e894d36ee93ed3b  BAE-0.2.19-x86_64-windows.zip" | sha256sum --check
+          echo "9405679e0f619a45929f652c21e1f4b72b08591a9c852aaa7bcc24945692a7a8  BAE-0.2.18-x86_64-windows.zip" | sha256sum --check
+      - name: Verify the two unpacked programs
+        id: unpack
+        env:
+          BAE_GPU_BACKEND: dx12
+          BAE_GPU_ADAPTER: software
+          BAE_GPU_VALIDATION: '0'
+          PYTHONUTF8: '1'
+        run: |
+          set -euo pipefail
+          python -m zipfile -e BAE-0.2.18-x86_64-windows.zip base
+          python -m zipfile -e BAE-0.2.19-x86_64-windows.zip merged
+          grep -aFq 054b08da6c847362c24e6e1b2479e83590171cf2 merged/bae.exe
+          grep -aFq 10e92330e6c6365972e9906b158fe8d5909d07f4 base/bae.exe
+      - name: Compare three pairs of isolated runs without external plug-ins
+        env:
+          BAE_GPU_BACKEND: dx12
+          BAE_GPU_ADAPTER: software
+          BAE_GPU_VALIDATION: '0'
+          PYTHONUTF8: '1'
+        run: |
+          set -euo pipefail
+          cat > .github/plain30.py <<'PY'
+          """Measure an unmodified headless app and a built-in scene with no external plug-ins."""
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import runpy
+          import sys
+          import statistics
+          import subprocess as sp
+          import time
+
+          before,after,out=[Path(x).resolve() for x in sys.argv[1:]]
+          assert before.is_file() and after.is_file() and not before.samefile(after)
+          out.mkdir(parents=True,exist_ok=False)
+          import tempfile
+          scratch=tempfile.TemporaryDirectory(prefix='sdk-plain-')
+          root=Path(scratch.name)
+          os.environ.update(BAE_AEX_ONLY_PLUGIN_PATH='1',BAE_AEX_PLUGIN_PATH='')
+          ext = ".exe" if os.name == "nt" else ""
+          project = root / "plain.bae"
+          def app(tag):
+              return str(before if tag=="base" else after)
+
+          def settings(tag):
+              home = root / ("home-" + tag)
+              home.mkdir(exist_ok=True)
+              env = dict(os.environ, BAE_HOME=str(home))
+              env.pop("BAE_AEX_RUNNER", None)
+              return env
+
+          source = """
+          (function () {
+              var c = app.project.items.addComp("plain", 640, 360, 1, 1, 30);
+              c.layers.addSolid([.06, .12, .18], "Background", 640, 360, 1, 1);
+              for (var i = 0; i < 10; ++i) {
+                  var l = c.layers.addSolid([.25+i*.06, .7, .8-i*.05], "Patch "+i, 56, 32, 1, 1);
+                  var p = l.property("ADBE Transform Group").property("ADBE Position");
+                  p.setValueAtTime(0, [48 + 48*i, 28 + i*30]);
+                  p.setValueAtTime(1, [580 - 49*i, 28 + i*30]);
+              }
+              return c.name;
+          })();
+          """
+          runpy.run_path("tools/aex-perf/bench.py")["mcp_script"](app("base"), str(project), source, settings("make"))
+          def execute(tag, step, *args):
+              start = time.perf_counter_ns()
+              run = sp.run([app(tag), *args], env=settings(tag), capture_output=True, timeout=300)
+              dt = (time.perf_counter_ns() - start) / 1e6
+              (out / (step+".log")).write_bytes(run.stdout + b"\n" + run.stderr)
+              run.check_returncode()
+              return dt, run.stdout.decode("utf-8", errors="replace")
+
+          samples = []
+          for k, tags in enumerate([("base","batch"), ("batch","base"), ("base","batch")],1):
+              for tag in tags:
+                  name = f"{k}-{tag}"
+                  directory = root / ("frames-" + name)
+                  directory.mkdir()
+                  opened, stdout = execute(tag, name+"-open", "--headless", str(project))
+                  assert "opened " in stdout and "prim(s)" in stdout, stdout[-300:]
+                  elapsed, stdout = execute(tag, name+"-render", "render", str(project), "--comp", "plain",
+                                            "--frames", "all", "-o", str(directory / "f_####.tif"),
+                                            "--format", "tiff", "--depth", "8", "--json")
+                  report = json.loads(stdout)
+                  frames = sorted(directory.glob("*.tif"))
+                  assert len(frames) == 30, len(frames)
+                  hashes = [hashlib.sha256(f.read_bytes()).hexdigest() for f in frames]
+                  assert len(set(hashes)) > 1, "The project did not animate"
+                  for f in frames: f.unlink()
+                  item = dict(tag=tag, round=k, open_ms=opened, render_ms=report["total_ms"],
+                              render_wall_ms=elapsed, frame_count=len(frames), images=hashes)
+                  samples.append(item)
+                  (out / "samples.json").write_text(json.dumps(samples, indent=2))
+                  print(tag, k, opened, report["total_ms"], elapsed, flush=True)
+
+          summary = {}
+          for metric in ("open_ms","render_ms","render_wall_ms"):
+              old, new = [statistics.median(s[metric] for s in samples if s["tag"] == tag)
+                          for tag in ("base","batch")]
+              summary[metric] = dict(base=old, batch=new, delta=new-old, pct=100*(new/old-1))
+          summary["matching_files"] = all(s["images"] == samples[0]["images"] for s in samples)
+          print(json.dumps(summary, indent=2))
+          (out/"timings.json").write_text(json.dumps(summary, indent=2))
+
+          scratch.cleanup()
+          assert summary["matching_files"] and len(samples)==6
+          PY
+          python .github/plain30.py base/bae.exe merged/bae.exe results/plain30
+      - name: Compare startup to first presentation with no installed skins
+        if: ${{ !cancelled() && steps.unpack.outcome == 'success' }}
+        env:
+          BAE_GPU_BACKEND: dx12
+          BAE_GPU_ADAPTER: software
+          BAE_GPU_VALIDATION: '0'
+          PYTHONUTF8: '1'
+        run: |
+          set -euo pipefail
+          python -u - <<'PY'
+          """Time the first presentation of both unmodified Windows packages."""
+          import hashlib, json, os, re, statistics, subprocess, threading, time
+          from pathlib import Path
+          assert os.environ["GITHUB_ACTIONS"]=="true" and os.name=="nt"
+          root=Path(os.environ["RUNNER_TEMP"])/"empty-skin"
+          root.mkdir()
+          out=Path("results/empty-skin")
+          out.mkdir(parents=True)
+          programs={name:Path(name,"bae.exe").resolve(strict=True) for name in ("base","merged")}
+          ms={"sha256":{tag:hashlib.sha256(exe.read_bytes()).hexdigest() for tag,exe in programs.items()},"pairs":[]}
+          prefs={"appearance.language":"en","appearance.skin":"adobe","agent.mcp_endpoint":False,
+                 "updates.check_automatically":False,"updates.install_automatically":False,
+                 "memory_cpu.performance_level_asked":True,"previews.cache_frames_when_idle":False,
+                 "startup_repair.enable_home_screen":False}
+          def start(pair,tag):
+              home=root/f"{pair}-{tag}"
+              (home/"config").mkdir(parents=True)
+              (home/"user"/"Documents").mkdir(parents=True)
+              (home/"config/preferences.json").write_text(json.dumps({"kind":"bae-preferences","version":1,"data":prefs}))
+              assert not (home/"plugins").exists()
+              env=dict(os.environ,HOME=str(home/"user"),BAE_HOME=str(home),BAE_LANG="en",BAE_LEVEL="high",
+                       BAE_AEX_ONLY_PLUGIN_PATH="1",BAE_AEX_PLUGIN_PATH="")
+              cmd=[programs[tag],"--log","info,bae_frame=debug"]
+              clean=re.compile(rb"\x1b\[[0-9;]*m")
+              t=time.perf_counter_ns()
+              proc=subprocess.Popen(cmd,cwd=home,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+              timer=threading.Timer(45,proc.terminate)
+              timer.start()
+              try:
+                  for line in proc.stdout:
+                      dt=(time.perf_counter_ns()-t)/1e6
+                      raw=clean.sub(b"",line)
+                      if b"bae_frame:" in raw and b"ms=" in raw and b"draw=" in raw:
+                          return dict(ms=dt,frame=raw.decode("utf-8","replace").strip())
+                  raise RuntimeError(f"No presentation by {tag}, exit {proc.poll()}")
+              finally:
+                  timer.cancel()
+                  if proc.poll() is None:proc.terminate()
+                  proc.wait(timeout=10)
+          for n,order in enumerate([("base","merged"),("merged","base"),("base","merged")],1):
+              row={tag:start(n,tag) for tag in order}
+              row["delta_ms"]=row["merged"]["ms"]-row["base"]["ms"]
+              row["delta_pct"]=100*row["delta_ms"]/row["base"]["ms"]
+              ms["pairs"].append(row)
+              print(n,row,flush=True)
+              (out/"samples.json").write_text(json.dumps(ms,indent=2))
+          summary={k:statistics.median(r[k] for r in ms["pairs"]) for k in ("delta_ms","delta_pct")}
+          summary.update({k:statistics.median(r[k]["ms"] for r in ms["pairs"]) for k in programs})
+          print(summary)
+          (out/"summary.json").write_text(json.dumps(summary,indent=2))
+          PY
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: no-plugin-comparison
+          path: |
+            results/empty-skin/*.json
+            results/plain30/*.log
+            results/plain30/*.json
+          retention-days: 7
