@@ -184,16 +184,6 @@
     return cache.get(key);
   }
   function effectInfo(path) { return cachedRead("effectInfo", path, "effect", { path: path }); }
-  function selection() {
-    var cache = reads();
-    if (!cache.selected) cache.selected = new Set(selectionRows().selected);
-    return cache.selected;
-  }
-  function selectedItems() {
-    var cache = reads();
-    if (!cache.selectedItems) cache.selectedItems = new Set(selectionRows().selectedItems);
-    return cache.selectedItems;
-  }
   function setComment(o, v) {
     H("invoke", { id: "attr.set", params: { path: o._p, attr: "comment", value: { type: "string", value: String(v) } } });
   }
@@ -212,13 +202,14 @@
       },
     };
   }
-  function selectionRows() {
+  // The selection in timeline order, or one set of paths for membership tests.
+  function selectionRows(key) {
     var cache = reads();
     if (!cache.selection) cache.selection = H("context");
-    return cache.selection;
+    if (!key) return cache.selection;
+    if (!cache[key]) cache[key] = new Set(cache.selection[key]);
+    return cache[key];
   }
-  // The properties selected in the Timeline, as [path, attr] pairs.
-  function selectedProps() { return selectionRows().selectedProps; }
   // The layer a property's prim belongs to (the layer itself, or one of its
   // effects, masks or contents).
   function layerOf(path) {
@@ -241,7 +232,7 @@
       var of = on(path);
       if (of) of.groups.add(path);
     });
-    selectedProps().forEach(function (p) {
+    context.selectedProps.forEach(function (p) {
       var of = on(p[0]);
       if (of) of.props.set(p[0] + "\n" + p[1], p);
     });
@@ -295,7 +286,7 @@
         visit(c._children());
         if (out.length === start) continue;
         if (c._m === "ADBE FreePin3 Mesh Atom") {
-          __lib.selectedMesh(c, out, start, groups, selectedProps());
+          __lib.selectedMesh(c, out, start, groups, selectionRows().selectedProps);
         } else if (c._m === "ADBE FreePin3" && !groups.has(at)) {
           // A click in the viewer only stores the pin row, unlike a script
           // selection. Expose its effect without also selecting it for Delete.
@@ -636,7 +627,7 @@
 
   // AE hands out one object per item and layer (`app.project.activeItem ===
   // comp`): each class makes one wrapper per path.
-  var wrappers = new Map();
+  var wrappers = new Map(), layersMoved = false;
   function once(obj, path, base) {
     var known = wrappers.get(path);
     if (known && known.constructor === obj.constructor) return known;
@@ -656,6 +647,7 @@
       var path = to + m[0].slice(from.length);
       wrappers.delete(m[0]);
       m[1]._p = path;
+      if (m[1] instanceof Layer) layersMoved = true;
       wrappers.set(path, m[1]);
     });
   }
@@ -795,7 +787,7 @@
       repath(this._p, H("invoke", { id: "item.move", params: { items: [this._p], folder: to } }).paths[0]);
     },
     // In the Project panel.
-    get selected() { return selectedItems().has(this._p); },
+    get selected() { return selectionRows("selectedItems").has(this._p); },
     set selected(v) { H("selectItem", { path: this._p, value: !!v }); },
     get comment() { return this._i().comment || ""; },
     set comment(v) { setComment(this, v); },
@@ -1197,7 +1189,7 @@
     selectedLayers: {
       get: function () {
         var comp = this._p;
-        return Array.from(selection()).filter(function (p) {
+        return Array.from(selectionRows("selected")).filter(function (p) {
           return layerInfo(p).comp === comp;
         }).map(function (p) { return mkLayer(p); });
       },
@@ -1881,10 +1873,16 @@
     // Shape items, masks, effects, text animators and selectors (AE selects
     // them in the Timeline; Copy and Paste work on them).
     get selected() {
-      if (this._path === undefined) return g.__kept.get(this, "PropertyGroup.selected", false);
-      var cache = reads();
-      if (!cache.groups) cache.groups = new Set(selectionRows().selectedGroups);
-      return cache.groups.has(this._path);
+      var path = this._path;
+      if (path === undefined) return g.__kept.get(this, "PropertyGroup.selected", false);
+      // repath updates the layer wrapper, but a group held by the script
+      // still has its original path. Its path within the layer is unchanged.
+      if (layersMoved) {
+        var layer = this;
+        while (layer._parent) layer = layer._parent;
+        path = layer._p + path.slice(layerOf(path).length);
+      }
+      return selectionRows("selectedGroups").has(path);
     },
     set selected(v) {
       if (this._path !== undefined) H("selectGroup", { path: this._path, value: !!v });
@@ -2957,7 +2955,7 @@
     set locked(v) { layerSetter("locked").call(this, !!v); },
     get label() { return this._i().label; },
     set label(v) { setLabel(this, v); },
-    get selected() { return selection().has(this._p); },
+    get selected() { return selectionRows("selected").has(this._p); },
     set selected(v) { layerSetter("selected").call(this, !!v); },
     get nullLayer() { return this._i().kind === "null"; },
     get hasVideo() { var k = this._i().kind; return k !== "camera" && k !== "light" && k !== "audio"; },
@@ -3375,7 +3373,7 @@
       if (context.activeComp) return new CompItem(context.activeComp);
       return context.selectedItems.length === 1 ? mkItem(context.selectedItems[0]) : null;
     },
-    get selection() { return Array.from(selectedItems()).map(function (p) { return mkItem(p); }); },
+    get selection() { return Array.from(selectionRows("selectedItems")).map(function (p) { return mkItem(p); }); },
     get file() { return null; },
     get bitsPerChannel() { return H("projectSettings").bitsPerChannel; },
     set bitsPerChannel(v) {
