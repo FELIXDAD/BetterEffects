@@ -1053,6 +1053,22 @@ pub struct OutputGeometry {
     pub edges: [i32; 4],
 }
 
+impl OutputGeometry {
+    pub(crate) fn apply_to(&self, settings: &mut ExportSettings) {
+        if self.resize
+            && let Some(size) = self.size
+        {
+            settings.resize = Some(bae_render::export::ExportResize {
+                size,
+                high_quality: self.high_quality,
+            });
+        }
+        if self.crop {
+            settings.crop = self.edges;
+        }
+    }
+}
+
 impl Default for OutputGeometry {
     fn default() -> Self {
         Self {
@@ -2015,18 +2031,7 @@ fn export_settings(
     settings.embed_profile = job.embed_profile;
     settings.output_profile.clone_from(&job.output_profile);
     settings.linear_light = job.linear_light;
-    let g = &job.geometry;
-    if g.resize
-        && let Some(size) = g.size
-    {
-        settings.resize = Some(bae_render::export::ExportResize {
-            size,
-            high_quality: g.high_quality,
-        });
-    }
-    if g.crop {
-        settings.crop = g.edges;
-    }
+    job.geometry.apply_to(&mut settings);
     if has_bit_rate(job.format) {
         settings.bit_rate = Some((job.bit_rate_mbps.clamp(0.1, 800.0) * 1e6) as u64);
         settings.constant_bit_rate = job.holds_bit_rate();
@@ -2362,6 +2367,12 @@ pub(crate) fn render_job(
                     },
                 );
                 let report = match report {
+                    Err(RenderError::Canceled)
+                        if job.cancel.load(Ordering::Relaxed)
+                            && !gpu_failed.load(Ordering::Relaxed) =>
+                    {
+                        return Ok(ItemStatus::Stopped { done, total, first });
+                    }
                     // Footage cannot be read without a GPU either.
                     Err(RenderError::UnreadableFootage { .. }) if !gpu_runs_work(&gpu) => {
                         return Err(gpu_stopped());

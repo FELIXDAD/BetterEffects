@@ -13,9 +13,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use bae_aex_host::ipc::{
-    CompInfo, CompLayer, Depth, DialogAction, EffectInfo, FileRead, FrameContext, FrameLayout,
-    FrameTime, IDENTITY, Kept, KeptData, LayerFacts, LayerInfo, LayerKind, LayerStream, Pcm, Rect,
-    Reply, Request, Sound, SoundAsk, SourceItem, WORLD_SLACK,
+    CompInfo, CompLayer, Depth, DialogAction, EffectInfo, FileOpen, FileOpened, FileRead,
+    FrameContext, FrameLayout, FrameTime, IDENTITY, Kept, KeptData, LayerFacts, LayerInfo,
+    LayerKind, LayerStream, Pcm, Rect, Reply, Request, Sound, SoundAsk, SourceItem, WORLD_SLACK,
 };
 use bae_aex_host::params::ParamValue;
 use bae_aex_host::pipl::PluginKind;
@@ -787,6 +787,7 @@ fn scan_cli() -> u8 {
 #[derive(Default)]
 struct State {
     files: Option<bae_aex_runner::aeio::Formats>,
+    movie: Option<bae_aex_runner::aeio::Movie>,
     module: Option<Module>,
     instances: HashMap<u64, Instance>,
     kept: AllKept,
@@ -838,11 +839,16 @@ impl State {
 
     fn handle(&mut self, request: Request) -> Reply {
         match request {
-            Request::FileFormats(plugin) => {
+            Request::FileFormats(plugin, register6) => {
                 if self.files.is_some() {
                     return Reply::Failed("file plug-in already started".into());
                 }
-                match bae_aex_runner::aeio::start(&plugin) {
+                let start = if register6 {
+                    bae_aex_runner::aeio::start_classic
+                } else {
+                    bae_aex_runner::aeio::start
+                };
+                match start(&plugin) {
                     Ok(files) => {
                         let reply = Reply::FileFormats(files.descriptions());
                         self.files = Some(files);
@@ -860,12 +866,23 @@ impl State {
                     Err(e) => Reply::Failed(e),
                 }
             }
-            Request::OpenFile(index, signature, path) => {
+            Request::OpenFile(FileOpen::Import(index, signature, request)) => {
+                let Some(files) = &self.files else {
+                    return Reply::Failed("no file plug-in loaded".into());
+                };
+                match files.import(index, signature, &request) {
+                    Ok(path) => Reply::OpenedFile(FileOpened::Source(path)),
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::OpenFile(FileOpen::Read(index, signature, path)) => {
                 let Some(files) = &mut self.files else {
                     return Reply::Failed("no file plug-in loaded".into());
                 };
                 match files.open(index, signature, &path) {
-                    Ok((id, info)) => Reply::OpenedFile(id, info),
+                    Ok((id, info, color)) => {
+                        Reply::OpenedFile(FileOpened::Read(id, Box::new((info, color))))
+                    }
                     Err(e) => Reply::Failed(e),
                 }
             }
@@ -886,9 +903,51 @@ impl State {
                 let result = match read {
                     FileRead::Picture(size, at) => files.draw(id, size, at, map),
                     FileRead::Sound(first, count) => files.sound(id, first, count, map),
+                    FileRead::Write(samples) => match &mut self.movie {
+                        Some(movie) if id == 0 => match samples {
+                            Some(count) => movie.sound(count, map),
+                            None => movie.append(map),
+                        },
+                        _ => Err("no such movie".into()),
+                    },
                 };
                 match result {
                     Ok(()) => Reply::Rendered,
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::OpenFile(FileOpen::Options(spec)) => {
+                let Some(files) = &self.files else {
+                    return Reply::Failed("no file plug-in loaded".into());
+                };
+                match files.movie_options(*spec) {
+                    Ok(Some(data)) => Reply::OpenedFile(FileOpened::Options(data)),
+                    Ok(None) => Reply::Done,
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::OpenFile(FileOpen::Write(spec)) => {
+                let Some(files) = &self.files else {
+                    return Reply::Failed("no file plug-in loaded".into());
+                };
+                if self.movie.is_some() {
+                    return Reply::Failed("movie already open".into());
+                }
+                match files.begin_movie(*spec) {
+                    Ok(movie) => {
+                        let accepted = FileOpened::Writer(movie.layout(), movie.clock());
+                        self.movie = Some(movie);
+                        Reply::OpenedFile(accepted)
+                    }
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::CloseFile(0) => {
+                let Some(movie) = self.movie.take() else {
+                    return Reply::Failed("no movie to finish".into());
+                };
+                match movie.finish() {
+                    Ok(()) => Reply::Done,
                     Err(e) => Reply::Failed(e),
                 }
             }

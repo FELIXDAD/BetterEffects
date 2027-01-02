@@ -48,6 +48,7 @@ impl MediaFormat for Movie {
             kind: self.kind,
             format: self.id().into(),
             video: Some(VideoInfo {
+                source_picture: None,
                 width: 64,
                 height: 64,
                 pixel_aspect: PixelAspect::SQUARE,

@@ -123,12 +123,21 @@ suite	AEGP Effect Suite	AEGP_GetEffectMatchName	20-aex-compat: what plug-ins got
 suite	AEGP Effect Suite	AEGP_GetInstalledKeyFromLayerEffect	20-aex-compat: what plug-ins got no answer to
 suite	AEGP Effect Suite	AEGP_GetLayerEffectByIndex	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Effect Suite	AEGP_GetLayerNumEffects	20-aex-compat: what the comp, its layers and saved values answer
+suite	AEGP File Import Manager Suite	AEGP_RegisterImportFlavor	aex-compat 3.16: import registration, flag zero stops before return
+suite	AEGP File Import Manager Suite	AEGP_RegisterImportFlavorFileTypes	aex-compat 3.16: import registration, flag zero stops before return
+suite	AEGP File Import Manager Suite	AEGP_RegisterImportFlavorImportCallbacks	aex-compat 3.16: import registration, flag zero stops before return
+suite	AEGP IO In Suite	AEGP_AddAuxExtMap	aex-compat 3.16: reader clock, labels and source colour
+suite	AEGP IO In Suite	AEGP_ClearInSpecNativeStartTime	aex-compat 3.16: reader clock, labels and source colour
 suite	AEGP IO In Suite	AEGP_GetInSpecAlphaLabel	aex-compat 3.16: AEIO reader in InitInSpecFromFile, IO In v8
 suite	AEGP IO In Suite	AEGP_GetInSpecDepth	aex-compat 3.16: AEIO reader in InitInSpecFromFile, IO In v8
 suite	AEGP IO In Suite	AEGP_GetInSpecDimensions	aex-compat 3.16: AEIO reader in InitInSpecFromFile, IO In v8
 suite	AEGP IO In Suite	AEGP_GetInSpecDuration	aex-compat 3.16: AEIO reader in InitInSpecFromFile, IO In v8
 suite	AEGP IO In Suite	AEGP_GetInSpecFilePath	tests/aeio_open.rs: BAE Three v2, AE 26.2.1 / IO In v8 during InitInSpecFromFile
+suite	AEGP IO In Suite	AEGP_GetInSpecHSF	aex-compat 3.16: reader clock, labels and source colour
+suite	AEGP IO In Suite	AEGP_GetInSpecInterlaceLabel	aex-compat 3.16: reader clock, labels and source colour
+suite	AEGP IO In Suite	AEGP_GetInSpecNativeDisplayDropFrame	aex-compat 3.16: reader clock, labels and source colour
 suite	AEGP IO In Suite	AEGP_GetInSpecNativeFPS	aex-compat 3.16: AEIO reader in InitInSpecFromFile, IO In v8
+suite	AEGP IO In Suite	AEGP_GetInSpecNativeStartTime	aex-compat 3.16: reader clock, labels and source colour
 suite	AEGP IO In Suite	AEGP_GetInSpecOptionsHandle	tests/aeio_open.rs: BAE Three v3, AE 26.2.1 / IO In v8 during FlattenOptions and DrawSparseFrame
 suite	AEGP IO In Suite	AEGP_GetInSpecSize	aex-compat 3.16: AEIO reader in InitInSpecFromFile, IO In v8
 suite	AEGP IO In Suite	AEGP_GetInSpecSoundChannels	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 2
@@ -137,16 +146,50 @@ suite	AEGP IO In Suite	AEGP_GetInSpecSoundRate	tests/aeio_sound.rs: BAE Pulse, A
 suite	AEGP IO In Suite	AEGP_GetInSpecSoundSampleSize	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 2
 suite	AEGP IO In Suite	AEGP_InSpecGetRationalDimensions	aex-compat 3.16: AEIO reader in InitInSpecFromFile, IO In v8
 suite	AEGP IO In Suite	AEGP_SetInSpecAlphaLabel	tests/aeio_open.rs: BAE Three v2, AE 26.2.1 / IO In v8 during InitInSpecFromFile
+suite	AEGP IO In Suite	AEGP_SetInSpecAssignedColorProfile	aex-compat 3.16: reader clock, labels and source colour
+suite	AEGP IO In Suite	AEGP_SetInSpecColorSpaceFromCICP	aex-compat 3.16: reader clock, labels and source colour
+suite	AEGP IO In Suite	AEGP_SetInSpecColorSpaceFromCICP2	aex-compat 3.16: reader clock, labels and source colour
 suite	AEGP IO In Suite	AEGP_SetInSpecDepth	tests/aeio_open.rs: BAE Three v2, AE 26.2.1 / IO In v8 during InitInSpecFromFile
 suite	AEGP IO In Suite	AEGP_SetInSpecDimensions	tests/aeio_open.rs: BAE Three v2, AE 26.2.1 / IO In v8 during InitInSpecFromFile
 suite	AEGP IO In Suite	AEGP_SetInSpecDuration	tests/aeio_open.rs: BAE Three v2, AE 26.2.1 / IO In v8 during InitInSpecFromFile
+suite	AEGP IO In Suite	AEGP_SetInSpecEmbeddedColorProfile	aex-compat 3.16: reader clock, labels and source colour
+suite	AEGP IO In Suite	AEGP_SetInSpecHSF	aex-compat 3.16: reader clock, labels and source colour
+suite	AEGP IO In Suite	AEGP_SetInSpecInterlaceLabel	aex-compat 3.16: reader clock, labels and source colour
+suite	AEGP IO In Suite	AEGP_SetInSpecNativeDisplayDropFrame	aex-compat 3.16: reader clock, labels and source colour
 suite	AEGP IO In Suite	AEGP_SetInSpecNativeFPS	tests/aeio_open.rs: BAE Three v2, AE 26.2.1 / IO In v8 during InitInSpecFromFile
+suite	AEGP IO In Suite	AEGP_SetInSpecNativeStartTime	aex-compat 3.16: reader clock, labels and source colour
 suite	AEGP IO In Suite	AEGP_SetInSpecOptionsHandle	tests/aeio_open.rs: BAE Three v2, AE 26.2.1 / IO In v8 during InitInSpecFromFile
 suite	AEGP IO In Suite	AEGP_SetInSpecSize	aex-compat 3.16: AEIO reader in InitInSpecFromFile, IO In v8
 suite	AEGP IO In Suite	AEGP_SetInSpecSoundChannels	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 2
 suite	AEGP IO In Suite	AEGP_SetInSpecSoundEncoding	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 2
 suite	AEGP IO In Suite	AEGP_SetInSpecSoundRate	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 48000
 suite	AEGP IO In Suite	AEGP_SetInSpecSoundSampleSize	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 2
+suite	AEGP IO Out Suite	AEGP_GetNewOutSpecColorProfile	aex-compat 3.16: writer clock, format and module
+suite	AEGP IO Out Suite	AEGP_GetOutSpecAlphaLabel	aex-compat 3.16: writer clock, format and module
+suite	AEGP IO Out Suite	AEGP_GetOutSpecColorSpaceAsCICPIfCompatible	aex-compat 3.16: writer clock, format and module
+suite	AEGP IO Out Suite	AEGP_GetOutSpecDepth	aex-compat 3.16: writer clock, format and module
+suite	AEGP IO Out Suite	AEGP_GetOutSpecDimensions	aex-compat 3.16: writer clock, format and module
+suite	AEGP IO Out Suite	AEGP_GetOutSpecDuration	aex-compat 3.16: writer clock, format and module
+suite	AEGP IO Out Suite	AEGP_GetOutSpecFPS	aex-compat 3.16: writer clock, format and module
+suite	AEGP IO Out Suite	AEGP_GetOutSpecFilePath	aex-compat 3.16: writer clock, format and module
+suite	AEGP IO Out Suite	AEGP_GetOutSpecFrameTime	aex-compat 3.16: writer clock, format and module
+suite	AEGP IO Out Suite	AEGP_GetOutSpecHSF	aex-compat 3.16: writer clock, format and module
+suite	AEGP IO Out Suite	AEGP_GetOutSpecInterlaceLabel	aex-compat 3.16: writer clock, format and module
+suite	AEGP IO Out Suite	AEGP_GetOutSpecIsDropFrame	aex-compat 3.16: writer clock, format and module
+suite	AEGP IO Out Suite	AEGP_GetOutSpecIsMissing	aex-compat 3.16: writer clock, format and module
+suite	AEGP IO Out Suite	AEGP_GetOutSpecIsStill	aex-compat 3.16: writer clock, format and module
+suite	AEGP IO Out Suite	AEGP_GetOutSpecOptionsHandle	aex-compat 3.16: writer clock, format and module
+suite	AEGP IO Out Suite	AEGP_GetOutSpecOutputModule	aex-compat 3.16: writer clock, format and module
+suite	AEGP IO Out Suite	AEGP_GetOutSpecPosterTime	aex-compat 3.16: writer clock, format and module
+suite	AEGP IO Out Suite	AEGP_GetOutSpecPullDown	aex-compat 3.16: writer clock, format and module
+suite	AEGP IO Out Suite	AEGP_GetOutSpecShouldEmbedICCProfile	aex-compat 3.16: writer clock, format and module
+suite	AEGP IO Out Suite	AEGP_GetOutSpecSoundChannels	aex-compat 3.16: writer clock, format and module
+suite	AEGP IO Out Suite	AEGP_GetOutSpecSoundEncoding	aex-compat 3.16: writer clock, format and module
+suite	AEGP IO Out Suite	AEGP_GetOutSpecSoundRate	aex-compat 3.16: writer clock, format and module
+suite	AEGP IO Out Suite	AEGP_GetOutSpecSoundSampleSize	aex-compat 3.16: writer clock, format and module
+suite	AEGP IO Out Suite	AEGP_GetOutSpecStartFrame	aex-compat 3.16: writer clock, format and module
+suite	AEGP IO Out Suite	AEGP_GetOutSpecStartTime	aex-compat 3.16: writer clock, format and module
+suite	AEGP IO Out Suite	AEGP_SetOutSpecOptionsHandle	aex-compat 3.16: writer clock, format and module
 suite	AEGP Item Suite	AEGP_GetItemComment	20-aex-compat: what plug-ins got no answer to
 suite	AEGP Item Suite	AEGP_GetItemDimensions	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Item Suite	AEGP_GetItemFlags	20-aex-compat: what the comp, its layers and saved values answer
@@ -222,6 +265,8 @@ suite	AEGP Register Suite	AEGP_RegisterAboutStringHook	aex-compat 3.16: Register
 suite	AEGP Register Suite	AEGP_RegisterIO	tests/aeio.rs: v6 registration result only, not file dispatch
 suite	AEGP Register Suite	AEGP_RegisterPresetLocalizationString	aex-compat 3.16: Register 6 in GeneralMain, result 0 only
 suite	AEGP Register Suite	AEGP_RegisterVersionHook	aex-compat 3.16: Register 6 in GeneralMain, error 20
+suite	AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	aex-compat 3.16: asynchronous redraw and invalidation
+suite	AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	aex-compat 3.16: asynchronous redraw and invalidation
 suite	AEGP Render Options Suite	AEGP_GetFieldRender	aex-compat 3.16: Render Options 4, property readback only
 suite	AEGP Render Options Suite	AEGP_GetRenderGuideLayers	aex-compat 3.16: Render Options 4, property readback only
 suite	AEGP Render Options Suite	AEGP_GetRenderQuality	aex-compat 3.16: Render Options 4, property readback only
@@ -232,6 +277,7 @@ suite	AEGP Render Queue Suite	AEGP_GetRenderQueueState	aex-compat 3.16: requesti
 suite	AEGP Render Suite	AEGP_CancelAsyncRequest	aex-compat 3.16: two outstanding frames
 suite	AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame	20-aex-compat: layers rendered for plug-ins
 suite	AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame_Async	aex-compat 3.16: two outstanding frames
+suite	AEGP Render Suite	AEGP_RenderNewItemSoundData	aex-compat 3.16: 480 audio samples in render and idle
 suite	AEGP RenderQueue Monitor Suite	AEGP_DeregisterListener	aex-compat 3.16: queue registration
 suite	AEGP RenderQueue Monitor Suite	AEGP_RegisterListener	aex-compat 3.16: queue registration
 suite	AEGP Stream Suite	AEGP_CanVaryOverTime	20-aex-compat: which streams a layer has

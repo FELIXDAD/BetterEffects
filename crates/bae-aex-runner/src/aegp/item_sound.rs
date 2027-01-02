@@ -44,18 +44,63 @@ unsafe fn rendered(
     let Some((id, _)) = script::item_of(item) else {
         return bad();
     };
+    if start.scale == 0
+        || duration.scale == 0
+        || !format.sample_rateF.is_finite()
+        || !(1.0..=384_000.0).contains(&format.sample_rateF)
+        || !(0.0..=LONGEST).contains(&seconds(duration))
+    {
+        return bad();
+    }
+    let (start, duration) = (seconds(start), seconds(duration));
+    let rate = format.sample_rateF.round() as u32;
+    let count = (duration * f64::from(rate) + 1e-6).floor() as usize;
+    if count > 1 << 25 {
+        return bad();
+    }
     if draws() {
-        // (AE has it there too. BAE would have to mix it while a frame is drawn.)
+        use bae_aex_host::ipc::SoundAsk;
+        // SAFETY: this is the synchronous, command-local frame.
+        let Some(frame) = (unsafe { super::frame_now() }) else {
+            return locked();
+        };
+        let item = frame
+            .comp_info
+            .as_ref()
+            .is_none_or(|c| c.id != id)
+            .then_some(id);
+        let ask = SoundAsk {
+            item,
+            param: SoundAsk::COMP,
+            start: (start * f64::from(rate)).round() as i64,
+            duration: count as i64,
+            scale: rate,
+            rate,
+        };
+        if let Some(index) = frame.sounds.iter().position(|s| s.ask == ask) {
+            frame.heard[index] = true;
+            if frame.sounds[index].samples != count as i64
+                || frame.sounds[index].pcm.0.len() != count * 2
+            {
+                return bad();
+            }
+            return sounds::give(format, &frame.sounds[index].pcm.0, out);
+        }
+        if !frame.sounds_wanted.contains(&ask) {
+            frame.sounds_wanted.push(ask);
+        }
+        // The frame is discarded and replayed with the requested mix. Do
+        // not hand out a silent buffer as the result of a missing request.
         return locked();
     }
-    let (start, duration) = (seconds(start), seconds(duration).clamp(0.0, LONGEST));
-    let rate = format.sample_rateF.round().clamp(1.0, 384_000.0) as u32;
-    let count = (duration * f64::from(rate) + 1e-6).floor() as usize;
     let file = std::env::temp_dir().join(format!(
         "bae-sound-{}-{}",
         std::process::id(),
         NUMBER.fetch_add(1, Ordering::Relaxed)
     ));
+    if std::fs::File::create_new(&file).is_err() {
+        return bad();
+    }
     let source = format!(
         "(function () {{ var o = {}; return o && o.__sound ? String(o.__sound({start}, {count}, \
          {rate}, {})) : ''; }})()",
@@ -63,14 +108,19 @@ unsafe fn rendered(
         idle::quoted(&file.to_string_lossy())
     );
     let said = idle::run(&source);
-    let bytes = std::fs::read(&file).unwrap_or_default();
+    let bytes = std::fs::read(&file);
     let _ = std::fs::remove_file(&file);
-    if let Err(e) = said {
-        return e;
+    match said {
+        Err(code) => return code,
+        Ok(n) if n.parse::<usize>() != Ok(count) => return bad(),
+        _ => {}
+    }
+    let Ok(bytes) = bytes else { return bad() };
+    if bytes.len() != count * 8 {
+        return bad();
     }
     let (each, _) = bytes.as_chunks::<4>();
-    let mut pcm: Vec<f32> = each.iter().map(|b| f32::from_le_bytes(*b)).collect();
-    pcm.resize(count * 2, 0.0);
+    let pcm: Vec<f32> = each.iter().map(|b| f32::from_le_bytes(*b)).collect();
     sounds::give(format, &pcm, out)
 }
 

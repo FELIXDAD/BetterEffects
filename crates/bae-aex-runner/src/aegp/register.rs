@@ -11,7 +11,7 @@ use after_effects_sys as ae;
 use super::menus::{command_hook, menu_hook};
 use super::script::{register_idle_hook, utf16_handle};
 use super::{STUB_SLOTS, Stub, bad, fresh, ok, stubs_of, table};
-use crate::gaps::{not_yet, unavailable};
+use crate::gaps::unavailable;
 use crate::general;
 
 /// The hooks for AE's end: whose, the hook, what it is handed.
@@ -209,12 +209,21 @@ static REGISTER_SUITE5: LazyLock<[Stub; STUB_SLOTS]> = LazyLock::new(|| {
     )
 });
 
+thread_local! {
+    static LATER_IO: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
+}
+
+pub(crate) fn take_classic_request() -> bool {
+    LATER_IO.replace(false)
+}
+
 /// The examiner found a different function in slot 7 in both later
 /// versions. Do not inspect any arguments until their layout is known.
 unsafe extern "C" fn unsupported_io() -> ae::A_Err {
-    // Keep the rest of the plug-in (e.g. Cineware's commands) available.
-    not_yet("AEGP_RegisterIO in Register Suite v7/v8");
-    ok()
+    if !general::starting_guest() {
+        LATER_IO.set(true);
+    }
+    unavailable("AEGP_RegisterIO in Register Suite v7/v8")
 }
 
 pub(super) fn suite(version: i32) -> &'static [Stub; STUB_SLOTS] {
@@ -230,45 +239,13 @@ pub(super) fn suite(version: i32) -> &'static [Stub; STUB_SLOTS] {
     }
 }
 
-/// The AEIO reader does not consume FIM callbacks. Leave no valid-looking
-/// flavor for plug-ins which keep using their output after an error.
-unsafe extern "C" fn import_flavor(
-    name: *const c_char,
-    out: *mut ae::AE_FIM_ImportFlavorRef,
-) -> ae::A_Err {
-    // SAFETY: the plug-in's out value.
-    match (name.is_null(), unsafe { fresh(out) }) {
-        (false, Some(_)) => unavailable("AEGP_RegisterImportFlavor"),
-        _ => bad(),
-    }
-}
-
-unsafe extern "C" fn flavor_types(
-    flavor: ae::AE_FIM_ImportFlavorRef,
-    _: ae::A_long,
-    _: *const ae::AEIO_FileKind,
-    _: ae::A_long,
-    _: *const ae::AEIO_FileKind,
-) -> ae::A_Err {
-    if flavor <= 0 {
-        return bad();
-    }
-    unavailable("AEGP_RegisterImportFlavorFileTypes")
-}
-
-unsafe extern "C" fn flavor_callbacks(
-    flavor: ae::AE_FIM_ImportFlavorRef,
-    _: ae::AE_FIM_ImportFlags,
-    callbacks: *const ae::AE_FIM_ImportCallbacks,
-) -> ae::A_Err {
-    if flavor <= 0 || callbacks.is_null() {
-        return bad();
-    }
-    unavailable("AEGP_RegisterImportFlavorImportCallbacks")
-}
-
-/// Keep FIM distinct from AEIO module registration, including the return codes.
 pub(super) fn import_suite(version: i32) -> Option<*const c_void> {
+    use super::fim::{
+        flavor_callbacks, flavor_types, import_flavor, sequence_options, set_imported_item,
+    };
+    type Options = ae::AE_FIM_ImportOptions;
+    type Item = ae::AEGP_ItemH;
+    type Sequence = ae::AEGP_FileSequenceImportOptions;
     static TABLES: Mutex<Vec<(i32, &'static [Stub; STUB_SLOTS])>> = Mutex::new(Vec::new());
     type Flavor = unsafe extern "C" fn(*const c_char, *mut ae::AE_FIM_ImportFlavorRef) -> ae::A_Err;
     type Types = unsafe extern "C" fn(
@@ -292,6 +269,20 @@ pub(super) fn import_suite(version: i32) -> Option<*const c_void> {
         (
             "AEGP_RegisterImportFlavorImportCallbacks",
             slot!(flavor_callbacks, Callbacks),
+        ),
+        (
+            "AEGP_SetImportedItem",
+            slot!(
+                set_imported_item,
+                unsafe extern "C" fn(Options, Item) -> ae::A_Err
+            ),
+        ),
+        (
+            "AEGP_FileSequenceImportOptionsFromFIMImportOptions",
+            slot!(
+                sequence_options,
+                unsafe extern "C" fn(Options, *mut Sequence) -> ae::A_Err
+            ),
         ),
     ];
     super::by_name(ae::kAEGPFIMSuite, version, &given, &TABLES)
@@ -373,6 +364,7 @@ mod tests {
 
     #[test]
     fn unavailable_registrations_do_not_claim_a_hook_or_hand_back_a_flavor() {
+        use super::super::fim::{flavor_callbacks, flavor_types, import_flavor};
         let id = general::test_general(false);
         let name = c"Test".as_ptr();
         let none = std::ptr::null_mut();
@@ -397,10 +389,13 @@ mod tests {
             let track = tracker(v, v, id, none, name, name, record);
             let preset = preset_text(name, name);
             assert_eq!(
-                [made, kinds, set, create, interactive, track, preset],
-                [unsupported; 7]
+                [kinds, create, interactive, track, preset],
+                [unsupported; 5]
             );
-            assert_eq!(flavor, 0);
+            assert_eq!(made, 0);
+            assert!(flavor > 0);
+            assert_eq!(set, 3);
+            assert!(super::super::fim::registered(0).is_empty());
             assert_eq!(import_flavor(std::ptr::null(), &mut flavor), 3);
             assert_eq!(flavor_callbacks(0, 1, &calls), 3);
             assert_eq!(preset_text(name, std::ptr::null()), 3);
@@ -493,7 +488,9 @@ mod tests {
             }
             assert_eq!(later[7] as usize, unsupported_io as *const () as usize);
         }
-        // SAFETY: this startup acknowledgement reads no parameters.
-        assert_eq!(unsafe { unsupported_io() }, ok());
+        // SAFETY: the stub neither accepts nor inspects arguments.
+        assert_eq!(unsafe { unsupported_io() }, 515);
+        assert!(take_classic_request());
+        assert!(!take_classic_request());
     }
 }

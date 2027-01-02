@@ -272,6 +272,7 @@ fn still_video(
     codec: &str,
 ) -> VideoInfo {
     VideoInfo {
+        source_picture: None,
         width,
         height,
         pixel_aspect: PixelAspect::SQUARE,

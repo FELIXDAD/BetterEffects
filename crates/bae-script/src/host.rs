@@ -443,6 +443,7 @@ fn item(stage: &Stage, path: &PrimPath) -> R {
 
 /// What scripts read of an asset: footage, a solid, a placeholder or a proxy.
 fn asset(v: &PrimView<'_>) -> Json {
+    let picture = bae_model::asset::PictureInterpretation::from_prim(v);
     let num = |a: &str| query::static_value(v, a).and_then(|x| x.as_f64());
     let duration = bae_model::asset::item_duration(v).map_or(0.0, secs);
     let rate = match query::static_value(v, "frame_rate") {
@@ -474,6 +475,7 @@ fn asset(v: &PrimView<'_>) -> Json {
                     "invertAlpha": bool_attr(v, "invert_alpha", false),
                     // Set for a file with alpha.
                     "hasAlpha": v.value("alpha_mode").is_some(),
+                    "picture": [picture.depth, picture.lower_first, picture.high_quality],
                     "hasVideo": bool_attr(v, "has_video", true),
                     "hasAudio": bool_attr(v, "has_audio", false),
                     "loop": v.value(bae_model::asset::LOOP).and_then(Value::as_f64).unwrap_or(1.0),
