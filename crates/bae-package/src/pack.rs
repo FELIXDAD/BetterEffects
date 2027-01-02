@@ -440,6 +440,15 @@ impl Plan {
                 items.push(item);
                 continue;
             }
+            if links::banned(&file.original) {
+                issues.push((
+                    entry.path.clone(),
+                    format!("{} — {}", entry.path, name_of(&file.original)),
+                ));
+                item.status = AssetStatus::Missing;
+                items.push(item);
+                continue;
+            }
             item.location = links::location(&locator, file);
             let sources = links::members(
                 &locator,
@@ -1263,6 +1272,9 @@ fn drop_paths(tree: &mut PrimTree, file_name: &dyn Fn(&str) -> Option<String>) {
         {
             // From where the project was; not from where the package goes.
             attr.value = None;
+        }
+        if name == bae_model::asset::attrs::RELATIVE {
+            continue;
         }
         if name == packet::PACKET
             && let Some(Value::String(text)) = &attr.value
