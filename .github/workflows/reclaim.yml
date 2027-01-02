@@ -1,0 +1,49 @@
+name: Confirm renderer restart after an injected fault on macOS
+on:
+  push:
+    branches: ['tmp/aex-019-reclaim-mac*']
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 6
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          mkdir results
+          git rev-parse HEAD^ >results/source.txt
+          rustup toolchain install || rustup show
+          mkdir -p .cargo
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          sed -i '' '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aarch64-apple-darwin-build, save-if: false }
+      - name: Check both kinds of renderer restart using the test plug-in
+        run: |
+          set -euo pipefail
+          cargo build --locked -p bae-aex-runner --bin bae-aex-runner --example artisan 2>&1 |tee results/build.log
+          cargo test --locked -p bae-aex-runner --test artisan isolated_artisan_stops_on_lost_or_wedged_draw_and_reopens_cleanly -- --exact 2>&1 |tee results/restart.log
+          grep -F '1 passed' results/restart.log
+      - name: Check the fault fixture
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p bae-aex-runner --example artisan --no-deps --message-format short -- -D warnings 2>&1 |tee results/lint.log
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-restart
+          path: results
+          retention-days: 3
+          if-no-files-found: error
