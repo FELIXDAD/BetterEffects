@@ -1,0 +1,53 @@
+crates/bae-aex-runner/examples/stays.rs:282:4: warning: function `typed` is never used
+crates/bae-aex-runner/examples/stays.rs:301:4: warning: function `apply` is never used
+crates/bae-aex-runner/src/aegp.rs:3764:15: warning: function `in_chinese` is never used
+crates/bae-aex-runner/src/aegp/menus.rs:69:15: warning: function `changed` is never used
+crates/bae-aex-runner/src/aegp/panels.rs:219:15: warning: function `float` is never used
+crates/bae-aex-runner/src/aegp/script.rs:117:15: warning: function `now` is never used
+crates/bae-aex-runner/src/aegp/script.rs:162:15: warning: function `called` is never used
+crates/bae-aex-runner/src/general.rs:644:7: warning: constant `YEAR` is never used
+crates/bae-aex-runner/src/gpu.rs:133:13: warning: variable `info` is assigned to, but never used
+crates/bae-aex-runner/src/gpu.rs:134:9: warning: value assigned to `info` is never read
+crates/bae-aex-runner/src/gpu.rs:135:9: warning: value assigned to `info` is never read
+crates/bae-aex-runner/src/gpu.rs:154:9: warning: unreachable expression: unreachable expression
+crates/bae-aex-runner/src/gpu.rs:159:32: warning: unused variable: `bytes`: help: if this is intentional, prefix it with an underscore: `_bytes`
+crates/bae-aex-runner/src/gpu.rs:170:31: warning: unused variable: `memory`: help: if this is intentional, prefix it with an underscore: `_memory`
+crates/bae-aex-runner/src/gpu.rs:182:32: warning: unused variable: `memory`: help: if this is intentional, prefix it with an underscore: `_memory`
+crates/bae-aex-runner/src/gpu.rs:182:53: warning: unused variable: `bytes`: help: if this is intentional, prefix it with an underscore: `_bytes`
+crates/bae-aex-runner/src/gpu.rs:195:31: warning: unused variable: `memory`: help: if this is intentional, prefix it with an underscore: `_memory`
+crates/bae-aex-runner/src/gpu.rs:195:52: warning: unused variable: `bytes`: help: if this is intentional, prefix it with an underscore: `_bytes`
+crates/bae-aex-runner/src/gpu.rs:195:59: warning: this parameter is a mutable reference but is not used mutably
+crates/bae-aex-runner/src/spy.rs:170:11: warning: function `argument` is never used
+crates/bae-aex-runner/src/spy.rs:181:22: warning: function `enter` is never used
+crates/bae-aex-runner/src/spy.rs:210:22: warning: function `leave` is never used
+crates/bae-aex-runner/src/spy.rs:23:7: warning: constant `PIECE` is never used
+crates/bae-aex-runner/src/spy.rs:25:7: warning: constant `IN_A_ROW` is never used
+crates/bae-aex-runner/src/spy.rs:30:5: warning: fields `label`, `outs`, and `real` are never read
+crates/bae-aex-runner/src/spy.rs:40:5: warning: field `row` is never read
+crates/bae-aex-runner/src/spy.rs:410:22: warning: constant `REGISTERS` is never used
+crates/bae-aex-runner/src/stay.rs:204:6: warning: enum `Next` is never used
+crates/bae-aex-runner/src/stay.rs:211:4: warning: function `tick` is never used
+crates/bae-aex-runner/src/stay.rs:286:19: warning: function `in_front` is never used
+crates/bae-aex-runner/src/stay.rs:287:19: warning: function `hand_over` is never used
+crates/bae-aex-runner/src/stay.rs:33:7: warning: constant `EVERY` is never used
+crates/bae-aex-runner/src/stay.rs:37:7: warning: constant `RESTS_AFTER` is never used
+crates/bae-aex-runner/src/stay.rs:69:19: warning: method `float` is never used
+crates/bae-aex-runner/src/stay.rs:73:7: warning: constant `PANEL` is never used
+crates/bae-aex-runner/src/stay.rs:79:8: warning: static `FRONT` is never used
+crates/bae-aex-runner/src/stay.rs:88:4: warning: function `bae_in_front` is never used
+crates/bae-aex-runner/src/stay.rs:94:4: warning: function `bae_rests` is never used
+crates/bae-aex-runner/src/stay/keys.rs:12:5: warning: fields `with` and `key` are never read
+crates/bae-aex-runner/src/stay/keys.rs:35:15: warning: function `are_kept` is never used
+crates/bae-aex-runner/src/stay/keys.rs:53:7: warning: constant `MODIFIERS` is never used
+crates/bae-aex-runner/src/stay/program.rs:18:8: warning: struct `Program` is never constructed
+crates/bae-aex-runner/src/stay/program.rs:24:8: warning: static `PROGRAM` is never used
+crates/bae-aex-runner/src/stay/program.rs:261:19: warning: function `program` is never used
+crates/bae-aex-runner/src/stay/program.rs:262:26: warning: function `lead` is never used
+crates/bae-aex-runner/src/stay/program.rs:31:22: warning: function `says` is never used
+crates/bae-aex-runner/src/stay/program.rs:41:11: warning: function `put` is never used
+crates/bae-render/src/color_pass.rs:83:7: warning: constant `STRAIGHT` is never used
+crates/bae-render/src/color_pass.rs:84:7: warning: constant `INWARDS` is never used
+crates/bae-render/src/export.rs:3328:33: warning: unused variable: `now`: help: if this is intentional, prefix it with an underscore: `_now`
+crates/bae-render/src/export.rs:3328:45: warning: unused variable: `drawn`: help: if this is intentional, prefix it with an underscore: `_drawn`
+crates/bae-render/src/source.rs:238:19: warning: method `for_one_frame` is never used
+crates/bae-render/src/source_sound.rs:59:16: warning: field `revision` is never read
