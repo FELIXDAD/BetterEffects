@@ -912,6 +912,19 @@ pub fn scene_layers(
             facts: None,
             curves: None,
             comp_sound: None,
+            exr: match &l.content {
+                LayerContent::Footage(f)
+                    if detail >= LayerDetail::Facts
+                        && f.file
+                            .as_deref()
+                            .and_then(|p| p.extension())
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("exr"))
+                        && f.blend.is_none() =>
+                {
+                    Some(Arc::new(f.clone()))
+                }
+                _ => None,
+            },
             tree: None,
             text_outlines: None,
             nested: None,
