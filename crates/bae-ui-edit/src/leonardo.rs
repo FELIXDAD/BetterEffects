@@ -1013,10 +1013,12 @@ fn curve(ui: &mut Ui, e: &mut GradeEdit<'_, '_>, channel: &mut usize) {
         let x = f64::from(((mouse.x - r.left()) / r.width()).clamp(0.01, 0.99));
         let y = f64::from(((r.bottom() - mouse.y) / r.height()).clamp(0., 1.));
         let drag = hit.id.with("curve.point");
+        // clicked() reads the context and cannot run while data_mut owns it.
+        let begin = hit.drag_started() || hit.clicked();
         let index = ui
             .ctx()
             .data_mut(|d| {
-                if hit.drag_started() || hit.clicked() {
+                if begin {
                     d.remove::<usize>(drag);
                 }
                 *d.get_temp_mut_or_insert_with(drag, || {
