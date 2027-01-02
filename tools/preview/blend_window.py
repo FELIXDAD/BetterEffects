@@ -5,6 +5,7 @@ All input is scoped to the application's own event queue, including on macOS.
 """
 
 from math import cos, dist, isclose, radians, sin
+import sys
 import time
 
 from transfer_window import click, inspect, send
@@ -43,8 +44,11 @@ def open_scene():
     send("6", 0.85)
     state = inspect()
     if state["workspace"] == "blend":
-        click((state["width"] - 54, 44))
-        time.sleep(0.75)
+        # Windows puts the two layout icons in the custom caption, left of
+        # its three window buttons. macOS places them in the toolbar.
+        width = state["width"]
+        click((width - 3 * 46 - 54, 16) if sys.platform == "win32" else (width - 54, 44))
+        time.sleep(1.5 if sys.platform == "win32" else 0.75)
     return view()
 
 

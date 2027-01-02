@@ -217,6 +217,8 @@ def verify(out):
     for i, axis in enumerate("XYZ"):
         for sign in (-1, 1):
             check(axis+str(sign), back(axis+str(sign)), [sign*(j == i) for j in range(3)])
+    for key in ("ball","ballup","X1","X-1","Y1","Y-1","Z1","Z-1"):
+        assert out[key]["selected"] == base["selected"], key
     check("gizmo horizontal", back("ball"), back("right"))
     check("gizmo vertical", back("ballup"), back("up"))
     check("top roll", out["top"]["camera"][:3], [.766044,0,-.642788])
