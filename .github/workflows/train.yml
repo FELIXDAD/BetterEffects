@@ -1,0 +1,120 @@
+name: Compare the 600-layer workspace with both skin presets
+'on':
+  push:
+    branches: [tmp/train-timeline600-cand-0.2.19-2-054b08da6c]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+  BAE_LANG: en
+  XDG_RUNTIME_DIR: /tmp/bae-skin-runtime
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 160
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 054b08da6c847362c24e6e1b2479e83590171cf2
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/train.yml
+          git fetch -q --no-tags --depth=1 https://github.com/FELIXDAD/BetterEffects.git 10e92330e6c6365972e9906b158fe8d5909d07f4
+          test "$(git rev-parse FETCH_HEAD)" = 10e92330e6c6365972e9906b158fe8d5909d07f4
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          echo "BAE_HOME=$RUNNER_TEMP/empty" >> "$GITHUB_ENV"
+          sudo apt-get -q update
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers libvulkan1 xvfb xauth xdotool fonts-noto-cjk fonts-dejavu-core dbus-x11 ffmpeg > /dev/null
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-unknown-linux-gnu-build
+          save-if: false
+      - name: Build both versions with the same UI optimizations
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/strips"
+          candidate=$(git rev-parse HEAD^)
+          for name in old new; do
+            ref="$candidate"
+            if [[ "$name" == old ]]; then ref=10e92330e6c6365972e9906b158fe8d5909d07f4; fi
+            git switch --detach "$ref"
+            test "$(git rev-parse HEAD)" = "$ref"
+            export BAE_BUILD_SHA="$ref"
+            # Enable the platform-gated benchmark only on this disposable runner.
+            sed -i '/^#\[cfg(any(target_os = "macos", windows))\]$/ {N;s/^.*\nmod responsiveness;$/mod responsiveness;/;P;D;}' apps/bae/src/acceptance/mod.rs
+            test "$(git diff --numstat)" = $'0\t1\tapps/bae/src/acceptance/mod.rs'
+            git diff -- apps/bae/src/acceptance/mod.rs
+            cargo test --locked --config 'profile.test.package.bae-ui-motion.opt-level="s"' --config 'profile.test.package.bae-ui.opt-level="s"' --config 'profile.test.package.bae-shell.opt-level="z"' --config 'profile.test.package.bae-motion.opt-level="s"' -p bae-shell --lib --no-run --message-format=json > "$RUNNER_TEMP/build"
+            path=$(jq -r 'select(.target.name=="bae_shell" and .executable != null) |.executable' "$RUNNER_TEMP/build")
+            test -x "$path"
+            cp "$path" "$RUNNER_TEMP/$name"
+            sha256sum "$RUNNER_TEMP/$name" | sed "s#  .*#  $ref#" >> "$RUNNER_TEMP/strips/binaries.txt"
+            git restore -- apps/bae/src/acceptance/mod.rs
+            "$RUNNER_TEMP/$name" --list | grep 'ui_frame_times_on_a_600_layer_project'
+          done
+          find target -name skins.z -printf '%p %s bytes\n'
+      - name: Interleave 600-layer frame measurements in Classic and BAE
+        env:
+          BAE_LEVEL: high
+          LP_NUM_THREADS: '1'
+          RAYON_NUM_THREADS: '1'
+          WGPU_BACKEND: vulkan
+        run: |
+          set -euo pipefail
+          for n in 1 2 3; do
+            for preset in adobe bae-slate; do
+              order='old new'
+              if [[ "$n" = 2 ]]; then order='new old'; fi
+              for name in $order; do
+                log="$RUNNER_TEMP/strips/$preset-$n-$name.log"
+                BAE_HOME="$RUNNER_TEMP/home-$preset-$n-$name" BAE_SMOKE_SKIN="$preset" "$RUNNER_TEMP/$name" --ignored --nocapture --test-threads=1 ui_frame_times_on_a_600_layer_project > "$log" 2>&1 || { tail -32 "$log" |cut -c1-195;exit 1; }
+                grep -E 'frames +p50|test result:' "$log"
+                grep -q 'skin_frame_ns properties ' "$log"
+                grep -q 'test result: ok. 1 passed; 0 failed; 0 ignored' "$log"
+              done
+            done
+          done
+      - name: Time the 600-key speed graph on a single CPU
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/strips"
+          for name in old new; do
+            ref=054b08da6c847362c24e6e1b2479e83590171cf2
+            if [[ "$name" == old ]]; then ref=10e92330e6c6365972e9906b158fe8d5909d07f4; fi
+            git switch --detach "$ref"
+            test "$(git rev-parse HEAD)" = "$ref"
+            git diff --exit-code HEAD
+            export BAE_BUILD_SHA="$ref"
+            cargo test --release --locked -p bae-ui-motion --lib --no-run --message-format json-render-diagnostics > "$RUNNER_TEMP/build-graph.json"
+            path=$(jq -r 'select(.reason=="compiler-artifact" and .target.name=="bae_ui_motion" and .executable!=null)|.executable' "$RUNNER_TEMP/build-graph.json")
+            test -x "$path"
+            cp "$path" "$RUNNER_TEMP/graph-$name"
+            sha256sum "$RUNNER_TEMP/graph-$name" | sed "s#  .*#  $ref#" >> "$RUNNER_TEMP/strips/graph-binaries.txt"
+          done
+          cpu=$(python3 -c 'import os; print(min(os.sched_getaffinity(0)))')
+          for n in 1 2 3; do
+            order='old new'
+            if [[ "$n" = 2 ]]; then order='new old'; fi
+            for name in $order; do
+              log="$RUNNER_TEMP/strips/graph-$n-$name.log"
+              echo "TIMING $name n=$n cpu=$cpu" | tee "$log"
+              BAE_HOME="$RUNNER_TEMP/graph-home-$name-$n" taskset -c "$cpu" "$RUNNER_TEMP/graph-$name" graph_speed_frame_cost_600 --ignored --test-threads=1 --nocapture 2>&1 | tee -a "$log"
+              grep -q 'test result: ok. 1 passed; 0 failed; 0 ignored' "$log"
+              test "$(grep -c 'PERF 600 drag=' "$log")" = 2
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: strip-performance
+          path: ${{ runner.temp }}/strips
+          retention-days: 7
+          if-no-files-found: warn
