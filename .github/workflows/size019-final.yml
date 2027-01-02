@@ -1,0 +1,57 @@
+name: Measure release bytes and tabs timings
+on:
+  push:
+    branches: [tmp/size-019-shiptabs1]
+permissions: { contents: read }
+defaults:
+  run: { shell: bash }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  PYTHONUTF8: '1'
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 235
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 10 }
+      - run: |
+          cp tools/ci/{compare019.py,probe.py,tabs-probe.rs} "$RUNNER_TEMP/"
+          git switch --detach ea937710e1b55ff9f12158dec897cb4bb457d4e8
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Measure base
+        run: |
+          git switch --detach ea937710e1b55ff9f12158dec897cb4bb457d4e8
+          python -u "$RUNNER_TEMP/compare019.py" base ea937710e1b55ff9f12158dec897cb4bb457d4e8
+      - uses: actions/upload-artifact@v4
+        with:
+          name: size-base
+          path: ${{ runner.temp }}/sizes/base
+          retention-days: 3
+          if-no-files-found: error
+      - name: Build a separate timing probe for base
+        run: python -u "$RUNNER_TEMP/probe.py" tabs build base
+      - name: Measure tabs
+        run: |
+          git switch --detach 40c02d6087a5bbd5f33b2445759fe3405d33da10
+          python -u "$RUNNER_TEMP/compare019.py" tabs 40c02d6087a5bbd5f33b2445759fe3405d33da10
+      - uses: actions/upload-artifact@v4
+        with:
+          name: size-tabs
+          path: ${{ runner.temp }}/sizes/tabs
+          retention-days: 3
+          if-no-files-found: error
+      - name: Build a separate timing probe for tabs
+        run: python -u "$RUNNER_TEMP/probe.py" tabs build tabs
+
+      - name: Compare timings on one core
+        run: python -u "$RUNNER_TEMP/probe.py" tabs compare base tabs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: times
+          path: ${{ runner.temp }}/sizes/times.json
+          retention-days: 3
+          if-no-files-found: error
