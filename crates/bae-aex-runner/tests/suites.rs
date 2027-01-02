@@ -769,3 +769,16 @@ fn the_footage_suite_reports_the_layers_own_depth_fields_and_quality() {
         );
     }
 }
+
+#[test]
+fn the_two_floater_options_cancel_only_the_ordinary_palette_toggle() {
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = install::install_entry(dir.path(), "window_answers", Some("FloatMain"));
+    let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
+    runner.stay(&plugin, 0).unwrap();
+    assert_eq!(bae_aex_host::windows::take_palette_toggles(), [false, true]);
+    assert_eq!(
+        bae_aex_host::windows::take_palette_toggles(),
+        [false, false]
+    );
+}

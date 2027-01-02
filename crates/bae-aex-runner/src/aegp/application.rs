@@ -259,8 +259,12 @@ unsafe extern "C" fn write_log(
 
 /// This toggles floating palettes. The argument includes the tool palette;
 /// it is not a request to change a workspace panel's visibility.
-unsafe extern "C" fn floaters(_: ae::A_Boolean) -> ae::A_Err {
-    crate::gaps::unavailable("AEGP_ShowHideAllFloaters")
+unsafe extern "C" fn floaters(include_tools: ae::A_Boolean) -> ae::A_Err {
+    if crate::general::toggle_floaters(include_tools != 0) {
+        ok()
+    } else {
+        crate::gaps::unavailable("AEGP_ShowHideAllFloaters")
+    }
 }
 
 unsafe extern "C" fn fonts() -> ae::A_Err {

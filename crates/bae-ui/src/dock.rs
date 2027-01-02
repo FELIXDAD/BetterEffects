@@ -1259,6 +1259,18 @@ impl Dock {
         }
     }
 
+    /// Only undocked palettes participate. A window showing the tool palette
+    /// on its own has an independent toggle. Never close tabs or change layout.
+    pub fn toggle_palettes(&self, toggles: [bool; 2], mut toggle: impl FnMut(ViewportId)) {
+        for f in &self.layout.floating {
+            let tool = matches!(&f.root, Node::Frame(group) if
+                group.active_panel().is_some_and(|p|p.kind()=="tools"));
+            if toggles[usize::from(tool)] {
+                toggle(self.viewport_id(f.window));
+            }
+        }
+    }
+
     /// Closes a floating window and its panels, in the next pass.
     pub fn close_floating(&mut self, window: u32) {
         self.actions.push(Action::CloseWindow(window));
@@ -5992,6 +6004,27 @@ mod drag_tests {
         rig.release(to, Modifiers::NONE);
         assert_eq!(rig.dock.layout.floating.len(), 1);
         assert_eq!(rig.dock.layout.floating[0].pos, start);
+    }
+
+    #[test]
+    fn only_floating_palettes_toggle_and_tools_are_optional() {
+        let mut d = Dock::new(Node::frame(Frame::new(&["viewer", "timeline"])));
+        for name in ["tools", "info"] {
+            d.open_floating(PanelId::new(name), vec2(220.0, 100.0));
+        }
+        let targets = |bits| {
+            let mut ids = Vec::new();
+            d.toggle_palettes(bits, |id| ids.push(id));
+            ids
+        };
+        let both = targets([true, true]);
+        assert_eq!(both.len(), 2);
+        assert_ne!(both[0], both[1]);
+        assert!(!both.contains(&ViewportId::ROOT));
+        assert_eq!(targets([true, false]), [both[1]]);
+        assert_eq!(targets([false, true]), [both[0]]);
+        assert!(targets([false, false]).is_empty());
+        assert_eq!(d.layout.panel_ids().len(), 4);
     }
 
     /// A layout with a split floating window saves and loads unchanged;

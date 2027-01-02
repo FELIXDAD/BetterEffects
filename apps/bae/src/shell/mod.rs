@@ -5572,6 +5572,18 @@ impl Shell {
             );
         }
 
+        let toggle = bae_aex::windows::take_palette_toggles();
+        if toggle != [false; 2] {
+            let floats = self.floats.borrow();
+            self.workspace.dock_mut().toggle_palettes(toggle, |id| {
+                if let Some(window) = floats.window(id)
+                    && let Some(visible) = window.is_visible()
+                {
+                    window.set_visible(!visible);
+                }
+            });
+        }
+
         // The same of floating windows: what each shows and who asked.
         let float_screenshots: Vec<_> = float_frames
             .iter()

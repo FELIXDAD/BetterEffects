@@ -257,6 +257,10 @@ pub(crate) fn panel(update: bae_aex_host::windows::Panel) -> bool {
     app(Op::Command, path, data).is_some()
 }
 
+pub(crate) fn toggle_floaters(include_tools: bool) -> bool {
+    app(Op::Command, "app/floaters", Value::Bool(include_tools)).is_some()
+}
+
 pub(crate) fn swatch(index: usize) -> Option<[f64; 4]> {
     let value = app(Op::Read, "app/palette", Value::from(index))?;
     serde_json::from_value(value).ok()

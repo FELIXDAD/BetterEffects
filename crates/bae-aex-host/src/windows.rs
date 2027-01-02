@@ -281,6 +281,17 @@ pub(crate) fn apply(pid: u32, call: crate::service::Call) -> crate::service::Res
             request_refresh();
             Value::Null
         }
+        (Op::Command, "app/floaters") => {
+            let tools = call.data.as_bool().ok_or(UNAVAILABLE)?;
+            // Each call toggles ordinary palettes. Only a true argument also
+            // toggles Tools. Coalesce each independently between frames.
+            FLOATERS.fetch_xor(
+                if tools { 3 } else { 1 },
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            changed();
+            Value::Null
+        }
         (Op::Read, "app/palette") => {
             let slot = call.data.as_u64().filter(|n| *n < 4).ok_or(UNAVAILABLE)?;
             serde_json::to_value(lock(&PALETTE)[slot as usize]).map_err(|_| UNAVAILABLE)?
@@ -594,6 +605,19 @@ fn update(pid: u32, op: Progress) -> bool {
     drop(list);
     changed();
     false
+}
+
+static FLOATERS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Pending visibility changes to floating panels and to Tools respectively.
+/// No locking or atomic writes in frames with no requests.
+pub fn take_palette_toggles() -> [bool; 2] {
+    use std::sync::atomic::Ordering::Relaxed;
+    if FLOATERS.load(Relaxed) == 0 {
+        return [false; 2];
+    }
+    let mask = FLOATERS.swap(0, Relaxed);
+    [mask & 1 != 0, mask & 2 != 0]
 }
 
 static REFRESH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
