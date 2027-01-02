@@ -99,10 +99,14 @@ def record(out):
     keys(f"scroll {x} {y} {n} {-n}", f"shift-scroll {x} {y} 10 -10")
     save("shiftpad")
     keys(f"shift-scroll {x} {y} -10 10")
-    before = view()["nav"]["distance"]
-    keys(f"pinch {x} {t+337} {math.exp(-20.2/125)}")
-    save("pinch")
-    wheel(math.log(out["pinch"]["nav"]["distance"] / before, 1.2))
+    # Magnification is encoded on X only. Keep the pointer at the same Y
+    # for the whole gesture (including the preceding move).
+    at("move", (x, t+337))
+    for name, pixels in (("pinch", -20.2), ("spread", 20)):
+        before = view()["nav"]["distance"]
+        keys(f"pinch {x} {t+337} {math.exp(pixels/125)}")
+        save(name)
+        wheel(math.log(out[name]["nav"]["distance"] / before, 1.2))
     print("pan, dolly, wheel, keypad and trackpad", flush=True)
     at("click", view()["origin"])
     keys("G", "X", "key-2", "Enter", "G", "Y", "key-1", "Enter", "Alt+A")
@@ -249,7 +253,8 @@ def verify(out):
         "base":start, "WHEELUPMOUSE":start/1.2, "WHEELDOWNMOUSE":start*1.2,
         "NUMPAD_PLUS":start/1.2, "NUMPAD_MINUS":start*1.2,
         "ctrlup":start*(1-200/edge), "ctrldown":start*(1+200/edge),
-        "pinch":start*(1+2*pinch/(edge-10-pinch)), "camera":11.24107,
+        "pinch":start*(1+2*pinch/(edge-10-pinch)),
+        "spread":start*(1-2*pinch/(edge-10+pinch)), "camera":11.24107,
         "NUMPAD_PERIOD":1.4*50/36*extent/min(r-l,b-t)
     }.items():
         check(name, [out[name]["nav"]["distance"]/100], [expected])
