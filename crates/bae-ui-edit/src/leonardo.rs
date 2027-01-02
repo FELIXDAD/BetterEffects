@@ -779,7 +779,7 @@ fn curve(ui: &mut Ui, e: &mut GradeEdit<'_, '_>, channel: &mut usize) {
     } else {
         graph.with_min_y(body.top() + 25.)
     };
-    let p = ui.painter();
+    let p = ui.painter().clone();
     p.rect_filled(side, 0., skin::DARK);
     skin::label(
         ui,
