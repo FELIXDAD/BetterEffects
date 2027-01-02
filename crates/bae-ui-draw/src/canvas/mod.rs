@@ -565,55 +565,60 @@ impl Panel for Canvas {
             return self.empty(ui, cx);
         };
         let whole = ui.available_rect_before_wrap();
-        let whole = if bae_ui::suite::enabled(ui.ctx()) && whole.height() > 84. {
-            let (page, bottom) = whole.split_top_bottom_at_y(whole.bottom() - 42.);
-            let (hint, status) = bottom.split_top_bottom_at_y(bottom.top() + 25.);
-            let tool = self.state.lock().tool;
-            let message = match tool {
-                Tool::Selection | Tool::DirectSelection | Tool::GroupSelection => {
-                    Some("Click to select. Drag around objects to select several.")
-                }
-                Tool::Pen => Some("Click to add an anchor. Drag to shape the curve."),
-                Tool::Rectangle | Tool::Ellipse => {
-                    Some("Drag to draw. Hold Shift to constrain proportions.")
-                }
-                Tool::Hand => Some("Drag to pan the canvas."),
-                Tool::Zoom => Some("Click to zoom in. Alt-click to zoom out."),
-                _ => None,
-            };
-            let p = ui.painter().with_clip_rect(bottom);
-            p.rect_filled(bottom, 0., Color32::from_gray(81));
-            p.hline(
-                bottom.x_range(),
-                status.top(),
-                Stroke::new(1., Color32::from_gray(60)),
-            );
-            let write = |r: Rect, x: f32, text: &str| {
-                p.text(
-                    r.left_center() + vec2(x, 0.),
-                    egui::Align2::LEFT_CENTER,
-                    text,
-                    egui::FontId::proportional(11.),
-                    color::TEXT,
-                );
-            };
-            if let Some(text) = message {
-                write(hint, 10., &tr(text));
-            }
-            if let Some(look) = self.looks.get(&drawing) {
-                write(status, 8., &format!("{:.2}%", look.zoom * 100.));
-            }
-            if let Some(tools) = crate::windows::tables().get(crate::tools::TOOLS) {
-                tools.each(&mut |part| {
-                    if Tool::of(part.id) == Some(tool) {
-                        write(status, 272., part.name.get());
+        let mut rails = None;
+        let whole =
+            if bae_ui::suite::enabled(ui.ctx()) && whole.height() > 84. && whole.width() > 64. {
+                let (page, bottom) = whole.split_top_bottom_at_y(whole.bottom() - 42.);
+                let (hint, status) = bottom.split_top_bottom_at_y(bottom.top() + 25.);
+                let tool = self.state.lock().tool;
+                let message = match tool {
+                    Tool::Selection | Tool::DirectSelection | Tool::GroupSelection => {
+                        Some("Click to select. Drag around objects to select several.")
                     }
-                });
-            }
-            page
-        } else {
-            whole
-        };
+                    Tool::Pen => Some("Click to add an anchor. Drag to shape the curve."),
+                    Tool::Rectangle | Tool::Ellipse => {
+                        Some("Drag to draw. Hold Shift to constrain proportions.")
+                    }
+                    Tool::Hand => Some("Drag to pan the canvas."),
+                    Tool::Zoom => Some("Click to zoom in. Alt-click to zoom out."),
+                    _ => None,
+                };
+                let p = ui.painter().with_clip_rect(bottom);
+                p.rect_filled(bottom, 0., Color32::from_gray(81));
+                p.hline(
+                    bottom.x_range(),
+                    status.top(),
+                    Stroke::new(1., Color32::from_gray(60)),
+                );
+                let write = |r: Rect, x: f32, text: &str| {
+                    p.text(
+                        r.left_center() + vec2(x, 0.),
+                        egui::Align2::LEFT_CENTER,
+                        text,
+                        egui::FontId::proportional(11.),
+                        color::TEXT,
+                    );
+                };
+                if let Some(text) = message {
+                    write(hint, 10., &tr(text));
+                }
+                if let Some(look) = self.looks.get(&drawing) {
+                    write(status, 8., &format!("{:.2}%", look.zoom * 100.));
+                }
+                if let Some(tools) = crate::windows::tables().get(crate::tools::TOOLS) {
+                    tools.each(&mut |part| {
+                        if Tool::of(part.id) == Some(tool) {
+                            write(status, 272., part.name.get());
+                        }
+                    });
+                }
+                let (page, vertical) = page.split_left_right_at_x(page.right() - 16.);
+                let horizontal = status.with_min_x((status.left() + 418.).min(status.right()));
+                rails = Some((vertical, horizontal));
+                page
+            } else {
+                whole
+            };
         let ruler = if self.state.lock().rulers {
             rulers::WIDTH
         } else {
@@ -654,6 +659,22 @@ impl Panel for Canvas {
         };
         let mut look = self.look(cx.stage, &drawing);
         let taken = view::navigate(ui, &response, self.area, &mut look, tools, view::DRAWING);
+        if let Some((vertical, horizontal)) = rails {
+            let all = boards(cx.stage, &drawing)
+                .iter()
+                .map(around)
+                .reduce(|a, b| {
+                    [
+                        a[0].min(b[0]),
+                        a[1].min(b[1]),
+                        a[2].max(b[2]),
+                        a[3].max(b[3]),
+                    ]
+                });
+            if let Some(all) = all {
+                view::canvas_rails(ui, &mut look, all, self.area, vertical, horizontal);
+            }
+        }
         self.looks.insert(drawing.clone(), look);
         self.paint(ui, cx, &drawing);
         let screen = self.screen(ui, &drawing);
