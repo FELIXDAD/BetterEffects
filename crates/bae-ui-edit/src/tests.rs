@@ -618,6 +618,34 @@ fn keys_go_from_cut_to_cut() {
 }
 
 #[test]
+fn production_shuttle_accepts_first_press_after_drawing() {
+    let mut b = Bench::new();
+    b.film(0., 8.);
+    b.plain();
+    let key = |key, pressed| Event::Key {
+        key,
+        physical_key: Some(key),
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    let press = |b: &mut Bench, by: i64| b.action("edit.shuttle", json!({"by": by}));
+    b.frame(vec![key(egui::Key::L, true)]);
+    press(&mut b, 1);
+    assert_eq!(b.session.lock().plays(), Some(1.));
+    press(&mut b, 1);
+    assert_eq!(b.session.lock().plays(), Some(1.));
+    b.frame(vec![key(egui::Key::L, false), key(egui::Key::K, true)]);
+    press(&mut b, 0);
+    assert_eq!(b.session.lock().plays(), None);
+    b.frame(vec![key(egui::Key::L, true)]);
+    press(&mut b, 1);
+    assert_eq!(b.session.lock().plays(), Some(0.25));
+    b.frame(vec![key(egui::Key::L, false)]);
+    assert_eq!(b.session.lock().plays(), None);
+}
+
+#[test]
 fn production_shortcuts_respect_focus() {
     let keys = crate::habits::PREMIERE.keymap();
     assert!(keys.conflicts().is_empty());

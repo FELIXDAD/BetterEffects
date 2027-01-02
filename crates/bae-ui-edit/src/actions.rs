@@ -238,8 +238,8 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
             None => session.play(1.0),
         },
         // (A key that is held comes again and again: only the first time counts.)
-        SHUTTLE if session.held[(number("by").signum() + 1) as usize] => {}
-        SHUTTLE if session.held[1] => session.creep(number("by") > 0),
+        SHUTTLE if session.shuttle_repeat(number("by")) => {}
+        SHUTTLE if session.held[1] && number("by") != 0 => session.creep(number("by") > 0),
         SHUTTLE => {
             // Each press one step further that way; back through once against it.
             let (forwards, back) = habits.shuttle;
