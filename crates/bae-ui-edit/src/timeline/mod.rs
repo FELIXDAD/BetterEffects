@@ -313,7 +313,7 @@ impl TimelinePanel {
         }
         self.bars(ui, view, &t, (whole, tracks));
         let before = Rows::of(&t, view, tracks);
-        wheel(ui, view, &before, tracks, larger);
+        wheel(ui, view, &before, tracks, ruler, larger);
         let rows = Rows::of(&t, view, tracks);
         let playhead = view.playhead;
         let scale = Scale {
@@ -581,7 +581,12 @@ impl TimelinePanel {
         let mut by = scale.time(at.x).max(Time::ZERO);
         let mut edge = None;
         if session.snap {
-            (by, edge) = grip.snapped(session.playhead(), by, scale.long(STICKS));
+            let mut radius = scale.long(STICKS);
+            if measured && let Some(excluded) = profile.measured("timeline_unsnapped_frames") {
+                let limit = t.sequence.frame_rate.frame_duration().as_seconds() * excluded;
+                radius = radius.min(Time::from_seconds(limit) - Time(1));
+            }
+            (by, edge) = grip.snapped(session.playhead(), by, radius);
         }
         let held = Held {
             by,
@@ -678,10 +683,29 @@ impl TimelinePanel {
             _ => {}
         }
         // (A click that trembles is no drag.)
-        if (now - start).length() < 3.0 {
+        let profile = bae_ui::suite::input::profile(4);
+        let measured = bae_ui::suite::leonardo::active(ui.ctx())
+            && matches!(grip.drag, Drag::Move { .. })
+            && keys.is_none();
+        let threshold = measured
+            .then(|| profile.measured("timeline_clip_drag"))
+            .flatten();
+        if !grip.moved && (now - start).length() < (threshold.unwrap_or(3.) as f32) {
             return (None, None);
         }
-        let mut by = scale.long(now.x - start.x);
+        // Only a move of a clip has a measured threshold and edge scroll.
+        if measured {
+            grip.moved = true;
+            if now.x >= scale.area.right()
+                && grip.view_shift == 0.
+                && let Some(step) = profile.measured("timeline_horizontal_edge")
+                && let Some(view) = session.view()
+            {
+                grip.view_shift = step as f32;
+                view.from += scale.long(grip.view_shift);
+            }
+        }
+        let mut by = scale.long(now.x - start.x + grip.view_shift);
         let mut edge = None;
         // (Of whole tracks, with Shift only to other tracks: PR-TOOLS-142 and 145.)
         let stays = matches!(session.tool, Tool::TrackForward | Tool::TrackBackward);
@@ -791,6 +815,8 @@ impl TimelinePanel {
             && let Some(item) = &clip.source
         {
             if bae_ui::suite::enabled(ui.ctx())
+                && !(bae_ui::suite::leonardo::active(ui.ctx())
+                    && bae_ui::suite::input::profile(4).gesture("timeline_clip_double", "source"))
                 && let Some(face) = bae_ui::suite::document_face(stage, item)
                     .or_else(|| stage.prim(item)?.is_a(&PrimType::COMP).then_some("motion"))
             {
@@ -1350,10 +1376,50 @@ fn look_at(view: &mut View, scale: f64, middle: Time) {
 
 /// The wheel scrolls the tracks of the half it is over, with Shift the time, and with
 /// `larger` held it zooms.
-fn wheel(ui: &Ui, view: &mut View, rows: &Rows, body: Rect, larger: Hold) {
+fn wheel(ui: &Ui, view: &mut View, rows: &Rows, body: Rect, ruler: Rect, larger: Hold) {
     let over = rows.over();
     for half in [0, 1] {
         view.down[half] = view.down[half].clamp(0.0, over[half]);
+    }
+    // One wheel notch is a physical event. The smoothed delta spans many
+    // passes and depends on the platform's "lines per notch" setting.
+    let profile = bae_ui::suite::input::profile(4);
+    let leo = bae_ui::suite::leonardo::active(ui.ctx());
+    if leo
+        && ui.rect_contains_pointer(body.union(ruler).with_min_x(body.left() - HEADS))
+        && profile.gesture("timeline_wheel", "pan_x")
+        && ui.input(|i| i.modifiers.is_none() && i.zoom_delta() == 1.)
+    {
+        let delta = ui.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|event| {
+                    let egui::Event::MouseWheel {
+                        unit,
+                        delta,
+                        modifiers,
+                        ..
+                    } = event
+                    else {
+                        return None;
+                    };
+                    if !modifiers.is_none() {
+                        return None;
+                    }
+                    match unit {
+                        egui::MouseWheelUnit::Line => profile
+                            .measured("timeline_horizontal_line")
+                            .map(|step| step * f64::from(delta.x)),
+                        egui::MouseWheelUnit::Point => Some(f64::from(delta.x)),
+                        _ => None,
+                    }
+                })
+                .sum::<f64>()
+        });
+        if delta != 0.0 {
+            view.from = (view.from - Time::from_seconds(delta / view.scale)).max(Time::ZERO);
+        }
+        return;
     }
     if !ui.rect_contains_pointer(body.with_min_x(body.left() - HEADS)) {
         return;
