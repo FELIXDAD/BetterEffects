@@ -1078,7 +1078,7 @@ pub(crate) fn pause(h: &mut Ui) {
 /// label (the timeline's Zoom), the one nearest the window center, where
 /// dialogs open.
 pub(crate) fn dialog_control(h: &Ui, label: &str) -> egui::Rect {
-    use egui_kittest::kittest::{NodeT as _, Queryable as _};
+    use egui_kittest::kittest::Queryable as _;
     let center = egui::pos2(SIZE[0] / 2.0, SIZE[1] / 2.0);
     h.query_all_by_label(label)
         .map(|n| n.rect())

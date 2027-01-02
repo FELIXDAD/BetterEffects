@@ -1,0 +1,36 @@
+name: Verify the Mac test import for composition values
+'on':
+  push:
+    branches: [tmp/train-019-dialog-import2]
+permissions: {contents: read}
+env:
+  BAE_BUILD_SHA: 054b08da6c847362c24e6e1b2479e83590171cf2
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 55
+    steps:
+    - uses: actions/checkout@v4
+      with: {persist-credentials: false, fetch-depth: 2}
+    - run: |
+        test "$(git rev-parse HEAD^)" = "$BAE_BUILD_SHA"
+        test "$(git diff --numstat HEAD^ HEAD -- apps/bae/src/acceptance/mod.rs | cut -f1-2)" = "$(printf '1\t1')"
+        rustup toolchain install || rustup show
+    - uses: Swatinem/rust-cache@v2.9.3
+      with: {shared-key: 'aarch64-apple-darwin-build', save-if: false}
+    - run: |
+        set -euo pipefail
+        cargo fmt -p bae-shell --check
+        cargo clippy --locked --workspace --keep-going --all-targets -- -D warnings 2>&1 | tee clippy.log
+        cargo test --locked -p bae-shell --lib -- --exact acceptance::modal_text_edit::entering_composition_values_replaces_the_whole_field 2>&1 | tee modal.log
+        grep -F '1 passed; 0 failed; 0 ignored' modal.log
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: dialog-import
+        path: |
+          clippy.log
+          modal.log
+        retention-days: 7
