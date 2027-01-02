@@ -81,6 +81,8 @@ mod win_save;
 #[cfg(windows)]
 pub(crate) use win_save::preset_shortcut;
 #[cfg(windows)]
+mod win_memory;
+#[cfg(windows)]
 mod win_stuck;
 mod window_state;
 
@@ -1040,6 +1042,8 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         shell.emergency = Some(crate::emergency::Emergency::install(
             crate::headless::recovery_dir(&shell.app),
         ));
+        #[cfg(windows)]
+        win_memory::prepare();
     }
     if let Err(error) = event_loop.run_app(&mut shell) {
         tracing::error!("event loop error: {error}");
