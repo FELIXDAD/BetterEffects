@@ -15,6 +15,28 @@ unsafe fn ask(e: &ae::PF_EventExtra) {
         }
         let window = (**e.contextH).w_type;
         let mut row = format!("flags={}", e.evt_in_flags);
+        if e.e_type as i64 == ae::PF_Event_DO_CLICK as i64 {
+            if let Some(text) = e.cbs.info_draw_text {
+                let code = text(e.cbs.refcon, c"BAE".as_ptr(), c"Input".as_ptr());
+                log::note("info_draw_text", "two rows", "click", code, "");
+            }
+            if let Some(color) = e.cbs.info_draw_color {
+                let code = color(
+                    e.cbs.refcon,
+                    ae::PF_Pixel {
+                        alpha: 255,
+                        red: 32,
+                        green: 128,
+                        blue: 200,
+                    },
+                );
+                log::note("info_draw_color", "32 128 200", "click", code, "");
+            }
+        }
+        if e.e_type as i64 == ae::PF_Event_KEYDOWN as i64 {
+            let code = e.u.key_down.keycode;
+            row.push_str(&format!(" key={code}"));
+        }
         if e.e_type as i64 == ae::PF_Event_DRAW as i64 {
             let frame = if window == ae::PF_Window_EFFECT as _ {
                 let w = &e.effect_win;
@@ -78,17 +100,39 @@ pub unsafe extern "C" fn EffectMain(
             (ui.comp_ui_width, ui.comp_ui_height) = (37, 19);
             (ui.layer_ui_width, ui.layer_ui_height) = (41, 23);
             (ui.preview_ui_width, ui.preview_ui_height) = (43, 29);
+            (
+                ui.comp_ui_alignment,
+                ui.layer_ui_alignment,
+                ui.preview_ui_alignment,
+            ) = (1, 2, 3);
             let err = i.inter.register_ui.unwrap()(i.effect_ref, &mut ui);
             log::note(
                 "PF_REGISTER_UI",
                 "ports",
                 "setup",
                 err,
-                &format!("events={}", ui.events),
+                &format!(
+                    "events={} comp={}x{}@{} layer={}x{}@{} preview={}x{}@{}",
+                    ui.events,
+                    ui.comp_ui_width,
+                    ui.comp_ui_height,
+                    ui.comp_ui_alignment,
+                    ui.layer_ui_width,
+                    ui.layer_ui_height,
+                    ui.layer_ui_alignment,
+                    ui.preview_ui_width,
+                    ui.preview_ui_height,
+                    ui.preview_ui_alignment
+                ),
             );
             return err;
         } else if cmd as i64 == ae::PF_Cmd_EVENT as i64 && !extra.is_null() {
-            ask(&*extra.cast::<ae::PF_EventExtra>());
+            let event = &mut *extra.cast::<ae::PF_EventExtra>();
+            ask(event);
+            if event.e_type as i64 == ae::PF_Event_DO_CLICK as i64 {
+                event.evt_out_flags = ae::PF_EO_HANDLED_EVENT as _;
+                (*out).out_flags = ae::PF_OutFlag_REFRESH_UI as _;
+            }
         } else if cmd as i64 == ae::PF_Cmd_RENDER as i64 {
             let i = &*input;
             return (*i.utils).copy.unwrap()(
