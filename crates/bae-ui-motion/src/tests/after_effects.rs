@@ -92,7 +92,7 @@ const CLIPS: [&str; 8] = [
     "Adjustment",
 ];
 
-fn window(h: &mut Harness, ae: Fake) -> (Arc<Clipboard>, mpsc::Receiver<Invocation>) {
+fn window(h: &mut Harness, ae: impl Ae + 'static) -> (Arc<Clipboard>, mpsc::Receiver<Invocation>) {
     bae_motion::effect::register_effect_commands(&mut h.reg, Arc::default());
     // It knows no effects. (Another test may have given this process some.)
     h.resources.insert(crate::effects::EffectRegistries {
@@ -107,6 +107,78 @@ fn window(h: &mut Harness, ae: Fake) -> (Arc<Clipboard>, mpsc::Receiver<Invocati
     h.resources.insert(actions);
     h.resources.insert(Link(Arc::new(ae)));
     (clipboard, sent)
+}
+
+// The saved AE scene contains all eleven layers. Its original selection omitted
+// the null. Replay the top-to-bottom selection in tools/ae/clipboard/round_trip.py
+// without changing the saved layer data or accessing the desktop clipboard.
+#[test]
+fn all_eleven_layers_paste_in_order_with_their_parent() {
+    const ORDER: [&str; 11] = [
+        "Light",
+        "Camera",
+        "Adjustment",
+        "Null",
+        "Precomp",
+        "Film",
+        "Still",
+        "Shape",
+        "Text",
+        "Animated",
+        "Solid",
+    ];
+    struct Selection;
+    impl Ae for Selection {
+        fn version(&self) -> Option<u32> {
+            Some(26)
+        }
+        fn ask(&self, what: What, file: &Path) -> Result<Said, Why> {
+            assert!(matches!(what, What::Copy));
+            let mut scene: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(LAYERS).unwrap()).unwrap();
+            scene["copied"]["layers"] =
+                serde_json::json!(ORDER.map(|name| format!("/comps/Scene/layers/{name}")));
+            std::fs::write(file, serde_json::to_vec(&scene).unwrap()).unwrap();
+            Ok(Said {
+                layers: ORDER.len(),
+                comp: "Scene".into(),
+                project: None,
+            })
+        }
+    }
+
+    let mut h = Harness::new();
+    let (comp, solid, _) = h.comp_with_layers();
+    let mut tl = TimelinePanel::default();
+    let (clipboard, sent) = window(&mut h, Selection);
+    h.session().lock().selected_layers = vec![solid.clone()];
+    let mut clips = CLIPS.to_vec();
+    clips.push("空 1");
+    clipboard.copy(Some(&clips));
+    h.action(&mut tl, Invocation::new(ids::PASTE));
+    let paste = next(&sent);
+    assert_eq!(paste.id, "layer.paste_from_ae", "{paste:?}");
+    h.exec(&paste);
+    h.frame("timeline", &mut tl, Vec::new());
+    let layers = query::comp_layers(&h.stage, &comp);
+    assert_eq!(layers.len(), 13);
+    assert_eq!(layers[12], solid);
+    let inserted = &layers[1..12];
+    assert_eq!(h.session().lock().selected_layers, inserted);
+    let names: Vec<_> = inserted
+        .iter()
+        .map(|path| query::display_name_of(&h.stage, path))
+        .collect();
+    assert_eq!(names, ORDER);
+    let parent = h
+        .stage
+        .prim(&inserted[10])
+        .unwrap()
+        .value("parent")
+        .unwrap();
+    assert_eq!(parent.as_prim_ref(), Some(&inserted[3]));
+    let keys = query::attr_spec(&h.stage, &inserted[10], "transform:position").unwrap();
+    assert_eq!(keys.keyframes.len(), 2);
 }
 
 fn next(sent: &mpsc::Receiver<Invocation>) -> Invocation {
