@@ -29,6 +29,7 @@ pub mod dialog;
 pub mod dock;
 pub mod drag;
 pub use bae_actions::{PLUGIN_MARKET, files};
+pub mod file_icon;
 pub mod form;
 pub mod gestures;
 pub mod history;

@@ -522,7 +522,17 @@ impl ProjectPanel {
         }
     }
 
-    fn paint_icon(&self, p: &egui::Painter, at: Rect, item: Item<'_>, kinds: &Kinds) {
+    fn paint_icon(
+        &self,
+        p: &egui::Painter,
+        stage: &bae_model::Stage,
+        at: Rect,
+        item: Item<'_>,
+        kinds: &Kinds,
+    ) {
+        if *item.kind != Kind::Folder && bae_ui::file_icon::paint(p, stage, item.path, at) {
+            return;
+        }
         // AE: footage that cannot be shown has the colour-bars icon.
         if item.unavailable.is_some() {
             footage_status::paint_icon(p, at);
@@ -768,6 +778,7 @@ impl ProjectPanel {
         let unavailable = self.unavailable.get(&row.path).cloned();
         self.paint_icon(
             ui.painter(),
+            stage,
             icon_rect,
             self.item(&row.path, &row.kind),
             list.kinds,
@@ -1035,7 +1046,12 @@ impl ProjectPanel {
         let unavailable = item.unavailable.is_some();
         if unavailable || !side.thumbnail(ui, cx, item, picture) {
             let icon = Rect::from_center_size(picture.center(), vec2(24.0, 24.0));
-            self.paint_icon(ui.painter(), icon, item, list.kinds);
+            self.paint_icon(ui.painter(), stage, icon, item, list.kinds);
+        } else if let Some(icon) = bae_ui::file_icon::source(stage, item.path) {
+            let badge = Rect::from_min_size(picture.min + vec2(2., 2.), vec2(16., 16.));
+            ui.painter()
+                .rect_filled(badge.expand(1.), 2., egui::Color32::from_black_alpha(148));
+            icon.paint(ui.painter(), badge);
         }
         let swatch = pos2(picture.left() + 5.0, picture.bottom() + 11.0);
         icons::swatch(

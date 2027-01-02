@@ -681,9 +681,15 @@ impl Command for ReplaceFile {
         let shown = query::display_name(&view);
         let named_after_frames = bae_model::asset::has_sequence_name(&view, &shown);
         let named_after_file = named_after_frames || has_file_name(&view, &shown);
+        let has_origin = view.value("source:format").is_some();
         if bae_model::psd::LayerImage::from_asset(&view).is_some() {
             let styles = child(&p.item, bae_model::layer_styles::PRIM)?;
             crate::effect::delete_all(tx, &[styles, child(&p.item, "masks")?])?;
+        }
+        // Relinking keeps a conversion's provenance. A different file must
+        // get its own icon, even if the previous source was a converted model.
+        if !p.keep_name && has_origin {
+            tx.clear_attr(&p.item, "source:format")?;
         }
         let old = query::display_name_of(tx.stage(), &p.item);
         // An item the user named keeps that name, whatever its file is (AE).

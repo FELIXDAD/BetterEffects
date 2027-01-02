@@ -36,6 +36,7 @@ pub mod disk;
 pub mod download;
 pub mod invitation;
 pub mod links;
+pub mod file_icon;
 pub mod logging;
 pub mod memory;
 pub mod plain_temp;

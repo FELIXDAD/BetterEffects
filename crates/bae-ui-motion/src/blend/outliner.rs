@@ -106,7 +106,14 @@ impl Panel for Outliner {
                 widgets::eye(ui, eye, enabled);
                 widgets::camera_icon(ui, cam, renders);
                 let kind = query::layer_kind(cx.stage, &layer).unwrap_or_default();
-                widgets::kind_icon(ui, icon, &kind);
+                if !bae_ui::file_icon::paint(
+                    ui.painter(),
+                    cx.stage,
+                    &layer,
+                    Rect::from_center_size(icon.center(), vec2(16., 16.)),
+                ) {
+                    widgets::kind_icon(ui, icon, &kind);
+                }
                 widgets::text_at(
                     ui,
                     row.left_center() + vec2(66.0, 0.0),

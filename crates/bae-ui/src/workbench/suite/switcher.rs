@@ -62,7 +62,7 @@ impl Style {
     }
 }
 
-fn icon(p: &Painter, n: usize, c: Pos2, s: f32, ink: C) {
+pub(crate) fn icon(p: &Painter, n: usize, c: Pos2, s: f32, ink: C) {
     let pt = |x: f32, y: f32| c + vec2(x, y) * s;
     let pen = Stroke::new(1.25 * s, ink);
     let path = |pts: &[(f32, f32)]| {
