@@ -565,6 +565,8 @@ fn shared_setting(prim_type: &str, attr: &str) -> bool {
     ];
     // All of a tracker's settings: `aep::trackers` writes the ones AE has.
     const TRACKER: &[&str] = &[
+        "tracker_plugin",
+        "tracker_options",
         "name",
         "match_name",
         "track_type",

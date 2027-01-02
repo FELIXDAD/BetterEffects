@@ -2428,7 +2428,7 @@ impl Runner {
 
     /// Starts `program` (the runner executable).
     pub fn start(program: &Path) -> Result<Runner, RunnerError> {
-        Self::started(program, None, false)
+        Self::started(program, None, false, false)
     }
 
     /// [`Runner::start`] for the plug-in file `plugin`: without CUDA when that
@@ -2436,18 +2436,31 @@ impl Runner {
     /// user wants to ([`crate::windows`]).
     pub fn start_for(program: &Path, plugin: &Path) -> Result<Runner, RunnerError> {
         let unseen = !crate::windows::take_shown(plugin) && std::env::var_os(SEEN_ENV).is_none();
-        Self::started(program, Some(plugin), unseen)
+        Self::started(program, Some(plugin), unseen, false)
     }
 
     /// [`Runner::start_for`] for something of the plug-in's that the user clicked on: its
     /// windows are for them.
     pub fn start_for_user(program: &Path, plugin: &Path) -> Result<Runner, RunnerError> {
-        let mut runner = Self::started(program, Some(plugin), false)?;
+        let mut runner = Self::started(program, Some(plugin), false, false)?;
         runner.for_user = true;
         Ok(runner)
     }
 
-    fn started(program: &Path, plugin: Option<&Path>, unseen: bool) -> Result<Runner, RunnerError> {
+    pub(crate) fn input(program: &Path, plugin: &Path, visible: bool) -> Result<Self, RunnerError> {
+        let unseen =
+            !visible && !crate::windows::take_shown(plugin) && std::env::var_os(SEEN_ENV).is_none();
+        let mut runner = Self::started(program, Some(plugin), unseen, true)?;
+        runner.for_user = visible;
+        Ok(runner)
+    }
+
+    fn started(
+        program: &Path,
+        plugin: Option<&Path>,
+        unseen: bool,
+        input: bool,
+    ) -> Result<Runner, RunnerError> {
         let without = WITHOUT_CUDA.lock().unwrap_or_else(PoisonError::into_inner);
         let cuda = plugin.filter(|p| !without.iter().any(|w| w == p));
         drop(without);
@@ -2459,6 +2472,9 @@ impl Runner {
             ("BAE_AEX_TOOLS", "1"),
             ("BAE_AEX_AREAS", "1"),
         ];
+        if input {
+            set.push(("BAE_AEX_INPUT", "1"));
+        }
         if plugin.is_some() && cuda.is_none() {
             set.push(("CUDA_VISIBLE_DEVICES", "-1"));
         }
@@ -3164,8 +3180,12 @@ impl Runner {
             }
             let now = std::time::Instant::now();
             if cancellable && !signalled && self.wanted.as_ref().is_some_and(|wanted| !wanted()) {
-                self.shm.as_mut().unwrap().signal();
-                signalled = true;
+                if let Some(shm) = self.shm.as_mut() {
+                    shm.signal();
+                    signalled = true;
+                } else {
+                    signalled = self.services.signal_frame("input/pictures");
+                }
             }
             if now < check {
                 continue;
@@ -3239,6 +3259,22 @@ impl Runner {
     /// does nothing meanwhile is among [`doing_nothing`].
     fn loads(&mut self, request: &Request) -> Result<Reply, RunnerError> {
         self.send(request)?;
+        self.wait_load()
+    }
+
+    pub(crate) fn wait_input(&mut self, frame: bool) -> Result<(), RunnerError> {
+        let reply = if frame {
+            self.receive_frame(true)?
+        } else {
+            self.wait_load()?
+        };
+        match reply {
+            Reply::Done => Ok(()),
+            _ => Err(RunnerError::Failed("invalid input reply".into())),
+        }
+    }
+
+    fn wait_load(&mut self) -> Result<Reply, RunnerError> {
         let timeout = self.load_timeout;
         let mut until = std::time::Instant::now() + timeout;
         let mut watch = Watch::default();

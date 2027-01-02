@@ -1094,6 +1094,7 @@ mod sounds;
 mod streams;
 mod text;
 mod times;
+pub mod tracker;
 
 pub use application::wants_idle_time;
 pub(crate) use comp::step;
@@ -1239,6 +1240,8 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
             stub_pointer(&script::MEMORY_SUITE1)
         }
         n if n == ae::kAEGPItemSuite => items::suite(version)?,
+        n if n == ae::kAEGPTrackerUtilitySuite && v(1) => (&raw const tracker::UTILITY).cast(),
+        n if n == ae::kAEGPTrackerSuite && v(1) => (&raw const tracker::SUITE).cast(),
         n if n == ae::kAEGPRenderQueueSuite => queue::queue_suite(version)?,
         n if n == ae::kAEGPRenderQueueMonitorSuite => queue::monitor_suite(version)?,
         n if n == ae::kAEGPRQItemSuite => queue::item_suite(version)?,

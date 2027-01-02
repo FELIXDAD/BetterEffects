@@ -1053,6 +1053,8 @@ pub static SCHEMAS: &[PrimSchema] = &[
             ),
             float("threshold", 80.0).fixed(),
             prim_ref("target"),
+            string("tracker_plugin"),
+            unset("tracker_options", ValueType::Bytes).fixed(),
             string("target_property"),
             vec2("origin", [0.0; 2]).fixed(),
         ],
@@ -1062,6 +1064,7 @@ pub static SCHEMAS: &[PrimSchema] = &[
         doc: "A feature and its search window in source-layer pixels.",
         attrs: &[
             string("name"),
+            boolean("enabled", true).fixed(),
             vec2("feature_center", [0.0; 2]),
             vec2("feature_size", [16.0; 2]),
             vec2("search_offset", [0.0; 2]),
