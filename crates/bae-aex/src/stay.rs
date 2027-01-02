@@ -840,7 +840,7 @@ fn started(
         };
         let stays = runner.stay_for_commands(path, effect, owner, |asked| {
             let name = path.file_stem().unwrap_or_default().to_string_lossy();
-            crate::effect::scripts::run(&name, asked)
+            crate::effect::scripts::run(&name, path, asked)
         })?;
         Ok((stays, runner))
     };
@@ -884,7 +884,7 @@ impl Serves for Host {
     }
 
     fn script(&mut self, asked: &PluginScript) -> ScriptOutcome {
-        crate::effect::scripts::run(&self.name, asked)
+        crate::effect::scripts::run(&self.name, &self.path, asked)
     }
 
     fn commands(&mut self, all: Vec<MenuCommand>) {

@@ -497,7 +497,8 @@ fn ask_quietly(
             dialog.owner = bae_aex_host::windows::unseen_owner();
         }
         let (path, pick) = (plugin.path.clone(), &mut super::drawn::pick);
-        let script = &mut |asked: &PluginScript| super::scripts::run(&plugin.name, asked);
+        let script =
+            &mut |asked: &PluginScript| super::scripts::run(&plugin.name, &plugin.path, asked);
         let panel = match dialog.action {
             DialogAction::Event(e) => Some(e.panel),
             _ => None,
@@ -732,7 +733,8 @@ pub fn try_new_state(name: &str) -> Result<Option<Vec<u8>>, RunnerError> {
     };
     // Asked once: no runner stays for it.
     let (path, pick) = (fx.plugin.path.clone(), &mut super::drawn::pick);
-    let script = &mut |asked: &PluginScript| super::scripts::run(&fx.plugin.name, asked);
+    let script =
+        &mut |asked: &PluginScript| super::scripts::run(&fx.plugin.name, &fx.plugin.path, asked);
     let effect = fx.plugin.effect;
     let mut ask = || {
         let mut runner = fx.plugin.start_runner()?;
@@ -1082,7 +1084,7 @@ fn run_with<'r>(
             dialog,
             input,
             &mut super::drawn::pick,
-            &mut |asked| super::scripts::run(&fx.plugin.name, asked),
+            &mut |asked| super::scripts::run(&fx.plugin.name, &fx.plugin.path, asked),
         )
         .map_err(|e| e.to_string())?;
     let result = check_preview(result, preview_error)?;

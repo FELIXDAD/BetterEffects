@@ -460,6 +460,17 @@ impl RunnerClient {
                 let status = state.runner.take().and_then(Runner::kill);
                 // Its output closed as it exited: the status is the crash's.
                 if crashed && let Some(status) = status {
+                    if !status.success() {
+                        let step = match request {
+                            Request::Load { .. } => "Startup",
+                            Request::Shutdown => "Shutdown",
+                            Request::PreRender(_) | Request::Render { .. } => "Render",
+                        };
+                        bae_platform::discovered::incident::Incident::package_crashed(
+                            &self.plugin_id,
+                            step,
+                        );
+                    }
                     message = format!("{message} ({status})");
                 }
                 Err(CallError::Crashed {

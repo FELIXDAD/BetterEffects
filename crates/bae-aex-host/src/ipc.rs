@@ -2357,6 +2357,9 @@ pub struct Runner {
     /// The plug-in file, and what [`log_runner_output`] found once its error output
     /// ended; none for a runner without CUDA.
     cuda_crashed: Option<(PathBuf, Receiver<bool>)>,
+    /// Retain the identity across follow-up replies and shared-runner scans.
+    current_plugin: Option<PathBuf>,
+    current_step: &'static str,
     /// The general plug-in it starts for its own ([`crate::general`]).
     starting: Option<PathBuf>,
     /// The plug-in file it was started for, if BAE looks for windows of its.
@@ -2512,6 +2515,8 @@ impl Runner {
             restores: None,
             answers: Answers::default(),
             cuda_crashed: cuda.map(|plugin| (plugin.to_owned(), cuda_crashed)),
+            current_plugin: None,
+            current_step: "",
             starting: None,
             plugin: plugin.map(Path::to_owned),
             unseen,
@@ -2869,6 +2874,11 @@ impl Runner {
                 _ => break None,
             }
         };
+        if status.is_some_and(|s| !s.success())
+            && let Some(plugin) = self.starting.as_ref().or(self.current_plugin.as_ref())
+        {
+            bae_platform::discovered::incident::Incident::crashed(plugin, self.current_step);
+        }
         let why = match status {
             Some(status) => format!("the plug-in crashed ({})", ending(status)),
             None => "the plug-in crashed".into(),
@@ -2932,6 +2942,28 @@ impl Runner {
                 "the plug-in runner has stopped".into(),
             ));
         }
+        match request {
+            Request::Describe { plugin }
+            | Request::Load { plugin, .. }
+            | Request::Dialog { plugin, .. }
+            | Request::Stay { plugin, .. }
+            | Request::FileFormats(plugin) => self.current_plugin = Some(plugin.clone()),
+            _ => {}
+        }
+        self.current_step = match request {
+            Request::Describe { .. } => "Scan",
+            Request::Load { .. } | Request::Stay { .. } => "Startup",
+            Request::Dialog { .. } => "Effect Controls",
+            Request::Render { .. } | Request::Bounds { .. } => "Render",
+            Request::Idle { .. } => "Idle",
+            Request::Command(_) | Request::Now(_) => "Menu",
+            Request::FileFormats(_)
+            | Request::OpenFile(..)
+            | Request::ReadFile { .. }
+            | Request::CloseFile(_)
+            | Request::VerifyFile(..) => "File",
+            _ => self.current_step,
+        };
         match request {
             Request::Bounds { .. } | Request::Answer(_) => {}
             Request::Render { instance, at, .. } => self.answers.drawn(*instance, *at),

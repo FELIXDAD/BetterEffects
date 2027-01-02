@@ -88,10 +88,20 @@ impl Shell {
             .and_then(|id| id.as_str())
             .filter(|_| inv.params.get("file").is_some())
             .map(|id| (id, std::time::Instant::now()));
-        let _panel = inv.params.get("panel").map(|_| {
-            super::MAIN_STEP.enter(
-                "ScriptUI initialization",
-                inv.params["name"].as_str().unwrap_or_default(),
+        let _script = inv.params["file"].as_str().map(|file| {
+            use bae_platform::discovered::{PANEL, Product, SCRIPT, incident};
+            let (kind, step) = if opening.is_some() {
+                (PANEL, "ScriptUI initialization")
+            } else {
+                (SCRIPT, "Script")
+            };
+            let mut product = Product::file(kind, std::path::Path::new(file));
+            if let Some(name) = inv.params["name"].as_str().filter(|s| !s.is_empty()) {
+                product.name = name.to_owned();
+            }
+            (
+                super::MAIN_STEP.enter(step, &product.name),
+                incident::running(step, product),
             )
         });
         let mut host = ForScript {

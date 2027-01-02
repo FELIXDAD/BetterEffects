@@ -50,7 +50,9 @@ impl AexEffect {
             if runner.is_unseen() {
                 dialog.owner = bae_aex_host::windows::unseen_owner();
             }
-            let script = &mut |asked: &PluginScript| scripts::run(&self.plugin.name, asked);
+            let script = &mut |asked: &PluginScript| {
+                scripts::run(&self.plugin.name, &self.plugin.path, asked)
+            };
             let before: SoundBefore<'_> = &mut *before;
             let path = self.plugin.path.clone();
             let effect = self.plugin.effect;

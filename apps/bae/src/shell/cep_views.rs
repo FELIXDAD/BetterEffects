@@ -652,6 +652,11 @@ impl CepViews {
         panel: &PanelId,
         #[cfg_attr(not(windows), expect(unused_variables))] cache: &std::path::Path,
     ) -> wry::Result<wry::WebView> {
+        use bae_platform::discovered::{CEP, Product, incident};
+        let mut product = Product::file(CEP, &loaded.bundle.folder);
+        product.id = format!("cep:{}", loaded.bundle.id);
+        product.name.clone_from(&loaded.extension.id);
+        let _running = incident::running("CEP panel", product);
         let _step = super::MAIN_STEP.enter("CEP environment", &loaded.extension.id);
         let folder = loaded.bundle.folder.clone();
         let file_access = loaded.extension.file_access();

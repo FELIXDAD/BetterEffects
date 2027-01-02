@@ -14,6 +14,7 @@ use parking_lot::Mutex;
 
 /// A script that waits to be run.
 struct Asked {
+    origin: std::path::PathBuf,
     number: u64,
     plugin: String,
     script: PluginScript,
@@ -114,12 +115,13 @@ fn is_held(script: &PluginScript) -> bool {
 }
 
 /// Runs `script` for `plugin` and waits for what it gives.
-pub(crate) fn run(plugin: &str, script: &PluginScript) -> ScriptOutcome {
-    run_with(plugin, script, RUNS.get(), TAKEN_WITHIN)
+pub(crate) fn run(plugin: &str, origin: &std::path::Path, script: &PluginScript) -> ScriptOutcome {
+    run_with(plugin, origin, script, RUNS.get(), TAKEN_WITHIN)
 }
 
 fn run_with(
     plugin: &str,
+    origin: &std::path::Path,
     script: &PluginScript,
     service: Option<&Service>,
     within: Duration,
@@ -148,6 +150,7 @@ fn run_with(
             return refused(IN_A_WINDOW);
         }
         asked.push(Asked {
+            origin: origin.into(),
             number,
             plugin: plugin.to_owned(),
             script: script.clone(),
@@ -202,6 +205,15 @@ pub(super) fn serve(script: &mut dyn FnMut(&str, &PluginScript) -> ScriptOutcome
         }) else {
             return;
         };
+        // Preview clock queries are answered directly, without running a script.
+        let _running = (!asked.origin.as_os_str().is_empty()
+            && !asked.script.source.starts_with("/*BAE*/"))
+        .then(|| {
+            use bae_platform::discovered::{NATIVE, Product, incident};
+            let mut product = Product::file(NATIVE, &asked.origin);
+            product.name.clone_from(&asked.plugin);
+            incident::running("Script", product)
+        });
         let _ = asked.answer.send(script(&asked.plugin, &asked.script));
         if started.elapsed() >= Duration::from_millis(6) {
             break;
@@ -242,6 +254,7 @@ mod tests {
         let _one = ONE_AT_A_TIME.lock();
         let submit = || {
             ASKED.lock().push(Asked {
+                origin: Default::default(),
                 number: u64::MAX,
                 plugin: "Busy".into(),
                 script: PluginScript {
@@ -276,7 +289,17 @@ mod tests {
             step: None,
             can_wait: false,
         };
-        assert!(run_with("Entry", &script, None, TAKEN_WITHIN).0.is_err());
+        assert!(
+            run_with(
+                "Entry",
+                std::path::Path::new(""),
+                &script,
+                None,
+                TAKEN_WITHIN
+            )
+            .0
+            .is_err()
+        );
         let (woken, wake) = channel();
         let service: Service = (
             std::thread::current().id(),
@@ -288,7 +311,13 @@ mod tests {
                 let (done, reply) = channel();
                 let (script, service) = (&script, &service);
                 scope.spawn(move || {
-                    let result = run_with("Entry", script, Some(service), within);
+                    let result = run_with(
+                        "Entry",
+                        std::path::Path::new(""),
+                        script,
+                        Some(service),
+                        within,
+                    );
                     let _ = done.send(result);
                 });
                 reply
@@ -329,9 +358,15 @@ mod tests {
             step: None,
             can_wait: false,
         };
-        assert!(run("Here", &script("1")).0.is_err());
+        assert!(
+            run("Here", std::path::Path::new(""), &script("1"))
+                .0
+                .is_err()
+        );
 
-        let clicked = std::thread::spawn(move || run("Effect", &script("app.version")));
+        let clicked = std::thread::spawn(move || {
+            run("Effect", std::path::Path::new(""), &script("app.version"))
+        });
         wakes.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(waiting());
         serve(&mut |plugin, asked| (Ok(format!("{plugin} ran {}", asked.source)), 7));
@@ -352,7 +387,7 @@ mod tests {
                 step: None,
                 can_wait: false,
             };
-            std::thread::spawn(move || run("One", &script).0)
+            std::thread::spawn(move || run("One", std::path::Path::new(""), &script).0)
         };
         let asks = || {
             let asked = ask();
@@ -379,6 +414,7 @@ mod tests {
     #[test]
     fn what_can_wait_waits_while_the_user_drags() {
         let asked = |source: &str, can_wait| Asked {
+            origin: Default::default(),
             number: u64::MAX,
             plugin: "One".into(),
             script: PluginScript {

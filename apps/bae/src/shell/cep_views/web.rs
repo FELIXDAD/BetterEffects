@@ -156,6 +156,8 @@ pub(super) fn create(
     wake: Arc<dyn Fn() + Send + Sync>,
     cache: &Path,
 ) -> wry::Result<(WebView, Bridge)> {
+    use bae_platform::discovered::incident;
+    let _running = incident::running("Web panel", incident::package(&page.plugin, &page.title));
     let _environment = super::super::MAIN_STEP.enter("web panel environment", &page.key);
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let id = NEXT.fetch_add(1, Ordering::Relaxed);

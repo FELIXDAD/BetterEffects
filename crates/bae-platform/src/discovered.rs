@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{AppDirs, SettingsFile, VersionedSettings, settings::LoadStatus};
 
+pub mod incident;
+
 pub const NATIVE: u8 = 0;
 pub const SCRIPT: u8 = 1;
 pub const PANEL: u8 = 2;

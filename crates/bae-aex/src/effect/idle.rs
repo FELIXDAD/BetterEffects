@@ -121,7 +121,7 @@ impl Plugin {
                 can_wait: false,
                 ..asked_for.clone()
             };
-            let (result, after) = scripts::run(&self.name, &asked_for);
+            let (result, after) = scripts::run(&self.name, &self.path, &asked_for);
             in_scripts += asked.elapsed();
             // (None if it was not run.)
             if after != 0 {
