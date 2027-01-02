@@ -86,6 +86,7 @@ impl PluginRuntime {
         let notices = host.notices().clone();
         let mut host = host;
         if let Some(settings) = &settings {
+            host.config = settings.path().parent().map(ToOwned::to_owned);
             host.set_trials(Trials::new(settings.clone(), notices.clone()));
         }
         Self {

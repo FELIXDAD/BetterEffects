@@ -20,6 +20,8 @@ pub mod ae;
 mod expr_themes;
 pub mod i18n;
 pub mod pages;
+#[cfg(feature = "file")]
+pub mod plugin;
 pub mod schema;
 #[cfg(feature = "skin")]
 pub mod skin;
