@@ -107,7 +107,7 @@ AEGP Render Options Suite	AEGP_SetRenderQuality	part	按设置读回，取帧时
 AEGP Render Options Suite	AEGP_GetRenderQuality	part	按设置读回，取帧时传给宿主。AE 第 4 版已核对读回，未比画面
 AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame	part	画帧可按独立横纵步长取本合成或嵌套合成的图层，使用目标合成时间。更高分辨率的原始细节待接
 event	PF_Event_KEYDOWN	part	只选一个效果时，画面面板把未绑定的按键交给它。点过自绘控件或手柄后先给它，再执行未处理的快捷键。Ctrl、Cmd 由 BAE 处理
-event	PF_Event_IDLE	part	一秒 20 次，连着 8 次没反应改成两次，再 6 次没反应就停，动一下它又开始；AE 一直一秒 30 次
+event	PF_Event_IDLE	part	活动时每秒最多 30 次。连续 8 次没有响应后降到每秒两次，再过 6 次暂停。交互后恢复。
 event out_flags	PF_EO_ALWAYS_UPDATE	nothing	拖的时候 BAE 每次都重画
 event out_flags	PF_EO_HANDLED_EVENT	part	按键及合成控点按处理标志分派。请求拖动、开窗口或已编辑的不重复交给选择工具
 out_flags	PF_OutFlag_REFRESH_UI	part	交互命令随结果刷新，画帧时通过宿主合并刷新效果控件和画面手柄

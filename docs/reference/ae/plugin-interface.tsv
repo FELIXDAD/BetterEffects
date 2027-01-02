@@ -1214,7 +1214,7 @@
 事件	PF_Event		PF_Event_DRAW	做了			有	
 事件	PF_Event		PF_Event_DEACTIVATE	做了			有	
 事件	PF_Event		PF_Event_CLOSE_CONTEXT	做了			有	
-事件	PF_Event		PF_Event_IDLE	一半	一秒 20 次，连着 8 次没反应改成两次，再 6 次没反应就停，动一下它又开始；AE 一直一秒 30 次		有	
+事件	PF_Event		PF_Event_IDLE	一半	活动时每秒最多 30 次。连续 8 次没有响应后降到每秒两次，再过 6 次暂停。交互后恢复。		有	
 事件	PF_Event		PF_Event_KEYDOWN_OBSOLETE	做了	手册写明停用			
 事件	PF_Event		PF_Event_ADJUST_CURSOR	做了				
 事件	PF_Event		PF_Event_KEYDOWN	一半	只选一个效果时，画面面板把未绑定的按键交给它。点过自绘控件或手柄后先给它，再执行未处理的快捷键。Ctrl、Cmd 由 BAE 处理		有	
