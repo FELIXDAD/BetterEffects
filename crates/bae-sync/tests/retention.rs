@@ -561,6 +561,80 @@ fn interactive_save_avoids_small_cuts_and_ignores_close_throttle_on_exit() {
 }
 
 #[test]
+fn undo_keeps_write_identity_after_a_new_floor_and_leaves_receipts_alone() {
+    use bae_model::{PrimPath, SublayerId, Value, loro::ExportMode};
+    use bae_sync::Line;
+    let mut local = Stage::new();
+    let cmd = CommandRegistry::with_builtins();
+    let alice = AuthorId::new("user:a").unwrap();
+    let bob = AuthorId::new("user:b").unwrap();
+    let root = SublayerId::root();
+    let path = PrimPath::new("/One").unwrap();
+    cmd.execute(
+        &mut local,
+        &alice,
+        "prim.create",
+        json!({"path":path,"prim_type":"Comp"}),
+    )
+    .unwrap();
+    let set = |s: &mut Stage, who: &AuthorId, attr: &str, n: i64| {
+        cmd.execute(
+            s,
+            who,
+            "attr.set",
+            json!({"path":path,"attr":attr,"value":Value::Int(n)}),
+        )
+        .unwrap();
+    };
+    let value = |s: &Stage, attr: &str| s.prim(&path).unwrap().value(attr).cloned();
+    set(&mut local, &alice, "width", 1);
+    set(&mut local, &alice, "width", 2);
+    set(&mut local, &alice, "width", 3);
+    local.undo(&alice).unwrap();
+    assert_eq!(value(&local, "width"), Some(Value::Int(2)));
+    let mut remote = Stage::new();
+    let snap = local.sublayer(&root).unwrap().export_snapshot().unwrap();
+    remote.import_updates(&root, &snap).unwrap();
+    set(&mut remote, &bob, "height", 7);
+    set(&mut remote, &bob, "height", 8);
+    let base = remote
+        .sublayer(&root)
+        .unwrap()
+        .doc()
+        .export(ExportMode::state_only(None))
+        .unwrap();
+    local.import_updates(&root, &base).unwrap();
+    assert!(local.sublayer(&root).unwrap().doc().is_shallow());
+    let mut history = History::new();
+    history
+        .set_retention(&alice, HistoryRetention::Hour)
+        .unwrap();
+    let checkpoint = history
+        .create_checkpoint(&Line::Main, &local, &alice, "Cut", "")
+        .unwrap();
+    let peer = ClientId::new("other").unwrap();
+    history
+        .confirm_read(&bob, &peer, "B", &checkpoint.version)
+        .unwrap();
+    let saved = history.version();
+    local.undo(&alice).unwrap();
+    assert_eq!(value(&local, "width"), Some(Value::Int(1)));
+    assert_eq!(value(&local, "height"), Some(Value::Int(8)));
+    local.redo(&alice).unwrap();
+    assert_eq!(value(&local, "width"), Some(Value::Int(2)));
+    // Even when the other writer's commit is below the new floor, undoing
+    // the creation must not take their edit with it.
+    for _ in 0..3 {
+        local.undo(&alice).unwrap();
+    }
+    assert_eq!(value(&local, "height"), Some(Value::Int(8)));
+    assert_eq!(history.version(), saved);
+    assert_eq!(history.retention(), Some(HistoryRetention::Hour));
+    assert!(history.blockers(&checkpoint.version).is_empty());
+    assert_eq!(history.blockers(&ProjectVersion::current(&local)).len(), 1);
+}
+
+#[test]
 fn replacing_a_baseline_keeps_the_archive_drag_and_three_undos() {
     use bae_model::{PREVIEW, Project, Value, loro::ExportMode};
     use bae_sync::{DocKey, DocSet};

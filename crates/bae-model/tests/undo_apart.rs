@@ -18,6 +18,26 @@ fn root() -> SublayerId {
     SublayerId::root()
 }
 
+#[test]
+fn restoring_a_subtree_reindexes_extension_data() {
+    let mut two = Two::new(1);
+    two.run(0, "attr.set", set("extension:data:sample", 1.0));
+    let count = |two: &Two| {
+        two.stage()
+            .sublayer(&root())
+            .unwrap()
+            .extension_data()
+            .count()
+    };
+    assert_eq!(count(&two), 1);
+    two.run(0, "prim.delete", json!({"path":"/c"}));
+    assert_eq!(count(&two), 0);
+    two.undo(0).unwrap();
+    assert_eq!(count(&two), 1);
+    two.redo(0).unwrap();
+    assert_eq!(count(&two), 0);
+}
+
 /// Two authors of one project: in one app, or each on their own computer,
 /// where each hears of every step of the other at once.
 struct Two {
@@ -842,6 +862,7 @@ fn nobodys_undo_takes_away_what_another_did() {
     }
     let shown = lost.iter().take(12).cloned().collect::<Vec<_>>().join("\n");
     let n = lost.len();
+    println!("{n} things lost in {undone} undone or redone");
     assert!(
         lost.is_empty(),
         "{n} things lost in {undone} undone or redone:\n{shown}"

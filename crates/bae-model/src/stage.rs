@@ -2739,12 +2739,12 @@ impl Transaction<'_> {
         let layer = self.stage.sublayers.get_mut(proposal);
         let layer = layer.ok_or_else(|| ModelError::UnknownSublayer(proposal.clone()))?;
         let done = layer.copy_in(path, attr, spec)?;
-        self.note(proposal, done);
+        self.note_edit(proposal, done);
         Ok(())
     }
 
     /// What was done to `sublayer`, and what takes it back.
-    fn note(&mut self, sublayer: &SublayerId, (revert, changes): (Revert, Vec<Change>)) {
+    fn note_edit(&mut self, sublayer: &SublayerId, (revert, changes): (Revert, Vec<Change>)) {
         self.stage.note_change(&changes);
         self.inverse.push((sublayer.clone(), revert));
         self.changes.extend(changes);
@@ -2843,7 +2843,7 @@ impl Transaction<'_> {
         let layer = self.stage.sublayers.get_mut(sublayer);
         let layer = layer.ok_or_else(|| ModelError::UnknownSublayer(sublayer.clone()))?;
         let done = layer.apply_following(&op)?;
-        self.note(sublayer, done);
+        self.note_edit(sublayer, done);
         Ok(())
     }
 

@@ -204,7 +204,7 @@ impl Stage {
                         out.extend(applied.changes);
                     }
                 }
-                layer.commit(MERGE);
+                layer.commit(MERGE, false);
                 for s in &mut ours {
                     s.id = layer.last_own_op();
                 }

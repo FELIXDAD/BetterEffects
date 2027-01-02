@@ -1040,6 +1040,10 @@ impl Sublayer {
         };
         next.archive = self.archive.take();
         next.own_deletes = std::mem::take(&mut self.own_deletes);
+        // A newer history floor can remove the messages that described our
+        // earlier undos. Their write identities still belong to the live steps.
+        next.whose = std::mem::take(&mut self.whose);
+        next.whose.until = None;
         *self = next;
         changes
     }
@@ -2339,6 +2343,7 @@ impl Sublayer {
             self.read_children(TreeParentId::Node(id));
             let within = self.child_ids(TreeParentId::Node(id)).iter();
             next.extend(within.map(|child| (*child, path.clone(), false)));
+            self.extension_data.update(id, &spec);
             self.nodes.insert(id, Arc::new(Node { path, spec }));
         }
     }

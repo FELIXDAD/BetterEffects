@@ -18,7 +18,7 @@ use loro::{
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{
-    Act, K_ATTRS, K_EXPR, K_KEYS, K_NAME, K_REFS, K_SPEC, K_TYPE, K_VALUE, META, Revert, Reverted,
+    K_ATTRS, K_EXPR, K_KEYS, K_NAME, K_REFS, K_SPEC, K_TYPE, K_VALUE, META, Revert, Reverted,
     Stays, Sublayer, time_key,
 };
 use crate::attr::{AttrSpec, Expression, Keyframe};
@@ -476,7 +476,12 @@ impl<'l> Reader<'l> {
         let write = self.whose(write)?;
         // (By one of the same name elsewhere, it is another's.)
         let here = write.peer == self.layer.doc.peer_id();
-        let by = &self.commit(write)?.by;
+        let Some(commit) = self.commit(write) else {
+            // A received baseline can keep a write but prune its commit.
+            // A pending local write still has no commit either.
+            return (!here && self.layer.doc.is_shallow()).then_some(None);
+        };
+        let by = &commit.by;
         let ours = |by: &AuthorId| here && by == me || is_books(by);
         let ours = by.as_ref().is_some_and(ours);
         (!ours).then(|| by.clone())
