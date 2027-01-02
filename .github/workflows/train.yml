@@ -1,0 +1,31 @@
+name: Check 0.2.19 application size limits
+'on':
+  push:
+    branches: [tmp/train-019-limits]
+permissions: {contents: read}
+jobs:
+  budgets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run: {shell: bash}
+    steps:
+    - uses: actions/checkout@v4
+      with: {persist-credentials: false, fetch-depth: 2}
+    - uses: Swatinem/rust-cache@v2.9.3
+      with: {shared-key: x86_64-unknown-linux-gnu-build, save-if: false}
+    - name: Check platform limits and the first byte over each limit
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD^)" = 35ba9c141cdd3db1d3eba48dc4ef1ffe24ff5eca
+        cargo fmt -p xtask --check
+        python3 -B -m unittest discover -v -s tools/release -p test_local_pack.py 2>&1 | tee pack.log
+        cargo clippy --locked -p xtask --all-targets -- -D warnings 2>&1 | tee lint.log
+        cargo test --locked -p xtask -- repository_budget_file_is_valid release_limits_apply_only_to_the_requested_version invalid_budgets_are_rejected 2>&1 | tee budgets.log
+        test "$(grep -cE '^test .* \.\.\. ok' budgets.log)" = 3
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: budgets
+        path: '*.log'
+        retention-days: 7
