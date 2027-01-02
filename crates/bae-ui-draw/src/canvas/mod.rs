@@ -607,7 +607,7 @@ impl Panel for Canvas {
                     );
                 };
                 if let Some(text) = message {
-                    write(hint, 10., &tr(text));
+                    write(hint, 10., tr(text));
                 }
                 if let Some(look) = self.looks.get(&drawing) {
                     write(status, 8., &format!("{:.2}%", look.zoom * 100.));

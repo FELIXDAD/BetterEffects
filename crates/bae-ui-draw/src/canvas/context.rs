@@ -5,7 +5,7 @@ use bae_ui::{Icon, PanelContext, icons, suite};
 use egui::{Align2, Color32 as C, FontId, Rect, Sense, Ui, pos2, vec2};
 
 impl Canvas {
-    pub(super) fn context_bar(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, screen: Screen) {
+    pub(super) fn context_bar(&mut self, ui: &Ui, cx: &mut PanelContext<'_>, screen: Screen) {
         let input = suite::input::profile(1);
         let (frame, multi) = {
             let mut s = self.state.lock();
