@@ -16,7 +16,7 @@ use super::path_edit::set_vertices;
 use bae_anim::EvaluatedComp;
 use bae_anim::glam::{DMat4, DVec2, DVec3};
 use bae_model::{BezierPath, PrimPath, PrimType, Value};
-use bae_motion::path::{is_corner, roto_bezier, to_corner};
+use bae_motion::path::{is_corner, roto_bezier};
 use bae_motion::query::{self, CompInfo};
 use bae_motion::shape::{Geometry, ShapeKind};
 use bae_ui::PanelContext;
@@ -31,8 +31,6 @@ use crate::tools::{Tool, ToolOptions};
 
 /// Screen distance under which a click on the first vertex closes the path.
 const CLOSE_PICK: f32 = 6.0;
-/// Pointer travel (points) after which a Pen press makes a smooth vertex.
-const DRAG_START: f32 = 2.0;
 
 /// An open path being drawn with the Pen.
 pub(crate) struct PenPath {
@@ -61,7 +59,8 @@ struct Placing {
     last: DVec2,
     /// Pressed on the first vertex: closes the path.
     closing: bool,
-    dragged: bool,
+    /// Closing a path must not flatten the first vertex's original handles.
+    initial: [[f64; 2]; 2],
 }
 
 /// Convert Vertex press on a vertex: a click makes a smooth vertex a corner, a
@@ -70,6 +69,7 @@ struct ConvertDrag {
     path: EditablePath,
     index: usize,
     origin: Pos2,
+    corner: bool,
     dragged: bool,
 }
 
@@ -347,6 +347,7 @@ pub(super) fn frame(
                     path: paths[path].clone(),
                     index,
                     origin: pos,
+                    corner: is_corner(&paths[path].path, index),
                     dragged: false,
                 });
             }
@@ -366,8 +367,7 @@ pub(super) fn frame(
                 let v = &mut d.path.vertices[pl.index];
                 *v = [v[0] + delta[0], v[1] + delta[1]];
                 pl.origin += at - pl.last;
-            } else if pl.dragged || view.to_screen(pl.origin).distance(pos) > DRAG_START {
-                pl.dragged = true;
+            } else if super::past_click(view.to_screen(pl.origin), pos) {
                 let mut handle = at - pl.origin;
                 if shift {
                     handle = constrain45(handle);
@@ -377,6 +377,9 @@ pub(super) fn frame(
                 if !alt {
                     d.path.in_tangents[pl.index] = [-out[0], -out[1]];
                 }
+            } else {
+                d.path.in_tangents[pl.index] = pl.initial[0];
+                d.path.out_tangents[pl.index] = pl.initial[1];
             }
             pl.last = at;
         }
@@ -398,26 +401,22 @@ pub(super) fn frame(
     // Convert Vertex: drag pulls out handles, a click toggles.
     if let Some(cv) = state.convert.as_mut()
         && let Some(pos) = pointer
-        && pos.distance(cv.origin) > DRAG_START
     {
-        cv.dragged = true;
-        let local = cv.path.to_local(view.to_comp(pos));
-        let out = sub(local, cv.path.path.vertices[cv.index]);
+        cv.dragged = super::past_click(cv.origin, pos);
+        let out = if cv.dragged {
+            let local = cv.path.to_local(view.to_comp(pos));
+            sub(local, cv.path.path.vertices[cv.index])
+        } else {
+            [0.; 2]
+        };
         cv.path.path.out_tangents[cv.index] = out;
         cv.path.path.in_tangents[cv.index] = [-out[0], -out[1]];
     }
     if !primary_down && let Some(cv) = state.convert.take() {
         // A click makes a smooth vertex a corner (a corner stays one); a drag
         // pulls out symmetric handles (AE 26).
-        let new = if cv.dragged {
-            Some(cv.path.path.clone())
-        } else if !is_corner(&cv.path.path, cv.index) {
-            Some(to_corner(&cv.path.path, cv.index))
-        } else {
-            None
-        };
-        if let Some(new) = new {
-            set_vertices(cx, session, info, &cv.path.prim, &new);
+        if cv.dragged || !cv.corner {
+            set_vertices(cx, session, info, &cv.path.prim, &cv.path.path);
         }
     }
 
@@ -529,15 +528,16 @@ fn start_vertex(
     shift: bool,
     on: Option<&PrimPath>,
 ) {
-    let mut at = view.to_comp(pos);
+    let press = view.to_comp(pos);
+    let mut at = press;
     if let Some(d) = state.drawing.as_mut() {
         if d.over_first(view, pos) {
             d.placing = Some(Placing {
                 index: 0,
-                origin: d.comp_point(0),
-                last: at,
+                origin: press,
+                last: press,
                 closing: true,
-                dragged: false,
+                initial: [d.path.in_tangents[0], d.path.out_tangents[0]],
             });
             return;
         }
@@ -549,10 +549,10 @@ fn start_vertex(
         let index = d.path.vertices.len() - 1;
         d.placing = Some(Placing {
             index,
-            origin: at,
-            last: at,
+            origin: press,
+            last: press,
             closing: false,
-            dragged: false,
+            initial: [[0.; 2]; 2],
         });
         return;
     }
@@ -587,10 +587,10 @@ fn start_vertex(
     d.push_vertex(at);
     d.placing = Some(Placing {
         index: 0,
-        origin: at,
-        last: at,
+        origin: press,
+        last: press,
         closing: false,
-        dragged: false,
+        initial: [[0.; 2]; 2],
     });
     state.drawing = Some(d);
 }

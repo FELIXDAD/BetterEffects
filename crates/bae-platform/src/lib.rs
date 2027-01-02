@@ -117,6 +117,21 @@ fn recorded(launch: Launch) -> bool {
     }
 }
 
+/// Distance from a press to a drag in logical screen points. The viewer
+/// already scales those points with the display, not the composition.
+pub fn drag_distance() -> f32 {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXDRAG};
+        // SAFETY: reads a system metric without arguments from the user.
+        let distance = unsafe { GetSystemMetrics(SM_CXDRAG) };
+        if distance > 0 {
+            return distance as f32;
+        }
+    }
+    4.0
+}
+
 /// Opens `path` (a file, or a URL) in the application the system uses for it
 /// (Edit ▸ Edit Original, the Help menu's pages).
 pub fn open(path: &std::path::Path) {

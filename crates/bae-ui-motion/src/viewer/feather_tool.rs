@@ -75,7 +75,9 @@ struct Drag {
     to_comp: DMat4,
     index: usize,
     adding: bool,
-    tension: Option<(Pos2, f64)>,
+    start: Pos2,
+    initial: FeatherPoint,
+    tension: bool,
     moved: bool,
 }
 
@@ -253,7 +255,9 @@ pub(super) fn frame(
                 to_comp: p.to_comp,
                 index,
                 adding: false,
-                tension: alt.then_some((pos, p.path.feather[index].tension)),
+                start: pos,
+                initial: p.path.feather[index],
+                tension: alt,
                 moved: false,
             });
         } else if let Some(hit) = overlay::hit(&paths, view, pos) {
@@ -276,7 +280,9 @@ pub(super) fn frame(
                 to_comp: p.to_comp,
                 index: shape.feather.len() - 1,
                 adding: true,
-                tension: None,
+                start: pos,
+                initial: shape.feather[shape.feather.len() - 1],
+                tension: false,
                 moved: false,
                 path: shape,
             });
@@ -285,16 +291,19 @@ pub(super) fn frame(
     if let Some(d) = state.drag.as_mut() {
         // The radius follows the pointer along the path's normal at the point;
         // past the path it becomes an inner feather.
-        let f = d.path.feather[d.index];
+        let f = d.initial;
         let pointer = resp.interact_pointer_pos().or(hover);
-        if let Some((start, initial)) = d.tension {
+        if let Some(pos) = pointer
+            && !super::past_click(d.start, pos)
+        {
+            d.path.feather[d.index] = f;
+        } else if d.tension {
             if let Some(pos) = pointer {
-                d.moved |= start.distance(pos) > 3.;
-                if d.moved {
-                    let delta = view.to_comp(pos) - view.to_comp(start);
-                    let amount = delta.length().copysign(delta.y - delta.x) / 100.;
-                    d.path.feather[d.index].tension = (initial + amount).clamp(0., 1.);
-                }
+                // A tension drag that returns to the press is not a delete click.
+                d.moved = true;
+                let delta = view.to_comp(pos) - view.to_comp(d.start);
+                let amount = delta.length().copysign(delta.y - delta.x) / 100.;
+                d.path.feather[d.index].tension = (f.tension + amount).clamp(0., 1.);
             }
         } else if let Some(pos) = pointer
             && let Some((at, first, turn)) = frame_at(&d.path, &f)
@@ -328,9 +337,11 @@ pub(super) fn frame(
         use bae_motion::path::MaskTopologyEdit;
         let edit = if d.adding {
             Some(MaskTopologyEdit::AddFeather(d.path.feather[d.index]))
-        } else if d.tension.is_some() && !d.moved {
+        } else if d.tension && !d.moved {
             d.path.feather.remove(d.index);
             Some(MaskTopologyEdit::RemoveFeather(d.index))
+        } else if d.path.feather[d.index] == d.initial {
+            return;
         } else {
             None
         };

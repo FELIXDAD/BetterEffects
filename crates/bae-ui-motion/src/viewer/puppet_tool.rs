@@ -96,6 +96,7 @@ struct Record {
 
 /// A Bend / Advanced pin's ring or square being dragged.
 struct Turn {
+    press: Pos2,
     pin: PrimPath,
     centre: Pos2,
     /// Rotating (else scaling).
@@ -626,6 +627,7 @@ pub(crate) fn frame(
         let d = p - h.pos;
         if p.distance(sq) <= SCALE_HIT {
             state.turn = Some(Turn {
+                press: p,
                 pin: h.pin.clone(),
                 centre: h.pos,
                 rotate: false,
@@ -635,6 +637,7 @@ pub(crate) fn frame(
             out.owns = true;
         } else if (d.length() - RING).abs() <= 4.0 {
             state.turn = Some(Turn {
+                press: p,
                 pin: h.pin.clone(),
                 centre: h.pos,
                 rotate: true,
@@ -816,11 +819,24 @@ pub(crate) fn frame(
             }
         }
     }
+    let moved = |start, pin: &PrimPath| {
+        let p = resp.interact_pointer_pos().or(resp.hover_pos())?;
+        if super::past_click(start, p) {
+            return Some(p);
+        }
+        let mut s = session.lock();
+        if s.scrub
+            .as_ref()
+            .is_some_and(|s| s.path == *pin && s.committed.is_none())
+        {
+            s.scrub = None;
+        }
+        None
+    };
     if let Some(t) = &state.turn {
         out.cursor = Some(CursorIcon::Grabbing);
         let released = !ui.input(|i| i.pointer.primary_down());
-        let moved = resp.dragged() || resp.drag_stopped();
-        if moved && let Some(p) = resp.interact_pointer_pos().or(resp.hover_pos()) {
+        if let Some(p) = moved(t.press, &t.pin) {
             let d = p - t.centre;
             let (attr, value) = if t.rotate {
                 // Clockwise on screen is positive, as AE's Rotation.
@@ -839,8 +855,7 @@ pub(crate) fn frame(
     if let Some(d) = &state.drag {
         out.cursor = Some(CursorIcon::Move);
         let released = !ui.input(|i| i.pointer.primary_down());
-        let moved = resp.dragged() || resp.drag_stopped();
-        if moved && let Some(p) = resp.interact_pointer_pos().or(resp.hover_pos()) {
+        if let Some(p) = moved(view.to_screen(d.start), &d.pins[0].0) {
             let values = d.moved(view.to_comp(p));
             edit_pins(cx, session, "position", &values, now, released);
         } else if released && !ui.input(|i| i.modifiers.shift) {

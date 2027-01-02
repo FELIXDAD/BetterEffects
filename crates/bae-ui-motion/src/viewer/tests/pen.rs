@@ -467,3 +467,134 @@ fn viewer_tool_primary_release_returns_without_reentering_the_input_lock() {
     h.pointer_button(at, false, Modifiers::NONE);
     assert!(!h.viewer.pen.busy());
 }
+
+// Move in screen points, independent of the test composition's zoom.
+fn jitter(h: &mut H, at: (f64, f64), far: bool, m: Modifiers) -> PanelRequests {
+    let a = h.screen(at.0, at.1);
+    let jitter = if cfg!(target_os = "macos") { 1. } else { 3.84 };
+    let b = a + egui::vec2(0., jitter);
+    h.move_to(a, m, vec![]);
+    h.pointer_button(a, true, m);
+    if far {
+        h.move_to(a + egui::vec2(0., 27.), m, vec![]);
+    }
+    h.move_to(b, m, vec![]);
+    h.pointer_button(b, false, m)
+}
+
+#[test]
+fn light_press_keeps_a_shape_corner_even_after_excursion_or_snapping() {
+    let mut h = H::new();
+    h.tools().lock().set(Tool::Pen);
+    for (at, far, m) in [
+        ((100., 100.), false, Modifiers::NONE),
+        ((250., 100.), true, Modifiers::NONE),
+        ((350., 175.), false, Modifiers::SHIFT),
+    ] {
+        let r = jitter(&mut h, at, far, m);
+        h.apply(&r);
+    }
+    let layer = &query::comp_layers(&h.stage, &h.comp)[0];
+    let path = &h.contents(&h.contents(layer)[0])[0];
+    let shape = h.bezier(path);
+    assert_eq!(shape.vertices.len(), 3);
+    assert_eq!(shape.in_tangents, [[0.; 2]; 3]);
+    assert_eq!(shape.out_tangents, [[0.; 2]; 3]);
+    let r = h.click_drag((405., 250.), (32., 26.), Modifiers::SHIFT);
+    h.apply(&r);
+    let [x, y] = h.bezier(path).out_tangents[3];
+    assert!(x > 0. && (x - y).abs() < 0.001);
+}
+
+#[test]
+fn light_press_closing_a_mask_preserves_curves_and_converting_makes_a_corner() {
+    let mut h = H::new();
+    let solid = h.layer("solid");
+    h.select(&[&solid]);
+    h.tools().lock().set(Tool::Pen);
+    let r = h.click_drag((100., 100.), (20., 0.), Modifiers::NONE);
+    h.apply(&r);
+    let mask = h.children(&solid.child("masks").unwrap())[0].clone();
+    let first = h.bezier(&mask);
+    for at in [(300., 100.), (300., 250.), (101., 100.)] {
+        let r = jitter(&mut h, at, true, Modifiers::NONE);
+        h.apply(&r);
+    }
+    let p = h.bezier(&mask);
+    assert!(p.closed);
+    assert_eq!(p.in_tangents[0], first.in_tangents[0]);
+    assert_eq!(p.out_tangents[0], first.out_tangents[0]);
+    assert!(bae_motion::path::is_corner(&p, 1));
+    h.tools().lock().set(Tool::ConvertVertex);
+    let r = jitter(&mut h, (100., 100.), true, Modifiers::NONE);
+    h.apply(&r);
+    assert!(bae_motion::path::is_corner(&h.bezier(&mask), 0));
+}
+
+#[test]
+fn light_press_does_not_draw_a_tiny_rectangle_or_move_a_pin() {
+    let mut h = H::new();
+    h.tools().lock().set(Tool::Rectangle);
+    let r = jitter(&mut h, (300., 100.), true, Modifiers::NONE);
+    assert!(r.invocations.is_empty());
+    let solid = h.solid([200., 100.], [320., 180.]);
+    h.select(&[&solid]);
+    h.frame(vec![], Modifiers::NONE);
+    h.tools().lock().set(Tool::PuppetPosition);
+    let r = h.click(320., 180., Modifiers::NONE);
+    h.apply(&r);
+    h.frame(vec![], Modifiers::NONE);
+    let r = jitter(&mut h, (320., 180.), true, Modifiers::NONE);
+    assert!(r.invocations.is_empty());
+    assert!(h.session().lock().scrub.is_none());
+}
+
+#[test]
+fn light_press_does_not_inflate_a_mask_feather() {
+    let mut h = H::new();
+    let solid = h.layer("solid");
+    h.run(
+        "mask.create",
+        json!({"layer": solid, "kind": "rect",
+        "position": [200., 150.], "size": [200., 100.]}),
+    );
+    let mask = h.children(&solid.child("masks").unwrap())[0].clone();
+    h.select(&[&solid]);
+    h.tools().lock().set(Tool::MaskFeather);
+    let r = jitter(&mut h, (200., 100.), true, Modifiers::NONE);
+    h.apply(&r);
+    assert_eq!(h.bezier(&mask).feather[0].radius, 0.);
+    let r = jitter(&mut h, (200., 100.), false, Modifiers::NONE);
+    assert!(r.invocations.is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn pen_handle_length_matches_ae_at_full_and_half_zoom() {
+    // AE 26.2.1: at two screen points the whole displacement counts.
+    for zoom in [1.0, 0.5] {
+        let mut h = H::new();
+        let solid = h.layer("solid");
+        h.select(&[&solid]);
+        h.tools().lock().set(Tool::Pen);
+        h.viewer.zoom = Some(zoom);
+        h.frame(vec![], Modifiers::NONE);
+        for (i, dx) in [1., 2., 8., 0.].into_iter().enumerate() {
+            let press = h.screen(140. + 100. * i as f64, 175.);
+            let end = press + egui::vec2(dx, 0.);
+            h.move_to(press, Modifiers::NONE, vec![]);
+            h.pointer_button(press, true, Modifiers::NONE);
+            if dx == 0. {
+                h.move_to(press + egui::vec2(8., 0.), Modifiers::NONE, vec![]);
+            }
+            h.move_to(end, Modifiers::NONE, vec![]);
+            let r = h.pointer_button(end, false, Modifiers::NONE);
+            h.apply(&r);
+            let mask = h.children(&solid.child("masks").unwrap())[0].clone();
+            let path = h.bezier(&mask);
+            let n = if dx >= 2. { f64::from(dx / zoom) } else { 0. };
+            assert!(near(path.out_tangents[i], [n, 0.]));
+            assert!(near(path.in_tangents[i], [-n, 0.]));
+        }
+    }
+}
