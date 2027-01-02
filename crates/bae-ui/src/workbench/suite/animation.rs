@@ -917,6 +917,7 @@ impl super::Workbench {
         // panel instances, so their renderers and font caches survive the visit.
         let kinds = self.kinds.snapshot();
         let mut host = super::Host {
+            first_panel: None,
             dismissed_coachmarks: None,
             save_requested: &mut false,
             panels: &mut self.panels,
@@ -1032,6 +1033,28 @@ impl Transition {
 }
 
 impl Navigator {
+    /// A drill starts on the exact source frame. Submit the new viewer during
+    /// that pass, then populate side panels on the next pass, before their
+    /// first nonzero opacity. Never defer a pass that has input to dispatch.
+    pub(in crate::workbench) fn first_panel(
+        &self,
+        ui: &Ui,
+        workspace: &str,
+    ) -> Option<&'static str> {
+        if !matches!(self.origin, Some((_, false)))
+            || self.animation.visible.panes.is_empty()
+            || ui.input(|i| !i.events.is_empty() || !i.keys_down.is_empty() || i.pointer.any_down())
+        {
+            return None;
+        }
+        match workspace {
+            "motion" | "blend" | "blender" => Some("composition"),
+            "draw" => Some("canvas"),
+            "photo" => Some("ps.canvas"),
+            _ => None,
+        }
+    }
+
     pub(in crate::workbench) fn use_prelayout(
         &mut self,
         workspace: &str,
