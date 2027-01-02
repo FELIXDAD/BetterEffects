@@ -2923,6 +2923,14 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "BAE cannot read this file. Colour bars are shown instead.",
         "BAE 无法读取此文件，显示为彩条。",
     ),
+    (
+        "Five frame requests failed. Software decoding could not recover the frame.",
+        "连续五次读取这一帧失败，改用软件解码后仍然读不了。",
+    ),
+    (
+        "The GPU could not load this image after five attempts.",
+        "显卡连续五次无法载入这张图片。",
+    ),
     ("Its sound cannot be read.", "声音读不了。"),
     ("Its sound cannot be read: {kind}.", "声音读不了：{kind}。"),
     ("The decoder component can read it.", "装上解码组件就能读。"),
