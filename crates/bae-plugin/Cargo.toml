@@ -29,7 +29,7 @@ bae-model.workspace = true
 bae-platform.workspace = true
 bae-plugin-manifest.workspace = true
 bae-plugin-sdk.workspace = true
-bae-prefs = { workspace = true, features = ["skin"] }
+bae-prefs = { workspace = true, features = ["skin", "file"] }
 bae-render.workspace = true
 bae-script.workspace = true
 clap.workspace = true

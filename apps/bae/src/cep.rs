@@ -340,6 +340,8 @@ impl PanelSurface {
 /// Registration identity changes even when reinstalling the same version.
 #[derive(Debug)]
 pub struct WebPage {
+    #[cfg(any(windows, target_os = "macos"))]
+    pub settings: Option<Arc<bae_plugin::settings::Controls>>,
     pub surface: Mutex<Option<PanelSurface>>,
     #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
     pub plugin: String,
@@ -396,6 +398,8 @@ impl Frame {
                 pages.insert(
                     key.clone(),
                     Arc::new(WebPage {
+                        #[cfg(any(windows, target_os = "macos"))]
+                        settings: plugin.settings.clone(),
                         surface: Mutex::default(),
                         plugin: id.to_owned(),
                         revoked: false.into(),

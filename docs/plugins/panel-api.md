@@ -1,16 +1,52 @@
 # 写一个扩展面板
 
-[English](panel-api.en.md) · BAE 0.2.18 · API 1.2
+[English](panel-api.en.md) · BAE 0.2.19 · API 1.3
 
-从 BetterEffects 0.2.18 开始，网页面板可用 API 1.2。面板在「窗口 ▸ 扩展」里打开，可以停靠或浮动。Windows 用 WebView2，macOS 用 WKWebView。网页入口是扩展包内的 HTML，脚本用 `<script src="panel.js"></script>` 引入。宿主提供 `window.bae`。没有 Node.js、CEP 对象或宿主原生代码入口。
+面板在「窗口 ▸ 扩展」里打开，可以停靠或浮动。Windows 用 WebView2，macOS 用 WKWebView。网页入口是扩展包内的 HTML，脚本用 `<script src="panel.js"></script>` 引入。宿主提供 `window.bae`。没有 Node.js、CEP 对象或宿主原生代码入口。
 
 按[本地打包与安装说明](market.md)装好示例后，在「窗口 ▸ 扩展」里按下表的标题打开。示例把英文名称和说明写在 `bae-plugin.toml`，把中文翻译放在 `locales/zh-CN.toml` 的 `[plugin]` 和 `[panel.<id>]` 中。宿主只加载已安装的网页面板，工程目录和 `BAE_PLUGIN_PATH` 中的网页不会执行。
 
 | 菜单标题 | 最低版本 | 试一试 |
 |---|---|---|
-| [Align positions · 位置对齐](../../plugins/examples/panel-align/) | BAE 0.2.18，API 1.2 | 选两层以上，点「对齐 X」或「对齐 Y」，以首个选中图层为准。一次撤销整批改动。 |
+| [Align positions · 位置对齐](../../plugins/examples/panel-align/) | BAE 0.2.19，API 1.3 | 选两层以上，点「对齐 X」或「对齐 Y」，以首个选中图层为准。一次撤销整批改动。 |
 | [Node graph · 小节点图](../../plugins/examples/node-graph/) | BAE 0.2.18，API 1.2 | 选一层，点「应用节点图」，拖动增益，点「反相」切换旁路。点输入或输出查看画面，用「取中心色」读取像素。连线随图层保存。 |
 | [Stagger · 错开图层](../../plugins/examples/stagger/) | BAE 0.2.14，API 1.1 | 选两层以上，点「依次错开 0.1 秒」。这个样例特意保留 API 1.1，演示旧面板在新版宿主中继续使用。 |
+
+## 在插件市场提供设置
+
+在 `[plugin]` 中写明 `api = "1.3"` 和 `host = ">=0.2.19"`。旧版无法读取 `[[setting]]`。安装后，用户在「插件市场 ▸ 已安装」点齿轮就能调整。以「位置对齐」为例，试试调整偏移、打开「取整到像素」，再点「对齐 X」。
+
+```toml
+[[setting]]
+key = "strength"
+type = "slider"
+name = { zh = "强度", en = "Strength" }
+help = { zh = "调整效果强度。", en = "Adjust the effect strength." }
+default = 50
+min = 0
+max = 100
+step = 1
+unit = "%"
+```
+
+最多 40 项，按清单顺序显示。每个 `key` 在包内唯一，只用小写英文字母、数字和连字符。名称和可选的单句说明至少包含 `zh`、`en`，也可加其他语言标签。每项必须有合法的 `default`。
+
+| 类型 | 值和限制 |
+|---|---|
+| `toggle` | `true` 或 `false` |
+| `slider` | 有限数值，位于 `min` 到 `max` 之间，从下限起按正数 `step` 递增。可加显示单位 `unit`。 |
+| `choice` | 字符串，取自该项的 `options`，例如 `options = [{value="a", name={zh="甲", en="A"}}]`。各选项值唯一。 |
+| `text` | 最多 256 个 Unicode 字符 |
+| `color` | RGB 十六进制字符串，如 `"#58A3FF"` |
+
+```js
+const settings = await bae.settings.get()
+const stop = bae.settings.on(values => render(values.strength))
+```
+
+网页面板用 `await` 读取。订阅时先收到当前值，用户改动后收到全部新值，隐藏的面板再次显示时补发。调用 `stop()` 取消订阅。脚本插件每次执行时同步调用 `bae.settings.get()`。两个接口都只读，只包含本插件声明的项。修改返回的对象不会回写。
+
+**设置以明文保存在本机，请勿存放密钥、令牌或密码。** 每个插件在 `plugins.json` 旁的 `plugin-settings/<id>.json` 单独保存。设置不会随工程、协作或皮肤导出传递。更新、卸载后保留本机数据。无效值回退到默认值。已移除的键会保留，恢复默认只重置当前项。
 
 ## 声明需要的权限
 

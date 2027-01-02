@@ -1180,6 +1180,7 @@ dependencies = [
  "bae-script",
  "semver",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "toml",
 ]

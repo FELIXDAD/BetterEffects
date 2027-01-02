@@ -7677,6 +7677,27 @@ mod tests {
     /// a successful one. Stopping a render and disabling the preference stay silent.
     #[test]
     fn render_sound_follows_the_batch_outcome() {
+        // Launch recording is process-wide. Other tests can finish a render
+        // (including after is_running becomes false) or drain the same list.
+        const CHILD: &str = "BAE_TEST_QUEUE_SOUND";
+        if std::env::var_os(CHILD).is_none() {
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "render_queue::tests::render_sound_follows_the_batch_outcome",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&result.stdout);
+            assert!(
+                result.status.success() && stdout.contains("1 passed"),
+                "{stdout}{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            return;
+        }
         let Some(gpu) = gpu() else {
             return;
         };

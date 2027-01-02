@@ -41,6 +41,7 @@ pub(crate) enum Page {
 }
 
 pub(crate) struct MarketPanel {
+    pub(crate) editor: Option<crate::settings::Editor>,
     pub(crate) ae: crate::scanned::View,
     pub(crate) page: Page,
     /// Where the way back from [`Page::One`] leads.
@@ -86,6 +87,7 @@ impl MarketPanel {
             .collect();
         Self {
             opened: false,
+            editor: None,
             layout: None,
             stacked: false,
             ae: Default::default(),
@@ -178,6 +180,7 @@ pub(crate) fn name_of(plugin: &Installed) -> &str {
 
 impl Panel for MarketPanel {
     fn search(&mut self, text: &str) {
+        self.editor = None;
         self.search = text.to_owned();
         self.page = Page::Found(On::All);
     }
@@ -187,9 +190,13 @@ impl Panel for MarketPanel {
             return;
         };
         if std::mem::take(&mut service.state().show_ae) {
+            self.editor = None;
             self.page = Page::Installed(Mine::AfterEffects(0));
             self.mine = Some(Mine::AfterEffects(0));
             self.search.clear();
+        }
+        if self.editor.is_some() && self.settings_ui(ui, &service) {
+            return;
         }
         let installed = matches!(self.page, Page::Installed(_));
         if installed && !self.ae.open {
