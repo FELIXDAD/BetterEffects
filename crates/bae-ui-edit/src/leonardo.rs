@@ -2,6 +2,7 @@
 //! monitor, scopes and timeline all see the same clip time and uncommitted scrub.
 mod pool;
 pub(crate) mod primaries;
+mod still;
 use crate::{EditSession, SharedEdit, pictures::Pictures};
 use bae_app::AppBuilder;
 use bae_edit::query::{Clip, TrackKind};
@@ -58,6 +59,11 @@ pub fn register(app: &mut AppBuilder) {
         ("Bypass", "旁路"),
         ("Enable node", "启用节点"),
         ("Remove node", "删除节点"),
+        ("Reset node grade", "重置节点调色"),
+        ("Reset grade", "重置调色"),
+        ("Grab a still first", "请先抓取静帧"),
+        ("No program frame available", "还没有可用的检视器画面"),
+        ("Full screen viewer", "全屏检视器"),
         ("Grade", "调色"),
         ("Stills album", "静帧"),
         ("Albums", "相册"),
@@ -96,6 +102,7 @@ pub fn register(app: &mut AppBuilder) {
                 pictures: Default::default(),
                 posters: Default::default(),
                 stills: Vec::new(),
+                select_last: false,
                 sequence: None,
                 channel: 0,
             })
@@ -107,7 +114,8 @@ struct Grade {
     kind: Kind,
     pictures: Pictures,
     posters: crate::monitor::Posters,
-    stills: Vec<egui::TextureHandle>,
+    stills: Vec<still::Still>,
+    select_last: bool,
     sequence: Option<PrimPath>,
     channel: usize,
 }
@@ -160,7 +168,13 @@ impl Panel for Grade {
         s.sync(cx.stage);
         if self.sequence != s.active {
             self.sequence = s.active.clone();
-            self.stills.clear();
+            if matches!(self.kind, Kind::Stills) {
+                self.stills.clear();
+                self.select_last = false;
+                let mut state = skin::viewer(ui.ctx());
+                state.select(None);
+                skin::set_viewer(ui.ctx(), state);
+            }
         }
         let all = clips(&s, cx.stage);
         let at = s.playhead();
@@ -299,6 +313,16 @@ fn nodes_ui(
             }
             if ui.button("×").on_hover_text(tr("Remove node")).clicked() || remove {
                 cx.invoke_with("effect.remove", json!({"effects":[node]}));
+            }
+            if is_grade(cx.stage, node) && ui.button(tr("Reset node grade")).clicked() {
+                s.scrub = None;
+                cx.invoke_with("grade.reset", json!({"clip":clip.path, "node":node}));
+            }
+            if nodes.iter().any(|n| is_grade(cx.stage, n)) && ui.button(tr("Reset grade")).clicked()
+            {
+                s.scrub = None;
+                s.effects.clear();
+                cx.invoke_with("grade.reset", json!({"clip":clip.path}));
             }
         }
     });
@@ -644,51 +668,49 @@ impl Grade {
             Rect::from_min_size(pos2(all.right() - 117., all.top() + 3.), vec2(112., 20.)),
             "grab",
         );
-        let tag = Id::new("grade.still").value();
         if bar
             .button(tr("Grab still"))
             .on_hover_text(tr("Still gallery is session only"))
             .clicked()
         {
-            ui.ctx()
-                .send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(tag)));
-        }
-        if let Some((_, rect)) = program(ui) {
-            let shot = ui.input(|i| {
-                i.raw.events.iter().find_map(|e| match e {
-                    egui::Event::Screenshot {
-                        user_data, image, ..
-                    } if user_data.data.as_ref()?.downcast_ref::<u64>() == Some(&tag) => {
-                        Some(image.clone())
-                    }
-                    _ => None,
-                })
-            });
-            if let Some(image) = shot {
-                let p = ui.ctx().pixels_per_point();
-                let [w, h] = image.size;
-                let x = (rect.left() * p) as usize;
-                let y = (rect.top() * p) as usize;
-                let x1 = ((rect.right() * p) as usize).min(w);
-                let y1 = ((rect.bottom() * p) as usize).min(h);
-                if x < x1 && y < y1 {
-                    let data = (y..y1)
-                        .flat_map(|j| image.pixels[j * w + x..j * w + x1].iter().copied())
-                        .collect();
-                    let pic = egui::ColorImage::new([x1 - x, y1 - y], data);
-                    self.stills
-                        .push(ui.ctx().load_texture("still", pic, Default::default()));
-                }
+            if let Some(still) = still::Still::grab(ui, cx) {
+                self.stills.push(still);
+                self.select_last = true;
+                ui.ctx().request_repaint();
+            } else {
+                cx.notice(tr("No program frame available"));
             }
+        }
+        let mut state = skin::viewer(ui.ctx());
+        if self.select_last
+            && let Some(id) = self.stills.last().and_then(still::Still::texture)
+        {
+            state.select(Some(id));
+            self.select_last = false;
+            skin::set_viewer(ui.ctx(), state);
         }
         let mut inner = skin::child(ui, grid.shrink(8.), "gallery");
         egui::ScrollArea::vertical().show(&mut inner, |ui| {
             ui.horizontal_wrapped(|ui| {
                 for (i, still) in self.stills.iter().enumerate().rev() {
-                    let size =
-                        still.size_vec2() * (ui.max_rect().width().min(138.) / still.size_vec2().x);
+                    let Some(id) = still.texture() else {
+                        continue;
+                    };
+                    let size = still.size * (ui.max_rect().width().min(138.) / still.size.x);
                     ui.vertical(|ui| {
-                        ui.image((still.id(), size));
+                        let hit = ui.add(egui::Image::new((id, size)).sense(Sense::click()));
+                        if hit.clicked() {
+                            state.select(Some(id));
+                            skin::set_viewer(ui.ctx(), state);
+                        }
+                        if state.reference() == Some(id) {
+                            ui.painter().rect_stroke(
+                                hit.rect,
+                                0.,
+                                Stroke::new(1.5, skin::RED),
+                                StrokeKind::Inside,
+                            );
+                        }
                         ui.label(format!("1.{:02}", i + 1));
                     });
                 }

@@ -856,6 +856,12 @@ impl Workbench {
             );
             (suite.viewport)(ui.ctx(), &mut viewport, &self.active, modal);
         }
+        if suite::leonardo::presenting(ui.ctx(), modal) {
+            let full = ui.ctx().viewport_rect();
+            let mut view = ui.new_child(egui::UiBuilder::new().max_rect(full));
+            view.set_clip_rect(full);
+            return self.present_panel(&mut view, cx, PanelId::new("edit_program"));
+        }
         if !modal {
             self.suite_keys(ui.ctx(), cx.stage);
         }
