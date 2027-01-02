@@ -83,3 +83,27 @@ pub(super) fn warning(
         message: format!("{}\n\n{}", tr(WARNINGS), text(&names)),
     })
 }
+
+#[test]
+fn restored_copies_check_footage_without_a_save_destination() {
+    let dialogs = SharedDialogs::default();
+    let mut resources = bae_app::Resources::new();
+    resources.insert(dialogs.clone());
+    let session = crate::SharedSession::default();
+    let craft = session.craft();
+    let project = bae_ui::Opened {
+        resources: &resources,
+        stage: &bae_model::Stage::new(),
+        place: None,
+        recovered: true,
+        view: &Default::default(),
+        from: None,
+    };
+    craft.project_opened(&project);
+    assert!(dialogs.lock().pending_footage);
+    craft.project_opened(&bae_ui::Opened {
+        recovered: false,
+        ..project
+    });
+    assert!(!dialogs.lock().pending_footage);
+}
