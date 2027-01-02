@@ -1,0 +1,40 @@
+name: Measure Puppet using the shared contour
+on:
+  push:
+    branches: ['tmp/puppet-019-fits01']
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 175
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: 0
+      BAE_REQUIRE_GPU: 1
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 10
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Compare release sizes on the same runner
+        run: |
+          set -eu
+          for pair in base:70ecf239f7b40aa1b4d5e99af5ab76ea017ed2c5 puppet:HEAD; do
+            name=${pair%:*}
+            rev=${pair#*:}
+            git restore --source="$rev" -- crates
+            git diff --exit-code "$rev" -- crates
+            cargo xtask size --no-breakdown --json "$name.json" >"$name.log" 2>&1 || { tail -23 "$name.log"; test -f "$name.json"; }
+            tail -8 "$name.log"
+            python -c "import json; d=json.load(open('$name.json'));print('size bytes', '$name',d['bytes'], d['budget_bytes'], d['within_budget'])"
+          done
