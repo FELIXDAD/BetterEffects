@@ -18,7 +18,8 @@ pub use crate::register_table;
 #[doc(hidden)]
 pub use bae_i18n::packed;
 pub use bae_i18n::{
-    Lang, lang, lang_for_setting, language_key, set_lang, set_program, set_system_lang, system_lang,
+    Lang, current_tag, lang, lang_for_setting, language_key, set_lang, set_program,
+    set_system_lang, system_lang,
 };
 
 /// Register a static table. Dynamic entries still go through [`register`].
@@ -304,6 +305,7 @@ const ZH: &[(&str, &str)] = &[
     ("Change", "更改"),
     ("Change...", "更换…"),
     ("Response Motion", "响应动效"),
+    ("Agent Pointer Size", "Agent 指针大小"),
     ("Follow Skin", "跟随皮肤"),
     ("Default Motion", "默认动效"),
     // What has no name of its own there (`names`).

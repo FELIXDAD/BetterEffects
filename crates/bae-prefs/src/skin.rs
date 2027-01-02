@@ -5,7 +5,9 @@ mod actors;
 mod checks;
 mod icon;
 mod style;
-pub use actors::{ACTOR_BYTES, Actor, ActorAtlas, Sequence, actor_for, decode_actors};
+pub use actors::{
+    ACTOR_BYTES, Actor, ActorAtlas, Sequence, actor_for, decode_actors, decode_actors_at,
+};
 pub use checks::{contrast, difference, luminance, oklab};
 pub use icon::{IconLayer, SkinIcon, parse_icon};
 pub use style::*;

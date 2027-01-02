@@ -18,7 +18,7 @@ bae-app.workspace = true
 bae-i18n.workspace = true
 bae-model.workspace = true
 bae-platform.workspace = true
-bae-prefs = { workspace = true, features = ["skin"] }
+bae-prefs = { workspace = true, features = ["skin", "file"] }
 egui.workspace = true
 # The same archive and content identifier libraries as the project container.
 zip.workspace = true

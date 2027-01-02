@@ -53,7 +53,11 @@ class Mac:
 
     def endpoint(self):
         for file in self.home.rglob("mcp-endpoint.json"):
-            data = json.loads(file.read_text())
+            try:
+                data = json.loads(file.read_text())
+            except (FileNotFoundError, json.JSONDecodeError):
+                # Startup can publish the path before the first write finishes.
+                continue
             if data["pid"] == self.process.pid:
                 return data
 

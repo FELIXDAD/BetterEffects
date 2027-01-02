@@ -13,6 +13,7 @@ const PROJECT: u8 = 1;
 const SELECTION: u8 = 2;
 const TIME: u8 = 4;
 const LOOK: u8 = 8;
+const SETTINGS: u8 = 16;
 
 type Appearance = (i18n::Lang, u64, theme::Appearance, bool, u32);
 
@@ -20,6 +21,7 @@ type Appearance = (i18n::Lang, u64, theme::Appearance, bool, u32);
 pub(super) struct Events {
     pub(super) density: f32,
     mask: u8,
+    settings_revision: u64,
     initial: u8,
     revision: Option<u64>,
     selection: Option<Selection>,
@@ -80,6 +82,7 @@ impl Events {
     ) -> Result<Value, String> {
         let bit = match request["name"].as_str() {
             Some("appearanceChanged") => LOOK,
+            Some("settingsChanged") => SETTINGS,
             _ if access == ProjectAccess::None => {
                 return Err("project read permission required".into());
             }
@@ -104,6 +107,7 @@ impl Events {
         stage: &Stage,
         app: &bae_app::App,
         visible: bool,
+        settings: Option<&bae_plugin::settings::Controls>,
     ) {
         if self.mask == 0 {
             return;
@@ -118,6 +122,16 @@ impl Events {
                 "dispatchEvent(new CustomEvent('{name}',{{detail:{detail}}}))"
             ));
         };
+        if self.mask & SETTINGS != 0 {
+            let revision = settings.map_or(0, |s| s.local.revision());
+            if initial & SETTINGS != 0 || self.settings_revision != revision {
+                self.settings_revision = revision;
+                send(
+                    "settingsChanged",
+                    settings.map_or_else(|| json!({}), |s| s.values()),
+                );
+            }
+        }
         if self.mask & LOOK != 0 {
             let now = (
                 i18n::lang(),

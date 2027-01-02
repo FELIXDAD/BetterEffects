@@ -22,7 +22,7 @@
     };
     const listeners = new Map();
     function on(name, callback) {
-        if (!["projectChanged", "selectionChanged", "timeChanged", "appearanceChanged"].includes(name)
+        if (!["projectChanged", "selectionChanged", "timeChanged", "appearanceChanged", "settingsChanged"].includes(name)
             || typeof callback !== "function") throw fail("invalid", "Unknown panel event or listener");
         const listener = event => callback(event.detail);
         addEventListener(name, listener);
@@ -129,6 +129,10 @@
         seek: time => request({op: "seek", time}),
         appearance: () => request({op: "appearance"}),
         defineEffect: spec => request({op: "defineEffect", spec}),
+        settings: Object.freeze({
+            get: () => request({op: "settings"}),
+            on: fn => on("settingsChanged", fn)
+        }),
         store: Object.freeze({
             get: async (key, scope) => (await request({op: "store", action: "get", key, scope})).value,
             set: (key, value, scope) => request({op: "store", action: "set", key, value, scope}),

@@ -105,6 +105,7 @@ pub struct State {
     pub interrupted: Option<(String, PathBuf)>,
     /// What each of them takes on the disk, by id.
     pub sizes: Arc<HashMap<String, u64>>,
+    pub(crate) actors: HashMap<String, usize>,
     /// Those the user has at the top.
     pub pinned: Arc<BTreeSet<String>>,
     pub updates: Arc<Vec<Update>>,
@@ -143,6 +144,7 @@ impl State {
 }
 
 pub struct Service {
+    pub(crate) config: PathBuf,
     sources: std::sync::OnceLock<crate::scanned::Sources>,
     checking_ae: AtomicBool,
     market: Market,
@@ -224,7 +226,9 @@ impl Service {
         runtime: Option<PluginRuntime>,
         changed: impl Fn(Changed) + Send + Sync + 'static,
     ) -> Arc<Self> {
+        bae_ui::pointers::configure(&dirs.config);
         Arc::new(Self {
+            config: dirs.config.clone(),
             sources: Default::default(),
             checking_ae: AtomicBool::new(false),
             market: Market::new(dirs, source),
@@ -309,7 +313,7 @@ impl Service {
         self.state.lock().unwrap()
     }
 
-    fn told(&self) {
+    pub(crate) fn told(&self) {
         (self.changed)(Changed::Shown);
     }
 
@@ -318,7 +322,11 @@ impl Service {
         (self.changed)(Changed::PlugIns);
     }
 
-    fn thread(self: &Arc<Self>, name: &str, work: impl FnOnce(&Arc<Self>) + Send + 'static) {
+    pub(crate) fn thread(
+        self: &Arc<Self>,
+        name: &str,
+        work: impl FnOnce(&Arc<Self>) + Send + 'static,
+    ) {
         self.begin_thread(name, Box::new(work));
     }
 
@@ -530,6 +538,10 @@ impl Service {
         if let Some((id, _)) = &interrupted {
             installed.retain(|i| i.id() != id);
         }
+        let actors = installed
+            .iter()
+            .filter_map(crate::settings::actor)
+            .collect();
         let installed = Arc::new(installed);
         let sizes = installed.iter().map(|i| (i.id().to_owned(), i.size()));
         let sizes = Arc::new(sizes.collect());
@@ -553,6 +565,7 @@ impl Service {
             let from = now.and_then(|i| i.record.origin.repository());
             from.is_some_and(|from| from != to)
         });
+        state.actors = actors;
         state.installed = installed;
         state.interrupted = interrupted;
         (state.sizes, state.pinned) = (sizes, pinned);

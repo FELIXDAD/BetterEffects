@@ -562,6 +562,12 @@ that the host translates with Adobe's official Chinese terms (`docs/glossary.md`
 Missing translations fall back to the manifest strings. Native plugins may also pass
 `l10n_key` in `BaeParamDef` to look up `[effect.<id>.params]`.
 
+#### 5.3.11 `[[setting]]` (API 1.3)
+
+BAE 0.2.19 adds [declarative user settings](../plugins/panel-api.en.md#offer-settings-in-the-plug-in-market) with a required minimum host of 0.2.19. Installation validates at most 40 entries, their localized names, defaults, ranges and options. `PluginManifest.settings` retains declaration order. `bae_plugin::settings::Controls` projects local overrides onto that schema for each registration. A project-supplied script gets only defaults. Panel subscriptions use the registration’s own revision. The native ABI and project format stay unchanged.
+
+Actor packs implicitly receive host controls for scale and name visibility. Their reserved keys are outside the manifest key alphabet. The UI shares the live per-id store with the registered commands and panels. No setting is part of a skin fingerprint, a collaboration message or an undo transaction.
+
 ### 5.4 Validation
 
 `bae plugin check <dir|file>` and the loader run the same validation (in `bae-plugin`):
