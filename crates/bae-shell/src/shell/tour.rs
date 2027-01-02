@@ -11,6 +11,7 @@ pub(super) fn drive(ctx: &Context, input: &mut RawInput) {
     let Some(file) = std::env::var_os("BETTER_TOUR") else {
         return;
     };
+    input.focused = true;
     ctx.request_repaint_after(Duration::from_millis(32));
     let Ok(line) = std::fs::read_to_string(file) else {
         return;
@@ -26,7 +27,6 @@ pub(super) fn drive(ctx: &Context, input: &mut RawInput) {
     }) {
         return;
     }
-    input.focused = true;
     input
         .events
         .push(Event::ModifiersChanged(Default::default()));
@@ -145,6 +145,10 @@ pub(super) fn inspect(
         PrimType::LAYER,
         PrimType::CLIP,
         PrimType::SEQUENCE,
+        PrimType::ART_LAYER,
+        PrimType::ARTBOARD,
+        PrimType::PHOTO_LAYER,
+        PrimType::ART_GROUP,
     ] {
         for path in stage.prims_of(&kind).iter() {
             if let Some(v) = stage.prim(path) {
@@ -159,6 +163,7 @@ pub(super) fn inspect(
     }
     let drag = egui::DragAndDrop::payload::<bae_ui::drag::ItemDrag>(ctx);
     let status = json!({"request":input,"workspace":workspace,"items":items,"labels":labels,"drag":drag.as_deref().map(|d|&d.0),
+    "down":ctx.input(|i|i.pointer.primary_down()),"hover":ctx.pointer_latest_pos().map(|p|[p.x,p.y]),
     "width":ctx.content_rect().width(),"height":ctx.content_rect().height(),"revision":stage.revision()});
     if let Some(file) = std::env::var_os("BETTER_TOUR") {
         let path = std::path::PathBuf::from(file).with_extension("status.json");

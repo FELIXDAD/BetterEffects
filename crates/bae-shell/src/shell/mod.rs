@@ -4630,6 +4630,12 @@ fn carry_drag(
     pressed_in: Option<WindowId>,
     input: &mut egui::RawInput,
 ) {
+    #[cfg(feature = "preview-tour")]
+    if tour::active() {
+        // A tour's synthetic press is local to this window. The desktop mouse
+        // belongs to somebody else and must not release that drag.
+        return;
+    }
     if !egui::DragAndDrop::has_any_payload(&view.egui_ctx) {
         return;
     }

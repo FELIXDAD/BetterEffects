@@ -142,11 +142,11 @@ impl Panel for Pool {
                 let start = ui.cursor().min;
                 let mut n = 0;
                 for (kind, key, label) in [
+                    (PrimType::DRAWING, "media", "BAI Document"),
+                    (PrimType::PHOTO, "media", "BPS Document"),
                     (PrimType::SEQUENCE, "edit", "Sequence"),
                     (PrimType::COMP, "clips", "Composition"),
                     (PrimType::ASSET, "media", "Footage"),
-                    (PrimType::DRAWING, "media", "BAI Document"),
-                    (PrimType::PHOTO, "media", "BPS Document"),
                 ] {
                     for path in stage.prims_of(&kind).iter() {
                         let parent = path
