@@ -63,12 +63,8 @@ fn a_menu_only_plugin_can_enable_a_command_before_the_first_click() {
     let live = Resident::new(runner, Bae { ended, commands }).unwrap();
     live.tell(Now {
         front: true,
-        active_comp: None,
         stamp: 1,
-        selected: 0,
-        chinese: false,
-        kept: Vec::new(),
-        rests: false,
+        ..Now::default()
     });
     for checked in [false, true] {
         let menu = changes.recv_timeout(Duration::from_secs(8)).unwrap();
