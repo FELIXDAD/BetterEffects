@@ -1,0 +1,42 @@
+name: Verify a script-authored pair of mixed interpolation seeds through an AE binary
+on:
+  push:
+    branches: [tmp/pen-seed-019-4]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  PYTHONUTF8: '1'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: |
+          git switch --detach HEAD~1
+          sudo apt-get update -q
+          sudo apt-get install -y -q libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev
+          rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-unknown-linux-gnu-build, save-if: false }
+      - name: Verify the script through both native and binary AE save paths
+        run: |
+          set -euo pipefail
+          cargo --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.package.bae-track.opt-level=0' test --locked -p bae-script --test scripts -- text_random_seeds_take_numeric_interpolation_and_keep_it_after_save --exact 2>&1 | tee script-aep.log
+          grep -q '^test result: ok. 1 passed' script-aep.log
+      - name: Lint updated script tests
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.package.bae-track.opt-level=0' clippy --locked -p bae-script --test scripts --no-deps -- -D warnings 2>&1 | tee lint.log
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: script-aep
+          path: '*.log'
+          retention-days: 5
