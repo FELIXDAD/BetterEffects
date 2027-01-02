@@ -284,6 +284,7 @@ impl RenderEngine {
         shown: Option<u64>,
         prepared: Option<PlaybackGraph>,
     ) -> Result<(OutputTarget, Option<bae_render::GpuImage>, bool), bae_render::RenderError> {
+        let _render_time = bae_render::view_timing::span(bae_render::view_timing::Phase::Render);
         let started = std::time::Instant::now();
         // Display colour management (View ▸ Use Display Color Management,
         // Simulate Output): the viewers' current transform, into the
@@ -1225,6 +1226,7 @@ impl GpuPreview {
             if let Some(session) = resources.get::<crate::session::SharedSession>() {
                 session.lock().channel_frame = self.engine.channels.clone();
             }
+            bae_render::view_timing::count(bae_render::view_timing::Phase::RasterShown, 1);
             self.last = Some(key);
             self.awaited = None;
             self.shown_time = Some(key.1);
@@ -1930,6 +1932,7 @@ impl GpuPreview {
                 }
                 self.rect = Some(frame.rect);
                 self.direct_source = Some(source);
+                bae_render::view_timing::count(bae_render::view_timing::Phase::RasterShown, 1);
                 self.live_generation = self.live_generation.wrapping_add(1);
                 // Viewer timing (`--log bae_ui_motion::viewer=debug`).
                 tracing::debug!(

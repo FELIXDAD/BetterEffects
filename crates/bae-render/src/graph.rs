@@ -3962,6 +3962,7 @@ impl Builder<'_, '_> {
             LayerContent::Model(m) => m.objects.as_ref(),
             _ => &[],
         };
+        let bounds_time = crate::view_timing::span(crate::view_timing::Phase::Bounds);
         let groups = mesh.groups(matrix, edits);
         if groups.is_empty() {
             return Ok(None);
@@ -3987,6 +3988,7 @@ impl Builder<'_, '_> {
             )
             .intersect(&canvas)
         };
+        drop(bounds_time);
         if rect.is_empty() {
             return Ok(None);
         }

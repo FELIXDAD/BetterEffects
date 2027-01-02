@@ -10,7 +10,7 @@ use client::Client;
 use parking_lot::Mutex;
 pub use scene::{Scene, enabled, selected};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 
 pub fn program() -> Option<PathBuf> {
     let name = if cfg!(windows) {
@@ -87,7 +87,9 @@ impl Image {
             let lut = &*LUT;
             for p in self.half.as_chunks::<8>().0 {
                 let c = |i: usize| u16::from_le_bytes([p[i], p[i + 1]]);
-                if c(6) == 0x3c00 {
+                if c(6) == 0 {
+                    bytes.extend_from_slice(&[0; 4]);
+                } else if c(6) == 0x3c00 {
                     bytes.extend_from_slice(&[
                         lut[c(0) as usize],
                         lut[c(2) as usize],
@@ -157,15 +159,81 @@ pub struct PreviewFrame {
     pub device: String,
 }
 
+struct Readback {
+    generation: u64,
+    stream: u64,
+    image: Result<Image, String>,
+}
+
 #[derive(Default)]
 struct Mailbox {
     generation: u64,
+    stream: u64,
+    pending: Option<Readback>,
     reply: Option<Result<PreviewFrame, String>>,
+}
+
+impl Mailbox {
+    // The generation selects the newest queued request. A stream groups
+    // consecutive interactive updates at one playhead and project revision.
+    // Once rendering starts it can finish while the pointer keeps moving.
+    fn advance(&mut self, continuing: bool) -> (u64, u64) {
+        self.generation = self.generation.wrapping_add(1);
+        if continuing && let Some(Ok(frame)) = self.reply.as_mut() {
+            frame.done = false;
+        } else {
+            self.reply = None;
+        }
+        if !continuing {
+            self.pending = None;
+            self.stream = self.stream.wrapping_add(1);
+        }
+        (self.generation, self.stream)
+    }
+
+    // Copying out of shared memory has already finished. Only the newest
+    // unprocessed readback waits behind the one being converted for display.
+    fn convert(mailbox: &Mutex<Mailbox>) -> bool {
+        let pending = mailbox.lock().pending.take();
+        let Some(Readback {
+            generation,
+            stream,
+            image,
+        }) = pending
+        else {
+            return false;
+        };
+        let reply = image.map(|f| {
+            let _convert = crate::view_timing::span(crate::view_timing::Phase::CyclesConvert);
+            PreviewFrame {
+                rgba: f.display(),
+                size: f.size.map(|v| v as usize),
+                samples: f.samples,
+                done: f.done,
+                device: f.device,
+            }
+        });
+        mailbox.lock().publish(generation, stream, reply);
+        true
+    }
+
+    fn publish(&mut self, generation: u64, stream: u64, mut reply: Result<PreviewFrame, String>) {
+        if self.stream != stream {
+            return;
+        }
+        if self.generation != generation {
+            let Ok(frame) = &mut reply else { return };
+            frame.done = false;
+        }
+        self.reply = Some(reply);
+    }
 }
 
 struct ViewportJob {
     mailbox: Arc<Mutex<Mailbox>>,
+    convert: Option<mpsc::SyncSender<()>>,
     generation: u64,
+    stream: u64,
     scene: Arc<Scene>,
     settings: Settings,
 }
@@ -174,26 +242,31 @@ impl ViewportJob {
         self.mailbox.lock().generation != self.generation
     }
     fn run(&self, client: &mut Client, device: &str) {
-        let publish = |reply| {
-            let mut m = self.mailbox.lock();
-            if m.generation == self.generation {
-                m.reply = Some(reply);
+        let publish = |image| {
+            let mut mailbox = self.mailbox.lock();
+            if mailbox.stream != self.stream {
+                return;
             }
+            mailbox.pending = Some(Readback {
+                generation: self.generation,
+                stream: self.stream,
+                image,
+            });
+            drop(mailbox);
+            // A full channel means the display worker is already notified.
+            if let Some(tx) = &self.convert
+                && !matches!(tx.try_send(()), Err(mpsc::TrySendError::Disconnected(_)))
+            {
+                return;
+            }
+            Mailbox::convert(&self.mailbox);
         };
         let result = client.render(
             device,
             &self.scene,
             self.settings,
-            || self.stale(),
-            |f| {
-                publish(Ok(PreviewFrame {
-                    rgba: f.display(),
-                    size: f.size.map(|v| v as usize),
-                    samples: f.samples,
-                    done: f.done,
-                    device: f.device,
-                }));
-            },
+            || self.mailbox.lock().stream != self.stream,
+            |f| publish(Ok(f)),
         );
         if let Err(e) = result {
             publish(Err(e.to_string()));
@@ -205,44 +278,71 @@ impl ViewportJob {
 #[derive(Default)]
 pub struct Preview {
     mailbox: Arc<Mutex<Mailbox>>,
-    last: Option<(u64, Settings, &'static str)>,
+    convert: Option<mpsc::SyncSender<()>>,
+    last: Option<(u64, Settings, &'static str, u64)>,
 }
 
 impl Preview {
     pub fn spawn() -> std::io::Result<Self> {
-        Ok(Self::default())
+        Self::spawn_with_wake(|| {})
     }
+
+    /// Keep the component available for the next camera while the last
+    /// readback is converted. Notify the viewer once its pixels are ready.
+    pub fn spawn_with_wake(wake: impl Fn() + Send + 'static) -> std::io::Result<Self> {
+        let (tx, rx) = mpsc::sync_channel(1);
+        let mut preview = Self::default();
+        let mailbox = preview.mailbox.clone();
+        std::thread::Builder::new()
+            .name("Cycles display".into())
+            .spawn(move || {
+                while rx.recv().is_ok() {
+                    if Mailbox::convert(&mailbox) {
+                        wake();
+                    }
+                }
+            })?;
+        preview.convert = Some(tx);
+        Ok(preview)
+    }
+
+    /// Returns true when the viewport needs to start a new display stream.
+    /// During a gesture retain the previous texture until a replacement is ready.
     pub fn request(&mut self, scene: Arc<Scene>, dragging: bool) -> bool {
         let settings = Settings::preview(&scene, dragging);
-        let key = (scene.key, settings, device(&scene));
+        let key = (scene.key, settings, device(&scene), scene.viewport_scope);
         if self.last == Some(key) {
             return false;
         }
+        let continuing = dragging
+            && self.last.is_some_and(|(_, prev, device, scope)| {
+                prev == settings && device == key.2 && scope == key.3
+            });
         self.last = Some(key);
-        let generation = {
-            let mut m = self.mailbox.lock();
-            m.generation = m.generation.wrapping_add(1);
-            m.reply = None;
-            m.generation
-        };
+        let (generation, stream) = self.mailbox.lock().advance(continuing);
         if let Err(e) = cache::viewport(ViewportJob {
             mailbox: self.mailbox.clone(),
+            convert: self.convert.clone(),
             generation,
+            stream,
             scene,
             settings,
         }) {
             self.mailbox.lock().reply = Some(Err(e.to_string()));
         }
-        true
+        !continuing
     }
     pub fn take(&self) -> Option<Result<PreviewFrame, String>> {
-        self.mailbox.lock().reply.take()
+        let reply = self.mailbox.lock().reply.take();
+        if let Some(Ok(_)) = reply {
+            crate::view_timing::count(crate::view_timing::Phase::CyclesShown, 1);
+        }
+        reply
     }
 }
 impl Drop for Preview {
     fn drop(&mut self) {
-        let mut m = self.mailbox.lock();
-        m.generation = m.generation.wrapping_add(1);
+        self.mailbox.lock().advance(false);
     }
 }
 

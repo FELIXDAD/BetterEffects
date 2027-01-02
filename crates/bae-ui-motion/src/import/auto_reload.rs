@@ -14,6 +14,7 @@ use std::time::{Duration, SystemTime};
 pub(super) struct Source {
     pub(super) item: PrimPath,
     pub(super) file: AssetFile,
+    blend: bool,
     sequence: bool,
     mode: bae_media::SequenceMode,
     /// The part of the sequence its item is ([`bae_model::asset::sequence_part`]).
@@ -38,6 +39,10 @@ impl Source {
         };
         Some(Self {
             file: AssetFile::from_prim(&prim)?,
+            blend: prim
+                .value("source:format")
+                .and_then(bae_model::Value::as_str)
+                == Some("blend"),
             mode: super::sequence_mode(&prim),
             sequence: prim.value("kind").and_then(bae_model::Value::as_str) == Some("sequence"),
             part: bae_model::asset::sequence_part(&prim),
@@ -63,6 +68,7 @@ impl Source {
 struct Scan {
     revision: u64,
     project: Option<PathBuf>,
+    data: Option<PathBuf>,
     sources: Vec<Source>,
     defaults: ImportDefaults,
     focused: bool,
@@ -224,6 +230,21 @@ fn run(scans: mpsc::Receiver<Scan>, complete: mpsc::Sender<Batch>) {
         // Illustrator and PDF files: read once for all their layers.
         let mut drawings = HashMap::<PathBuf, Probed>::new();
         for source in scan.sources {
+            if source.blend
+                && let Some(data) = &scan.data
+            {
+                if !scan.focused {
+                    continue;
+                }
+                if let Some(probed) =
+                    crate::blend::reload_source(data, Path::new(&source.file.original), scan.again)
+                {
+                    if !probed.files.is_empty() || !probed.failed.is_empty() {
+                        files.push(Updated { source, probed });
+                    }
+                    continue;
+                }
+            }
             let linked = located(&assets, &source.file).or_else(|| {
                 // If the old first frame disappeared, locate the surviving numbered frames.
                 (source.sequence).then(|| PathBuf::from(&source.file.original))
@@ -441,6 +462,10 @@ pub(crate) fn on_focus(ctx: &egui::Context, cx: &mut PanelContext<'_>) {
                 .resources
                 .get::<bae_ui::files::ProjectFile>()
                 .and_then(|p| p.get()),
+            data: cx
+                .resources
+                .get::<bae_platform::AppDirs>()
+                .map(|d| d.data.clone()),
             defaults: ImportDefaults::of(&prefs),
             ctx: ctx.clone(),
         });

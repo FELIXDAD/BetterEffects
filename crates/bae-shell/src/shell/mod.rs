@@ -5834,6 +5834,8 @@ impl Shell {
         if let Some(frame) = &cep_frame {
             frame.begin();
         }
+        use bae_render::view_timing::{Phase, span};
+        let ui_time = span(Phase::Ui);
         let mut output = view.egui_ctx.run_ui(input, |ui| {
             #[cfg(not(any(target_os = "macos", windows)))]
             if let Some((menu, bar)) = &mut menu_bar {
@@ -5885,6 +5887,7 @@ impl Shell {
             }
             bae_ui::motion::finish(ui.ctx());
         });
+        drop(ui_time);
         #[cfg(feature = "preview-tour")]
         if tour::active() {
             tour::inspect(
@@ -6162,6 +6165,7 @@ impl Shell {
             Ok(Some(frame)) => {
                 view.renderer.set_white(view.surface.white());
                 let before = Instant::now();
+                let window_time = span(Phase::Window);
                 view.renderer.render(
                     &view.gpu,
                     &view.egui_ctx,
@@ -6191,7 +6195,10 @@ impl Shell {
                         tracing::debug!(pages, ?waited, ?moved, "pages go with the frame");
                     }
                 }
+                drop(window_time);
+                let present_time = span(Phase::Present);
                 frame.present();
+                drop(present_time);
                 drew = before.elapsed();
                 self.frame_shown = true;
                 if let Some(craft) = craft {
@@ -6317,6 +6324,8 @@ impl Shell {
             }
         }
 
+        let took = frame_start.elapsed();
+        bae_render::view_timing::finish_frame(took, waited, presented);
         if presented {
             if self.last_present.is_none()
                 && let Some(card) = crate::graphics_card::started()
@@ -6328,7 +6337,6 @@ impl Shell {
             if let Some(updates) = &mut self.workspace.updates {
                 updates.window_shown(Instant::now());
             }
-            let took = frame_start.elapsed();
             self.drawing = took.saturating_sub(waited);
             if let Some((_, busy)) = self.to_show {
                 self.document.took_to_show(
@@ -7721,14 +7729,11 @@ impl ApplicationHandler<UserEvent> for Shell {
         }
         #[cfg(feature = "preview-tour")]
         if tour::active() {
-            if self
-                .last_present
-                .is_none_or(|t| t.elapsed() >= Duration::from_millis(28))
-            {
+            if self.view.as_ref().is_some_and(|v| tour::due(&v.egui_ctx)) {
                 self.redraw(event_loop);
             }
             event_loop.set_control_flow(ControlFlow::WaitUntil(
-                Instant::now() + Duration::from_millis(15),
+                Instant::now() + Duration::from_millis(4),
             ));
             return;
         }

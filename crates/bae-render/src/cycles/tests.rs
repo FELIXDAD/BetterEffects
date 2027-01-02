@@ -106,3 +106,81 @@ fn transparent_preview_uses_straight_alpha() {
     };
     assert_eq!(frame.display(), [0, 0, 0, 0, 137, 0, 0, 128]);
 }
+
+#[test]
+fn interactive_mailbox_presents_finished_frames_and_cancels_only_queued_motion() {
+    let mut m = Mailbox::default();
+    let frame = || {
+        Ok(PreviewFrame {
+            size: [1, 1],
+            rgba: vec![1, 2, 3, 255],
+            samples: 1,
+            done: true,
+            device: "test".into(),
+        })
+    };
+    let (a, stream) = m.advance(false);
+    m.publish(a, stream, frame());
+    // Request B arrived between completion of A and polling the view.
+    let (b, next) = m.advance(true);
+    assert_eq!(stream, next);
+    assert!(!m.reply.take().unwrap().unwrap().done);
+    // B was running when C came in. C has not started yet and will be coalesced.
+    let (c, _) = m.advance(true);
+    m.publish(b, stream, frame());
+    assert!(!m.reply.take().unwrap().unwrap().done);
+    let (d, _) = m.advance(true);
+    assert_ne!(m.generation, c);
+    m.publish(d, stream, frame());
+    assert!(m.reply.take().unwrap().unwrap().done);
+    // A seek, an undo or a final-quality request must cut off that stream.
+    let (e, final_stream) = m.advance(false);
+    assert_ne!(stream, final_stream);
+    m.publish(d, stream, frame());
+    assert!(m.reply.is_none());
+    m.publish(e, final_stream, frame());
+    assert!(m.reply.unwrap().unwrap().done);
+}
+
+#[test]
+fn interactive_display_delivers_while_moving_and_clears_queued_images_on_seek() {
+    let (wake, ready) = std::sync::mpsc::channel();
+    let preview = Preview::spawn_with_wake(move || {
+        let _ = wake.send(());
+    })
+    .unwrap();
+    let readback = |generation, stream| Readback {
+        generation,
+        stream,
+        image: Ok(Image {
+            size: [2, 1],
+            samples: 1,
+            done: true,
+            device: "test".to_owned(),
+            pixels: Vec::new(),
+            half: [0_u16, 0, 0, 0, 0x3800, 0, 0, 0x3c00]
+                .into_iter()
+                .flat_map(u16::to_le_bytes)
+                .collect(),
+        }),
+    };
+    let mut m = preview.mailbox.lock();
+    let (a, stream) = m.advance(false);
+    m.pending = Some(readback(a, stream));
+    let (b, _) = m.advance(true);
+    let convert = preview.convert.as_ref().unwrap();
+    convert.send(()).unwrap();
+    drop(m);
+    ready
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .unwrap();
+    let frame = preview.take().unwrap().unwrap();
+    assert!(!frame.done);
+    assert_eq!(frame.rgba, [0, 0, 0, 0, 188, 0, 0, 255]);
+    let mut m = preview.mailbox.lock();
+    m.pending = Some(readback(b, stream));
+    m.advance(false);
+    drop(m);
+    assert!(!Mailbox::convert(&preview.mailbox));
+    assert!(preview.take().is_none());
+}

@@ -21,7 +21,6 @@ pub fn backdrop(painter: &egui::Painter, rect: egui::Rect) {
     painter.rect_filled(rect, 0.0, VIEW);
 }
 pub const HEADER: f32 = 24.0;
-pub const ROW: f32 = 22.0;
 pub const FONT: f32 = 12.0;
 pub const STATUS: f32 = 20.0;
 pub const PLAYHEAD: Color32 = Color32::from_rgb(56, 146, 255);

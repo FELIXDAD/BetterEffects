@@ -190,6 +190,7 @@ pub fn pick(
     origin: DVec3,
     direction: DVec3,
 ) -> Option<Hit> {
+    let _pick = crate::view_timing::span(crate::view_timing::Phase::Pick);
     cast(
         Some(stage),
         comp,

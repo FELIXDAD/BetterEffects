@@ -83,6 +83,7 @@ mod strain;
 pub mod testing;
 pub mod three_d;
 mod undrawn;
+pub mod view_timing;
 
 pub use anim::{AnimEvaluator, LayerSwitchUse, ProxyUse, SwitchUse};
 pub use assets::{AssetFiles, FileStamps};

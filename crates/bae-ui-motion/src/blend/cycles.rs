@@ -102,15 +102,12 @@ impl Viewport {
         installation(ui);
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn paint(
+    pub fn update(
         &mut self,
         ui: &Ui,
         cx: &PanelContext<'_>,
         comp: &EvaluatedComp,
         camera: Camera,
-        clip: &egui::Painter,
-        rect: Rect,
         editing: bool,
     ) {
         use std::hash::{Hash, Hasher};
@@ -158,7 +155,8 @@ impl Viewport {
                 .last_change
                 .is_some_and(|t| t.elapsed() < Duration::from_millis(180));
         if self.client.is_none() {
-            self.client = cycles::Preview::spawn().ok();
+            let repaint = ui.ctx().clone();
+            self.client = cycles::Preview::spawn_with_wake(move || repaint.request_repaint()).ok();
         }
         let Some(client) = self.client.as_mut() else {
             return;
@@ -204,6 +202,13 @@ impl Viewport {
         } else if cfg!(target_os = "macos") && self.status.contains("CPU") {
             ui.ctx().request_repaint_after(Duration::from_secs(2));
         }
+    }
+
+    pub fn visible(&self) -> bool {
+        self.texture.is_some()
+    }
+
+    pub fn paint(&self, clip: &egui::Painter, rect: Rect) {
         if let Some(texture) = &self.texture {
             clip.rect_filled(rect, 0., Color32::from_gray(46));
             clip.image(

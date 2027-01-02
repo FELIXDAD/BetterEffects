@@ -127,6 +127,8 @@ fn convert(source: &Path, dir: &Path, blender: &Path) -> Result<PathBuf, String>
     let folder = dir.join("models").join(stamp.to_string());
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     let source = std::path::absolute(source).map_err(|e| e.to_string())?;
+    let original =
+        bae_model::AssetFile::from_path(&source, None, false).map_err(|e| e.to_string())?;
     let out = folder
         .join(
             source
@@ -162,6 +164,10 @@ fn convert(source: &Path, dir: &Path, blender: &Path) -> Result<PathBuf, String>
                 tracing::warn!("Cycles conversion failed, using imported GLB meshes");
             }
         }
+        // This cache-local provenance never embeds an absolute path in a
+        // portable project and never writes to the original .blend.
+        let record = serde_json::to_vec(&original).map_err(|e| e.to_string())?;
+        std::fs::write(folder.join("source.json"), record).map_err(|e| e.to_string())?;
         return Ok(out);
     }
     let stdout = String::from_utf8_lossy(&result.stdout);
@@ -292,40 +298,11 @@ fn start(resources: &Resources, path: PathBuf, selected: Option<PathBuf>) {
                 return;
             }
         };
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
-        let clips: Vec<_> = model
-            .motion
-            .iter()
-            .flat_map(|m| &m.clips)
-            .map(|c| (&c.name, c.seconds))
-            .collect();
-        let mut source = bae_motion::ImportFile {
-            path: file.to_string_lossy().into_owned(),
-            name,
-            markers: Vec::new(),
-            folder: None,
-            attrs: [
-                ("kind".into(), bae_model::Value::Enum("model".into())),
-                ("width".into(), bae_model::Value::Int(1000)),
-                ("height".into(), bae_model::Value::Int(1000)),
-                (
-                    bae_model::asset::MODEL_CLIPS.into(),
-                    bae_model::Value::String(json!(clips).to_string()),
-                ),
-            ]
-            .into(),
-        };
-        let package = file.parent().is_some_and(|p| {
-            p.join("scene.rim")
-                .metadata()
-                .is_ok_and(|m| m.is_file() && m.len() > 0)
-        });
+        let source = model_file(&path, &file, &model);
+        let package = source.attrs.contains_key("cycles:package");
         let comp = if package {
             // A complete evaluated scene has its own lights and camera. Keep
             // the active composition intact and open this one separately.
-            source
-                .attrs
-                .insert("cycles:package".into(), bae_model::Value::Bool(true));
             None
         } else {
             comp
@@ -337,4 +314,180 @@ fn start(resources: &Resources, path: PathBuf, selected: Option<PathBuf>) {
             say(&notes.join(" "));
         }
     });
+}
+
+fn model_file(
+    path: &Path,
+    file: &Path,
+    model: &bae_render::model::Model,
+) -> bae_motion::ImportFile {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+    let clips: Vec<_> = model
+        .motion
+        .iter()
+        .flat_map(|m| &m.clips)
+        .map(|c| (&c.name, c.seconds))
+        .collect();
+    let mut source = bae_motion::ImportFile {
+        path: file.to_string_lossy().into_owned(),
+        name,
+        markers: Vec::new(),
+        folder: None,
+        attrs: [
+            ("kind".into(), bae_model::Value::Enum("model".into())),
+            ("width".into(), bae_model::Value::Int(1000)),
+            ("height".into(), bae_model::Value::Int(1000)),
+            (
+                bae_model::asset::MODEL_CLIPS.into(),
+                bae_model::Value::String(json!(clips).to_string()),
+            ),
+        ]
+        .into(),
+    };
+    let package = file.parent().is_some_and(|p| {
+        p.join("scene.rim")
+            .metadata()
+            .is_ok_and(|m| m.is_file() && m.len() > 0)
+    });
+
+    if package {
+        source
+            .attrs
+            .insert("cycles:package".into(), bae_model::Value::Bool(true));
+    }
+    source
+}
+
+/// On the existing focus/reload worker, follow the original Blender source.
+/// Restrict conversion metadata to this application's own local cache.
+pub(crate) fn reload_source(
+    dir: &Path,
+    cached: &Path,
+    again: bool,
+) -> Option<crate::import::Probed> {
+    let folder = cached.parent()?;
+    let models = dir.join("models").canonicalize().ok()?;
+    if !folder
+        .file_name()?
+        .to_str()?
+        .bytes()
+        .all(|b| b.is_ascii_digit())
+        || folder.parent()?.canonicalize().ok()? != models
+        || folder.canonicalize().ok()?.parent()? != models
+    {
+        return None;
+    }
+    let record = std::fs::read(folder.join("source.json")).ok()?;
+    let previous: bae_model::AssetFile = bae_model::read_json(&record).ok()?;
+    let source = Path::new(&previous.original);
+    if !source.is_absolute() || !is_blend(source) {
+        return None;
+    }
+    let mut result = crate::import::Probed::default();
+    let current = bae_model::AssetFile::from_path(source, None, false);
+    if !again && current.as_ref().ok().is_none_or(|now| now == &previous) {
+        return Some(result);
+    }
+    match reconvert(dir, source) {
+        Ok(file) => result.files.push(file),
+        Err(error) => result
+            .failed
+            .push(format!("{} — {error}", source.display())),
+    }
+    Some(result)
+}
+
+fn reconvert(dir: &Path, source: &Path) -> Result<bae_motion::ImportFile, String> {
+    use bae_model::Value;
+    use bae_render::model::{ModelFile, State, UNIT_PIXELS, get_file};
+    let known = std::fs::read_to_string(dir.join(CHOICE)).ok();
+    let required = saved_version(source).unwrap_or_default();
+    let exe = blender::find(known.as_deref().map(Path::new), required)
+        .ok_or_else(|| tr("Locate a compatible Blender application").to_owned())?;
+    let output = convert(source, dir, &exe)?;
+    let _ = std::fs::remove_file(output.with_extension("glb.json"));
+    let model = match get_file(&ModelFile::from(output.as_path()), true) {
+        State::Ready(model) => model,
+        State::Failed(reason) => return Err(reason),
+        State::Loading => return Err(tr("Could not import model.").to_owned()),
+    };
+    let mut file = model_file(source, &output, &model);
+    let attrs = &mut file.attrs;
+    attrs.insert("model:top_in_layer".into(), Value::Bool(false));
+    attrs.insert(
+        "model:anchor".into(),
+        Value::Vec3(model.centre.map(|v| f64::from(v) * UNIT_PIXELS)),
+    );
+    attrs.insert("model:position".into(), Value::Vec3([0.; 3]));
+    attrs.insert(
+        "model:scale".into(),
+        Value::Vec3([20000. / (f64::from(model.size) * UNIT_PIXELS); 3]),
+    );
+    Ok(file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires a local Blender with the glTF exporter"]
+    fn reloading_blender_source_reconnects_after_parent_insertion() {
+        let exe = blender::find(None, (4, 0, 0)).expect("Blender");
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        let original = data.join("fixture.blend");
+        let update = data.join("updated.blend");
+        let fixture = r#"
+import bpy,sys
+scene=bpy.context.scene
+scene.frame_end=1
+mesh=bpy.data.objects['Cube']
+mesh.name='FrontWheel'
+mesh.users_collection[0].name='Axles'
+bpy.ops.wm.save_as_mainfile(filepath=sys.argv[-2])
+parent=bpy.data.objects.new('ExtraParent',None)
+mesh.users_collection[0].objects.link(parent)
+mesh.parent=parent
+bpy.ops.wm.save_as_mainfile(filepath=sys.argv[-1])
+"#;
+        let status = std::process::Command::new(&exe)
+            .args([
+                "--background",
+                "--factory-startup",
+                "--disable-autoexec",
+                "--python-exit-code",
+                "1",
+                "--python-expr",
+                fixture,
+                "--",
+            ])
+            .arg(&original)
+            .arg(&update)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let before = std::fs::read(&original).unwrap();
+        let file = convert(&original, data, &exe).unwrap();
+        assert_eq!(std::fs::read(&original).unwrap(), before);
+        let model = bae_render::model::load(&file).unwrap();
+        let part = model
+            .objects
+            .nodes
+            .iter()
+            .find(|n| n.key.name == "FrontWheel")
+            .unwrap();
+        assert!(part.collections.iter().flatten().any(|s| s == "Axles"));
+        assert!(reload_source(data, &file, false).unwrap().files.is_empty());
+        std::fs::copy(&update, &original).unwrap();
+        let fresh = reload_source(data, &file, false).unwrap();
+        assert!(fresh.failed.is_empty(), "{:?}", fresh.failed);
+        let new = bae_render::model::load(Path::new(&fresh.files[0].path)).unwrap();
+        let i = new.objects.resolve(&part.key).unwrap();
+        assert_eq!(new.objects.nodes[i].key.path, "/ExtraParent/FrontWheel");
+        assert_eq!(
+            std::fs::read(&original).unwrap(),
+            std::fs::read(&update).unwrap()
+        );
+    }
 }

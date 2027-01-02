@@ -1990,6 +1990,14 @@ impl Panel for CompositionViewer {
             });
             g.prepare_effects(cx.resources, cx.stage, &info.path, busy, input, focused);
         }
+        // The free camera replaces the composition camera during navigation.
+        // Do not request a second frame from the playback renderer underneath.
+        let blend_navigating = blend_controls
+            && playback.is_none()
+            && ui.input(|i| {
+                i.pointer.middle_down()
+                    && i.pointer.press_origin().is_some_and(|p| area.contains(p))
+            });
         let mut completed = None;
         if let Some(gpu) = self.gpu.as_mut() {
             if let Some((generation, item)) = &session.lock().solid_reload {
@@ -1998,7 +2006,7 @@ impl Panel for CompositionViewer {
             gpu.purge(session.lock().purge);
             gpu.playback.set_raster_root(blend_view);
             gpu.purge_snapshots(session.lock().snapshot_purge);
-            if editing {
+            if editing || blend_navigating {
                 self.idle = None;
                 gpu.playback.stop();
                 if let Some(pass) = playback.as_ref().and_then(|pb| pb.caching.clone()) {
@@ -2264,6 +2272,7 @@ impl Panel for CompositionViewer {
         if edits.is_empty() {
             self.followers.clear();
         }
+        let eval_time = bae_render::view_timing::span(bae_render::view_timing::Phase::Evaluate);
         let live = session.lock().live_overrides(cx.stage);
         let with_edits = follow::merged(&live, &edits);
         let mut follow = self.followers.follow();
@@ -2338,6 +2347,7 @@ impl Panel for CompositionViewer {
         {
             self.last_comp = Some(comp.clone());
         }
+        drop(eval_time);
         let isolated = blend_controls && crate::blend::isolate(ui.ctx(), cx, &mut comp);
         // The 3D view: 3D layers are seen through its camera.
         let size = DVec2::new(f64::from(info.width), f64::from(info.height));
@@ -2430,7 +2440,13 @@ impl Panel for CompositionViewer {
                 .as_ref()
                 .filter(|_| drawing_mask)
                 .and_then(|d| d.mask_preview());
-            g.live_edit = editing.then(|| !drawing_mask && ui.input(|i| !i.raw.events.is_empty()));
+            g.live_edit = if editing {
+                Some(!drawing_mask && ui.input(|i| !i.raw.events.is_empty()))
+            } else {
+                // A changed camera is already part of LiveRequest. Duplicate
+                // repaints need only poll the completed image, not resubmit it.
+                blend_navigating.then_some(false)
+            };
             g.edit_overrides = if follow { edits } else { Vec::new() };
         }
         // Display colour management for every preview (stills, playback,
@@ -2491,7 +2507,22 @@ impl Panel for CompositionViewer {
                 preview_camera.clone(),
             );
         }
-        let image = if wireframe || frozen {
+        // Drain the component first. The overlay covers the entire image, so
+        // once a pass is available there is no reason to shade the same mesh
+        // again under it. A new scene or a disconnected component falls back
+        // to the normal path in this very frame.
+        let cycles_visible = if rendered
+            && let Some((camera, _)) = view.camera
+            && matches!(
+                camera.projection,
+                bae_render::camera::Projection::Perspective
+            ) {
+            self.cycles.update(ui, cx, &comp, camera, editing);
+            self.cycles.visible()
+        } else {
+            false
+        };
+        let image = if wireframe || frozen || cycles_visible {
             None
         } else if let Some(preview) = &render_preview {
             self.gpu
@@ -2533,14 +2564,14 @@ impl Panel for CompositionViewer {
         // While a plug-in rebuilds a scene after its editor closes, keep the old
         // picture below. The hint belongs only to that comp, until its first frame.
         let mut updating = None;
-        if !wireframe && !frozen && render_preview.is_none() {
+        if !wireframe && !cycles_visible && !frozen && render_preview.is_none() {
             if image.is_some() {
                 self.picture_revision = cx.stage.revision();
             } else if self.last_picture.is_some() && self.picture_revision != cx.stage.revision() {
                 updating = updating_effect(cx.stage, &info.path, self.picture_revision);
             }
         }
-        let image = if wireframe {
+        let image = if wireframe || cycles_visible {
             None
         } else if render_preview.is_some() {
             // (Not kept: it goes with the export, and what was there before comes back.)
@@ -2566,7 +2597,7 @@ impl Panel for CompositionViewer {
             (Some(s), Some(g)) => g.show_snapshot(s).or(image),
             _ => image,
         };
-        self.on_gpu = image.is_some();
+        self.on_gpu = image.is_some() || cycles_visible;
         Self::transmit(&self.last_picture, cx, &info, &view, image, wireframe);
         if let Some((of, histogram)) = self.gpu.as_mut().and_then(GpuPreview::take_histogram) {
             let mut s = session.lock();
@@ -2648,7 +2679,7 @@ impl Panel for CompositionViewer {
         let mut vector = std::borrow::Cow::Borrowed(&*comp);
         // Whether `vector` has layers to draw on the CPU (no copy of the
         // comp is made when it has none: every frame, a big comp's worth).
-        let mut draw_vector = true;
+        let mut draw_vector = !cycles_visible;
         if let Some(img) = image {
             paint_image(&clip, &view, img, cx.resources, false);
             // Until 05's text source is registered, text layers are drawn here.
@@ -2720,15 +2751,8 @@ impl Panel for CompositionViewer {
                 session.lock().drew_preview(time);
             }
         }
-        if rendered
-            && let Some((camera, _)) = view.camera
-            && matches!(
-                camera.projection,
-                bae_render::camera::Projection::Perspective
-            )
-        {
-            self.cycles
-                .paint(ui, cx, &comp, camera, &clip, comp_rect, editing);
+        if cycles_visible {
+            self.cycles.paint(&clip, comp_rect);
         }
         if fullscreen {
             return;
