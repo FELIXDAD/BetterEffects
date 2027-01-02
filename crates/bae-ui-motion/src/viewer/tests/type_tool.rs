@@ -1212,6 +1212,8 @@ fn the_type_tool_edits_text_near_its_lines_as_ae_does() {
     for _ in 0..40 {
         h.frame(Vec::new(), Modifiers::NONE);
     }
+    // Blank paragraph space starts a new layer only when unselected.
+    h.select(&[]);
     h.click(x, y + 170.0, Modifiers::NONE);
     assert!(h.viewer.type_tool.editing.is_some());
     assert_eq!(h.viewer.type_tool.edited_layer(), None, "inside the box");

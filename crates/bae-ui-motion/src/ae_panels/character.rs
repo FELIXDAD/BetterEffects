@@ -157,6 +157,20 @@ pub(crate) fn hit_layout(doc: &TextDocument) -> Option<bae_text::TextLayout> {
     Some(layout)
 }
 
+/// Keep the fast cached path for static text. Motion and paths depend on
+/// the evaluated layer, so their placements cannot be cached by document.
+pub(crate) fn edit_layout(
+    doc: &TextDocument,
+    layer: Option<&bae_anim::EvaluatedLayer>,
+) -> Option<bae_text::TextLayout> {
+    let Some(layer) = layer.filter(|l| !l.text_animators.is_empty() || l.text_path.is_some())
+    else {
+        return hit_layout(doc);
+    };
+    let mut fonts = free_fonts(std::time::Duration::from_millis(20))?;
+    Some(bae_text::outline::layout_edited(&mut fonts, layer, doc))
+}
+
 /// The variation axes of font `name` (Animate Text > Variable Font Axes),
 /// remembered per font; empty for a static font or while the fonts are
 /// still being scanned.

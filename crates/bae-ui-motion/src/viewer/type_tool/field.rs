@@ -42,6 +42,7 @@ impl Editing {
         painter: &Painter,
         session: &SharedSession,
         scale: f32,
+        comp: &EvaluatedComp,
     ) {
         // Compared by content, so a style set while editing shows at once;
         // no document clone every frame.
@@ -61,7 +62,14 @@ impl Editing {
                 .ctx()
                 .data_mut(|d| d.remove::<std::sync::Arc<Preview>>(id));
         }
-        self.preview = Preview::get(painter, id, &doc, scale, self.layer.is_none());
+        self.preview = Preview::get(
+            painter,
+            id,
+            &doc,
+            scale,
+            self.layer.is_none(),
+            self.layer.as_ref().and_then(|l| comp.layer(l)),
+        );
         // While the fonts are busy get() can return the previous layout. Do
         // not cache that fallback as the result of the new edit.
         self.preview_key = self
@@ -143,8 +151,9 @@ impl Editing {
         let vertical = self.orientation == LineOrientation::Vertical;
         if let Some(preview) = &self.preview {
             let layout = &preview.layout;
-            let cluster = layout.chars.iter().find(|c| c.source.contains(&index));
-            if let Some(c) = cluster.or_else(|| layout.chars.last()) {
+            let cluster = layout.chars.iter().position(|c| c.source.contains(&index));
+            if let Some(i) = cluster.or_else(|| layout.chars.len().checked_sub(1)) {
+                let c = &layout.chars[i];
                 if cluster.is_none()
                     && c.kind == bae_text::CharKind::LineBreak
                     && let Some(line) = layout.lines.get(c.line + 1)
@@ -163,7 +172,7 @@ impl Editing {
                     return (edge, c.line + 1);
                 }
                 let end = (index >= c.source.end) != c.right_to_left;
-                return (layout.caret_edge(c, end).map(|p| [p.x, p.y]), c.line);
+                return (layout.placed_edge(i, end).map(|p| [p.x, p.y]), c.line);
             }
         }
         // Nothing typed yet: at the start of the first line.
@@ -188,11 +197,8 @@ impl Editing {
     /// The insertion point at `pos` on screen.
     fn cursor_at_screen(&self, view: &View, pos: Pos2) -> Option<CCursor> {
         let preview = self.preview.as_ref()?;
-        let p = self
-            .to_comp
-            .inverse()
-            .transform_point3(view.to_comp(pos).extend(0.));
-        preview.layout.cursor_at(p.x, p.y).map(CCursor::new)
+        let [x, y] = self.to_layer(view, pos);
+        preview.layout.cursor_at(x, y).map(CCursor::new)
     }
 
     /// Where a click that started the edit puts the insertion point (AE),
@@ -409,12 +415,12 @@ impl Editing {
             painter.add(p.shape(|p| self.screen(view, p), 1.));
             if let Some(range) = &self.selection {
                 let fill = label.gamma_multiply(0.5);
-                for c in &p.layout.chars {
+                for (i, c) in p.layout.chars.iter().enumerate() {
                     if c.source.start >= range.end || c.source.end <= range.start {
                         continue;
                     }
-                    let [a, b] = p.layout.caret_edge(c, false);
-                    let [d, e] = p.layout.caret_edge(c, true);
+                    let [a, b] = p.layout.placed_edge(i, false);
+                    let [d, e] = p.layout.placed_edge(i, true);
                     let corners = [a, b, e, d].map(|p| self.screen(view, [p.x, p.y]));
                     painter.add(egui::Shape::convex_polygon(
                         corners.to_vec(),
