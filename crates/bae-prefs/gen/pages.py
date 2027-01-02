@@ -139,7 +139,7 @@ BAE_PAGES = [
                 "带安装程序的插件（蓝宝石、Red Giant）要用它的安装程序装，只拷文件不行。",
         },
     ),
-    # New versions of BAE (`apps/bae/src/updates.rs`).
+    # New versions of BAE (`crates/bae-shell/src/updates.rs`).
     (
         "updates", "Updates", "更新",
         'Item::Group("New Versions", &['
@@ -172,7 +172,7 @@ BAE_PAGES = [
             "rimlight.studio Downloads": "rimlight.studio 下载页",
         },
     ),
-    # What BAE is and where it is on the web; the host draws it (`apps/bae/src/ui/about.rs`).
+    # What BAE is and where it is on the web; the host draws it (`crates/bae-shell/src/ui/about.rs`).
     ("about", "About", "关于", 'Item::Preview("about")', {}),
 ]
 

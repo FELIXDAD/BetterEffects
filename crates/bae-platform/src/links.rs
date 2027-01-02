@@ -20,7 +20,7 @@ pub const OTHER_RELEASES: Option<&str> = match SITE_HAS_DOWNLOADS {
 };
 /// The license, as the project has it.
 pub const LICENSE: &str = "https://github.com/FELIXDAD/BetterEffects/blob/main/LICENSE";
-/// The maker's own site. (Their other pages: `MAKER` in `apps/bae/src/ui/about.rs`.)
+/// The maker's own site. (Their other pages: `MAKER` in `crates/bae-shell/src/ui/about.rs`.)
 pub const SITE: &str = "https://rimlight.studio/";
 /// What BAE is, shown in a few minutes (Bilibili, in Chinese).
 pub const VIDEO: &str = "https://www.bilibili.com/video/BV1cbSGz1EgS";

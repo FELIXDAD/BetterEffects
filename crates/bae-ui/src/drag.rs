@@ -116,7 +116,7 @@ pub fn source<P: Any + Send + Sync>(
 }
 
 /// A key moves in its own graph, and can be copied to a preset outside it.
-pub fn keys(ui: &Ui, key: bae_motion::KeyRef, grab: Pos2, count: usize) {
+pub fn keys<P: Any + Send + Sync>(ui: &Ui, key: P, grab: Pos2, count: usize) {
     let ctx = ui.ctx();
     ctx.add_plugin(Feedback);
     egui::DragAndDrop::set_payload(ctx, key);

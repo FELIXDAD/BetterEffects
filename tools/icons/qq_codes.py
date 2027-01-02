@@ -8,7 +8,7 @@ from qrcodegen import QrCode, QrSegment
 
 ROOT = Path(__file__).resolve().parents[2]
 LINKS = ROOT / "crates/bae-platform/src/links.rs"
-OUTPUT = ROOT / "apps/bae/src/ui/about/qq_codes.rs"
+OUTPUT = ROOT / "crates/bae-shell/src/ui/about/qq_codes.rs"
 
 
 def rows(url):

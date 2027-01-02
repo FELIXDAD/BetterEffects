@@ -39,10 +39,10 @@ def said(text):
     if not CHINESE:
         return text
     if not TABLES:
-        for part in ("apps/bae/src", "crates/*/src"):
-            for file in sorted(glob.glob(os.path.join(HERE, "..", "..", part, "**", "*.rs"), recursive=True)):
-                with open(file, encoding="utf-8") as source:
-                    TABLES.append(source.read())
+        sources = os.path.join(HERE, "..", "..", "crates", "*", "src", "**", "*.rs")
+        for file in sorted(glob.glob(sources, recursive=True)):
+            with open(file, encoding="utf-8") as source:
+                TABLES.append(source.read())
     pair = re.compile(r'\(\s*"' + re.escape(text) + r'",\s*"([^"]*[^\x00-\x7f][^"]*)",?\s*\)')
     return next((found[1] for found in map(pair.search, TABLES) if found), text)
 

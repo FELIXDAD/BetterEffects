@@ -29,7 +29,7 @@ c.openInViewer();bg.selected=false;l.selected=true;"ready";
 
 def instrument():
     """Open the registered panel via the ordinary workbench menu action."""
-    source = ROOT / "apps/bae/src/shell/mod.rs"
+    source = ROOT / "crates/bae-shell/src/shell/mod.rs"
     anchor = "self.run_panel_messages(event_loop, drawn);"
     old = source.read_text(encoding="utf-8")
     check(old.count(anchor) == 1, "panel test needs updating")

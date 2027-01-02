@@ -67,7 +67,7 @@ def instrument():
         check(data.count(anchor) == 1, f"outdated fixture in {source.name}")
         source.write_text(data.replace(anchor, replacement), encoding="utf-8")
 
-    insert("apps/bae/src/shell/mod.rs", "self.run_panel_messages(event_loop, drawn);", """
+    insert("crates/bae-shell/src/shell/mod.rs", "self.run_panel_messages(event_loop, drawn);", """
             self.run_panel_messages(event_loop, drawn);
             static OPEN: std::sync::Once = std::sync::Once::new();
             if !OPEN.is_completed() && self.app.resource::<bae_ui_motion::SharedSession>()

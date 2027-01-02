@@ -182,7 +182,7 @@ def workspace(root: Path) -> tuple[dict[str, str], dict[str, set[str]], list[str
     for pkg in meta["packages"]:
         by_dir[Path(pkg["manifest_path"]).parent] = pkg["name"]
     members = {d.relative_to(ws_root).as_posix(): name for d, name in by_dir.items()}
-    # The sources of bae-shell are in apps/bae/src: they are its own, not bae's.
+    # Include targets whose source lives outside the package directory.
     for pkg in meta["packages"]:
         for target in pkg["targets"]:
             place = Path(os.path.normpath(target["src_path"])).parent
