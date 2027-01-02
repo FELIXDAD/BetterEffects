@@ -11,9 +11,6 @@ enum Grab {
     Out,
 }
 
-/// How near an end takes the end.
-const EDGE: f32 = 5.0;
-
 /// Whether AE's Timeline has an eye on the row of `prim`: a shape group or
 /// item, a text animator or one of its selectors.
 pub(super) fn has_eye(stage: &Stage, prim: &PrimPath) -> bool {
@@ -168,7 +165,7 @@ impl TimelinePanel {
         };
         let bar = bar_of(a, b);
         let id = ui.id().with(("stroke_bar", stroke.as_str()));
-        let touch = bar.expand2(vec2(3.0, 0.0)).intersect(graph);
+        let touch = bar.expand2(vec2(layer_bar::GRIP, 0.0)).intersect(graph);
         if touch.width() <= 0.0 {
             return;
         }
@@ -179,26 +176,23 @@ impl TimelinePanel {
                 &bae_ui::a11y::context(&[label, tr("Duration Bar")]),
                 selected,
             );
-        let grab_at = |x: f32| {
-            if (x - bar.left()).abs() <= EDGE {
-                Grab::In
-            } else if (x - bar.right()).abs() <= EDGE {
-                Grab::Out
-            } else {
-                Grab::Move
-            }
-        };
-        if resp.hover_pos().is_some_and(|p| grab_at(p.x) != Grab::Move) {
-            ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
-        }
         let locked = query::is_locked(stage, &layer);
+        let edge = |x| layer_bar::trim_edge(bar, graph, x);
+        if !locked && let Some(out) = resp.hover_pos().and_then(|p| edge(p.x)) {
+            layer_bar::trim_cursor(ui, out);
+        }
         if resp.drag_started_by(egui::PointerButton::Primary)
             && !locked
             && let Some(p) = ui
                 .input(|i| i.pointer.press_origin())
                 .or(resp.interact_pointer_pos())
         {
-            ui.data_mut(|d| d.insert_temp(id, (grab_at(p.x), p.x)));
+            let grab = match edge(p.x) {
+                Some(false) => Grab::In,
+                Some(true) => Grab::Out,
+                None => Grab::Move,
+            };
+            ui.data_mut(|d| d.insert_temp(id, (grab, p.x)));
         }
         let drag = ui.data(|d| d.get_temp::<(Grab, f32)>(id));
         if let Some((grab, origin)) = drag {
