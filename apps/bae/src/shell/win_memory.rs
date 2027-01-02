@@ -220,11 +220,14 @@ fn checked(ptr: *mut u8, size: usize) -> *mut u8 {
 // SAFETY: exactly System's allocation, zeroing, alignment and lifetime
 // rules. No Rust allocation or unwinding on the failure path.
 unsafe impl GlobalAlloc for Checked {
+    // Keep the null check out of thousands of allocation call sites under LTO.
+    #[inline(never)]
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         // SAFETY: delegated unchanged.
         checked(unsafe { System.alloc(layout) }, layout.size())
     }
 
+    #[inline(never)]
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         // SAFETY: delegated unchanged.
         checked(unsafe { System.alloc_zeroed(layout) }, layout.size())
@@ -235,6 +238,7 @@ unsafe impl GlobalAlloc for Checked {
         unsafe { System.dealloc(ptr, layout) }
     }
 
+    #[inline(never)]
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         // SAFETY: delegated unchanged.
         checked(unsafe { System.realloc(ptr, layout, size) }, size)
