@@ -601,7 +601,8 @@ mod tests {
                     target.kind = PointerKind::Agent;
                 }
                 let (drawn, _) = Trail::default().update(Instant::now(), &[(tip, &target)]);
-                let out = ctx.run_ui(Default::default(), |ui| paint(ui.painter(), &drawn[0]));
+                let mut out = ctx.run_ui(Default::default(), |ui| paint(ui.painter(), &drawn[0]));
+                out.textures_delta.clear();
                 let arrow = out
                     .shapes
                     .iter()
