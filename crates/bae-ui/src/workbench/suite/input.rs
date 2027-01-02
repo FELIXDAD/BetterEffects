@@ -89,6 +89,11 @@ impl Profile {
             .and_then(|b| b.get(action))
             .is_some_and(|c| take(ctx, c))
     }
+    /// Resolve a shortcut without consuming the event. Standard keymaps
+    /// retain focus rules, command parameters and user overrides.
+    pub fn binding(&self, page: &str, action: &str) -> Option<Chord> {
+        self.bindings.get(page)?.get(action).copied()
+    }
     pub fn gesture(&self, control: &str, operation: &str) -> bool {
         self.pointer.get(control).is_some_and(|s| s == operation)
     }

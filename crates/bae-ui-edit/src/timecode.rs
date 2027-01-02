@@ -1,5 +1,6 @@
 //! Times as editors write them, and the field one is typed or dragged in.
 
+use crate::habits::profile;
 use bae_model::{FrameRate, Time};
 use bae_ui::widgets::{TimeDisplay, TimeFormat, supports_drop_frame};
 use egui::{Align, Align2, Color32, CursorIcon, FontId, Id, Key, Rect, Sense, Ui};
@@ -36,6 +37,46 @@ pub(crate) fn typed(rate: FrameRate, text: &str, now: Time, zero: Time) -> Optio
     Some(rate.frame_to_time(from + frames))
 }
 
+/// Main-row digits do not start an edit. A keypad digit in the focused
+/// timeline starts at the end of the new entry (PR-TIMELINE-048/049).
+pub(super) fn keypad(ui: &Ui, id: Id) {
+    if ui.ctx().text_edit_focused()
+        || bae_ui::panel::modal_open(ui.ctx())
+        || egui::Popup::is_any_open(ui.ctx())
+        || !profile().gesture("timeline.timecode.numpad", "begin-entry")
+    {
+        return;
+    }
+    let digits = ui.input(|input| {
+        input
+            .events
+            .iter()
+            .filter_map(|event| {
+                let egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } = event
+                else {
+                    return None;
+                };
+                if !modifiers.is_none() {
+                    return None;
+                }
+                let (name, _, _) = bae_ui::keymap::NUMPAD.iter().find(|(_, k, _)| k == key)?;
+                name.strip_prefix("Pad")?
+                    .parse::<u8>()
+                    .ok()
+                    .and_then(|n| char::from_digit(n.into(), 10))
+            })
+            .collect::<String>()
+    });
+    if !digits.is_empty() {
+        ui.data_mut(|d| d.insert_temp(id, (digits, false)));
+    }
+}
+
 /// A time to be looked at, dragged to the side or, after a click, typed: the new one.
 pub(crate) fn field(
     ui: &mut Ui,
@@ -45,21 +86,29 @@ pub(crate) fn field(
     rate: FrameRate,
     (now, zero): (Time, Time),
 ) -> Option<Time> {
-    let writing = ui.data(|d| d.get_temp::<String>(id));
-    if let Some(mut text) = writing {
+    let writing = ui.data(|d| d.get_temp::<(String, bool)>(id));
+    if let Some((mut text, select)) = writing {
+        let cancel = ui.input(|i| {
+            (i.key_pressed(Key::Escape) && profile().gesture("timeline.timecode.escape", "cancel"))
+                || (i.key_pressed(Key::Tab) && profile().gesture("timeline.timecode.tab", "cancel"))
+        });
+        let commit = ui.input(|i| i.key_pressed(Key::Enter))
+            && profile().gesture("timeline.timecode.enter", "commit");
         let edit = egui::TextEdit::singleline(&mut text);
         let edit = edit.id(id.with("text")).font(font).horizontal_align(align);
         let r = ui.put(at, edit.margin(egui::Margin::ZERO));
         if !r.has_focus() && !r.lost_focus() {
-            bae_ui::dialog::select_all(ui.ctx(), r.id, &text);
+            if select {
+                bae_ui::dialog::select_all(ui.ctx(), r.id, &text);
+            }
             r.request_focus();
         }
-        if r.lost_focus() {
-            ui.data_mut(|d| d.remove::<String>(id));
-            let given_up = ui.input(|i| i.key_pressed(Key::Escape));
-            return typed(rate, &text, now, zero).filter(|_| !given_up);
+        if r.lost_focus() || cancel || commit {
+            r.surrender_focus();
+            ui.data_mut(|d| d.remove::<(String, bool)>(id));
+            return typed(rate, &text, now, zero).filter(|_| !cancel);
         }
-        ui.data_mut(|d| d.insert_temp(id, text));
+        ui.data_mut(|d| d.insert_temp(id, (text, false)));
         return None;
     }
     let text = timecode(rate, now + zero);
@@ -78,23 +127,29 @@ pub(crate) fn field(
         ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
     }
     if r.clicked() {
-        ui.data_mut(|d| d.insert_temp(id, text));
+        let select = profile().gesture("timeline.timecode.click", "select-all");
+        ui.data_mut(|d| d.insert_temp(id, (text, select)));
+        ui.ctx().request_repaint();
         return None;
     }
-    // A frame every three points, from where it was taken hold of.
+    // PR-TIMELINE-047 measures cumulative displacement, including the first drag event.
     let start = id.with("start");
     if r.drag_started() {
-        ui.data_mut(|d| d.insert_temp(start, (rate.time_to_frame(now), 0.0_f32)));
+        ui.data_mut(|d| d.insert_temp(start, rate.time_to_frame(now)));
     }
     if !r.dragged() {
         return None;
     }
-    let (first, gone) = ui.data_mut(|d| {
-        let held = d.get_temp_mut_or_insert_with(start, || (rate.time_to_frame(now), 0.0_f32));
-        held.1 += r.drag_delta().x;
-        *held
-    });
-    Some(rate.frame_to_time(first + (gone / 3.0) as i64)).filter(|t| *t != now)
+    let first = ui.data(|d| d.get_temp::<i64>(start))?;
+    let gone = ui.input(|i| Some((i.pointer.interact_pos()? - i.pointer.press_origin()?).x))?;
+    let step = if bae_ui::suite::leonardo::active(ui.ctx()) {
+        3.0
+    } else {
+        profile()
+            .measured("timeline.timecode.pixelsPerFrame")
+            .unwrap_or(3.0) as f32
+    };
+    Some(rate.frame_to_time(first + (gone / step) as i64)).filter(|t| *t != now)
 }
 
 #[cfg(test)]

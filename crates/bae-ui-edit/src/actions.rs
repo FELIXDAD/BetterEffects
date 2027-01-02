@@ -18,7 +18,7 @@ use crate::markers;
 use crate::monitor::cut_of;
 use crate::project;
 use crate::session::{Deck, EditSession, Points, SharedEdit, Tool};
-use crate::timeline::{HIGH, LARGE, LOW, ROW, fit, zoom};
+use crate::timeline::{HIGH, LARGE, LOW, ROW, fit, look_at, zoom};
 
 pub(crate) const TOOL: &str = "edit.tool";
 pub(crate) const GO: &str = "edit.go";
@@ -296,9 +296,21 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
             cx.invoke_with("sequence.mark", params);
         }
         ZOOM_IN | ZOOM_OUT => {
-            let times = if action.id == ZOOM_IN { 1.5 } else { 1.0 / 1.5 };
+            let profile = crate::habits::profile();
+            let step = profile
+                .measured("timeline.keyboard.zoomFactor")
+                .unwrap_or(1.5);
+            let times = if action.id == ZOOM_IN {
+                step
+            } else {
+                step.recip()
+            };
             if let Some(view) = session.view() {
-                zoom(view, times, view.playhead);
+                if profile.gesture("timeline.keyboard.zoom", "center-playhead") {
+                    look_at(view, view.scale * times, view.playhead);
+                } else {
+                    zoom(view, times, view.playhead);
+                }
             }
         }
         ZOOM_FIT => {

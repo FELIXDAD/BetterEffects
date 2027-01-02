@@ -171,6 +171,9 @@ impl TimelinePanel {
         );
         let look = (egui::FontId::proportional(14.0), colors::ACCENT);
         let id = ui.id().with("now");
+        if cx.focused {
+            crate::timecode::keypad(ui, id);
+        }
         if let Some(to) = field(ui, id, (place, Align::Min), look, rate, now) {
             session.go_to(to);
         }
