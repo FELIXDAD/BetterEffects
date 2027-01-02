@@ -139,9 +139,8 @@ pub(super) unsafe extern "C" fn flavor_callbacks(
     if calls.import_cb.is_none() {
         return bad();
     }
-    // AE 26.2.1 rejected bit 0 with A_Err_PARAMETER even with a
-    // valid callback. Keep the two separate routes behind single bits;
-    // their bit assignments still need a native comparison.
+    // AE 26.2.1 rejected 1 with A_Err_PARAMETER and accepted 2 for
+    // the default import. Keep 4 independent of that route.
     let slot = match flag {
         2 => 0,
         4 => 1,
@@ -298,14 +297,15 @@ impl Flavor {
             selected: None,
         }));
         let _doing = crate::crash::doing("FIM import");
-        // SAFETY: the same module owns the function and refcon. For an ordinary
-        // import there is no special action or existing destination item.
+        let destination = super::script::item_handle(super::items::ROOT);
+        // SAFETY: the same module owns the function and refcon. For an
+        // ordinary import the destination is the live project root folder.
         let error = unsafe {
             call(
                 name.as_ptr(),
                 token as Options,
                 -1,
-                std::ptr::null_mut(),
+                destination,
                 callbacks.refcon,
             )
         };
@@ -407,10 +407,15 @@ mod tests {
     unsafe extern "C" fn select(
         _: *const u16,
         options: Options,
-        _: i32,
-        _: Item,
+        action: i32,
+        destination: Item,
         user: ae::AE_FIM_Refcon,
     ) -> i32 {
+        if action != -1
+            || destination != super::super::script::item_handle(super::super::items::ROOT)
+        {
+            return bad();
+        }
         if !user.is_null() {
             LAST.set(options);
             let item = super::super::script::item_handle(25);

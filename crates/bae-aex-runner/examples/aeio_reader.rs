@@ -3,7 +3,9 @@
 #![allow(clippy::unnecessary_cast)] // Constants differ in signedness on Windows.
 
 use after_effects_sys as ae;
-use std::ffi::{CStr, c_void};
+#[cfg(test)]
+use std::ffi::CStr;
+use std::ffi::c_void;
 use std::io::Read;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicU32, Ordering};

@@ -719,7 +719,9 @@ unsafe extern "C" fn add(h: Handle, into: Item, out: *mut Item) -> E {
         return bad();
     };
     let source = match &kept {
-        Kept::File { path, .. } if into.is_null() && !out.is_null() => Some(path.as_str()),
+        Kept::File { path, .. } if folder == "app.project.rootFolder" && !out.is_null() => {
+            Some(path.as_str())
+        }
         _ => None,
     };
     if let Some(result) = super::fim::stage(source) {

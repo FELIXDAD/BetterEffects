@@ -228,6 +228,15 @@ fn draw_size(
 
 #[test]
 fn legacy_and_render_item_suites_borrow_the_same_480_stereo_samples() {
+    item_sound(true);
+}
+
+#[test]
+fn cached_item_audio_agrees_with_a_single_effect_render() {
+    item_sound(false);
+}
+
+fn item_sound(discover: bool) {
     use bae_aex_host::ipc::{CompInfo, Pcm, Sound, SoundAsk};
     let temp = tempfile::tempdir().unwrap();
     install::install_as(temp.path(), "item_audio", "Audio", "BAE Item Audio");
@@ -252,9 +261,6 @@ fn legacy_and_render_item_suites_borrow_the_same_480_stereo_samples() {
     };
     let input = [255, 0, 0, 0].repeat(16 * 4);
     let render = |runner: &mut Runner, ctx: &FrameContext| draw_in(runner, &input, &[], &[], ctx);
-    let Err(RunnerError::NeedsSounds(asks)) = render(&mut runner, &context) else {
-        panic!("no item audio request")
-    };
     let ask = SoundAsk {
         param: SoundAsk::COMP,
         item: None,
@@ -263,7 +269,12 @@ fn legacy_and_render_item_suites_borrow_the_same_480_stereo_samples() {
         scale: 48000,
         rate: 48000,
     };
-    assert_eq!(asks, [ask]);
+    if discover {
+        let Err(RunnerError::NeedsSounds(asks)) = render(&mut runner, &context) else {
+            panic!("no item audio request")
+        };
+        assert_eq!(asks, [ask]);
+    }
     context.sounds.push(Sound {
         ask,
         samples: 480,

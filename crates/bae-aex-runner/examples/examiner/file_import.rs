@@ -135,9 +135,9 @@ unsafe extern "C" fn comp_import(
         };
         let (mut made, mut selected) = (null_mut(), null_mut());
         if action != -1
-            || !item.is_null()
+            || item.is_null()
             || comps.table.AEGP_CreateComp.unwrap()(
-                null_mut(),
+                item,
                 name.as_ptr(),
                 65,
                 33,
@@ -218,10 +218,30 @@ unsafe extern "C" fn import(
             &format!("action={action} new={} range={sequence:?}", item.is_null()),
         );
         if code != 0
-            || !item.is_null()
+            || item.is_null()
             || (log::is_bae()
                 && (action != -1 || sequence != expected || select(options, null_mut()) == 0))
         {
+            return BAD;
+        }
+        let Some(items) = acquire::<ae::AEGP_ItemSuite9>(
+            basic,
+            c"AEGP Item Suite",
+            ae::kAEGPItemSuiteVersion9 as _,
+        ) else {
+            return BAD;
+        };
+        let mut kind = -1;
+        let rc = items.table.AEGP_GetItemType.unwrap()(item, &mut kind);
+        let folder = kind == ae::AEGP_ItemType_FOLDER as ae::AEGP_ItemType;
+        log::note(
+            FIM,
+            "destination",
+            "import",
+            rc,
+            &format!("folder={folder}"),
+        );
+        if rc != 0 || !folder {
             return BAD;
         }
         let Some(len) = (4..32768).find(|&n| *path.add(n) == 0) else {
@@ -243,7 +263,7 @@ unsafe extern "C" fn import(
             null_mut(),
             &mut kept,
         ) != 0
-            || add(kept, null_mut(), &mut added) != 0
+            || add(kept, item, &mut added) != 0
             || added.is_null()
             || (log::is_bae() && select(null_mut(), added) == 0)
             || observed("AEGP_SetImportedItem", "footage", select(options, added)) != 0

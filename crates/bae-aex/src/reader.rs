@@ -1492,7 +1492,8 @@ mod tests {
         );
         for entry in [
             "AEGP_RegisterImportFlavorImportCallbacks\tsingle bit 2\t0\t",
-            "AEGP_FileSequenceImportOptionsFromFIMImportOptions\timport\t0\t",
+            "AEGP_FileSequenceImportOptionsFromFIMImportOptions\timport\t0\taction=-1 new=false range=(0, 0, -1, -1)",
+            "destination\timport\t0\tfolder=true",
             "AEGP_SetImportedItem\tfootage\t0\t",
         ] {
             assert!(new.contains(entry), "{new}");
