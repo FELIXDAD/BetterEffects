@@ -1,0 +1,121 @@
+name: Check file plug-in calls and movie exports
+on:
+  push:
+    branches: ['tmp/aex-020-s3-linux-*']
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  BAE_GPU_BACKEND: vulkan
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 80
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers fonts-dejavu-core
+          rustup toolchain install 1.100 --profile minimal -c clippy,rustfmt --no-self-update
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          mkdir -m700 "$RUNNER_TEMP/xdg"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/xdg" >> "$GITHUB_ENV"
+          mkdir results
+          git rev-parse HEAD^ >results/source.txt
+          bash tools/ci/aex_linux.sh
+      - name: Build file plugin, runner and test binaries
+        run: |
+          set -euo pipefail
+          cargo build --locked --keep-going -p bae-aex-runner --bin bae-aex-runner --example aeio_reader --example item_audio 2>&1 |tee results/build.log
+      - name: File specifications, PCM, cancellation and staging
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-fail-fast -p bae-aex-runner -p bae-aex-host -p bae-aex -p bae-media -p bae-render --features bae-render/media --lib -- --test-threads=1 aegp::input:: aegp::fim:: aegp::output:: unavailable_registrations_do_not_claim aeio::tests:: writer_rgba8 native_timecode installed_movie_writer movie_audio_matches_the_observed_one_second_blocks fractional_frames_share_blocks_and_stop_at_a_cut mapped_pcm_matches_movie_bytes audio_by_item_id a_stale_item two_items_with_identical samples_are_in_the_form 2>&1 |tee results/lib.log
+      - name: Process boundary and pixel checks
+        if: always() && !cancelled() && hashFiles('results/lib.log') != ''
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-fail-fast -p bae-aex-runner --test aeio_open --test aeio_writer --test aeio_draw --test aeio_sound --test aeio_verify --test aeio -- --test-threads=1 2>&1 |tee results/runner.log
+          cargo test --locked -p bae-aex-runner --test suites legacy_and_render_item_suites_borrow_the_same_480_stereo_samples 2>&1 |tee results/item.log
+          cargo test --locked -p bae-aex-runner --example aeio_reader -- --test-threads=1 writer_rgba8_reads_three_frames_from_the_same_shared_world output_probe_flush_after_end_preserves_pixels_and_rejects_reuse 2>&1 | tee results/probe.log
+      - name: Verify stills, sequences, color, audio and clean failure
+        if: always() && !cancelled() && hashFiles('results/lib.log') != ''
+        run: |
+          set -euo pipefail
+          export BAE_AEX_RUNNER="$PWD/target/debug/bae-aex-runner"
+          export BAE_AEX_TEST_WRITER="$RUNNER_TEMP/writer/aeio_reader.plugin"
+          export BAE_AEX_TEST_IMPORT="$RUNNER_TEMP/import/aeio_reader.plugin"
+          export BAE_AEX_TEST_READER="$RUNNER_TEMP/reader/aeio_reader.plugin"
+          export BAE_AEX_TEST_STILL="$RUNNER_TEMP/still/aeio_reader.plugin"
+          mkdir -p "$RUNNER_TEMP"/{writer,reader,still,import}
+          cat > crates/bae-aex-runner/tests/aeio_fixture.rs <<'RUST'
+          mod install;
+          #[test]
+          fn provision() {
+              for (key, entry) in [("WRITER","WriterMain"),("IMPORT","ImportMain"),("READER","GeneralMain"),("STILL","StillMain")] {
+                  let path=std::path::PathBuf::from(std::env::var_os(format!("BAE_AEX_TEST_{key}")).unwrap());
+                  assert_eq!(install::install_entry(path.parent().unwrap(),"aeio_reader",Some(entry)),path);
+              }
+          }
+          RUST
+          trap 'rm -f crates/bae-aex-runner/tests/aeio_fixture.rs' EXIT
+          timeout --kill-after=8s 10m cargo test --locked -p bae-aex-runner --test aeio_fixture
+          fail=0
+          export BAE_EXAMINER="$RUNNER_TEMP/kit0"
+          mkdir "$BAE_EXAMINER"
+          timeout --kill-after=8s 10m cargo test --locked --no-fail-fast -p bae-aex --lib registered_import_runs_verify_then_selects_one_sibling_sequence -- --ignored --test-threads=1 2>&1 | tee results/aeio0.log || fail=1
+          grep -F "1 passed" results/aeio0.log || fail=1
+          export BAE_EXAMINER="$RUNNER_TEMP/kit1"
+          mkdir "$BAE_EXAMINER"
+          timeout --kill-after=8s 10m cargo test --locked --no-fail-fast -p bae-aex --lib registered_stills_keep_native_sequence_rate_and_read_each_member_at_zero -- --ignored --test-threads=1 2>&1 | tee results/aeio1.log || fail=1
+          grep -F "1 passed" results/aeio1.log || fail=1
+          export BAE_EXAMINER="$RUNNER_TEMP/kit2"
+          mkdir "$BAE_EXAMINER"
+          timeout --kill-after=8s 10m cargo test --locked --no-fail-fast -p bae-aex --lib the_registered_reader_draws_into_the_media_library -- --ignored --test-threads=1 2>&1 | tee results/aeio2.log || fail=1
+          grep -F "1 passed" results/aeio2.log || fail=1
+          export BAE_EXAMINER="$RUNNER_TEMP/kit3"
+          mkdir "$BAE_EXAMINER"
+          timeout --kill-after=8s 10m cargo test --locked --no-fail-fast -p bae-aex --lib queue_writer_roundtrips_b3ow_and_preserves_a_previous_movie_on_failure -- --ignored --test-threads=1 2>&1 | tee results/aeio3.log || fail=1
+          grep -F "1 passed" results/aeio3.log || fail=1
+          export BAE_EXAMINER="$RUNNER_TEMP/kit4"
+          mkdir "$BAE_EXAMINER"
+          timeout --kill-after=8s 10m cargo test --locked --no-fail-fast -p bae-aex --lib b3ow_keeps_the_first_frame_and_exact_rate_for_both_movie_specs -- --ignored --test-threads=1 2>&1 | tee results/aeio4.log || fail=1
+          grep -F "1 passed" results/aeio4.log || fail=1
+          export BAE_EXAMINER="$RUNNER_TEMP/kit5"
+          mkdir "$BAE_EXAMINER"
+          timeout --kill-after=8s 10m cargo test --locked --no-fail-fast -p bae-aex --lib b3ow_measured_rgb_and_alpha_keep_the_same_coverage -- --ignored --test-threads=1 2>&1 | tee results/aeio5.log || fail=1
+          grep -F "1 passed" results/aeio5.log || fail=1
+          export BAE_EXAMINER="$RUNNER_TEMP/kit6"
+          mkdir "$BAE_EXAMINER"
+          timeout --kill-after=8s 10m cargo test --locked --no-fail-fast -p bae-aex --lib b3ow_accepts_the_layout_selected_by_either_output_callback -- --ignored --test-threads=1 2>&1 | tee results/aeio6.log || fail=1
+          grep -F "1 passed" results/aeio6.log || fail=1
+          exit "$fail"
+      - name: Check touched targets
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p bae-aex-runner -p bae-aex-host -p bae-aex -p bae-platform -p bae-media -p bae-render --all-targets --no-deps --message-format short 2>&1 |tee results/lint.log
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          def warnings(file):
+              return set(re.findall(r"^(.+?):\d+:\d+: warning: (.+)",Path(file).read_text(),re.M))
+          old=warnings("tools/ci/existing.txt")
+          new=warnings("results/lint.log")
+          print("Existing platform-only warnings:",len(old & new),"other:", sorted(new-old))
+          PY
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: s3-linux
+          path: results
+          retention-days: 3
+          if-no-files-found: error
