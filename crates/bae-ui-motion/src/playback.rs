@@ -3520,11 +3520,21 @@ fn memory_sample(reserve: u64) -> (MemorySample, Option<u64>) {
     {
         let mib = |b: Option<u64>| b.map_or(-1, |b| (b >> 20) as i64);
         tracing::info!(
-            "preview memory: cache {} MiB of {} MiB, rest of the process {} MiB, system available {} MiB",
+            "preview memory: cache {} MiB of {} MiB, rest of the process {} MiB, system available {} MiB{}",
             s.cached >> 20,
             ram.budget() >> 20,
             mib(s.other_resident),
             mib(s.available),
+            {
+                #[cfg(windows)]
+                {
+                    bae_platform::memory::commit_log()
+                }
+                #[cfg(not(windows))]
+                {
+                    ""
+                }
+            },
         );
         *logged = s;
     }
