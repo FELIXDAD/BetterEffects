@@ -361,6 +361,63 @@ mod tests {
     use super::*;
 
     #[test]
+    fn unavailable_registrations_do_not_claim_a_hook_or_hand_back_a_flavor() {
+        let name = c"Test".as_ptr();
+        let none = std::ptr::null_mut();
+        let unsupported = ae::PF_Err_INVALID_CALLBACK as i32;
+        // SAFETY: all records contain only integers, null pointers and absent
+        // callbacks. A refused registration must not invoke or retain them.
+        unsafe {
+            let v: ae::A_Version = std::mem::zeroed();
+            let mut draw: ae::PR_ArtisanEntryPoints = std::mem::zeroed();
+            let record = (&raw mut draw).cast();
+            let calls = std::mem::zeroed();
+            let mut flavor = 91;
+            let made = import_flavor(name, &mut flavor);
+            let kinds = flavor_types(1, 0, std::ptr::null(), 0, std::ptr::null());
+            let set = flavor_callbacks(1, 1, &calls);
+            let handlers = &*suite(6).as_ptr().cast::<ae::AEGP_RegisterSuite5>();
+            let create =
+                handlers.AEGP_RegisterArtisan.unwrap()(v, v, 1, none, name, name, &mut draw);
+            let interactive = handlers.AEGP_RegisterInteractiveArtisan.unwrap()(
+                v, v, 1, none, name, name, &mut draw,
+            );
+            let track = tracker(v, v, 1, none, name, name, record);
+            let preset = preset_text(name, name);
+            assert_eq!(
+                [made, kinds, set, create, interactive, track, preset],
+                [unsupported; 7]
+            );
+            assert_eq!(flavor, 0);
+            assert_eq!(import_flavor(std::ptr::null(), &mut flavor), 3);
+            assert_eq!(flavor_callbacks(0, 1, &calls), 3);
+            assert_eq!(preset_text(name, std::ptr::null()), 3);
+        }
+    }
+
+    #[test]
+    fn unavailable_version_and_about_hooks_refuse_each_slot() {
+        let none = std::ptr::null();
+        let wanted = ae::PF_Err_INVALID_CALLBACK as i32;
+        type Hook =
+            unsafe extern "C" fn(ae::AEGP_PluginID, *const c_void, *const c_void) -> ae::A_Err;
+        // SAFETY: the three slots use the same registration ABI. No
+        // callback is invoked. Pass our test callback as an opaque pointer.
+        unsafe extern "C" fn hook() {}
+        for version in [6, 7, 8] {
+            for &slot in &suite(version)[3..6] {
+                // SAFETY: each function in these three slots has type Hook.
+                let register = unsafe { std::mem::transmute::<Stub, Hook>(slot) };
+                // SAFETY: the callback address is checked only for presence.
+                unsafe {
+                    assert_eq!(register(1, none, none), 3);
+                    assert_eq!(register(1, hook as *const c_void, none), wanted);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn only_the_register_io_slot_changes_after_v6() {
         for version in [7, 8] {
             let later = suite(version);

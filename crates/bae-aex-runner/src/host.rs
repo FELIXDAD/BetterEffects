@@ -8481,6 +8481,68 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn channel_queries_distinguish_a_solid_from_missing_source_information() {
+        let suite = &*CHANNEL_SUITE;
+        let mut frame = still_frame();
+        frame.layer.solid = true;
+        let mut call = Call {
+            frame: Some(FrameCall::bare(frame, Vec::new(), &[])),
+            ..Call::default()
+        };
+        let effect = (&raw mut call).cast();
+        let mut count = -1;
+        let mut found = 1;
+        let null = std::ptr::null_mut();
+        let by_index = suite.PF_GetLayerChannelIndexedRefAndDesc.unwrap();
+        let by_type = suite.PF_GetLayerChannelTypedRefAndDesc.unwrap();
+        let number = suite.PF_GetLayerChannelCount.unwrap();
+        // SAFETY: the live effect reference and all outputs are locals.
+        unsafe {
+            // AE 26.2.1, solid layer, unknown channel type.
+            assert_eq!(number(effect, 0, &mut count), 0);
+            assert_eq!(count, 0);
+            assert_eq!(
+                by_index(effect, 0, 0, &mut found, null, std::ptr::null_mut()),
+                9985
+            );
+            assert_eq!(found, 0);
+            found = 1;
+            assert_eq!(
+                by_type(
+                    effect,
+                    0,
+                    i32::from_be_bytes(*b"BAE?"),
+                    &mut found,
+                    null,
+                    std::ptr::null_mut()
+                ),
+                0
+            );
+            assert_eq!(found, 0);
+            assert_eq!(number(effect, 0, std::ptr::null_mut()), 516);
+
+            call.frame.as_mut().unwrap().when.layer.solid = false;
+            count = -1;
+            assert_eq!(number(effect, 0, &mut count), 9985);
+            assert_eq!(count, 0);
+            found = 1;
+            assert_eq!(
+                by_type(
+                    effect,
+                    0,
+                    i32::from_be_bytes(*b"DPTH"),
+                    &mut found,
+                    null,
+                    std::ptr::null_mut()
+                ),
+                9985
+            );
+            assert_eq!(found, 0);
+            assert_eq!(call.frame.unwrap().layers_wanted, Some(LayerDetail::Facts));
+        }
+    }
+
+    #[test]
     fn only_frame_commands_send_panel_refreshes_without_dialog_results() {
         for cmd in [
             ae::PF_Cmd_RENDER,
