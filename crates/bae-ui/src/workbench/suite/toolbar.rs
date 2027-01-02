@@ -99,6 +99,15 @@ impl Workbench {
             }
         });
 
+        if face == 3 && full {
+            let help = cell(&mut r, 22.);
+            let hit = action(ui, help, "Help");
+            p.circle_stroke(help.center(), 8., line);
+            text(ui, help, "?", color::ICON);
+            if hit.clicked() {
+                self.unfinished();
+            }
+        }
         let search = cell(&mut r, if face == 1 && full { 141. } else { 28. });
         let open = action(ui, search, "Search panels");
         if search.width() > 60. {
@@ -154,8 +163,33 @@ impl Workbench {
                 ui.weak(tr("No matching panels"));
             }
         });
+        if face == 3 && full {
+            let bell = cell(&mut r, 22.);
+            let hit = action(ui, bell, "Notifications");
+            let c = bell.center();
+            let dots = [
+                (-7., 5.),
+                (-5., 2.),
+                (-5., -2.),
+                (-4., -5.),
+                (0., -7.),
+                (4., -5.),
+                (5., -2.),
+                (5., 2.),
+                (7., 5.),
+                (-7., 5.),
+            ];
+            p.add(egui::Shape::line(
+                dots.map(|(x, y)| c + vec2(x, y)).to_vec(),
+                line,
+            ));
+            p.circle_filled(c + vec2(0., 7.), 1.3, color::ICON);
+            if hit.clicked() {
+                self.unfinished();
+            }
+        }
         if r.width() > 116. {
-            let share = cell(&mut r, if face != 3 { 29. } else { 68. });
+            let share = cell(&mut r, if face != 3 { 29. } else { 56. });
             let hit = action(ui, share, "Share");
             if face != 3 {
                 icons::paint(

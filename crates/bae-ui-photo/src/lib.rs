@@ -198,7 +198,7 @@ impl ActionHandler for Views {
 /// column, at the right colors, properties and layers one below the other.
 fn workspace(suite: bool) -> WorkspacePreset {
     let (tools, dock, options, [colors, props, layers]) = if suite {
-        (36., 323., 36., [304., 302., 328.])
+        (36., 323., 36., [309., 313., 312.])
     } else {
         (76.0, 290.0, 36.0, [260.0, 250.0, 480.0])
     };

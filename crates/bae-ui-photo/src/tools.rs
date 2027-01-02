@@ -75,6 +75,40 @@ impl Side for Tools {
     }
 
     fn own(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, control: &Part) -> bool {
+        if control.id == "quick_mask" {
+            for (i, title) in ["Edit in Quick Mask Mode", "Screen Mode"]
+                .into_iter()
+                .enumerate()
+            {
+                let (r, hit) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 23.), Sense::click());
+                let at = Rect::from_center_size(r.center(), vec2(16., 12.));
+                let ink = if hit.hovered() {
+                    Color32::WHITE
+                } else {
+                    color::ICON
+                };
+                let line = Stroke::new(1.35, ink);
+                let p = ui.painter();
+                if i == 0 {
+                    p.rect_stroke(at, 1., line, StrokeKind::Inside);
+                    p.circle_stroke(at.center(), 3., line);
+                } else {
+                    p.rect_stroke(at.translate(vec2(2., -2.)), 1., line, StrokeKind::Inside);
+                    p.rect(
+                        at.translate(vec2(-2., 2.)),
+                        1.,
+                        Color32::from_gray(79),
+                        line,
+                        StrokeKind::Inside,
+                    );
+                }
+                if hit.on_hover_text(tr(title)).clicked() {
+                    cx.notice(tr("Not done yet"));
+                }
+            }
+            return true;
+        }
         if control.id != "colors" {
             return false;
         }

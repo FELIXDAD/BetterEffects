@@ -124,6 +124,7 @@ pub trait LayerSide {
 /// What the panel keeps of it.
 #[derive(Default)]
 pub struct LayerTree {
+    photo: bool,
     open: HashSet<PrimPath>,
     rows: Vec<Row>,
     /// Of which document and at which revision `rows` are.
@@ -169,7 +170,8 @@ impl LayerTree {
             self.sweeping = None;
             self.pressed &= released;
         }
-        let high = side.row_height();
+        self.photo = bae_ui::suite::workspace(ui.ctx()).as_deref() == Some("photo");
+        let high = if self.photo { 37. } else { side.row_height() };
         let mut target = None;
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.dragged.clear();
@@ -268,7 +270,12 @@ impl LayerTree {
         let p = ui.painter().clone();
         let chosen = side.is_chosen(row);
         if chosen {
-            p.rect_filled(at, 0.0, color::ACCENT_DIM);
+            let fill = if self.photo {
+                Color32::from_gray(108)
+            } else {
+                color::ACCENT_DIM
+            };
+            p.rect_filled(at, 0.0, fill);
         }
         let mut x = at.min.x;
         let mut cell = |width: f32| {
@@ -276,13 +283,27 @@ impl LayerTree {
             x += width;
             cell
         };
-        let (eye, lock) = (cell(SWITCH), cell(SWITCH));
+        let (eye, lock) = if self.photo {
+            let eye = cell(26.);
+            p.vline(
+                eye.right(),
+                at.y_range(),
+                Stroke::new(1., Color32::from_gray(56)),
+            );
+            (eye, at.with_min_x((at.right() - 24.).max(at.left())))
+        } else {
+            (cell(SWITCH), cell(SWITCH))
+        };
         self.switch(ui, cx, side, row, Switch::Visible, eye);
         self.switch(ui, cx, side, row, Switch::Locked, lock);
         let mark = cell(3.0);
         p.rect_filled(mark.shrink2(vec2(0.0, 1.0)), 0.0, row.color);
         cell(row.depth as f32 * INDENT + 3.0);
-        let triangle = cell(14.0);
+        let triangle = cell(if self.photo && row.open.is_none() {
+            0.
+        } else {
+            14.
+        });
         if let Some(open) = row.open {
             let id = ui.id().with(("open", row.path.as_str()));
             let name = format!(
@@ -311,11 +332,19 @@ impl LayerTree {
         }
         for n in 0..row.pictures {
             let side_ = high - 6.0;
-            let cell = cell(side_ + 6.0);
-            let at = Rect::from_center_size(cell.center(), Vec2::splat(side_));
+            let size = if self.photo {
+                vec2(37., side_)
+            } else {
+                Vec2::splat(side_)
+            };
+            let cell = cell(size.x + 6.0);
+            let at = Rect::from_center_size(cell.center(), size);
             side.picture(ui, cx, row, n, at);
         }
         let mut rest = Rect::from_min_max(pos2(x + 2.0, at.min.y), at.max);
+        if self.photo {
+            rest.max.x = lock.left().max(rest.min.x);
+        }
         rest.max.x -= side.tail();
         if side.tail() > 0.0 {
             side.draw_tail(ui, cx, row, at.with_min_x(rest.max.x));
@@ -464,6 +493,7 @@ fn clip_arrow(p: &egui::Painter, at: Rect) {
 
 /// A button of the foot of the panel, from the right on.
 pub struct Foot<'u> {
+    step: f32,
     ui: &'u Ui,
     x: f32,
     middle: f32,
@@ -481,7 +511,13 @@ impl<'u> Foot<'u> {
             FontId::proportional(11.0),
             color::TEXT_DIM,
         );
+        let spread = bae_ui::suite::workspace(ui.ctx()).as_deref() == Some("photo");
         Foot {
+            step: if spread {
+                (at.width() / 9.).clamp(22., 31.)
+            } else {
+                22.
+            },
             ui,
             x: at.max.x - 6.0,
             middle: at.center().y,
@@ -501,7 +537,7 @@ impl<'u> Foot<'u> {
         enabled: bool,
         paint: &dyn Fn(&egui::Painter, Rect, Color32),
     ) -> Response {
-        self.x -= 22.0;
+        self.x -= self.step;
         let at = Rect::from_min_size(pos2(self.x, self.middle - 10.0), Vec2::splat(20.0));
         let sense = if enabled {
             Sense::click()
