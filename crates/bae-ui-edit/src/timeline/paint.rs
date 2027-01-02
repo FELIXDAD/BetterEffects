@@ -35,6 +35,7 @@ const APART: Vec2 = vec2(21.0, 12.5);
 const GAP: Color32 = Color32::from_rgb(0xe2, 0xe2, 0xe2);
 
 pub(super) struct Look<'a> {
+    pub leo: bool,
     pub stage: &'a Stage,
     pub selected: &'a HashSet<PrimPath>,
     pub scale: Scale,
@@ -115,6 +116,14 @@ impl Look<'_> {
 
     /// The colour of a clip: its label's, else that of its kind of track.
     fn color(&self, clip: &Clip, kind: TrackKind, selected: bool) -> Color32 {
+        if self.leo {
+            let ink = if matches!(kind, TrackKind::Audio | TrackKind::Submix) {
+                Color32::from_rgb(44, 162, 100)
+            } else {
+                Color32::from_rgb(68, 147, 216)
+            };
+            return shade(ink, clip.enabled, selected);
+        }
         let label = match (bae_edit::query::label(self.stage, clip), kind) {
             (0, TrackKind::Audio) => self.colors.sound,
             (0, _) => self.colors.picture,
@@ -196,6 +205,7 @@ impl Look<'_> {
         }
         p.rect_filled(body, 2.0, color);
         let line = match selected {
+            true if self.leo => Stroke::new(2., bae_ui::suite::leonardo::RED),
             true => Stroke::new(1.5, colors::TEXT_STRONG),
             false => Stroke::new(1.0, colors::SEPARATOR),
         };
@@ -249,7 +259,11 @@ impl Look<'_> {
             Align2::LEFT_TOP,
             name,
             font,
-            Color32::from_black_alpha(230),
+            if self.leo {
+                Color32::WHITE
+            } else {
+                Color32::from_black_alpha(230)
+            },
         );
     }
 
@@ -329,7 +343,12 @@ impl Look<'_> {
             return;
         }
         let p = ui.painter_at(ruler.union(tracks));
-        let line = Stroke::new(1.0, colors::PLAYHEAD);
+        let ink = if self.leo {
+            bae_ui::suite::leonardo::RED
+        } else {
+            colors::PLAYHEAD
+        };
+        let line = Stroke::new(1.0, ink);
         p.vline(x, ruler.bottom()..=tracks.bottom(), line);
         let (top, low) = (ruler.bottom() - 11.0, ruler.bottom());
         let head = vec![
@@ -339,7 +358,7 @@ impl Look<'_> {
             pos2(x, low),
             pos2(x - 5.5, low - 5.0),
         ];
-        p.add(Shape::convex_polygon(head, colors::PLAYHEAD, Stroke::NONE));
+        p.add(Shape::convex_polygon(head, ink, Stroke::NONE));
     }
 
     /// Where something dragged sticks.

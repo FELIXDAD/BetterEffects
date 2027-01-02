@@ -199,6 +199,38 @@ pub fn glyph(ui: &Ui, c: Pos2, key: &str, ink: C, k: f32) {
                 line(a.cos() * 6., a.sin() * 6., a.cos() * 8., a.sin() * 8.);
             }
         }
+        "pointer" => path(&[
+            (-6., -8.),
+            (7., 0.),
+            (1., 1.),
+            (4., 7.),
+            (1., 8.),
+            (-2., 2.),
+            (-6., 6.),
+            (-6., -8.),
+        ]),
+        "chain" => {
+            ring(-4., 0., 5.);
+            ring(4., 0., 5.);
+            line(-3., 0., 3., 0.);
+        }
+        "magnet" => {
+            path(&[
+                (-7., -7.),
+                (-7., 2.),
+                (-4., 6.),
+                (4., 6.),
+                (7., 2.),
+                (7., -7.),
+                (3., -7.),
+                (3., 2.),
+                (-3., 2.),
+                (-3., -7.),
+                (-7., -7.),
+            ]);
+            line(-7., -3., -3., -3.);
+            line(7., -3., 3., -3.);
+        }
         "play" => play(1.),
         "reverse" => play(-1.),
         "next" => {
@@ -358,6 +390,11 @@ pub fn glyph(ui: &Ui, c: Pos2, key: &str, ink: C, k: f32) {
 }
 pub fn translations() {
     crate::i18n::register(&[
+        ("Selection mode", "选择模式"),
+        ("Dynamic trim", "动态修剪模式"),
+        ("Trim edit mode", "修剪编辑模式"),
+        ("Blade edit mode", "刀片编辑模式"),
+        ("Snapping", "吸附"),
         ("Gallery", "画廊"),
         ("LUT library", "LUT 库"),
         ("Media pool", "媒体池"),

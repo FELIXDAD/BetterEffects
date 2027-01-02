@@ -242,7 +242,16 @@ impl Panel for TimelinePanel {
         let mut session = shared.lock();
         session.tick(cx.stage, cx.resources, ui.ctx());
         let whole = ui.available_rect_before_wrap();
-        ui.painter().rect_filled(whole, 0.0, colors::PANEL);
+        let leo = bae_ui::suite::leonardo::active(ui.ctx());
+        ui.painter().rect_filled(
+            whole,
+            0.0,
+            if leo {
+                bae_ui::suite::leonardo::BAR
+            } else {
+                colors::PANEL
+            },
+        );
         let Some(t) = session.timeline().cloned() else {
             ui.centered_and_justified(|ui| {
                 ui.weak(tr(
@@ -251,6 +260,13 @@ impl Panel for TimelinePanel {
             });
             first(ui, cx, &session, whole);
             return;
+        };
+        let whole = if leo {
+            let (tools, rest) = whole.split_top_bottom_at_y(whole.top() + 33.);
+            self.page_tools(ui, cx, &mut session, tools);
+            rest
+        } else {
+            whole
         };
         let left = whole.with_max_x(whole.left() + HEADS);
         if self.tools(ui, cx, &mut session, &t, left.with_max_y(whole.top() + TOP)) {
@@ -355,6 +371,7 @@ impl TimelinePanel {
             self.apart = (Arc::downgrade(shown), shown.out_of_sync());
         }
         let look = paint::Look {
+            leo: bae_ui::suite::leonardo::active(ui.ctx()),
             apart: &self.apart.1,
             stage: cx.stage,
             selected: &session.selected,

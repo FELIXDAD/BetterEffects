@@ -73,6 +73,69 @@ impl Switch<'_> {
 }
 
 impl TimelinePanel {
+    pub(super) fn page_tools(
+        &self,
+        ui: &Ui,
+        cx: &mut PanelContext<'_>,
+        session: &mut EditSession,
+        r: Rect,
+    ) {
+        use crate::session::Tool;
+        use bae_ui::suite::leonardo as skin;
+        ui.painter().rect_filled(r, 0., skin::DARK);
+        let name = session
+            .active
+            .as_ref()
+            .map(|p| crate::name_of(cx.stage, p))
+            .unwrap_or_default();
+        skin::label(
+            ui,
+            r.left_center() + vec2(18., 0.),
+            Align2::LEFT_CENTER,
+            name,
+            12.5,
+            skin::TEXT,
+        );
+        for (i, (key, text, tool)) in [
+            ("pointer", "Selection mode", Tool::Selection),
+            ("split", "Trim edit mode", Tool::Roll),
+            ("slice", "Dynamic trim", Tool::Slip),
+            ("cut", "Blade edit mode", Tool::Razor),
+            ("motion", "Slide", Tool::Slide),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let at = r.center() + vec2(-174. + i as f32 * 39., 0.);
+            let rect = Rect::from_center_size(at, vec2(36., 28.));
+            if skin::button(ui, rect, key, text, session.tool == tool).clicked() {
+                session.tool = tool;
+            }
+        }
+        for (n, (key, text, on)) in [
+            ("magnet", "Snapping", session.snap),
+            ("chain", "Linked Selection", session.linked),
+            ("diamond", "Add Marker", false),
+            ("settings", "Timeline Display Settings", false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let rect =
+                Rect::from_center_size(r.center() + vec2(28. + n as f32 * 39., 0.), vec2(36., 28.));
+            if skin::button(ui, rect, key, text, on).clicked() {
+                match n {
+                    0 => session.snap = !session.snap,
+                    1 => session.linked = !session.linked,
+                    2 => {
+                        crate::markers::run(session, "add", cx);
+                    }
+                    _ => cx.notice(tr("Not implemented yet.")),
+                }
+            }
+        }
+    }
+
     /// The time, and six switches below it. Whether a marker is to be added.
     pub(super) fn tools(
         &self,
@@ -84,6 +147,23 @@ impl TimelinePanel {
     ) -> bool {
         let rate = t.sequence.frame_rate;
         let now = (session.playhead(), t.sequence.start_timecode);
+        if bae_ui::suite::leonardo::active(ui.ctx()) {
+            use bae_ui::suite::leonardo as skin;
+            ui.painter().rect_filled(at, 0., skin::PANEL);
+            let area = at.shrink2(vec2(19., 9.));
+            let look = (egui::FontId::proportional(24.), skin::TEXT);
+            if let Some(to) = field(
+                ui,
+                ui.id().with("leo.now"),
+                (area, Align::Min),
+                look,
+                rate,
+                now,
+            ) {
+                session.go_to(to);
+            }
+            return false;
+        }
         let middle = at.top() + super::TIME;
         let place = Rect::from_x_y_ranges(
             at.left() + 19.0..=at.right() - 60.0,
@@ -251,6 +331,15 @@ impl TimelinePanel {
         let own = &habits.colors;
         let info = &t.tracks[row.track].info;
         let sound = info.kind == TrackKind::Audio;
+        let leo = bae_ui::suite::leonardo::active(ui.ctx());
+        if leo {
+            let bg = if sound {
+                egui::Color32::from_rgb(42, 52, 49)
+            } else {
+                bae_ui::suite::leonardo::PANEL
+            };
+            ui.painter().rect_filled(rect.shrink(0.5), 0., bg);
+        }
         let letter = match info.kind {
             TrackKind::Audio => "A",
             TrackKind::Caption => "C",
@@ -273,7 +362,12 @@ impl TimelinePanel {
             _ => rect.with_max_y(rect.bottom() - 1.0),
         };
         let block = |ui: &Ui, x: f32, name: &str, title: &str, on: bool, there: bool| {
-            let middle = rect.left() + x;
+            let middle = rect.left()
+                + if leo {
+                    if x == TARGET { 24. } else { 57. }
+                } else {
+                    x
+                };
             let cell = inside
                 .with_min_x(middle - BLOCK / 2.0)
                 .with_max_x(middle + BLOCK / 2.0);
@@ -283,7 +377,27 @@ impl TimelinePanel {
                 egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, on, label)
             });
             let p = ui.painter();
-            if on {
+            if leo && there {
+                let b = Rect::from_center_size(
+                    cell.center(),
+                    vec2(29., (cell.height() - 3.).clamp(12., 22.)),
+                );
+                let stroke = if sound {
+                    egui::Color32::from_rgb(69, 176, 112)
+                } else {
+                    egui::Color32::from_rgb(84, 144, 211)
+                };
+                p.rect_filled(
+                    b,
+                    3.,
+                    if on {
+                        stroke
+                    } else {
+                        bae_ui::suite::leonardo::DARK
+                    },
+                );
+                p.rect_stroke(b, 3., Stroke::new(1., stroke), egui::StrokeKind::Inside);
+            } else if on {
                 p.rect_filled(cell, 0.0, own.on);
             } else if r.hovered() {
                 p.rect_filled(cell, 0.0, colors::HOVER);
@@ -356,6 +470,13 @@ impl TimelinePanel {
             sound.then_some((SOLO, Face::Text("S"), "Solo Track", info.solo, "solo")),
         ];
         for (x, face, title, on, attr) in switches.into_iter().flatten() {
+            let x = if leo && x == LOCK {
+                81.
+            } else if leo {
+                x + 9.
+            } else {
+                x
+            };
             let cell = Rect::from_center_size(pos2(rect.left() + x, y), vec2(20.0, 20.0));
             let color = match attr {
                 "muted" => Some(own.mute),
