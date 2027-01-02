@@ -87,14 +87,15 @@ impl CompositionViewer {
             }
             let painter = ui.painter_at(rect);
             super::paint_base(&painter, rect, Color32::from_gray(35));
-            let (w, h) = (info.width as f32, info.height as f32);
+            let aspect = self.display_aspect(info);
+            let (w, h) = (info.width as f32 * aspect, info.height as f32);
             let scale = ((rect.width() - 24.0) / w)
                 .min((rect.height() - 24.0) / h)
                 .clamp(0.01, 1.0 / ppp);
             let camera =
                 views.camera_of(pane, size, info.pixel_aspect, comp.default_camera.as_ref());
             let view = View {
-                aspect: 1.0,
+                aspect,
                 origin: rect.center() - vec2(w, h) * scale / 2.0,
                 scale,
                 point: self.prefs.point_size,

@@ -645,7 +645,7 @@ impl Panel for FootagePanel {
                 camera: None,
             };
             let clip = ui.painter_at(view);
-            crate::viewer::guides::paint_overlays(cx.resources, &clip, &clip, r, scale, &opts);
+            crate::viewer::guides::paint_overlays(cx.resources, &clip, &clip, r, &item_view, &opts);
             let selection =
                 crate::tools::shared(cx.resources).current() == crate::tools::Tool::Selection;
             crate::viewer::guides::frame(
