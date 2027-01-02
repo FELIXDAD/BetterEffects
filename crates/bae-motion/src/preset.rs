@@ -300,7 +300,7 @@ fn from_ffx(
 }
 
 /// The time of a tree's first key.
-fn first_key(tree: &bae_model::PrimTree) -> Option<Time> {
+pub(crate) fn first_key(tree: &bae_model::PrimTree) -> Option<Time> {
     let own = tree.spec.attrs.values();
     own.filter_map(|a| a.keyframes.keys().next().copied())
         .chain(tree.children.iter().filter_map(first_key))
