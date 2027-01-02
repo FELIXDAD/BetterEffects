@@ -1,11 +1,13 @@
 //! The color page controls the effects on the selected timeline clip. The program
 //! monitor, scopes and timeline all see the same clip time and uncommitted scrub.
+mod graph;
 mod pool;
 pub(crate) mod primaries;
 mod still;
 use crate::{EditSession, SharedEdit, pictures::Pictures};
 use bae_app::AppBuilder;
 use bae_edit::query::{Clip, TrackKind};
+use bae_model::effect::grade as routing;
 use bae_model::{PrimPath, Stage, Time, Value, effect::param_attr};
 use bae_ui::suite::leonardo as skin;
 use bae_ui::{Panel, PanelContext, PanelKind, tr};
@@ -43,6 +45,14 @@ pub fn register(app: &mut AppBuilder) {
         ("Master bin", "主媒体夹"),
         ("Media bins", "媒体夹"),
         ("Add node", "添加节点"),
+        ("Add parallel node", "添加并行节点"),
+        ("Add layer node", "添加图层节点"),
+        ("Remove mixer and branches", "删除混合器和分支"),
+        ("Parallel mixer", "并行混合器"),
+        ("Layer mixer", "图层混合器"),
+        ("Color burn", "颜色加深"),
+        ("Color dodge", "颜色减淡"),
+        ("Node window", "节点窗口"),
         ("Add Lumetri", "添加 Lumetri"),
         ("Choose a clip", "请选择片段"),
         ("No color node", "还没有调色节点"),
@@ -195,7 +205,7 @@ impl Panel for Grade {
             ui.label(tr("Choose a clip"));
             return;
         };
-        let nodes = bae_motion::effect::effects_of(cx.stage, &clip.path);
+        let nodes = routing::nodes(cx.stage, &clip.path);
         let choice = s
             .effects
             .iter()
@@ -252,6 +262,8 @@ fn nodes_ui(
     let chosen = chosen.as_ref();
     let input = bae_ui::suite::input::profile(4);
     let insert = input.pressed(ui.ctx(), "node.after");
+    let parallel = input.pressed(ui.ctx(), "node.parallel");
+    let layer = input.pressed(ui.ctx(), "node.layer");
     let toggle = input.pressed(ui.ctx(), "node.toggle");
     let remove = cx.focused
         && (input.pressed(ui.ctx(), "node.remove")
@@ -270,18 +282,30 @@ fn nodes_ui(
             .clicked()
             || insert
         {
-            let index = chosen
-                .and_then(|selected| nodes.iter().position(|p| p == selected))
-                .map_or(nodes.len(), |i| i + 1);
-            ui.data_mut(|d| d.insert_temp(pending, (index, nodes.len())));
+            let trunk = bae_motion::effect::effects_of(cx.stage, &clip.path);
+            let anchor = chosen.and_then(|selected| routing::anchor(&clip.path, selected));
+            let index = anchor
+                .as_ref()
+                .and_then(|a| trunk.iter().position(|p| p == a))
+                .map_or(trunk.len(), |i| i + 1);
+            let next = trunk
+                .get(index)
+                .and_then(|a| nodes.iter().position(|p| p == a))
+                .unwrap_or(nodes.len());
+            ui.data_mut(|d| d.insert_temp(pending, (next, nodes.len())));
             cx.invoke_with(
                 "effect.apply",
                 json!({"layers":[clip.path],"match_name":LUMETRI,"index":index}),
             );
         }
         if let Some(node) = chosen
-            && let Some(index) = nodes.iter().position(|p| p == node)
+            && let Some(owner) = bae_motion::effect::layer_of_effect(node)
         {
+            let peers = bae_motion::effect::effects_of(cx.stage, &owner);
+            let index = peers.iter().position(|p| p == node).unwrap_or_default();
+            if is_grade(cx.stage, node) {
+                graph::actions(ui, cx, &clip.path, nodes, node, pending, parallel, layer);
+            }
             let on = enabled(cx.stage, node);
             let label = tr(if on { "Bypass" } else { "Enable node" });
             if ui
@@ -300,7 +324,7 @@ fn nodes_ui(
                 (
                     "Move later",
                     "→",
-                    (index + 1 < nodes.len()).then_some(index + 1),
+                    (index + 1 < peers.len()).then_some(index + 1),
                 ),
             ] {
                 if ui
@@ -338,85 +362,7 @@ fn nodes_ui(
             );
         }
     }
-    egui::ScrollArea::horizontal().show(ui, |ui| {
-        let (space, _) = ui.allocate_exact_size(
-            vec2(
-                large.width().max(nodes.len() as f32 * 128. + 44.),
-                large.height().max(95.),
-            ),
-            Sense::hover(),
-        );
-        let y = space.center().y - 4.;
-        let p = ui.painter();
-        p.line_segment(
-            [pos2(space.left() + 9., y), pos2(space.right() - 9., y)],
-            Stroke::new(1.5, Color32::from_gray(142)),
-        );
-        for x in [space.left() + 10., space.right() - 10.] {
-            p.circle_filled(pos2(x, y), 6., skin::BAR);
-            p.circle_stroke(pos2(x, y), 5.5, Stroke::new(1.6, C::from_gray(171)));
-            p.circle_filled(pos2(x, y), 3., C::from_rgb(131, 187, 115));
-        }
-        let left = space.center().x - 64. * nodes.len() as f32 + 22.;
-        for (i, node) in nodes.iter().enumerate() {
-            let rect = Rect::from_min_size(pos2(left + i as f32 * 128., y - 29.), vec2(84., 65.));
-            let hit = ui
-                .interact(rect, ui.id().with(node), Sense::click())
-                .on_hover_text(crate::name_of(cx.stage, node));
-            if input.gesture("node_select", "click") && hit.clicked() {
-                s.effects = vec![node.clone()];
-            }
-            let selected = chosen == Some(node);
-            let on = enabled(cx.stage, node);
-            p.rect_filled(rect, 6., skin::BAR);
-            if let Some((id, _)) = program(ui) {
-                let photo = Rect::from_min_size(rect.min + vec2(5., 5.), vec2(74., 41.));
-                p.image(
-                    id,
-                    photo,
-                    UV,
-                    if on {
-                        Color32::WHITE
-                    } else {
-                        Color32::from_gray(72)
-                    },
-                );
-            }
-            p.rect_stroke(
-                rect,
-                6.,
-                Stroke::new(
-                    if selected { 2. } else { 1. },
-                    if selected {
-                        Color32::from_rgb(244, 112, 85)
-                    } else {
-                        Color32::GRAY
-                    },
-                ),
-                StrokeKind::Inside,
-            );
-            p.text(
-                pos2(rect.right() - 15., rect.bottom() - 10.),
-                egui::Align2::CENTER_CENTER,
-                format!("{:02}", i + 1),
-                egui::FontId::proportional(11.),
-                if on { Color32::WHITE } else { Color32::GRAY },
-            );
-            skin::glyph(
-                ui,
-                rect.left_bottom() + vec2(13., -10.),
-                "color",
-                skin::MUTED,
-                0.65,
-            );
-            for x in [rect.left(), rect.right()] {
-                for (dy, ink) in [(0., C::from_rgb(115, 201, 97)), (17., CYAN)] {
-                    p.circle_filled(pos2(x, y + dy), 4.6, skin::BAR);
-                    p.circle_filled(pos2(x, y + dy), 3.3, ink);
-                }
-            }
-        }
-    });
+    graph::paint(ui, cx, s, &clip.path, nodes, chosen, large);
 }
 fn enabled(stage: &Stage, node: &PrimPath) -> bool {
     stage
