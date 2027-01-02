@@ -762,6 +762,51 @@ mod tests {
     }
 
     #[test]
+    fn active_view_removed_with_a_surviving_tab() {
+        let (mut app, mut doc) = app_and_doc();
+        for name in ["First", "Second"] {
+            run(&mut doc, "comp.create", json!({"name": name}));
+        }
+        doc.set_manifest_field(
+            MANIFEST_KEY,
+            Some(json!({
+                "comps": [{"path": "/comps/Gone", "time": 0}, {"path": "/comps/Second", "time": 0}],
+                "active": "/comps/Gone"
+            })),
+        );
+        restore(&mut app, &doc);
+        assert_eq!(active(&app).as_deref(), Some("/comps/First"));
+        assert_eq!(capture(&app).unwrap().comps.len(), 2);
+    }
+
+    #[test]
+    fn active_view_auto_save_has_the_current_tabs() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, mut doc) = app_and_doc();
+        doc.save_as(&dir.path().join("Film.bae")).unwrap();
+        for name in ["First", "Second"] {
+            run(&mut doc, "comp.create", json!({"name": name}));
+            let path = PrimPath::new(&format!("/comps/{name}")).unwrap();
+            app.resource::<SharedSession>()
+                .unwrap()
+                .lock()
+                .open_comp(&path);
+        }
+        let mut auto = crate::autosave::AutoSave::default();
+        let prefs = bae_prefs::Preferences::default();
+        let due = auto.deadline(&prefs).unwrap();
+        let copy = auto
+            .tick(due, &prefs, &doc, app.resource())
+            .unwrap()
+            .unwrap();
+        let mut recovered = Document::new(None);
+        recovered.open(&copy).unwrap();
+        restore(&mut app, &recovered);
+        assert_eq!(active(&app).as_deref(), Some("/comps/Second"));
+        assert_eq!(capture(&app).unwrap().comps.len(), 2);
+    }
+
+    #[test]
     fn no_record_or_missing_comps_open_the_first_comp() {
         let dir = tempfile::tempdir().unwrap();
         let (mut app, mut doc) = app_and_doc();

@@ -192,7 +192,7 @@ def ime_state(window):
 
 
 class Bae:
-    def __init__(self, exe, out, settings=None, log="info", home=None):
+    def __init__(self, exe, out, settings=None, log="info", home=None, project=None):
         """`settings`: preferences that are not as they come (bae-prefs' keys); `log`: what BAE_LOG takes;
         `home`: the settings and data of an earlier one (`Bae.home`), as if it was started again."""
         self.out, self.shots, self.session, self.n = out, 0, None, 0
@@ -205,7 +205,8 @@ class Bae:
             with open(os.path.join(self.home, "config", "preferences.json"), "w") as file:
                 json.dump({"kind": "bae-preferences", "version": 1, "data": settings}, file)
         self.log = open(os.path.join(out, "bae.txt"), "wb")
-        self.process = subprocess.Popen([exe, "--log", log], stdout=self.log, stderr=self.log,
+        args = [exe, "--log", log] + ([project] if project else [])
+        self.process = subprocess.Popen(args, stdout=self.log, stderr=self.log,
                                         env={**os.environ, "BAE_HOME": self.home})
         self.window = None
         for _ in range(600):
