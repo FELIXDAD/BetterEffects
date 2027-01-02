@@ -19,7 +19,7 @@ fn low_memory_prevents_replay_without_blocking_a_current_mirror() {
             agent_name: Some("review".into()),
             permission: Permission::AnyLayer,
             autosave: false,
-            as_user: true,
+            in_app: true,
             ..McpOptions::default()
         },
     );

@@ -102,7 +102,7 @@ impl Stage {
     /// All opinions about `path`, strongest first.
     pub fn opinions(&self, path: &PrimPath) -> Vec<Opinion<'_>> {
         if !self.may_refer() {
-            let mut out = Vec::with_capacity(1);
+            let mut out = Vec::with_capacity(self.stack.len());
             out.extend(self.sublayers().filter_map(|layer| {
                 Some(Opinion {
                     project: None,
@@ -187,9 +187,10 @@ impl Stage {
     pub fn has_prim(&self, path: &PrimPath) -> bool {
         // Every ancestor needs a `def` opinion. A local one settles it without
         // composing references (and without building the ancestors' paths):
-        // the panels ask this for every layer on every frame.
+        // the panels ask this for every layer on every frame. (The weakest first:
+        // the others mostly change what it made.)
         path.self_and_ancestors().all(|p| {
-            self.stack.iter().any(|id| {
+            self.stack.iter().rev().any(|id| {
                 self.sublayers[id]
                     .spec_at(p)
                     .is_some_and(|s| s.specifier == Specifier::Def)
@@ -206,7 +207,7 @@ impl Stage {
     /// Whether the local layer stack (not a reference) defines `path`. Only such
     /// prims can be deleted, moved or renamed.
     pub fn has_local_def(&self, path: &PrimPath) -> bool {
-        self.stack.iter().any(|id| {
+        self.stack.iter().rev().any(|id| {
             self.sublayers[id]
                 .spec(path)
                 .is_some_and(|s| s.specifier == Specifier::Def)
@@ -242,10 +243,7 @@ impl Stage {
         if !self.has_prim(path) {
             return Vec::new();
         }
-        if let [only] = &self.stack[..]
-            && !self.may_refer()
-        {
-            let layer = &self.sublayers[only];
+        if let Some(layer) = self.only_children_of(path) {
             let out = layer.defined_children(path, Some(t)).cloned();
             let mut out: Vec<PrimPath> = out.collect();
             layer.orders.compose(path, &mut out);
@@ -270,12 +268,19 @@ impl Stage {
     /// The sublayer whose order the children of `parent` have, if it is that
     /// of one alone.
     fn only_order_of(&self, parent: &PrimPath) -> Option<&Sublayer> {
-        match &self.stack[..] {
-            [only] if !self.may_refer() => {
-                Some(&self.sublayers[only]).filter(|layer| !layer.orders.has(parent))
-            }
-            _ => None,
-        }
+        let layer = self.only_children_of(parent)?;
+        (!layer.orders.has(parent)).then_some(layer)
+    }
+
+    /// The sublayer that says alone which children `parent` has, of what types
+    /// and in what order: the weakest, if the others only change what it made
+    /// (an agent's, of the layers of a person). The panels ask on every frame.
+    fn only_children_of(&self, parent: &PrimPath) -> Option<&Sublayer> {
+        let (weakest, others) = self.stack.split_last()?;
+        let weakest = &self.sublayers[weakest];
+        let mut others = others.iter().map(|id| &self.sublayers[id]);
+        let alone = !self.may_refer() && others.all(|layer| layer.only_over(parent));
+        alone.then_some(weakest)
     }
 
     /// The strongest type opinion about `path`.
@@ -337,15 +342,10 @@ impl Stage {
     /// specs, so nothing is composed and no path is made.
     fn stacked_children(&self, path: &PrimPath, skip: Option<&SublayerId>) -> Vec<PrimPath> {
         let layers = || self.stack.iter().rev().map(|id| &self.sublayers[id]);
-        if self.stack.len() == 1 {
-            let mut out: Vec<PrimPath> = layers()
-                .flat_map(|l| l.defined_children(path, None))
-                .cloned()
-                .collect();
-            if out.len() > 1 && Some(&self.stack[0]) != skip {
-                self.sublayers[&self.stack[0]]
-                    .orders
-                    .compose(path, &mut out);
+        if let Some(layer) = self.only_children_of(path) {
+            let mut out: Vec<PrimPath> = layer.defined_children(path, None).cloned().collect();
+            if out.len() > 1 && Some(layer.id()) != skip {
+                layer.orders.compose(path, &mut out);
             }
             return out;
         }
