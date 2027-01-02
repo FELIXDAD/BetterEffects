@@ -8,6 +8,7 @@ use bae_interop_ae::aep::{self, OpenComps};
 use bae_model::{AE_ID, PrimPath, ProjectManifest, Stage, Time, Value};
 use bae_motion::query;
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value as Json};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -40,15 +41,73 @@ pub struct OpenComp {
 impl ViewState {
     /// The one `manifest` has.
     pub fn saved_in(manifest: &ProjectManifest) -> Option<Self> {
-        let view = manifest.extra.get(MANIFEST_KEY)?;
-        serde_json::from_value(view.clone()).ok()
+        Self::from_record(manifest.extra.get(MANIFEST_KEY)?)
+    }
+
+    /// Read the open tabs without cloning the nested timeline selections.
+    pub fn from_record(view: &Json) -> Option<Self> {
+        // Match the derived reader's named fields and positional fallback.
+        fn field<'a>(row: &'a Json, name: &str, index: usize) -> Option<&'a Json> {
+            row.get(name).or_else(|| row.get(index))
+        }
+        if !view.is_object() && view.as_array()?.len() > 3 {
+            return None;
+        }
+        let mut state = Self::default();
+        if let Some(items) = field(view, "comps", 0) {
+            let items = items.as_array()?;
+            state.comps.reserve(items.len());
+            for item in items {
+                if !item.is_object() && item.as_array()?.len() > 2 {
+                    return None;
+                }
+                let path = PrimPath::new(field(item, "path", 0)?.as_str()?).ok()?;
+                let time = match field(item, "time", 1) {
+                    None => Time::ZERO,
+                    Some(t) => Time(t.as_i64()?),
+                };
+                state.comps.push(OpenComp { path, time });
+            }
+        }
+        if let Some(active) = field(view, "active", 1).filter(|v| !v.is_null()) {
+            state.active = Some(PrimPath::new(active.as_str()?).ok()?);
+        }
+        if let Some(paths) = field(view, "closed_folders", 2).filter(|v| !v.is_null()) {
+            let mut closed = BTreeSet::new();
+            for path in paths.as_array()? {
+                closed.insert(PrimPath::new(path.as_str()?).ok()?);
+            }
+            state.closed_folders = Some(Arc::new(closed));
+        }
+        Some(state)
+    }
+
+    /// Build the same manifest fields for both the shell and the AE host.
+    pub fn to_record(&self) -> Json {
+        let mut comps = Vec::with_capacity(self.comps.len());
+        for comp in &self.comps {
+            let mut fields = Map::new();
+            fields.insert("path".into(), comp.path.as_str().into());
+            fields.insert("time".into(), comp.time.0.into());
+            comps.push(Json::Object(fields));
+        }
+        let mut record = Map::new();
+        record.insert("comps".into(), Json::Array(comps));
+        if let Some(active) = &self.active {
+            record.insert("active".into(), active.as_str().into());
+        }
+        if let Some(paths) = &self.closed_folders {
+            let names = paths.iter().map(|p| p.as_str().into()).collect();
+            record.insert("closed_folders".into(), Json::Array(names));
+        }
+        Json::Object(record)
     }
 
     /// Puts it into `manifest`.
     pub fn save_in(&self, manifest: &mut ProjectManifest) {
-        if let Ok(view) = serde_json::to_value(self) {
-            manifest.extra.insert(MANIFEST_KEY.to_owned(), view);
-        }
+        manifest
+            .extra
+            .insert(MANIFEST_KEY.to_owned(), self.to_record());
     }
 
     /// The one of the AE project `file`, which `stage` was read from. `None`
@@ -106,6 +165,33 @@ mod tests {
     use super::*;
     use crate::aep::{AepSource, load_ae, save_ae};
     use bae_model::Project;
+
+    #[test]
+    fn view_record_matches_the_saved_schema() {
+        use serde_json::json;
+        for value in [
+            json!({}),
+            json!({"active":null,"closed_folders":null}),
+            json!({"comps":[{"path":"/A"},{"path":"/B","time":-8}],"active":"/B",
+                   "closed_folders":["/Z","/A","/Z"],"timelines":[{},{}]}),
+            json!([[["/A"], ["/B", 3]], null, []]),
+            json!({"comps":[{"path":"relative"}]}),
+            json!({"comps":[{"path":"/A","time":null}]}),
+            json!({"comps":null}),
+            json!({"active":"invalid"}),
+            json!({"closed_folders":[false]}),
+            json!([[["/A", 0, 1]]]),
+            json!([[], null, [], 0]),
+            Json::Null,
+        ] {
+            let old = serde_json::from_value::<ViewState>(value.clone()).ok();
+            let state = ViewState::from_record(&value);
+            assert_eq!(state, old, "{value}");
+            if let Some(state) = state {
+                assert_eq!(state.to_record(), serde_json::to_value(&state).unwrap());
+            }
+        }
+    }
 
     /// The ids and names of the tabs, and the one in front.
     fn tabs(project: &Project) -> (Vec<String>, Option<String>) {
