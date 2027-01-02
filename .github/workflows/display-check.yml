@@ -1,0 +1,49 @@
+name: Check the graphics memory budget and the two preference languages
+on:
+  push:
+    branches: ['tmp/display-020-*']
+permissions:
+  contents: read
+env:
+  BAE_REQUIRE_GPU: "1"
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    strategy:
+      max-parallel: 1
+      fail-fast: true
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 8
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libfreetype-dev libasound2-dev libxkbcommon-dev libwayland-dev libudev-dev libvulkan1 mesa-vulkan-drivers
+      - run: |
+          rustup toolchain install || rustup show
+          rustc -vV
+          cargo fmt -p bae -p bae-ui -p bae-prefs -- --check
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ${{ matrix.target }}-build
+          save-if: false
+      - name: Budget, settings layout, translations
+        run: |
+          python3 -I crates/bae-prefs/gen/pages.py --check
+          cargo test --locked -p bae-prefs --lib -- keys_unique_and_defaults_valid maximum_gpu_memory_usage_is_saved_and_announced
+          cargo test --locked -p bae-media --lib a_small_card_is_used_whole
+          cargo test --locked -p bae-ui --lib -- settings::memory_bar::tests:: preference_columns_align_across_groups_and_languages
+          cargo test --locked -p bae --bin bae ui::card_memory::tests::
+          cargo clippy --locked -p bae-prefs -p bae-ui -p bae --all-targets -- -D warnings
