@@ -3,7 +3,7 @@ r"""Layers from After Effects to BAE and back, as a person does it (Windows).
     python round_trip.py path\to\bae.exe out_folder [--ae ...\AfterFX.exe]
 
 Starts an After Effects and a BAE of its own (another AE may be open: BAE has to ask the one that
-copied then), copies ten kinds of layers in AE, presses
+copied then), copies eleven layers in AE, presses
 Ctrl+V in BAE's window, sends them back with Alt+Shift+E, and compares: the picture of each (AE's,
 BAE's, AE's again) and every property AE's scripts can read. Then what BAE says where it cannot be done.
 Takes the keyboard, the mouse and the clipboard: only while nobody uses the computer. Needs Pillow, and
@@ -43,10 +43,11 @@ class Ae:
     @staticmethod
     def open(exe, folder):
         """Starts one, beside those that are open, and gives its process."""
-        shutil.rmtree(folder, ignore_errors=True)
         folder.mkdir(parents=True)
         script = f"$.global.BAE_TURNS='{folder.as_posix()}';$.evalFile('{(HERE / 'turns.jsx').as_posix()}');"
-        return subprocess.Popen([exe, "-m", "-so", script]).pid
+        pid = subprocess.Popen([exe, "-m", "-so", script]).pid
+        (folder / "process.txt").write_text(str(pid), encoding="ascii")
+        return pid
 
     def windows(self, others=False):
         """Its main windows, or those of the others, the topmost first."""
@@ -201,23 +202,35 @@ def main():
     ask.add_argument("bae")
     ask.add_argument("out", type=Path)
     ask.add_argument("--ae", default=clip.AE)
+    ask.add_argument("--reference", type=Path, help="reuse the original ae-0.png to ae-3.png from a previous run")
     ask.add_argument("--process", type=int, help="of the After Effects that `Ae.open` has started in <out>-ae")
     ask.add_argument("--which", action="store_true", help="see which one gets a script where another is open: that one may")
     a = ask.parse_args()
     out = a.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    for f in out.glob("*.*"):
-        f.unlink()
+    if any(out.iterdir()):
+        sys.exit("use a new empty output folder")
+    talk = out.with_name(out.name + "-ae")
+    if a.process:
+        mark = talk / "process.txt"
+        if not mark.is_file() or mark.read_text(encoding="ascii") != str(a.process) or a.process not in processes():
+            sys.exit("no matching After Effects started by this test")
+    elif talk.exists():
+        sys.exit("use a new output folder without an existing -ae folder")
+    seen = None
+    if a.reference:
+        seen = [picture((a.reference / f"ae-{i}.png").read_bytes()) for i in range(len(TIMES))]
     clip.material(out)
     os.environ["BAE_LANG"] = "zh"
     results, desk = Results(), clip.Desk()
-    users, _ = desk.read(illustrator_too=False)
-    lost = [n for n, d in users if clip.number_of(n) not in clip.MADE and (d is None or clip.number_of(n) in PICTURES_AND_FILES)]
+    users, owner = desk.read(illustrator_too=False)
+    if owner.lower().startswith("illustrator") or any(n == "ExcludeClipboardContentFromMonitorProcessing" for n, _ in users):
+        sys.exit("cannot safely save and restore this clipboard")
+    lost = [n for n, d in users if clip.number_of(n) in PICTURES_AND_FILES or (clip.number_of(n) not in clip.MADE and d is None)]
     if lost:
         sys.exit(f"the user's clipboard could not be put back as it is: {lost}")
     users = [(n, d) for n, d in users if d is not None and clip.number_of(n) not in clip.MADE]
     clip.keep(out / "users", users)  # (`clipboard.py put-back --out`, where this is cut off.)
-    talk = out.with_name(out.name + "-ae")
     ae, bae = Ae(talk, a.process or Ae.open(a.ae, talk)), None
     if not a.process:
         until(ae.windows, 120, "After Effects")
@@ -253,7 +266,9 @@ def main():
         # Not saved, never was, and no comp is open.
         ae.run(f"$.evalFile('{(HERE / 'tell.jsx').as_posix()}');$.global.BAE_CLIP={{dir:'{d}',does:'build'}};$.evalFile('{(HERE / 'in_ae.jsx').as_posix()}');")
         ae.run("BAE_SCENE.layer('Sound').remove();")
-        first, seen = ae.told("BAE_SCENE"), ae.pictures("BAE_SCENE", "ae")
+        first = ae.told("BAE_SCENE")
+        if seen is None:
+            seen = ae.pictures("BAE_SCENE", "ae")
 
         others = ae.windows(others=True)
         print("other After Effects:", [process_of(w) for w in others], "this test's:", ae.process, flush=True)
@@ -314,13 +329,25 @@ def main():
         click(*bae.at(PLACES["the timeline"]))
         press(CTRL, ord("A"))
         time.sleep(0.5)
+        selected = json.loads(bae.tool("selection_get"))["layers"]
+        bae.shot("before-send")
+        print("selected before Alt+Shift+E:", selected, flush=True)
+        if len(selected) != len(TEN) or set(selected) != set(now) or U.GetForegroundWindow() != bae.window:
+            sys.exit("the expected layers are not selected in the foreground BAE window")
         before = len(log())
         press(ALT, SHIFT, ord("E"))
-        done = until(lambda: "copied to After Effects:" in log()[before:], 40, "copy to After Effects")
-        print(re.findall(r"copied to After Effects: .*", log()[before:]) if done else log()[before:][-800:], flush=True)
+        until(lambda: re.search(r"copied to After Effects:|motion\.edit\.copy_to_after_effects:", log()[before:]), 40, None)
+        response = log()[before:]
+        print(response[-1000:], flush=True)
+        if "copied to After Effects:" not in response:
+            bae.shot("send-failed")
+            sys.exit("Alt+Shift+E did not confirm delivery")
         time.sleep(1)
         order = ae.run("var o=[];for(var i=1;i<=BACK.numLayers;i++)o.push(BACK.layer(i).name);r=o.join('|');")
-        results.add(order == "|".join(["over", *TEN, "under"]), f"in the comp in AE: {order}")
+        expected = "|".join(["over", *TEN, "under"])
+        results.add(order == expected, f"in the comp in AE: {order}")
+        if order != expected:
+            sys.exit("unexpected layers in the target comp, skipping undo")
         print("items before and after:", items, ae.run("r=app.project.numItems;"), flush=True)
         second = ae.told("BACK")
         for name in TEN:
@@ -363,10 +390,14 @@ def main():
         if not others:
             says("没有打开", "After Effects is closed", lambda: (bae.front(), press(CTRL, ord("A")), press(ALT, SHIFT, ord("E"))))
     finally:
-        if ae.process in processes():
-            ae.end()
-        desk.put(users)
-        shutil.rmtree(out / "users", ignore_errors=True)
+        try:
+            if ae.process in processes():
+                ae.end()
+        finally:
+            if sys.exc_info()[0] is not None and bae and bae.process.poll() is None:
+                bae.process.kill()
+            desk.put(users)
+            shutil.rmtree(out / "users", ignore_errors=True)
         print("the user's clipboard is back:", [n for n, _ in users], "After Effects runs:", ae.process in processes(), flush=True)
     results.end(bae)
 

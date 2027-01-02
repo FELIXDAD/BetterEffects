@@ -263,7 +263,6 @@ class Ae:
 
     def __init__(self, exe, desk, folder, does):
         self.desk, self.folder, self.turns = desk, folder, 0
-        shutil.rmtree(folder, ignore_errors=True)
         folder.mkdir(parents=True)
         material(folder)
         script = f"app.exitAfterLaunchAndEval=false;var BAE_CLIP={{dir:'{folder.as_posix()}',does:'{does}'}};$.evalFile('{(HERE / 'in_ae.jsx').as_posix()}');"
@@ -323,7 +322,7 @@ def running():
 
 def copy(exe, out, desk, report):
     raw = out / "raw"
-    shutil.rmtree(raw, ignore_errors=True)
+    raw.mkdir()
     ae = Ae(exe, desk, out / "copy", "copy")
     report["ae"] = {k: ae.about[k] for k in ("version", "language")}
     kinds, report["copied"] = ae.about["kinds"], {}

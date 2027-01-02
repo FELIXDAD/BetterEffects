@@ -220,7 +220,13 @@ fn layers_go_to_after_effects_alone() {
     h.resources.insert(Writer(Arc::new(write)));
     let before = h.stage.flatten();
     h.session().lock().selected_layers = vec![solid];
-    h.action(&mut tl, Invocation::new(ids::COPY_TO_AE));
+    let keys = bae_ui::Keymap::new("test", crate::actions::bindings().bindings);
+    let modifiers = egui::Modifiers::ALT | egui::Modifiers::SHIFT;
+    let binding = keys
+        .match_event(egui::Key::E, None, modifiers, Some("timeline"))
+        .expect("Alt+Shift+E with the Timeline focused");
+    assert_eq!(binding.action, ids::COPY_TO_AE);
+    h.action(&mut tl, binding.invocation());
     let said = next(&sent);
     assert!(
         said.params["text"].to_string().contains("“Scene”"),

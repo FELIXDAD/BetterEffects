@@ -281,9 +281,10 @@ pub(crate) fn copy_to(cx: &PanelContext<'_>, session: &SharedSession, layers: &[
             let said = link.0.ask(What::Paste, &file);
             // (After Effects that did not answer in time is not to do it later.)
             let _ = std::fs::remove_file(&file);
+            let said = said?;
             let all = began.elapsed().as_millis();
             tracing::info!("copied to After Effects: {written} ms to write, {all} ms in all");
-            Ok((said?, unlike.text()))
+            Ok((said, unlike.text()))
         })();
         match sent {
             Ok((said, unlike)) => {
