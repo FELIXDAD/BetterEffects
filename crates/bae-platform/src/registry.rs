@@ -2,6 +2,9 @@
 //! (`HKEY_LOCAL_MACHINE`), and what the user set (`HKEY_CURRENT_USER`), to read. Elsewhere
 //! there is nothing.
 
+#[cfg(windows)]
+use windows_sys::Win32::System::Registry::{HKEY, HKEY_LOCAL_MACHINE};
+
 /// The names of the keys in `key` (`SOFTWARE\…`).
 #[cfg(windows)]
 pub fn keys(key: &str) -> Vec<String> {
