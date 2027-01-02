@@ -35,7 +35,7 @@ fn text(ui: &Ui, r: Rect, name: &str, ink: C) {
 
 impl Workbench {
     pub(super) fn application_tools(&mut self, ui: &Ui, mut r: Rect, face: usize) -> f32 {
-        let full = r.width() > 460.;
+        let full = r.width() > 460. && face != 1;
         let workspace = cell(&mut r, if full && face != 3 { 118. } else { 46. });
         let menu = action(ui, workspace, "Workspace");
         let p = ui.painter();
@@ -155,9 +155,9 @@ impl Workbench {
             }
         });
         if r.width() > 116. {
-            let share = cell(&mut r, if face == 2 { 29. } else { 68. });
+            let share = cell(&mut r, if face != 3 { 29. } else { 68. });
             let hit = action(ui, share, "Share");
-            if face == 2 {
+            if face != 3 {
                 icons::paint(
                     p,
                     Rect::from_center_size(share.center(), vec2(16., 16.)),

@@ -972,7 +972,9 @@ impl Workbench {
             .is_some()
             .then(|| self.caption(ui, cx.title, modal))
             .flatten();
-        if !leo && caption.is_none() {
+        let artwork = self.suite.is_some() && self.suite_index() == 1;
+        let art_title = artwork && caption.is_none() && cfg!(target_os = "macos");
+        if !leo && !art_title && caption.is_none() {
             titlebar::show(ui, cx.title, cx.dirty);
         }
 
@@ -984,20 +986,29 @@ impl Workbench {
         if photo_face {
             suite::photo::prepare(ui.ctx(), &mut self.dock.layout.root);
         }
-        let toolbar_h = if photo_face {
+        let toolbar_h = if artwork {
+            34.
+        } else if photo_face {
             35.
         } else if blender_face {
             (32.0 - titlebar::height()).max(0.)
         } else {
             metrics::TOOLBAR_H
         };
-        let toolbar_gap = if blender_face || photo_face {
+        let toolbar_gap = if blender_face || photo_face || artwork {
             0.0
         } else {
             metrics::TOOLBAR_GAP
         };
         let top = caption.map_or_else(
-            || full.top() + if leo { 0. } else { titlebar::height() },
+            || {
+                full.top()
+                    + if leo || art_title {
+                        0.
+                    } else {
+                        titlebar::height()
+                    }
+            },
             |r| r.bottom(),
         );
         let toolbar =
@@ -1031,7 +1042,9 @@ impl Workbench {
             ui.ctx()
                 .data_mut(|d| d.insert_temp(egui::Id::new("suite.workspace"), self.active.clone()));
             // The Blender face paints one bar over the title and this strip.
-            if !blender_face {
+            if art_title {
+                self.art_title(ui, cx.stage, toolbar, cx.title, cx.dirty);
+            } else if !blender_face {
                 let center = self.suite_bar(ui, cx.stage, toolbar, caption.is_some());
                 if first_panel.is_none() && center.width() > 90. {
                     let key = self.keymap_id();
@@ -2116,7 +2129,7 @@ impl PanelHost for Host<'_, '_> {
                 }
                 "ai.tools" => {
                     tab.bare = true;
-                    tab.min_size.x = 41.;
+                    tab.min_size.x = 37.;
                 }
                 "edit_tools" => tab.min_size.x = 54.,
                 // The dock includes the normal tab strip in its minimum.

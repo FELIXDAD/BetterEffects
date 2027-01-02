@@ -60,6 +60,7 @@ pub struct DrawState {
     /// What the pointer does on the canvas.
     pub tool: Tool,
     pub rulers: bool,
+    pub hide_context_bar: bool,
     /// What a drag lines up with.
     pub guides: On,
     /// The guides of the drawing, if they are seen, and how the menu has them.
@@ -146,6 +147,7 @@ impl Default for DrawState {
         DrawState {
             tool: Tool::default(),
             rulers: false,
+            hide_context_bar: false,
             guides: On {
                 lines: true,
                 points: true,
@@ -354,6 +356,7 @@ impl DrawState {
         *self = DrawState {
             tool: self.tool,
             rulers: self.rulers,
+            hide_context_bar: self.hide_context_bar,
             guides: self.guides,
             guide_lines: self.guide_lines,
             reference: self.reference,

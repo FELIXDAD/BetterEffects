@@ -1984,6 +1984,9 @@ impl Dock {
         if photo {
             ui.painter()
                 .rect_filled(rect, 0.0, crate::suite::photo::PANEL);
+        } else if crate::suite::workspace(ui.ctx()).as_deref() == Some("draw") {
+            ui.painter()
+                .rect_filled(rect, 0., egui::Color32::from_gray(82));
         } else if self.blend_chrome {
             ui.painter().rect_filled(rect, 0.0, color::APP_BG);
         } else {
@@ -2107,6 +2110,9 @@ impl Dock {
         let bar = Rect::from_min_size(rect.min, vec2(rect.width(), metrics::TAB_BAR_H - compact));
         if crate::suite::workspace(ui.ctx()).as_deref() == Some("photo") {
             ui.painter().rect_filled(bar, 0., crate::suite::photo::BAR);
+        } else if crate::suite::workspace(ui.ctx()).as_deref() == Some("draw") {
+            ui.painter()
+                .rect_filled(bar, 0., egui::Color32::from_gray(65));
         } else {
             crate::titlebar::paint_header(ui.painter(), bar, color::PANEL);
         }
