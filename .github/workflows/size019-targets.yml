@@ -1,0 +1,44 @@
+name: Check Illustrator imports and rendered footage
+on:
+  push:
+    branches: [tmp/size-019-bridge-inputs2]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  BAE_GPU_VALIDATION: 0
+jobs:
+  checks:
+    timeout-minutes: 105
+    runs-on: ubuntu-latest
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 8 }
+      - run: |
+          rustup show
+          sudo apt-get update -qq
+          sudo apt-get install -y -q libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers libvulkan1 xvfb xauth fonts-noto-cjk dbus-x11 > /dev/null
+          printf '[profile.dev.package."*"]\nopt-level=0\n[profile.dev.package.bae-track]\nopt-level=0\n' > "$RUNNER_TEMP/fast.toml"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-unknown-linux-gnu-build, save-if: false }
+      - name: Prepare temporary harness
+        run: cp tools/ci/{probe.py,ai-probe.rs} "$RUNNER_TEMP/"
+
+      - name: Reader, planning, application and scene checks
+        run: |
+          cargo --config "$RUNNER_TEMP/fast.toml" test --locked -p bae-ai-bridge --lib
+          cargo --config "$RUNNER_TEMP/fast.toml" test --locked -p bae-interop-ai --lib -- bridge:: --test-threads=1
+          cargo --config "$RUNNER_TEMP/fast.toml" test --locked -p bae-interop-ai --test illustrator --test import --test footage_raster --test pdf --test paste -- --skip live_illustrator --test-threads=1
+
+      - name: Validate release timing input
+        if: '!cancelled()'
+        run: python3 "$RUNNER_TEMP/probe.py" ai check
+      - name: Formatting
+        if: '!cancelled()'
+        run: cargo fmt -p bae-interop-ai -p bae-ai-bridge --check
+      - name: Clippy
+        if: '!cancelled()'
+        run: cargo --config "$RUNNER_TEMP/fast.toml" clippy --locked -p bae-interop-ai -p bae-ai-bridge --all-targets --no-deps -- -D warnings
