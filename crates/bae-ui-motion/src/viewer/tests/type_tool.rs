@@ -3,6 +3,7 @@
 use super::*;
 
 mod deletion;
+mod entry;
 
 #[test]
 fn type_tool_click_and_type_makes_point_text() {
