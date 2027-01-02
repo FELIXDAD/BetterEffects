@@ -38,6 +38,14 @@ unsafe fn windows(basic: &ae::SPBasicSuite) {
                 ask!(s, AEGP_ShowHideAllFloaters(0));
             },
         );
+        with(basic, ae::kPFHelperSuite2, 2, |s: &ae::PF_HelperSuite2| {
+            ask!(s, PF_ParseClipboard());
+            ask!(s, PF_ParseClipboard());
+        });
+        with(basic, ae::kPFAdvItemSuite, 1, |s: &ae::PF_AdvItemSuite1| {
+            ask!(s, PF_TouchActiveItem());
+            ask!(s, PF_TouchActiveItem());
+        });
         macro_rules! background {
             ($s:ident) => {{
                 ask!($s, PF_SaveBackgroundState());
