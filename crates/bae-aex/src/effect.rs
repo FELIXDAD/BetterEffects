@@ -3864,17 +3864,16 @@ impl AexEffect {
                     layout.input.start as u64,
                 );
             }
-            // Only reorder checkouts looked up by time. Render requests
-            // and aliases can refer to a particular position in this list.
+            // Each keyed checkout can stay at its offset even when a neighbor is empty.
             let mut times = Vec::new();
-            if !writes_input && context.same.is_empty() {
+            if !writes_input {
                 for ((o, image), r) in others.iter().zip(&layout.others) {
-                    let Some(image) = image else { break };
+                    let Some(image) = image else { continue };
                     let Some(content) = image.content_key() else {
-                        break;
+                        continue;
                     };
                     if o.param != 0 || o.render.is_some() {
-                        break;
+                        continue;
                     }
                     times.push(crate::input_reuse::InputKey {
                         content,
@@ -3888,28 +3887,18 @@ impl AexEffect {
                         from: [0, 0],
                     });
                 }
-                if times.len() != others.len() {
-                    times.clear();
+                // Only reorder a complete list looked up by time. Render requests
+                // and aliases can refer to a particular position in this list.
+                if context.same.is_empty() && times.len() == others.len() {
+                    previous.align(&mut times, |a, b| {
+                        others.swap(a, b);
+                        meta.swap(a, b);
+                    });
                 }
             }
-            previous.align(&mut times, |a, b| {
-                others.swap(a, b);
-                meta.swap(a, b);
-            });
-            let mut spans = Vec::new();
-            let mut start = if kept { layout.input.end } else { 0 };
-            for (i, ((o, image), r)) in others.iter().zip(&layout.others).enumerate() {
-                if times.get(i).is_some_and(|k| previous.holds(k)) {
-                    if start < r.start {
-                        spans.push(start..r.start);
-                    }
-                    start = layout
-                        .others
-                        .get(i + 1)
-                        .map_or(layout.output.start, |next| next.start);
-                    continue;
-                }
-                let Some(image) = image else { continue };
+            let writes = previous.write_inputs(&layout, kept, &times, |i| {
+                let (o, image) = &others[i];
+                let Some(image) = image else { return };
                 // (Its own layer at other times.)
                 let hidden = params.hidden_colors && o.param == 0 && o.render.is_none();
                 passes.to_ae(
@@ -3921,15 +3910,11 @@ impl AexEffect {
                     (image.alpha, hidden),
                     depth,
                     frames.target(),
-                    r.start as u64,
+                    layout.others[i].start as u64,
                 );
-            }
+            });
             // One submission and one map even for disjoint dirty regions.
-            let written = spans
-                .iter()
-                .cloned()
-                .chain(std::iter::once(start..layout.output.start))
-                .filter(|r| !r.is_empty());
+            let written = writes.ranges();
             // Reused inputs have no GPU writes for the plug-in to wait for.
             if written.clone().next().is_some() {
                 for range in written.clone() {
