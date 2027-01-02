@@ -237,7 +237,7 @@ impl Workbench {
         true
     }
 
-    pub(in crate::workbench) fn face_control(&mut self, ui: &mut Ui, toolbar: Rect, reduce: bool) {
+    pub(in crate::workbench) fn face_control(&mut self, ui: &Ui, toolbar: Rect, reduce: bool) {
         let now = ui.input(|i| i.time);
         let index = self.suite_index();
         let style = Style::of(index, self.active == "blender");

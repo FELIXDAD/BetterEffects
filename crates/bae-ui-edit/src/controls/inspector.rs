@@ -106,8 +106,7 @@ fn control(
     cx: &mut PanelContext<'_>,
     side: &mut Side<'_>,
     clip: &Clip,
-    name: &str,
-    attr: &str,
+    (name, attr): (&str, &str),
     default: Value,
     range: [f64; 2],
 ) {
@@ -188,9 +187,7 @@ fn control(
         0.75,
     );
     let clear = hit.clicked()
-        || (ui
-            .interact(label, id.with("name"), Sense::click())
-            .double_clicked()
+        || (bae_ui::clicks::double_clicked(&ui.interact(label, id.with("name"), Sense::click()))
             && bae_ui::suite::input::profile(4).gesture("reset_label", "double_click"));
     let mut changed = None;
     match (&value, &default) {
@@ -426,7 +423,7 @@ pub(super) fn show(
                         key: &str,
                         v: f64,
                         range| {
-                control(ui, cx, side, clip, name, key, Value::Float(v), range)
+                control(ui, cx, side, clip, (name, key), Value::Float(v), range)
             };
             match tab {
                 0 => {
@@ -438,8 +435,7 @@ pub(super) fn show(
                             cx,
                             &mut side,
                             clip,
-                            "Zoom",
-                            SCALE,
+                            ("Zoom", SCALE),
                             Value::Vec2([100., 100.]),
                             [0., 100000.],
                         );
@@ -448,8 +444,7 @@ pub(super) fn show(
                             cx,
                             &mut side,
                             clip,
-                            "Position",
-                            "transform:position",
+                            ("Position", "transform:position"),
                             half(size),
                             [-100000., 100000.],
                         );
@@ -467,8 +462,7 @@ pub(super) fn show(
                             cx,
                             &mut side,
                             clip,
-                            "Anchor Point",
-                            "transform:anchor_point",
+                            ("Anchor Point", "transform:anchor_point"),
                             half(source),
                             [-100000., 100000.],
                         );

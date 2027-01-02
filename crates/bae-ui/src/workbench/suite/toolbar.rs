@@ -34,7 +34,7 @@ fn text(ui: &Ui, r: Rect, name: &str, ink: C) {
 }
 
 impl Workbench {
-    pub(super) fn application_tools(&mut self, ui: &mut Ui, mut r: Rect, face: usize) -> f32 {
+    pub(super) fn application_tools(&mut self, ui: &Ui, mut r: Rect, face: usize) -> f32 {
         let full = r.width() > 460.;
         let workspace = cell(&mut r, if full { 118. } else { 46. });
         let menu = action(ui, workspace, "Workspace");

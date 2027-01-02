@@ -3,7 +3,7 @@ use super::{Deck, EditSession, MonitorPanel};
 use bae_ui::{PanelContext, suite::leonardo as skin, tr};
 use egui::{Align2, Color32 as C, Rect, Sense, Stroke, Ui, pos2, vec2};
 impl MonitorPanel {
-    pub(super) fn page(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, s: &mut EditSession) {
+    pub(super) fn page(&mut self, ui: &Ui, cx: &mut PanelContext<'_>, s: &mut EditSession) {
         let id = egui::Id::new(("viewer.zoom", s.deck == Deck::Source));
         if let Some(to) = ui.ctx().data_mut(|d| d.remove_temp::<u32>(id)) {
             self.below.set("monitor.zoom", to);

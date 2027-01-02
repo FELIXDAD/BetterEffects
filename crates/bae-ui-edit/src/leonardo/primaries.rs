@@ -153,8 +153,7 @@ fn field(
     ui: &mut Ui,
     e: &mut GradeEdit<'_, '_>,
     r: Rect,
-    name: &str,
-    id: u32,
+    (name, id): (&str, u32),
     neutral: f64,
     scale: f64,
     decimals: usize,
@@ -195,7 +194,7 @@ fn field(
         _ => (-150., 150.),
     };
     let label_hit = ui.interact(label, ui.id().with(("reset_name", id)), Sense::click());
-    if label_hit.double_clicked()
+    if bae_ui::clicks::double_clicked(&label_hit)
         && bae_ui::suite::input::profile(4).gesture("reset_label", "double_click")
     {
         e.put(id, Value::Float(if id == 20 { 100. } else { 0. }), true);
@@ -265,7 +264,7 @@ pub(crate) fn number(
         .interact(cell, id, Sense::click_and_drag())
         .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
     skin::center(ui, cell, &shown, 10.5, ink);
-    if hit.double_clicked() && profile.gesture("number_input", "double_click") {
+    if bae_ui::clicks::double_clicked(&hit) && profile.gesture("number_input", "double_click") {
         ui.data_mut(|d| d.insert_temp(id, (shown, true)));
         ui.ctx().request_repaint();
     } else if (hit.dragged() || hit.drag_stopped()) && profile.gesture("number", "horizontal") {
@@ -336,7 +335,7 @@ pub(super) fn show(ui: &mut Ui, e: &mut GradeEdit<'_, '_>) {
     {
         let w = (width - auto) / 5.;
         let cell = Rect::from_min_size(pos2(left + auto + n as f32 * w, top), vec2(w - 5., 19.));
-        field(ui, e, cell, name, id, base, scale, prec);
+        field(ui, e, cell, (name, id), base, scale, prec);
     }
     for (n, (name, id, base, scale)) in [
         ("Color boost", 30, 0., 1.),
@@ -357,8 +356,7 @@ pub(super) fn show(ui: &mut Ui, e: &mut GradeEdit<'_, '_>) {
                 pos2(left + n as f32 * w, body.bottom() - 27.),
                 vec2(w - 4., 19.),
             ),
-            name,
-            id,
+            (name, id),
             base,
             scale,
             2,
@@ -464,7 +462,8 @@ pub(super) fn show(ui: &mut Ui, e: &mut GradeEdit<'_, '_>) {
         if clear.clicked()
             || (bae_ui::clicks::double_clicked(&hit)
                 && profile.gesture("wheel_reset", "double_click"))
-            || (caption_hit.double_clicked() && profile.gesture("reset_label", "double_click"))
+            || (bae_ui::clicks::double_clicked(&caption_hit)
+                && profile.gesture("reset_label", "double_click"))
         {
             adjust(e, n, NEUTRAL, true);
         } else if (hit.dragged() || hit.drag_stopped()) && profile.gesture("wheel", "drag_point") {
@@ -566,7 +565,7 @@ pub(super) fn show(ui: &mut Ui, e: &mut GradeEdit<'_, '_>) {
             );
         }
         p.vline(x, band.y_range(), Stroke::new(1.3, skin::TEXT));
-        if response.double_clicked() {
+        if bae_ui::clicks::double_clicked(&response) {
             e.put(light, Value::Float(0.), true);
         } else if (response.dragged() || response.drag_stopped())
             && profile.gesture("roller", "horizontal")

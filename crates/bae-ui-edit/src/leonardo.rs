@@ -965,10 +965,12 @@ fn curve(ui: &mut Ui, e: &mut GradeEdit<'_, '_>, channel: &mut usize) {
             let selected = clip_channel.unwrap_or(0);
             let id = ui.id().with(("soft.field", &e.path, i));
             let label = Rect::from_min_max(pos2(at.x, field.top()), field.left_bottom());
-            let reset = ui
-                .interact(label, id.with("reset"), Sense::click())
-                .double_clicked()
-                && bae_ui::suite::input::profile(4).gesture("reset_label", "double_click");
+            let reset = bae_ui::clicks::double_clicked(&ui.interact(
+                label,
+                id.with("reset"),
+                Sense::click(),
+            )) && bae_ui::suite::input::profile(4)
+                .gesture("reset_label", "double_click");
             let edit = primaries::number(
                 ui,
                 field,
