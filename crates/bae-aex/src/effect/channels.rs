@@ -8,6 +8,14 @@ use bae_ipc::shm::Shm;
 use bae_media::still::ExrChannels;
 use std::path::PathBuf;
 
+fn storage(kind: ChannelKind) -> Sample {
+    match kind {
+        ChannelKind::Float => Sample::Float,
+        ChannelKind::Half => Sample::Half,
+        ChannelKind::Uint => Sample::Uint,
+    }
+}
+
 static RETAINED: super::Slots = super::Slots(std::sync::atomic::AtomicU64::new(0));
 const LIMIT: u64 = 256 << 20;
 
@@ -121,17 +129,7 @@ fn samples(
                 .info
                 .channels
                 .iter()
-                .map(|c| {
-                    Channel(
-                        c.name.clone(),
-                        match c.kind {
-                            ChannelKind::Float => Sample::Float,
-                            ChannelKind::Half => Sample::Half,
-                            ChannelKind::Uint => Sample::Uint,
-                        },
-                        original,
-                    )
-                })
+                .map(|c| Channel(c.name.clone(), storage(c.kind), original))
                 .collect(),
             original,
             planes: vec![None; exr.info.channels.len()],
@@ -186,10 +184,25 @@ fn samples(
             ids.clone()
         };
         wanted.retain(|&id| cached.planes[id].is_none());
-        let reader = cached
-            .reader
-            .take()
-            .or_else(|| ExrChannels::open(&cached.file).ok())?;
+        let reader = if let Some(reader) = cached.reader.take() {
+            reader
+        } else {
+            // A replacement may have the same timestamp and length. Never
+            // use old channel offsets or strides against a different header.
+            let reader = ExrChannels::open(&cached.file).ok()?;
+            if reader.info.size != original
+                || !wanted.iter().all(|&i| {
+                    reader.info.channels.get(i).is_some_and(|c| {
+                        let desc = &cached.info[i];
+                        c.name == desc.0 && storage(c.kind) == desc.1
+                    })
+                })
+            {
+                *last = None;
+                return None;
+            }
+            reader
+        };
         let planes = reader.planes(&wanted).ok()?;
         let bytes = planes.iter().map(|p| p.len() as u64).sum::<u64>();
         if bytes <= LIMIT && RETAINED.take(bytes, LIMIT) {

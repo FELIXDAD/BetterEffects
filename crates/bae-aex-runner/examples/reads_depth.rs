@@ -1,7 +1,36 @@
 //! A test effect that copies the depth pass into an 8-bit grey image.
 #![allow(clippy::unnecessary_cast)]
 use after_effects_sys as ae;
-use std::ffi::c_void;
+use std::ffi::{c_char, c_void};
+
+/// # Safety
+/// Called by an AE host.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn PluginDataEntryFunction2(
+    to: ae::PF_PluginDataPtr,
+    has_effect: ae::PF_PluginDataCB2,
+    _suites: *mut ae::SPBasicSuite,
+    _host: *const c_char,
+    _version: *const c_char,
+) -> ae::PF_Err {
+    let has_effect = has_effect.expect("a host has it");
+    // SAFETY: the host's callback, with texts that stay.
+    let err = unsafe {
+        has_effect(
+            to,
+            c"Reads Depth".as_ptr().cast(),
+            c"BAE Reads Depth".as_ptr().cast(),
+            c"BAE".as_ptr().cast(),
+            c"EffectMain".as_ptr().cast(),
+            i32::from_be_bytes(*b"eFKT") as ae::A_long,
+            13,
+            28,
+            0,
+            c"".as_ptr().cast(),
+        )
+    };
+    err as ae::PF_Err
+}
 
 /// # Safety
 /// The host supplies command inputs and a writable ARGB8 output for RENDER.

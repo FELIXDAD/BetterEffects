@@ -116,9 +116,9 @@ fn three_frames_from_an_exr_depth_channel_match_every_sample() {
             .chunks_exact(Depth::Eight.row_bytes(width))
             .enumerate()
         {
-            for (x, pixel) in row.chunks_exact(4).take(17).enumerate() {
+            for (x, pixel) in row.as_chunks::<4>().0.iter().take(17).enumerate() {
                 let v = (y * 17 + x) as u8;
-                assert_eq!(pixel, [255, v, v, v], "frame {time} at ({x},{y})");
+                assert_eq!(*pixel, [255, v, v, v], "frame {time} at ({x},{y})");
             }
         }
     }

@@ -1221,14 +1221,32 @@ pub struct SourceItem {
 /// An EXR source at the current composition time.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ExrFrame {
-    /// Resolved path including any proxy substitution.
+    /// Only the host needs the resolved file, range and sequence ordering.
+    #[serde(skip)]
     pub file: PathBuf,
     /// Zero-based frame after time remapping, trimming and loops. None for stills.
     pub frame: Option<i64>,
     /// Imported sequence range.
+    #[serde(skip)]
     pub range: Option<(i64, i64)>,
     /// Sequence sorted by file name.
+    #[serde(skip)]
     pub alphabetical: bool,
+}
+
+#[test]
+fn the_runner_only_knows_an_exr_is_a_sequence_and_its_frame() {
+    let source = ExrFrame {
+        file: PathBuf::from("private-proxy.exr"),
+        frame: Some(23),
+        range: Some((7, 49)),
+        alphabetical: true,
+    };
+    let encoded = serde_json::to_string(&source).unwrap();
+    assert_eq!(encoded, r#"{"frame":23}"#);
+    let read: ExrFrame = serde_json::from_str(&encoded).unwrap();
+    assert!(read.file.as_os_str().is_empty());
+    assert_eq!(read.frame, source.frame);
 }
 
 /// What footage is made of, and how it is read (AE's Footage suite).
