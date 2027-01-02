@@ -183,7 +183,7 @@ fn is_stage(id: u32, def: &EffectDef) -> bool {
 
 /// A parameter `effect` has a value of that `def` lacks, or has of a kind the
 /// value cannot be of: `def` is another version's of the plug-in.
-pub(super) fn misfit(effect: &PrimTree, mn: &str, def: &EffectDef) -> Option<u32> {
+pub(super) fn misfit(effect: &PrimTree, mn: &str, def: &EffectDef, kept: bool) -> Option<u32> {
     let number = |kind| {
         matches!(
             kind,
@@ -200,6 +200,10 @@ pub(super) fn misfit(effect: &PrimTree, mn: &str, def: &EffectDef) -> Option<u32
             return Some(id);
         };
         let fits = match kind_of_value(mn, a) {
+            // The plug-in host uses x and y of a three-component value
+            // for a two-dimensional point, just as the importer does.
+            // Do not infer this from a saved definition of an older version.
+            Some(POINT_3D) if kind == POINT && !kept => true,
             Some(value @ (COLOR | POINT | POINT_3D)) => value == kind,
             Some(value) if number(value) => number(kind),
             _ => !number(kind) && !matches!(kind, COLOR | POINT | POINT_3D),
@@ -365,7 +369,7 @@ pub(super) fn plan<'a>(
         // plug-in: AE 26.2.1 resets controls then ("effect controls
         // conversion"), and L3tt3rM4pp3r2 ends it.
         let def = def.ok_or(Problem::NoDefinition)?;
-        if let Some(id) = misfit(effect, mn, def) {
+        if let Some(id) = misfit(effect, mn, def, false) {
             return Err(Problem::Parameter(id));
         }
         let own = |id: u32| old_text::is_own(mn, id) || is_stage(id, def);
@@ -769,8 +773,12 @@ fn pard(kind: u8, p: Option<&EffectParamDef>, size: [f64; 2]) -> ([u8; 148], Opt
 /// numbers; an expression alone gets the default as its value.
 pub(super) fn as_kind(a: &AttrSpec, kind: u8, p: Option<&EffectParamDef>) -> AttrSpec {
     let mut a = a.clone();
-    let number = |v: &mut Value| {
-        if matches!(
+    let convert = |v: &mut Value| {
+        if kind == POINT
+            && let Value::Vec3([x, y, _]) = *v
+        {
+            *v = Value::Vec2([x, y]);
+        } else if matches!(
             kind,
             SLIDER | FIX_SLIDER | FLOAT_SLIDER | ANGLE | CHECKBOX | POPUP
         ) {
@@ -785,10 +793,10 @@ pub(super) fn as_kind(a: &AttrSpec, kind: u8, p: Option<&EffectParamDef>) -> Att
         a.value = p.and_then(|p| p.default.clone());
     }
     if let Some(v) = a.value.as_mut() {
-        number(v);
+        convert(v);
     }
     for k in a.keyframes.values_mut() {
-        number(&mut k.value);
+        convert(&mut k.value);
     }
     a
 }

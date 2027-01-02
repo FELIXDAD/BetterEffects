@@ -419,6 +419,9 @@ fn kept_out_of_ae(prim_type: &str, attr: &str) -> bool {
                     | "model:clips"
                     | "model:pictures"
             )
+            // The importer derives the starting smoothness from the native
+            // stabilizer settings and the solution in the effect's state.
+            | ("Effect", bae_model::effect::stabilizer::saved::ORIGINAL)
             // The plug-in providing an effect: AE finds it by the effect's
             // matchName. And which controls it shows, which AE asks it.
             | (
@@ -1401,6 +1404,9 @@ impl Exporter {
         if name.starts_with("mesh:") && matches!(layout, Layout::Mesh(_)) {
             return None;
         }
+        if crate::aep::editing(prim_type, name, spec) {
+            return Some((name.to_owned(), spec.clone()));
+        }
         self.unsupported(
             "no_ae_equivalent",
             path,
@@ -1686,6 +1692,7 @@ mod tests {
         assert!(kept_out_of_ae("Effect", "plugin:id"));
         assert!(kept_out_of_ae("Effect", "plugin:version"));
         assert!(kept_out_of_ae("Effect", "aex:controls"));
+        assert!(kept_out_of_ae("Effect", "stabilizer:originalSmoothness"));
         assert!(!kept_out_of_ae("Effect", "state"));
         assert!(!kept_out_of_ae("Effect", "param:0050"));
         assert!(!kept_out_of_ae("Layer", "plugin:id"));

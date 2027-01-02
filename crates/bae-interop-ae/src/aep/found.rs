@@ -155,7 +155,7 @@ fn alias(pin: &Chunk<'_>, was: &str, now: &str, project: &Path) -> Option<Vec<u8
     // How far up from the project's file the folder of both is, and down to the file.
     let ascends = match common {
         // (More than the root.)
-        2.. => (from.len() - common, to.len() - common),
+        2.. => (from.len() - common, to.len() - common + usize::from(folder)),
         _ => (usize::from(!folder), usize::from(!folder)),
     };
     let windows = now.as_bytes().get(1) == Some(&b':') || now.starts_with("//");
