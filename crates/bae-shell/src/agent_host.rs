@@ -7,8 +7,8 @@
 //! Preferences can turn it off (`agent.mcp_endpoint`, on by default).
 //!
 //! Every tool call becomes a job for the UI thread. It runs between frames on the
-//! open document as the user would (one undo step on the user's stack, labelled
-//! "<agent>: <command>"), so panels show the change on the next frame.
+//! open document. In the suite the agent writes to its own live sublayer and
+//! undo history, leaving Edit > Undo to the person at the keyboard.
 
 use std::collections::VecDeque;
 use std::io::{self, Write as _};
@@ -128,6 +128,10 @@ impl AgentService {
     /// Start or stop the endpoint (Preferences: Allow Agents to Connect). The
     /// endpoint file goes in `state_dir`; without one the endpoint still runs.
     pub fn apply(&self, enabled: bool, state_dir: Option<&Path>) {
+        self.apply_with_options(enabled, state_dir, app_options());
+    }
+
+    fn apply_with_options(&self, enabled: bool, state_dir: Option<&Path>, options: McpOptions) {
         let mut state = lock(&self.state);
         if enabled == state.enabled {
             return;
@@ -141,7 +145,7 @@ impl AgentService {
         let audit = self.audit.clone();
         let renderer = lock(&self.renderer).clone();
         let started = Endpoint::start(0, http::new_token(), move || {
-            let server = BaeMcpServer::with_host(mailbox.clone(), app_options())
+            let server = BaeMcpServer::with_host(mailbox.clone(), options.clone())
                 .with_audit_log(audit.clone());
             match &renderer {
                 Some(renderer) => server.with_renderer(renderer.clone()),
@@ -220,13 +224,17 @@ pub fn await_saves(ws: &mut bae_agent::WorkspaceMut<'_>, app: &bae_app::App) {
     }
 }
 
-/// Agents in the app act as the user: anything in the project, on the user's
-/// undo stack; the user saves.
+/// The suite composes each agent's edits immediately. Standalone applications
+/// keep their existing shared undo history. The user saves in both cases.
 pub(crate) fn app_options() -> McpOptions {
+    options_for(bae_platform::is_suite())
+}
+
+fn options_for(suite: bool) -> McpOptions {
     McpOptions {
         permission: Permission::AnyLayer,
         autosave: false,
-        as_user: true,
+        as_user: !suite,
         lang: match bae_ui::i18n::lang() {
             bae_ui::Lang::Zh => InstructionsLang::Zh,
             bae_ui::Lang::En => InstructionsLang::En,
@@ -345,6 +353,73 @@ mod tests {
     use bae_ui::Invocation;
     use bae_ui::history::HistoryLog;
     use serde_json::{Value as Json, json};
+
+    #[test]
+    fn suite_endpoint_keeps_live_edits_and_undo_separate() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Live.bae");
+        let service = AgentService::new(Arc::new(AuditLog::new()));
+        service.apply_with_options(true, Some(dir.path()), options_for(true));
+        let mut doc = Document::new(None);
+        let path = bae_model::PrimPath::new("/Overlay").unwrap();
+        let user = |doc: &mut Document, id: &str, params: Json| {
+            assert!(matches!(
+                doc.run(&Invocation::with_params(id, params)),
+                Outcome::Changed
+            ));
+        };
+        user(
+            &mut doc,
+            "prim.create",
+            json!({"path":path,"prim_type":"Comp"}),
+        );
+        let set = |key: &str, value: &str| json!({"path":path,"attr":key,"value":{"type":"string","value":value}});
+        user(&mut doc, "attr.set", set("name", "Base"));
+        doc.save_as(&file).unwrap();
+        user(&mut doc, "attr.set", set("comment", "Keep this undo step"));
+        let revision = doc.stage().revision();
+        call(
+            &service,
+            dir.path(),
+            &mut doc,
+            "attr_set",
+            set("name", "Live"),
+        );
+        let check = |doc: &Document, key: &str, want: Option<&str>| {
+            assert_eq!(
+                doc.stage()
+                    .prim(&path)
+                    .unwrap()
+                    .value(key)
+                    .and_then(|v| v.as_str()),
+                want
+            );
+        };
+        assert_ne!(doc.stage().revision(), revision);
+        check(&doc, "name", Some("Live"));
+        assert!(matches!(
+            doc.run(&Invocation::new(bae_ui::action::ids::UNDO)),
+            Outcome::Changed
+        ));
+        check(&doc, "name", Some("Live"));
+        check(&doc, "comment", None);
+        assert!(doc.is_dirty());
+        call(
+            &service,
+            dir.path(),
+            &mut doc,
+            "attr_set",
+            set("comment", "Agent"),
+        );
+        user(&mut doc, "attr.set", set("name", "User"));
+        check(&doc, "name", Some("User"));
+        doc.save().unwrap();
+        let mut reopened = Document::new(None);
+        reopened.open(&file).unwrap();
+        check(&reopened, "name", Some("User"));
+        check(&reopened, "comment", Some("Agent"));
+        service.shutdown();
+    }
 
     /// An agent's call over the endpoint (the `bae mcp --attach` relay) runs on
     /// the open document between "frames": one step on the user's undo stack,
