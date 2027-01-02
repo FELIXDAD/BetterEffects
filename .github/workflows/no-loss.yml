@@ -1,0 +1,51 @@
+name: Check project handoff win4
+on:
+  push:
+    branches: ['tmp/baez-no-loss-win4']
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 40
+      - run: rustup toolchain install || rustup show
+      - name: Desktop
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - name: Handoff
+        run: |
+          set -eo pipefail
+          export BAE_HOME="$RUNNER_TEMP/bae-test"
+          export PYTHONUTF8=1
+          python -m pip install -q pillow comtypes
+          mkdir -p checks
+          head_rev=$(git rev-parse HEAD)
+          base_rev=$(git rev-parse 6e5a6363e61)
+          git switch --detach "$base_rev"
+          cargo build --locked --release -p bae
+          before=$(wc -c < target/release/bae.exe)
+          git switch --detach "$head_rev"
+          cargo build --locked --release -p bae
+          after=$(wc -c < target/release/bae.exe)
+          echo "$before $after $((after-before))" | tee checks/windows-size.txt
+          python -u handoff_window.py target/release/bae.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: handoff
+          path: |
+            checks/*.txt
+            checks/*/*.png
+          retention-days: 3
