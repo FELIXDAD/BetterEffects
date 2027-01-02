@@ -205,7 +205,12 @@ impl crate::graph::CompFrames for EvaluatorFrames<'_> {
         {
             return Some(known.clone());
         }
-        let source = self.stage.prim(layer)?.value("source")?.as_prim_ref()?;
+        let item = self.stage.prim(layer)?;
+        let source = if item.is_a(&PrimType::COMP) {
+            layer
+        } else {
+            item.value("source")?.as_prim_ref()?
+        };
         let place = |item: &PrimView<'_>| self.evaluator.footage_file(item);
         let sound = crate::effect::CompSound::of(self.stage, source, &place);
         Some(std::sync::Arc::new(sound))
