@@ -101,7 +101,7 @@ fn transparent_preview_uses_straight_alpha() {
         samples: 1,
         done: true,
         device: "CPU".into(),
-        half:Vec::new(),
+        half: Vec::new(),
         pixels: vec![[0., 0., 0., 0.], [0.125, 0., 0., 0.5]],
     };
     assert_eq!(frame.display(), [0, 0, 0, 0, 137, 0, 0, 128]);
