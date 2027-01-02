@@ -1,0 +1,27 @@
+name: Check project handoff linux5
+on:
+  push:
+    branches: ['tmp/baez-no-loss-linux5']
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - name: Handoff
+        run: |
+          set -eo pipefail
+          export BAE_HOME="$RUNNER_TEMP/bae-test"
+          cargo test --locked -p bae-package --test pack opaque_link_targets
+          cargo clippy --locked -p bae-package --all-targets --message-format short -- -D warnings
