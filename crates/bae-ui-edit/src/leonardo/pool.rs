@@ -233,13 +233,10 @@ impl Panel for Pool {
                             skin::EDGE
                         };
                         p.rect_stroke(pic, 2., Stroke::new(1.5, border), StrokeKind::Inside);
-                        skin::glyph(
-                            ui,
-                            caption.left_center() + vec2(9., 0.),
-                            key,
-                            skin::MUTED,
-                            0.72,
-                        );
+                        let center=caption.left_center()+vec2(9.,0.);
+                        if !bae_ui::file_icon::paint(p,stage,path,Rect::from_center_size(center,vec2(16.,16.))) {
+                            skin::glyph(ui,center,key,skin::MUTED,0.72);
+                        }
                         p.with_clip_rect(caption).text(
                             caption.left_center() + vec2(21., 0.),
                             Align2::LEFT_CENTER,

@@ -2104,6 +2104,14 @@ fn paint_layer_type(
     c: egui::Pos2,
     missing: bool,
 ) {
+    if bae_ui::file_icon::paint(
+        painter,
+        stage,
+        layer,
+        Rect::from_center_size(c, egui::vec2(16., 16.)),
+    ) {
+        return;
+    }
     let kind = query::layer_kind(stage, layer).unwrap_or_default();
     let square = Rect::from_center_size(c, egui::vec2(12.0, 12.0));
     let source_color = || {
