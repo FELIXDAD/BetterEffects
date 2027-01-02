@@ -66,6 +66,15 @@ fn optional_windows_keep_working_without_a_desktop_host() {
     assert!(output.status.success(), "{frames}\n{log}");
     for name in [
         "AEGP_ShowHideAllFloaters",
+        "PF_ParseClipboard",
+        "PF_TouchActiveItem",
+    ] {
+        let reply = format!("answer {name} 515");
+        assert_eq!(log.matches(&reply).count(), 2, "{name}\n{log}");
+        let warning = format!("error 515: {name}");
+        assert_eq!(log.matches(&warning).count(), 1, "{name}\n{log}");
+    }
+    for name in [
         "PF_SaveBackgroundState",
         "PF_ForceForeground",
         "PF_RestoreBackgroundState",
@@ -82,11 +91,7 @@ fn optional_windows_keep_working_without_a_desktop_host() {
                 "{log}"
             );
         } else if !name.contains("ProgressDialog") {
-            let warning = if name == "AEGP_ShowHideAllFloaters" {
-                format!("BAE has no {name} of plug-ins yet")
-            } else {
-                format!("{name}: no visible host")
-            };
+            let warning = format!("{name}: no visible host");
             assert_eq!(log.matches(&warning).count(), 1, "{name}\n{log}");
         }
     }
@@ -153,7 +158,38 @@ fn draw_list(
     layers: &CompList,
     context: &FrameContext,
 ) -> Result<Vec<u8>, RunnerError> {
-    let (width, height) = (16, 4);
+    draw_size(runner, input, values, layers, context, [16, 4])
+}
+
+#[test]
+fn touching_the_active_item_in_sequence_setup_reaches_the_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = window_plugin(dir.path());
+    let mut runner = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();
+    runner.load(&plugin, 0).unwrap();
+    let input = [255, 0, 0, 255].repeat(48 * 32);
+    let frame = draw_size(
+        &mut runner,
+        &input,
+        &[],
+        &CompList::new(vec![], 0.),
+        &FrameContext::default(),
+        [48, 32],
+    )
+    .unwrap();
+    assert_eq!(frame, input);
+    assert!(bae_aex_host::windows::take_refresh());
+    assert!(!bae_aex_host::windows::take_refresh());
+}
+
+fn draw_size(
+    runner: &mut Runner,
+    input: &[u8],
+    values: &[ParamValue],
+    layers: &CompList,
+    context: &FrameContext,
+    [width, height]: [u32; 2],
+) -> Result<Vec<u8>, RunnerError> {
     let frame = Frame {
         width,
         height,
@@ -173,7 +209,7 @@ fn draw_list(
             adjustment: false,
             three_d: false,
             solid: true,
-            bounds: [0.0, 0.0, 16.0, 4.0],
+            bounds: [0.0, 0.0, f64::from(width), f64::from(height)],
             comp_background: [0.0; 3],
             to_world: None,
             kind: LayerKind::Av,

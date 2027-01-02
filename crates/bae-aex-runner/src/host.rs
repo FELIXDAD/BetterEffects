@@ -856,9 +856,19 @@ fn render_refresh(cmd: u32) -> bool {
     .contains(&cmd)
 }
 
-/// PF_TouchActiveItem: the runner has no panel to redraw.
+/// Use the edit reply or the live sequence's acknowledged refresh.
 unsafe extern "C" fn touch_active_item() -> ae::PF_Err {
-    ae::PF_Err_NONE as ae::PF_Err
+    // SAFETY: the command thread owns the current call.
+    if let Some(call) = unsafe { running() } {
+        if call.dialog.is_some() {
+            REFRESH.store(true, Ordering::Relaxed);
+            return 0;
+        }
+        if call.setup_layer.is_some() && call.frame.is_some() && crate::general::request_refresh() {
+            return 0;
+        }
+    }
+    crate::gaps::unavailable("PF_TouchActiveItem")
 }
 
 unsafe extern "C" fn force_rerender(
@@ -4621,47 +4631,110 @@ unsafe extern "C" fn composite_rect(
     }
 }
 
-/// PF_GetLayerChannelCount: BAE's layers have no auxiliary channels (depth,
-/// normals, object ids).
-unsafe extern "C" fn layer_channel_count(
-    _: ae::PF_ProgPtr,
-    _: ae::PF_ParamIndex,
-    count: *mut ae::A_long,
-) -> ae::PF_Err {
-    // SAFETY: `count` is the plug-in's out value.
-    match unsafe { count.as_mut() } {
-        Some(out) => {
-            *out = 0;
-            ae::PF_Err_NONE as ae::PF_Err
-        }
-        None => crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err),
+/// AE 26.2.1 returns 0 channels on a solid, but 9985 for its first
+/// indexed lookup. Do not equate an unreadable provider with a solid.
+const NO_PROVIDER: i32 = ae::AEIO_Err_UNSUPPORTED_CALLBACK as i32;
+const CHANNEL_PARAM: i32 = ae::PF_Err_BAD_CALLBACK_PARAM as i32;
+
+fn plain_layer(r: ae::PF_ProgPtr, param: i32) -> Result<(), i32> {
+    let index = usize::try_from(param).map_err(|_| CHANNEL_PARAM)?;
+    // SAFETY: the plug-in borrows the command's effect reference.
+    let frame = unsafe { resolve(r).as_mut() }
+        .and_then(|call| call.frame.as_mut())
+        .ok_or(NO_PROVIDER)?;
+    let own = frame.own_layer(index);
+    let id = if own {
+        frame.when.layer.id
+    } else {
+        frame.layer_id(index).ok_or(CHANNEL_PARAM)?
+    };
+    let slot = frame.slot(id);
+    let layer = if own {
+        Some(&frame.when.layer)
+    } else {
+        slot.map(|s| &s.when.layer)
+    };
+    if layer.is_some_and(|l| l.solid || l.kind != LayerKind::Av) {
+        return Ok(());
+    }
+    let Some(facts) = slot.and_then(|s| s.facts.as_ref()) else {
+        frame.want_layers(LayerDetail::Facts);
+        return Err(NO_PROVIDER);
+    };
+    let Some(footage) = facts.source.as_ref().and_then(|s| s.footage.as_ref()) else {
+        return Ok(());
+    };
+    if auxiliary_format(&footage.file) {
+        Err(NO_PROVIDER)
+    } else {
+        Ok(())
     }
 }
 
-/// PF_GetLayerChannelIndexedRefAndDesc / TypedRefAndDesc: no channel found.
-unsafe extern "C" fn layer_channel_none<T>(
-    _: ae::PF_ProgPtr,
-    _: ae::PF_ParamIndex,
-    _: T,
-    found: *mut ae::PF_Boolean,
-    _: *mut ae::PF_ChannelRef,
-    _: *mut ae::PF_ChannelDesc,
+fn auxiliary_format(path: &str) -> bool {
+    path.rsplit_once('.').is_some_and(|(_, ext)| {
+        ["exr", "rla", "rpf"]
+            .iter()
+            .any(|e| ext.eq_ignore_ascii_case(e))
+    })
+}
+
+unsafe extern "C" fn layer_channel_count(
+    r: ae::PF_ProgPtr,
+    param: ae::PF_ParamIndex,
+    count: *mut ae::A_long,
 ) -> ae::PF_Err {
-    // SAFETY: `found` is the plug-in's out value.
-    match unsafe { found.as_mut() } {
-        Some(out) => {
-            *out = 0;
-            ae::PF_Err_NONE as ae::PF_Err
+    // SAFETY: the count is the plug-in's writable result.
+    let Some(out) = (unsafe { count.as_mut() }) else {
+        return crate::gaps::refused(CHANNEL_PARAM);
+    };
+    *out = 0;
+    match plain_layer(r, param) {
+        Ok(()) => 0,
+        Err(code) => crate::gaps::refused_for(code, "PF_GetLayerChannelCount"),
+    }
+}
+
+unsafe extern "C" fn layer_channel_none<const TYPED: bool>(
+    r: ae::PF_ProgPtr,
+    param: ae::PF_ParamIndex,
+    _: i32,
+    found: *mut ae::PF_Boolean,
+    reference: *mut ae::PF_ChannelRef,
+    desc: *mut ae::PF_ChannelDesc,
+) -> ae::PF_Err {
+    // SAFETY: the required result slot is writable.
+    let Some(out) = (unsafe { found.as_mut() }) else {
+        return crate::gaps::refused(CHANNEL_PARAM);
+    };
+    *out = 0;
+    // SAFETY: supplied result buffers are writable. No channel data is
+    // available on a miss, including the successful typed lookup in AE.
+    unsafe {
+        if !reference.is_null() {
+            reference.write_bytes(0, 1);
         }
-        None => crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err),
+        if !desc.is_null() {
+            desc.write_bytes(0, 1);
+        }
+    }
+    let code = match plain_layer(r, param) {
+        Ok(()) if TYPED => return 0,
+        Ok(()) => NO_PROVIDER,
+        Err(code) => code,
+    };
+    if TYPED {
+        crate::gaps::refused_for(code, "PF_GetLayerChannelTypedRefAndDesc")
+    } else {
+        crate::gaps::refused_for(code, "PF_GetLayerChannelIndexedRefAndDesc")
     }
 }
 
 static CHANNEL_SUITE: std::sync::LazyLock<ae::PF_ChannelSuite1> =
     std::sync::LazyLock::new(|| ae::PF_ChannelSuite1 {
         PF_GetLayerChannelCount: Some(layer_channel_count),
-        PF_GetLayerChannelIndexedRefAndDesc: Some(layer_channel_none::<ae::PF_ChannelIndex>),
-        PF_GetLayerChannelTypedRefAndDesc: Some(layer_channel_none::<ae::PF_ChannelType>),
+        PF_GetLayerChannelIndexedRefAndDesc: Some(layer_channel_none::<false>),
+        PF_GetLayerChannelTypedRefAndDesc: Some(layer_channel_none::<true>),
         PF_CheckoutLayerChannel: missing!(ChannelSuite.PF_CheckoutLayerChannel),
         PF_CheckinLayerChannel: missing!(ChannelSuite.PF_CheckinLayerChannel),
     });
@@ -8478,6 +8551,117 @@ pub(crate) mod tests {
         assert_eq!(number(f32::INFINITY), f64::from(f32::MAX));
         assert_eq!(number(f32::NEG_INFINITY), f64::from(f32::MIN));
         assert_eq!(number(f32::NAN), 0.0);
+    }
+
+    #[test]
+    fn a_channel_provider_is_not_an_empty_image() {
+        for file in ["image.ExR", "file.rpf", "texture.RLA"] {
+            assert!(auxiliary_format(file));
+        }
+        for file in ["", "placeholder", "film.exr/frame.png", "still.jpg"] {
+            assert!(!auxiliary_format(file));
+        }
+    }
+
+    #[test]
+    fn channel_queries_distinguish_a_solid_from_missing_source_information() {
+        let suite = &*CHANNEL_SUITE;
+        let mut frame = still_frame();
+        frame.layer.solid = true;
+        let mut call = Call {
+            frame: Some(FrameCall::bare(frame, Vec::new(), &[])),
+            ..Call::default()
+        };
+        let effect = (&raw mut call).cast();
+        let mut count = -1;
+        let mut found = 1;
+        let null = std::ptr::null_mut();
+        let by_index = suite.PF_GetLayerChannelIndexedRefAndDesc.unwrap();
+        let by_type = suite.PF_GetLayerChannelTypedRefAndDesc.unwrap();
+        let number = suite.PF_GetLayerChannelCount.unwrap();
+        // SAFETY: the live effect reference and all outputs are locals.
+        unsafe {
+            // AE 26.2.1, solid layer, unknown channel type.
+            assert_eq!(number(effect, 0, &mut count), 0);
+            assert_eq!(count, 0);
+            assert_eq!(
+                by_index(effect, 0, 0, &mut found, null, std::ptr::null_mut()),
+                9985
+            );
+            assert_eq!(found, 0);
+            found = 1;
+            assert_eq!(
+                by_type(
+                    effect,
+                    0,
+                    i32::from_be_bytes(*b"BAE?"),
+                    &mut found,
+                    null,
+                    std::ptr::null_mut()
+                ),
+                0
+            );
+            assert_eq!(found, 0);
+            assert_eq!(number(effect, 0, std::ptr::null_mut()), 516);
+
+            call.frame.as_mut().unwrap().when.layer.solid = false;
+            let effect = (&raw mut call).cast();
+            count = -1;
+            assert_eq!(number(effect, 0, &mut count), 9985);
+            assert_eq!(count, 0);
+            found = 1;
+            assert_eq!(
+                by_type(
+                    effect,
+                    0,
+                    i32::from_be_bytes(*b"DPTH"),
+                    &mut found,
+                    null,
+                    std::ptr::null_mut()
+                ),
+                9985
+            );
+            assert_eq!(found, 0);
+            assert_eq!(call.frame.unwrap().layers_wanted, Some(LayerDetail::Facts));
+        }
+    }
+
+    #[test]
+    fn a_missing_depth_channel_resets_the_description_in_a_solid_frame() {
+        let mut frame = still_frame();
+        frame.layer.solid = true;
+        let mut call = Call {
+            frame: Some(FrameCall::bare(frame, Vec::new(), &[])),
+            ..Call::default()
+        };
+        let get = CHANNEL_SUITE.PF_GetLayerChannelTypedRefAndDesc.unwrap();
+        // SAFETY: zero is valid for the reference and the description.
+        // Each output lives until the lookup returns.
+        unsafe {
+            let mut reference = std::mem::zeroed();
+            let mut desc: ae::PF_ChannelDesc = std::mem::zeroed();
+            desc.channel_type = -1;
+            desc.data_type = -1;
+            desc.dimension = -1;
+            let mut found = 73;
+            assert_eq!(
+                get(
+                    (&raw mut call).cast(),
+                    0,
+                    i32::from_be_bytes(*b"DPTH"),
+                    &mut found,
+                    &mut reference,
+                    &mut desc
+                ),
+                0
+            );
+            assert_eq!(found, 0);
+            assert_eq!(reference.opaque, [0; 8]);
+            assert_eq!(
+                (desc.channel_type, desc.data_type, desc.dimension),
+                (0, 0, 0)
+            );
+        }
     }
 
     #[test]

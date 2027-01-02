@@ -1,11 +1,9 @@
 //! What a plug-in sets up for later when it starts: its hooks (the Register suite), and what it
-//! asks about itself then. AE takes all of it from general plug-ins and effects alike. BAE
-//! does too, so that they start; of the hooks it runs the idle ones ([`super::script`]), those
-//! for menus ([`super::menus`]) and, when the runner ends, those for the end.
+//! asks about itself then. Only acknowledge a hook if it can be called back.
+//! Unavailable registrations keep their slots so a plug-in can handle the refusal.
 
 use std::ffi::{c_char, c_void};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
 
 use after_effects_sys as ae;
@@ -13,7 +11,7 @@ use after_effects_sys as ae;
 use super::menus::{command_hook, menu_hook};
 use super::script::{register_idle_hook, utf16_handle};
 use super::{STUB_SLOTS, Stub, bad, fresh, ok, stubs_of, table};
-use crate::gaps::not_yet;
+use crate::gaps::{not_yet, unavailable};
 use crate::general;
 
 /// The hooks for AE's end: whose, the hook, what it is handed.
@@ -52,16 +50,25 @@ unsafe extern "C" fn death_hook(
 }
 
 /// What AE asks for its About box and its versions: BAE has neither.
-unsafe extern "C" fn about_hook(
+unsafe extern "C" fn about_hook<const SLOT: usize>(
     _: ae::AEGP_PluginID,
     hook: *const c_void,
     _: *const c_void,
 ) -> ae::A_Err {
-    if hook.is_null() { bad() } else { ok() }
+    if hook.is_null() {
+        return bad();
+    }
+    // Register 6 in AE 26.2.1 refuses all three valid hooks with error 20.
+    use crate::gaps::refused_for;
+    match SLOT {
+        3 => refused_for(20, "AEGP_RegisterVersionHook"),
+        4 => refused_for(20, "AEGP_RegisterAboutStringHook"),
+        _ => refused_for(20, "AEGP_RegisterAboutHook"),
+    }
 }
 
 /// A 3D renderer.
-unsafe extern "C" fn artisan(
+unsafe extern "C" fn artisan<const INTERACTIVE: bool>(
     _: ae::A_Version,
     _: ae::A_Version,
     _: ae::AEGP_PluginID,
@@ -73,8 +80,11 @@ unsafe extern "C" fn artisan(
     if entries.is_null() {
         return bad();
     }
-    not_yet("3D renderers");
-    ok()
+    if INTERACTIVE {
+        unavailable("AEGP_RegisterInteractiveArtisan")
+    } else {
+        unavailable("AEGP_RegisterArtisan")
+    }
 }
 
 /// Only version 6 is known to take this module and callback layout.
@@ -108,15 +118,14 @@ unsafe extern "C" fn tracker(
     if entries.is_null() {
         return bad();
     }
-    not_yet("trackers");
-    ok()
+    unavailable("AEGP_RegisterTracker")
 }
 
 unsafe extern "C" fn preset_text(english: *const c_char, own: *const c_char) -> ae::A_Err {
     if english.is_null() || own.is_null() {
         bad()
     } else {
-        ok()
+        unavailable("AEGP_RegisterPresetLocalizationString")
     }
 }
 
@@ -176,14 +185,14 @@ static REGISTER_SUITE5: LazyLock<[Stub; STUB_SLOTS]> = LazyLock::new(|| {
             (0, slot!(command_hook, Command)),
             (1, slot!(menu_hook, Menu)),
             (2, slot!(death_hook, Death)),
-            (3, slot!(about_hook, About)),
-            (4, slot!(about_hook, About)),
-            (5, slot!(about_hook, About)),
-            (6, slot!(artisan, Artisan)),
+            (3, slot!(about_hook::<3>, About)),
+            (4, slot!(about_hook::<4>, About)),
+            (5, slot!(about_hook::<5>, About)),
+            (6, slot!(artisan::<false>, Artisan)),
             (7, slot!(file_kind, FileKind)),
             (8, slot!(register_idle_hook, Idle)),
             (9, slot!(tracker, Tracker)),
-            (10, slot!(artisan, Artisan)),
+            (10, slot!(artisan::<true>, Artisan)),
             (11, slot!(preset_text, Text)),
         ],
     )
@@ -210,27 +219,17 @@ pub(super) fn suite(version: i32) -> &'static [Stub; STUB_SLOTS] {
     }
 }
 
-/// AEGP_RegisterImportFlavor: a kind of file it imports by itself, by a number from 1.
+/// The AEIO reader does not consume FIM callbacks. Leave no valid-looking
+/// flavor for plug-ins which keep using their output after an error.
 unsafe extern "C" fn import_flavor(
     name: *const c_char,
     out: *mut ae::AE_FIM_ImportFlavorRef,
 ) -> ae::A_Err {
     // SAFETY: the plug-in's out value.
     match (name.is_null(), unsafe { fresh(out) }) {
-        (false, Some(out)) => {
-            not_yet("AEGP_RegisterImportFlavor");
-            *out = FLAVORS.fetch_add(1, Ordering::Relaxed) + 1;
-            ok()
-        }
+        (false, Some(_)) => unavailable("AEGP_RegisterImportFlavor"),
         _ => bad(),
     }
-}
-
-/// How many kinds of files plug-ins said they import.
-static FLAVORS: AtomicI32 = AtomicI32::new(0);
-
-fn is_flavor(flavor: ae::AE_FIM_ImportFlavorRef) -> bool {
-    (1..=FLAVORS.load(Ordering::Relaxed)).contains(&flavor)
 }
 
 unsafe extern "C" fn flavor_types(
@@ -240,7 +239,10 @@ unsafe extern "C" fn flavor_types(
     _: ae::A_long,
     _: *const ae::AEIO_FileKind,
 ) -> ae::A_Err {
-    if is_flavor(flavor) { ok() } else { bad() }
+    if flavor <= 0 {
+        return bad();
+    }
+    unavailable("AEGP_RegisterImportFlavorFileTypes")
 }
 
 unsafe extern "C" fn flavor_callbacks(
@@ -248,15 +250,13 @@ unsafe extern "C" fn flavor_callbacks(
     _: ae::AE_FIM_ImportFlags,
     callbacks: *const ae::AE_FIM_ImportCallbacks,
 ) -> ae::A_Err {
-    if is_flavor(flavor) && !callbacks.is_null() {
-        ok()
-    } else {
-        bad()
+    if flavor <= 0 || callbacks.is_null() {
+        return bad();
     }
+    unavailable("AEGP_RegisterImportFlavorImportCallbacks")
 }
 
-/// The File Import Manager suite: BAE imports nothing through a plug-in, but those that say
-/// they could do more than that (Cineware's exporter and OpenEXR have menu commands).
+/// Keep FIM distinct from AEIO module registration, including the return codes.
 pub(super) fn import_suite(version: i32) -> Option<*const c_void> {
     static TABLES: Mutex<Vec<(i32, &'static [Stub; STUB_SLOTS])>> = Mutex::new(Vec::new());
     type Flavor = unsafe extern "C" fn(*const c_char, *mut ae::AE_FIM_ImportFlavorRef) -> ae::A_Err;
@@ -359,6 +359,80 @@ pub(super) unsafe extern "C" fn no_windows(out: *mut ae::A_Boolean) -> ae::A_Err
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unavailable_registrations_do_not_claim_a_hook_or_hand_back_a_flavor() {
+        let name = c"Test".as_ptr();
+        let none = std::ptr::null_mut();
+        let unsupported = ae::PF_Err_INVALID_CALLBACK as i32;
+        // SAFETY: all records contain only integers, null pointers and absent
+        // callbacks. A refused registration must not invoke or retain them.
+        unsafe {
+            let v: ae::A_Version = std::mem::zeroed();
+            let mut draw: ae::PR_ArtisanEntryPoints = std::mem::zeroed();
+            let record = (&raw mut draw).cast();
+            let calls = std::mem::zeroed();
+            let mut flavor = 91;
+            let made = import_flavor(name, &mut flavor);
+            let kinds = flavor_types(1, 0, std::ptr::null(), 0, std::ptr::null());
+            let set = flavor_callbacks(1, 1, &calls);
+            let handlers = &*suite(6).as_ptr().cast::<ae::AEGP_RegisterSuite5>();
+            let create =
+                handlers.AEGP_RegisterArtisan.unwrap()(v, v, 1, none, name, name, &mut draw);
+            let interactive = handlers.AEGP_RegisterInteractiveArtisan.unwrap()(
+                v, v, 1, none, name, name, &mut draw,
+            );
+            let track = tracker(v, v, 1, none, name, name, record);
+            let preset = preset_text(name, name);
+            assert_eq!(
+                [made, kinds, set, create, interactive, track, preset],
+                [unsupported; 7]
+            );
+            assert_eq!(flavor, 0);
+            assert_eq!(import_flavor(std::ptr::null(), &mut flavor), 3);
+            assert_eq!(flavor_callbacks(0, 1, &calls), 3);
+            assert_eq!(preset_text(name, std::ptr::null()), 3);
+        }
+    }
+
+    #[test]
+    fn register_six_reports_the_measured_error_for_valid_deprecated_hooks() {
+        unsafe extern "C" fn about(_: ae::AEGP_GlobalRefcon, _: ae::AEGP_AboutRefcon) -> i32 {
+            0
+        }
+        unsafe extern "C" fn version(
+            _: ae::AEGP_GlobalRefcon,
+            _: ae::AEGP_VersionRefcon,
+            _: *mut u32,
+        ) -> i32 {
+            0
+        }
+        unsafe extern "C" fn text(
+            _: ae::AEGP_GlobalRefcon,
+            _: ae::AEGP_AboutStringRefcon,
+            _: *mut c_char,
+        ) -> i32 {
+            0
+        }
+        // SAFETY: Register 6, live callbacks with the three published signatures.
+        unsafe {
+            let r = &*suite(6).as_ptr().cast::<ae::AEGP_RegisterSuite5>();
+            let null = std::ptr::null_mut();
+            assert_eq!(r.AEGP_RegisterAboutHook.unwrap()(52, None, null), 3);
+            assert_eq!(
+                r.AEGP_RegisterVersionHook.unwrap()(52, None, std::ptr::null_mut()),
+                3
+            );
+            assert_eq!(
+                r.AEGP_RegisterAboutStringHook.unwrap()(52, None, std::ptr::null_mut()),
+                3
+            );
+            let a = r.AEGP_RegisterAboutHook.unwrap()(52, Some(about), std::ptr::null_mut());
+            let v = r.AEGP_RegisterVersionHook.unwrap()(52, Some(version), std::ptr::null_mut());
+            let t = r.AEGP_RegisterAboutStringHook.unwrap()(52, Some(text), std::ptr::null_mut());
+            assert_eq!([a, v, t], [20; 3]);
+        }
+    }
 
     #[test]
     fn only_the_register_io_slot_changes_after_v6() {

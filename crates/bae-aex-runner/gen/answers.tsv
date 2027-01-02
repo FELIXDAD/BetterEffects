@@ -2,17 +2,17 @@
 # pretends: says that it is done, and is not. nothing: the same, and nothing is lost by it. part: some of it. other: not what AE says. none: not there.
 AEGP Register Suite	AEGP_RegisterCommandHook	part	通用插件和已选命令的效果插件均通过各自进程执行回调，未启动的效果菜单用登记时状态
 AEGP Register Suite	AEGP_RegisterUpdateMenuHook	part	通用插件和已选命令的效果插件均通过各自进程执行回调，未启动的效果菜单用登记时状态
-AEGP Register Suite	AEGP_RegisterArtisan	pretends	收下，三维渲染器不出现在合成设置里（日志写一句）
-AEGP Register Suite	AEGP_RegisterInteractiveArtisan	pretends	收下，三维渲染器不出现在合成设置里（日志写一句）
+AEGP Register Suite	AEGP_RegisterArtisan	none	未接入这种登记，返回 515 并记录函数名
+AEGP Register Suite	AEGP_RegisterInteractiveArtisan	none	未接入这种登记，返回 515 并记录函数名
 AEGP Register Suite	AEGP_RegisterIO	part	第 6 版保存通用插件登记的格式和回调，同签名按次序区分，独立进程可核验文件。仅报扩展名的考官在 AE 中未被调用，BAE 仍收。第 7、8 版和无效计数只返回成功并记日志，不发布格式。
-AEGP File Import Manager Suite	AEGP_RegisterImportFlavor	pretends	收下，这种文件导入不了（日志写一句）
-AEGP File Import Manager Suite	AEGP_RegisterImportFlavorFileTypes	pretends	收下，这种文件导入不了
-AEGP File Import Manager Suite	AEGP_RegisterImportFlavorImportCallbacks	pretends	收下，这种文件导入不了，回调永远不会被叫
-AEGP Register Suite	AEGP_RegisterTracker	pretends	收下，跟踪器不出现（日志写一句）
-AEGP Register Suite	AEGP_RegisterVersionHook	pretends	检查回调是否有效，但未在显示版本和关于信息时调用
-AEGP Register Suite	AEGP_RegisterAboutStringHook	pretends	检查回调是否有效，但未在显示版本和关于信息时调用
-AEGP Register Suite	AEGP_RegisterAboutHook	pretends	检查回调是否有效，但未在显示版本和关于信息时调用
-AEGP Register Suite	AEGP_RegisterPresetLocalizationString	pretends	检查原名和译名指针，未用于预设显示
+AEGP File Import Manager Suite	AEGP_RegisterImportFlavor	none	尚不支持这种导入登记，清零输出编号，返回 515 并记录函数名
+AEGP File Import Manager Suite	AEGP_RegisterImportFlavorFileTypes	none	未接入这种登记，返回 515 并记录函数名
+AEGP File Import Manager Suite	AEGP_RegisterImportFlavorImportCallbacks	none	未接入这种登记，返回 515 并记录函数名
+AEGP Register Suite	AEGP_RegisterTracker	none	未接入这种登记，返回 515 并记录函数名
+AEGP Register Suite	AEGP_RegisterVersionHook	none	AE 26.2.1 第 6 版返回 20，未调用钩子。BAE 同样返回 20 并记录函数名
+AEGP Register Suite	AEGP_RegisterAboutStringHook	none	AE 26.2.1 第 6 版返回 20，未调用钩子。BAE 同样返回 20 并记录函数名
+AEGP Register Suite	AEGP_RegisterAboutHook	none	AE 26.2.1 第 6 版返回 20，未调用钩子。BAE 同样返回 20 并记录函数名
+AEGP Register Suite	AEGP_RegisterPresetLocalizationString	none	未接入这种登记，返回 515 并记录函数名
 AEGP Register Suite	AEGP_RegisterIdleHook	part	效果自己登记的、常驻的通用插件登记的都会跑；只为借接口而启动的通用插件不跑
 AEGP Command Suite	AEGP_InsertMenuCommand	part	效果和通用插件均按指定菜单和位置插入，效果首次选择命令再启动常驻进程
 AEGP Workspace Panel Suite	AEGP_RegisterCreatePanelHook	part	通用插件的面板是浮在 BAE 上面的窗口，不能停靠；效果自己登记的不显示（日志说一次）
@@ -22,7 +22,7 @@ AEGP Utility Suite	AEGP_PaintPalSetForeColor	part	非渲染命令把颜色传给
 AEGP Utility Suite	AEGP_PaintPalSetBackColor	part	非渲染命令把颜色传给绘画与字符面板。文字走现有样式命令，插件内立即读回。多进程读回待核
 AEGP Utility Suite	AEGP_CharPalSetFillColor	part	非渲染命令把颜色传给绘画与字符面板。文字走现有样式命令，插件内立即读回。多进程读回待核
 AEGP Utility Suite	AEGP_CharPalSetStrokeColor	part	非渲染命令把颜色传给绘画与字符面板。文字走现有样式命令，插件内立即读回。多进程读回待核
-AEGP Utility Suite	AEGP_ShowHideAllFloaters	pretends	面板不隐藏（日志说一次 BAE 还没有）
+AEGP Utility Suite	AEGP_ShowHideAllFloaters	none	没有统一切换浮动调色板的入口，返回 515 并记录函数名，不改变工作区面板
 AEGP Utility Suite	AEGP_UpdateFontList	nothing	BAE 自己会看到新装的字体
 AEGP Memory Suite	AEGP_SetMemReportingOn	part	开关助手进程退出时的泄漏报告，在结束钩子之后才统计。AE 的报错时机待测
 AEGP Memory Suite	AEGP_GetMemStats	part	按插件编号统计本套件未归还的句柄数量和总字节数，包含调整后的大小。按公开说明实现，待 AE 对照
@@ -37,19 +37,19 @@ PF AE Adv App Suite	PF_SaveBackgroundState	part	按线程配对保存嵌套窗�
 PF AE Adv App Suite	PF_ForceForeground	part	请求系统激活 BAE。系统拒绝或没有可见宿主时保留兼容答复并记名
 PF AE Adv App Suite	PF_RestoreBackgroundState	part	只在本次请求激活的宿主仍在前台时交还焦点，用户已切换或窗口已关闭时不动
 PF AE Adv App Suite	PF_SaveProject	part	交互与空闲命令通过现有工程保存服务写当前工程，渲染期拒绝。未命名工程的行为待实测
-PF AE Adv Item Suite	PF_TouchActiveItem	pretends	返回成功，未单独通知活动项目
+PF AE Adv Item Suite	PF_TouchActiveItem	part	编辑时请求刷新面板。序列设置时有活动图层且宿主确认刷新才答成功，缺少上下文时返回 515
 PF AE Adv Item Suite	PF_EffectIsActiveOrEnabled	part	按存活的自绘上下文返回开关，空上下文取当前对话框，陌生句柄仍答启用。非交互时待核
 PF AE App Suite	PF_CreateNewAppProgressDialog	part	在状态栏显示最近创建的进度及取消按钮。单独运行辅助进程时仍能创建和释放句柄
 PF AE App Suite	PF_AppProgressDialogUpdate	part	状态栏显示百分比或不定长进度，用户取消后在更新时通知插件。无界面时不取消
 AE Plugin Helper Suite	PF_GetCurrentTool	part	自绘按事件取当前工具，其他命令查询工具条。AE 已测七组映射，统一摄像机无对应工具
 AE Plugin Helper Suite2	PF_GetCurrentExtendedTool	part	自绘按事件取当前工具，其他命令查询工具条。AE 已测七组映射，统一摄像机无对应工具
 AE Plugin Helper Suite2	PF_SetCurrentExtendedTool	part	同次回读并通知工具条。NONE 保持答 0 至下一次选择，界面仍保留最近一次工具
-AE Plugin Helper Suite2	PF_ParseClipboard	pretends	返回成功，没有立即解析剪贴板。待核对 AE 触发时机
+AE Plugin Helper Suite2	PF_ParseClipboard	none	助手没有立即解析系统剪贴板的入口，返回 515 并记录函数名
 PF Batch Sampling Suite	get_batch_func	none	批采样函数的公开调用约定未知，清空输出并拒绝。已有考官只确认 AE 能给套件
 PF Batch Sampling Suite	get_batch_func16	none	批采样函数的公开调用约定未知，清空输出并拒绝。已有考官只确认 AE 能给套件
-PF AE Channel Suite	PF_GetLayerChannelCount	other	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）
-PF AE Channel Suite	PF_GetLayerChannelIndexedRefAndDesc	other	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）
-PF AE Channel Suite	PF_GetLayerChannelTypedRefAndDesc	other	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）
+PF AE Channel Suite	PF_GetLayerChannelCount	part	纯色层返回 0 个通道。EXR、RLA、RPF 或拿不到来源时清零并返回 9985
+PF AE Channel Suite	PF_GetLayerChannelIndexedRefAndDesc	part	纯色层按索引读取返回 9985，found 为 0。EXR、RLA、RPF 的附加通道尚未接入
+PF AE Channel Suite	PF_GetLayerChannelTypedRefAndDesc	part	纯色层按类型查询答未找到，清空引用和描述。无法读取附加通道时返回 9985，found 为 0
 PF GPU Device Suite	PurgeDeviceMemory	nothing	没有要清、要锁的
 PF GPU Device Suite	PurgeHostMemory	nothing	没有要清、要锁的
 PF GPU Device Suite	AcquireExclusiveDeviceAccess	nothing	没有要清、要锁的

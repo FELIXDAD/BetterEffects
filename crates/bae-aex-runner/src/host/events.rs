@@ -181,7 +181,7 @@ unsafe extern "C" fn set_tool(id: ae::PF_ExtendedSuiteTool) -> ae::PF_Err {
 }
 
 unsafe extern "C" fn parse_clipboard() -> ae::PF_Err {
-    ae::PF_Err_NONE as ae::PF_Err
+    crate::gaps::unavailable("PF_ParseClipboard")
 }
 
 pub(super) static HELPER_SUITE: ae::PF_HelperSuite1 = ae::PF_HelperSuite1 {
@@ -1899,6 +1899,10 @@ pub(super) mod tests {
                         t if t == ae::PF_Event_KEYDOWN as ae::PF_EventType => {
                             let key = e.u.key_down;
                             assert_eq!((key.screen_point.h, key.screen_point.v), (7, 10));
+                            if key.keycode == 0x8000_0043u32 as ae::PF_KeyCode {
+                                let item: &ae::PF_AdvItemSuite1 = suite(i, ae::kPFAdvItemSuite, 1);
+                                assert_eq!(item.PF_TouchActiveItem.unwrap()(), 0);
+                            }
                             if key.keycode == 0x8000_0042u32 as ae::PF_KeyCode {
                                 let v1: &ae::PF_AdvAppSuite1 = suite(i, ae::kPFAdvAppSuite, 1);
                                 let v2: &ae::PF_AdvAppSuite2 = suite(i, ae::kPFAdvAppSuite, 2);
@@ -1943,6 +1947,8 @@ pub(super) mod tests {
         for kind in [
             UiEventKind::Draw,
             UiEventKind::Key(0x8000_0042),
+            UiEventKind::Draw,
+            UiEventKind::Key(0x8000_0043),
             UiEventKind::Draw,
         ] {
             let _ = wants_panels_again();
