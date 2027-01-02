@@ -1113,13 +1113,21 @@ mod tests {
         // not rescan unrelated plug-ins just because the cache predates it.
         let retry = Stays {
             retry_io: true,
+            artisans: Some(Vec::new()),
+            trackers: Some(Vec::new()),
             formats: Some(Vec::new()),
             ..Stays::default()
         };
         assert!(!is_started(Some(&known(Ok(retry.clone()), bae, 0)), bae));
         assert!(is_started(Some(&known(Ok(retry), (2, 2), 0)), bae));
-        let old: Stays =
+        let mut old: Stays =
             serde_json::from_str(r#"{"idle":false,"commands":[],"formats":[]}"#).unwrap();
+        // This cache predates renderer and tracker discovery. Probe it once
+        // after an update, then leave the two known empty lists alone.
+        assert!(is_started(Some(&known(Ok(old.clone()), (2, 2), 0)), bae));
+        old.artisans = Some(Vec::new());
+        assert!(is_started(Some(&known(Ok(old.clone()), (2, 2), 0)), bae));
+        old.trackers = Some(Vec::new());
         assert!(!is_started(Some(&known(Ok(old), (2, 2), 0)), bae));
         // A pre-AEIO cache has no record of the file formats. Probe it once.
         let cached: Stays = serde_json::from_str(r#"{"idle":false,"commands":[]}"#).unwrap();

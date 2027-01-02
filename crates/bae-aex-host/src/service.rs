@@ -187,10 +187,13 @@ impl Services {
     }
 
     /// Only a route that reserves the final byte for cancellation may use it.
-    pub(crate) fn signal_frame(&mut self, route: &str) -> bool {
-        let Some((_, memory)) = self.outstanding.as_mut().filter(|(path, _)| path == route) else {
+    pub(crate) fn signal_frame(&mut self) -> bool {
+        let Some((path, memory)) = &mut self.outstanding else {
             return false;
         };
+        if !matches!(path.as_str(), "input/pictures" | "scene/frame") {
+            return false;
+        }
         memory.signal();
         true
     }
@@ -211,6 +214,27 @@ mod tests {
             data: Value::Null,
         }
     }
+    #[test]
+    fn cancellation_cannot_change_the_last_sample_of_an_unrelated_loan() {
+        let mut host = Services::default();
+        for (path, cancellable) in [
+            ("scene/frame", true),
+            ("input/pictures", true),
+            ("item/sound", false),
+            ("input/channels", false),
+            ("scene/other", false),
+        ] {
+            let mut memory = Shm::create(32).unwrap();
+            memory.map[31] = 123;
+            host.outstanding = Some((path.into(), memory));
+            assert_eq!(host.signal_frame(), cancellable);
+            assert!(host.reclaim("other/frame").is_none());
+            let memory = host.reclaim(path).unwrap();
+            assert_eq!(memory.map[31], if cancellable { 1 } else { 123 });
+            assert!(!host.signal_frame());
+        }
+    }
+
     #[test]
     fn service_timeout_refuses_work_until_the_late_result_is_discarded() {
         let (resume, wait) = channel();

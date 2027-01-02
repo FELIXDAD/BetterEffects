@@ -3295,8 +3295,7 @@ impl Runner {
                     memory.signal();
                     true
                 } else {
-                    self.services.signal_frame("input/pictures")
-                        || self.services.signal_frame("scene/frame")
+                    self.services.signal_frame()
                 };
                 // Give a cooperative writer one poll interval to close its file.
                 if signalled && self.patience.min.is_zero() {
