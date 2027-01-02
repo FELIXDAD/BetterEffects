@@ -205,10 +205,13 @@ pub unsafe extern "C" fn EffectMain(
             let Some(add) = i.inter.add_param else {
                 return BAD;
             };
-            let empty = log::folder()
-                .as_ref()
-                .is_some_and(|d| d.join("empty-default").is_file());
-            if log::folder().is_some_and(|d| d.join("supervise").is_file()) {
+            let marker = |name: &str| {
+                log::folder()
+                    .as_ref()
+                    .is_some_and(|d| d.join(name).is_file())
+            };
+            let empty = marker("empty-default");
+            if marker("supervise") {
                 def.flags = ae::PF_ParamFlag_SUPERVISE as _;
             }
             if !empty && let Err(e) = create(u, &raw mut def.u.arb_d.dephault, 7) {
