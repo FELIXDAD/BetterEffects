@@ -1,0 +1,35 @@
+name: Separate memory pressure from repeated bad frames
+on: { push: { branches: ['tmp/green019-source-*'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: '0', CARGO_PROFILE_TEST_DEBUG: '0', BAE_REQUIRE_GPU: '1' }
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 4 }
+      - run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends libfontconfig1-dev libfreetype-dev fonts-dejavu-core libasound2-dev libvulkan1 mesa-vulkan-drivers libxkbcommon-dev libwayland-dev pkg-config
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-unknown-linux-gnu-build, save-if: false }
+      - name: Confirm the old path mislabels a low memory frame
+        run: |
+          set -o pipefail
+          paths="crates/bae-gpu/src/context.rs crates/bae-media/src/cache.rs crates/bae-media/src/library.rs"
+          git restore --source HEAD~2 -- $paths
+          if cargo test --locked -p bae-render --test footage_incomplete -- memory_pressure_never_marks_a_file_as_broken --test-threads=1 --nocapture 2>&1 | tee "$RUNNER_TEMP/pressure-before.log"; then
+            echo "unexpectedly passed before" >&2
+            exit 1
+          fi
+          grep -F 'out of memory on attempt 5' "$RUNNER_TEMP/pressure-before.log"
+          git restore --source HEAD -- $paths
+      - name: Recover after 20 refusals and start a fresh round on timeout
+        run: |
+          cargo fmt -p bae-gpu -p bae-media -p bae-render --check
+          cargo test --locked -p bae-render --test footage_incomplete -- memory_pressure_never_marks_a_file_as_broken --test-threads=1 --nocapture
+          cargo test --locked -p bae-media --lib -- memory_pressure_and_the_retry_deadline_release_a_failed_frame an_interrupted_decoder_is_not_a_damaged_file --test-threads=1 --nocapture
+      - name: Lint shipping sources
+        run: cargo clippy --locked --keep-going -p bae-gpu -p bae-render -p bae-media --all-targets -- -D warnings
