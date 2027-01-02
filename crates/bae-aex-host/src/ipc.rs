@@ -2317,6 +2317,7 @@ impl FrameHold {
 /// A running `bae-aex-runner`.
 pub struct Runner {
     services: crate::service::Services,
+    scene: Option<jobs::Session>,
     child: Helper,
     /// Open until the runner is let go.
     stdin: Option<RunnerInput>,
@@ -2511,6 +2512,7 @@ impl Runner {
             .map_err(|e| RunnerError::Start(e.to_string()))?;
         Ok(Runner {
             services: Default::default(),
+            scene: None,
             child,
             stdin: Some(stdin),
             replies,

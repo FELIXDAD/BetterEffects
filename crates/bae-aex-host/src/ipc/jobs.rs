@@ -1,6 +1,6 @@
 //! An operation on a dedicated general plug-in process. Only this operation's
 //! input and one reply are available while its request is in flight.
-use super::{Path, Reply, Request, Runner, RunnerError};
+use super::{Path, Reply, Request, Runner, RunnerError, Shm};
 use crate::canvas::{Draw, Transform};
 use crate::service::{Op, UNAVAILABLE};
 use bae_model::Bytes;
@@ -17,6 +17,45 @@ fn encode(data: &impl serde::Serialize) -> Result<Value, RunnerError> {
         .map_err(|_| invalid())
 }
 
+pub(super) type Session = Arc<Mutex<Option<Operation>>>;
+
+pub(super) struct Operation {
+    path: &'static str,
+    frame: bool,
+    input: Option<Value>,
+    output: Option<Value>,
+    memory: Option<Shm>,
+}
+
+impl Operation {
+    fn serve(
+        &mut self,
+        call: crate::service::Call,
+        returned: Option<Shm>,
+    ) -> crate::service::Response {
+        if call.path != self.path {
+            return Err(UNAVAILABLE);
+        }
+        let read = if self.frame { Op::Frame } else { Op::Read };
+        if call.op == read {
+            return Ok((self.input.take().ok_or(UNAVAILABLE)?, self.memory.take()));
+        }
+        if self.input.is_some()
+            || self.output.is_some()
+            || self.frame != returned.is_some()
+            || !matches!(
+                (self.frame, call.op),
+                (false, Op::Command) | (true, Op::Submit(_))
+            )
+        {
+            return Err(UNAVAILABLE);
+        }
+        self.output = Some(call.data);
+        self.memory = returned;
+        Ok((Value::Null, None))
+    }
+}
+
 impl Runner {
     fn scene_job(
         &mut self,
@@ -30,31 +69,27 @@ impl Runner {
             owner: 0,
             job: Some(path.into()),
         };
-        let memory = if frame { self.shm.take() } else { None };
-        let mut input = Some(data);
-        let result = Arc::new(Mutex::new((None, memory)));
-        let output = result.clone();
-        self.set_service("scene", move |call, returned| {
-            if call.path != path {
-                return Err(UNAVAILABLE);
-            }
-            let mut slot = output.lock().map_err(|_| UNAVAILABLE)?;
-            if call.op == if frame { Op::Frame } else { Op::Read } {
-                return Ok((input.take().ok_or(UNAVAILABLE)?, slot.1.take()));
-            }
-            if input.is_some()
-                || !matches!(
-                    (frame, call.op),
-                    (false, Op::Command) | (true, Op::Submit(_))
-                )
-            {
-                return Err(UNAVAILABLE);
-            }
-            if slot.0.is_some() || frame != returned.is_some() {
-                return Err(UNAVAILABLE);
-            }
-            *slot = (Some(call.data), returned);
-            Ok((Value::Null, None))
+        // A service owns one serial worker. Keep it across draws, but
+        // publish only the current transaction, with no locks held over IPC.
+        if self.scene.is_none() {
+            let session = Session::default();
+            self.scene = Some(session.clone());
+            self.set_service("scene", move |call, returned| {
+                session
+                    .lock()
+                    .map_err(|_| UNAVAILABLE)?
+                    .as_mut()
+                    .ok_or(UNAVAILABLE)?
+                    .serve(call, returned)
+            });
+        }
+        let session = self.scene.as_ref().unwrap().clone();
+        *session.lock().map_err(|_| invalid())? = Some(Operation {
+            path,
+            frame,
+            input: Some(data),
+            output: None,
+            memory: if frame { self.shm.take() } else { None },
         });
         let reply = if self.for_user && path == "scene/dialog" {
             self.loads(&request)
@@ -65,15 +100,18 @@ impl Runner {
         };
         // A direct GPU buffer can still refer to the mapping after a crash.
         // Restore ownership on every exit. Only a submitted frame is readable.
-        let mut slot = result.lock().unwrap_or_else(|e| e.into_inner());
+        let slot = session
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .ok_or_else(invalid)?;
         if frame {
-            self.shm = slot.1.take().or_else(|| self.services.reclaim(path));
+            self.shm = slot.memory.or_else(|| self.services.reclaim(path));
         }
-        self.set_service("scene", |_, _| Err(UNAVAILABLE));
         if !matches!(reply?, Reply::Done) {
             return Err(invalid());
         }
-        slot.0.take().ok_or_else(invalid)
+        slot.output.ok_or_else(invalid)
     }
 
     /// Start exactly the renderer selected from this plug-in's registration.

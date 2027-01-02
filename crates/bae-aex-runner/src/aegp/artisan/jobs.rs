@@ -8,19 +8,28 @@ use bae_model::Bytes;
 use serde_json::Value;
 use std::path::Path;
 
-fn invalid() -> Reply {
-    Reply::Failed("invalid renderer request".into())
+enum Error {
+    Cancelled,
+    Failed(String),
+}
+impl From<String> for Error {
+    fn from(reason: String) -> Self {
+        Self::Failed(reason)
+    }
+}
+fn invalid() -> Error {
+    Error::Failed("invalid renderer request".into())
 }
 
-fn failure(code: i32) -> Reply {
+fn failure(code: i32) -> Error {
     if code == ae::PF_Interrupt_CANCEL as i32 {
-        Reply::Cancelled
+        Error::Cancelled
     } else {
-        Reply::Failed(format!("renderer failed ({code})"))
+        Error::Failed(format!("renderer failed ({code})"))
     }
 }
 
-fn read<T: serde::de::DeserializeOwned>(data: &Value) -> Result<T, Reply> {
+fn read<T: serde::de::DeserializeOwned>(data: &Value) -> Result<T, Error> {
     bae_model::read_json(data.as_str().ok_or_else(invalid)?.as_bytes()).map_err(|_| invalid())
 }
 
@@ -28,14 +37,17 @@ fn read<T: serde::de::DeserializeOwned>(data: &Value) -> Result<T, Reply> {
 pub fn run(session: &mut Option<Box<Session>>, plugin: &Path, job: &str) -> Reply {
     match execute(session, plugin, job) {
         Ok(()) => Reply::Done,
-        Err(reply) => {
+        Err(reason) => {
             *session = None;
-            reply
+            match reason {
+                Error::Cancelled => Reply::Cancelled,
+                Error::Failed(message) => Reply::Failed(message),
+            }
         }
     }
 }
 
-fn execute(session: &mut Option<Box<Session>>, plugin: &Path, job: &str) -> Result<(), Reply> {
+fn execute(session: &mut Option<Box<Session>>, plugin: &Path, job: &str) -> Result<(), Error> {
     let op = match job {
         "scene/open" if session.is_none() => Op::Read,
         "scene/dialog" | "scene/transform" if session.is_some() => Op::Read,
@@ -45,9 +57,7 @@ fn execute(session: &mut Option<Box<Session>>, plugin: &Path, job: &str) -> Resu
     let (data, lease) = service(op, job, Value::Null).map_err(failure)?;
     let result = if job == "scene/open" {
         let (expected, flat): (Bytes, Bytes) = read(&data)?;
-        *session = Some(Box::new(
-            Session::open(plugin, &expected, flat.into_vec()).map_err(Reply::Failed)?,
-        ));
+        *session = Some(Box::new(Session::open(plugin, &expected, flat.into_vec())?));
         Value::Null
     } else {
         let s = session.as_mut().ok_or_else(invalid)?;
@@ -60,9 +70,7 @@ fn execute(session: &mut Option<Box<Session>>, plugin: &Path, job: &str) -> Resu
                 return Ok(());
             }
             "scene/dialog" => {
-                let options = s
-                    .dialog(data.as_bool().ok_or_else(invalid)?)
-                    .map_err(Reply::Failed)?;
+                let options = s.dialog(data.as_bool().ok_or_else(invalid)?)?;
                 serde_json::to_value(options.map(Bytes::from)).map_err(|_| invalid())?
             }
             "scene/transform" => {
