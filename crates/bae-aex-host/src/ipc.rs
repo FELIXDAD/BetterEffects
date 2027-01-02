@@ -1618,6 +1618,9 @@ pub struct DialogResult {
 /// (PF_AppColorPickerDialog): `None` if they cancel.
 pub type PickColor<'a> = &'a mut dyn FnMut(&str, Rgba) -> Option<Rgba>;
 
+type Checkout<'a> =
+    &'a mut dyn FnMut(LayerTime, u32, Option<ItemView>) -> Option<([u32; 2], Vec<u8>)>;
+
 /// A script a plug-in asks for.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PluginScript {
@@ -2701,13 +2704,15 @@ impl Runner {
         plugin: PathBuf,
         effect: u32,
         dialog: Dialog,
-        input: impl FnMut(LayerTime, u32, Option<ItemView>) -> Option<([u32; 2], Vec<u8>)>,
+        mut input: impl FnMut(LayerTime, u32, Option<ItemView>) -> Option<([u32; 2], Vec<u8>)>,
         pick: PickColor<'_>,
         script: RunScript<'_>,
         sample: &mut dyn FnMut(crate::ui::ScreenArea) -> Option<Rgba>,
     ) -> Result<DialogResult, RunnerError> {
         let silence = &mut |_, count: i64| vec![0.0; count.max(0) as usize * 2];
-        self.dialog_with_sound(plugin, effect, dialog, input, pick, script, silence, sample)
+        self.dialog_with_sound(
+            plugin, effect, dialog, &mut input, pick, script, silence, sample,
+        )
     }
 
     /// Has the plug-in change a stretch of sound ([`DialogAction::Sound`]); `before` is asked
@@ -2721,7 +2726,7 @@ impl Runner {
         before: SoundBefore<'_>,
     ) -> Result<Vec<f32>, RunnerError> {
         let pick = &mut |_: &str, _| None;
-        let nothing = |_, _, _| None;
+        let nothing = &mut |_, _, _| None;
         let done = self.dialog_with_sound(
             plugin,
             effect,
@@ -2743,7 +2748,7 @@ impl Runner {
         plugin: PathBuf,
         effect: u32,
         mut dialog: Dialog,
-        mut input: impl FnMut(LayerTime, u32, Option<ItemView>) -> Option<([u32; 2], Vec<u8>)>,
+        input: Checkout<'_>,
         pick: PickColor<'_>,
         script: RunScript<'_>,
         before: SoundBefore<'_>,
