@@ -1,0 +1,89 @@
+name: Check returned picture pixels and square pixel writer options
+on:
+  push:
+    branches: ['tmp/aex-020-s3-linux-*']
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  BAE_GPU_BACKEND: vulkan
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 80
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers fonts-dejavu-core
+          rustup toolchain install 1.100 --profile minimal -c clippy,rustfmt --no-self-update
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          mkdir -m700 "$RUNNER_TEMP/xdg"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/xdg" >> "$GITHUB_ENV"
+          mkdir results
+          git rev-parse HEAD^ >results/source.txt
+          bash tools/ci/aex_linux.sh
+      - name: Build the independent effect
+        run: |
+          set -euo pipefail
+          cargo build --locked -p bae-aex-runner --bin bae-aex-runner --example frame_requests --example aeio_reader 2>&1 |tee results/build.log
+      - name: Request item and layer frames
+        run: |
+          set -euo pipefail
+          export BAE_FRAME_LOGS="$PWD/results"
+          cargo test --locked -p bae-aex-runner --test frame_requests -- --nocapture --test-threads=1 2>&1 | tee results/frames.log
+          grep -F '3 passed' results/frames.log
+      - name: Match square pixel output changes in the original order
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          export BAE_AEX_RUNNER="$PWD/target/debug/bae-aex-runner"
+          export BAE_AEX_TEST_WRITER="$RUNNER_TEMP/writer/aeio_reader.plugin"
+          export BAE_AEX_TEST_IMPORT="$RUNNER_TEMP/import/aeio_reader.plugin"
+          export BAE_AEX_TEST_READER="$RUNNER_TEMP/reader/aeio_reader.plugin"
+          export BAE_AEX_TEST_STILL="$RUNNER_TEMP/still/aeio_reader.plugin"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            export BAE_AEX_RUNNER="$(cygpath -w "$PWD/target/debug/bae-aex-runner.exe")"
+            export BAE_AEX_TEST_WRITER="$RUNNER_TEMP\\writer\\aeio_reader.aex"
+            export BAE_AEX_TEST_IMPORT="$RUNNER_TEMP\\import\\aeio_reader.aex"
+            export BAE_AEX_TEST_STILL="$RUNNER_TEMP\\still\\aeio_reader.aex"
+            export BAE_AEX_TEST_READER="$RUNNER_TEMP\\reader\\aeio_reader.aex"
+          fi
+          mkdir -p "$RUNNER_TEMP"/{writer,reader,still,import}
+          cat > crates/bae-aex-runner/tests/aeio_fixture.rs <<'RUST'
+          mod install;
+          #[test]
+          fn provision() {
+              for (key, entry) in [("WRITER","WriterMain")] {
+                  let path=std::path::PathBuf::from(std::env::var_os(format!("BAE_AEX_TEST_{key}")).unwrap());
+                  assert_eq!(install::install_entry(path.parent().unwrap(),"aeio_reader",Some(entry)),path);
+              }
+          }
+          RUST
+          trap 'rm -f crates/bae-aex-runner/tests/aeio_fixture.rs' EXIT
+          cargo test --locked -p bae-aex-runner --test aeio_fixture
+          export BAE_EXAMINER="$RUNNER_TEMP/square"
+          mkdir "$BAE_EXAMINER"
+          trap 'cp "$BAE_EXAMINER/answers.tsv" results/square.tsv; rm -f crates/bae-aex-runner/tests/aeio_fixture.rs' EXIT
+          cargo test --locked -p bae-aex --lib square_pixel_output_matches_each_observed_option_in_order -- --ignored --test-threads=1 2>&1 |tee results/square.log
+          grep -F 'test result: ok. 1 passed' results/square.log
+      - name: Check examples
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p bae-aex-runner --test frame_requests --example aeio_reader --example frame_requests --no-deps --message-format short 2>&1 | tee results/lint.log
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: s3-linux
+          path: results
+          retention-days: 3
+          if-no-files-found: error
