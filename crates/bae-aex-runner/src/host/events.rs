@@ -1146,6 +1146,75 @@ pub(super) mod tests {
         assert_eq!(enabled(first), 1);
     }
 
+    /// AE 26.2.1: USER_CHANGED_PARAM receives no event, but asking about
+    /// the editor's last live context still returns 0 and enabled = 1.
+    #[test]
+    fn a_changed_parameter_can_ask_about_a_context_from_the_last_draw() {
+        thread_local! {
+            static LIVE: Cell<ae::PF_ContextH> = const { Cell::new(std::ptr::null_mut()) };
+            static ANSWER: Cell<Option<(ae::PF_Err, ae::PF_Boolean)>> = const { Cell::new(None) };
+        }
+        unsafe extern "C" fn probe(
+            cmd: ae::PF_Cmd,
+            input: *mut ae::PF_InData,
+            out: *mut ae::PF_OutData,
+            params: ae::PF_ParamList,
+            output: *mut ae::PF_LayerDef,
+            extra: *mut c_void,
+        ) -> ae::PF_Err {
+            // SAFETY: save the handle only for the lifetime of the custom UI
+            // context. The callback never receives the address of a copy.
+            unsafe {
+                if cmd as u32 == ae::PF_Cmd_PARAMS_SETUP as u32 {
+                    let i = &*input;
+                    let mut value: ae::PF_ParamDef = std::mem::zeroed();
+                    value.param_type = ae::PF_Param_FLOAT_SLIDER;
+                    value.flags = ae::PF_ParamFlag_SUPERVISE as _;
+                    value.ui_flags = ae::PF_PUI_CONTROL as _;
+                    (value.ui_width, value.ui_height) = (200, 40);
+                    (*out).num_params = 2;
+                    return i.inter.add_param.unwrap()(i.effect_ref, -1, &mut value);
+                }
+                if cmd as u32 == ae::PF_Cmd_EVENT as u32 {
+                    let event = &*extra.cast::<ae::PF_EventExtra>();
+                    match event.e_type {
+                        ae::PF_Event_DRAW => LIVE.set(event.contextH),
+                        ae::PF_Event_CLOSE_CONTEXT => LIVE.set(std::ptr::null_mut()),
+                        _ => {}
+                    }
+                }
+                if cmd as u32 == ae::PF_Cmd_USER_CHANGED_PARAM as u32 {
+                    let adv: &ae::PF_AdvItemSuite1 = suite(&*input, ae::kPFAdvItemSuite, 1);
+                    let mut enabled = 7;
+                    let rc = adv.PF_EffectIsActiveOrEnabled.unwrap()(LIVE.get(), &mut enabled);
+                    ANSWER.set(Some((rc, enabled)));
+                }
+                bar(cmd, input, out, params, output, extra)
+            }
+        }
+        let _canvas = canvas();
+        let module = set_up("Parked", probe);
+        let mut editors = Editors::default();
+        let event = event(UiEventKind::Click, 2, 1);
+        let ask = |action| dialog(action, vec![ParamValue::Float(0.0)]);
+        module
+            .event(
+                &mut editors,
+                ask(DialogAction::Event(event)),
+                event,
+                Asks::none(),
+            )
+            .unwrap();
+        assert!(!LIVE.get().is_null());
+        ANSWER.set(None);
+        module
+            .answer(ask(DialogAction::Changed(1)), Asks::none())
+            .unwrap();
+        assert_eq!(ANSWER.take(), Some((0, 1)));
+        module.close_all(editors);
+        assert!(LIVE.get().is_null());
+    }
+
     // AE 26.2.1: the new context is not active yet. DRAW and CLOSE
     // both reflect its last switch, including a change after the first draw.
     #[test]
