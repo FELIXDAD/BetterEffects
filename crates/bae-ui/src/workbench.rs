@@ -837,6 +837,18 @@ impl Workbench {
         // panel keys reach the project behind it.
         let modal = self.modal_open(cx.resources) || crate::color_picker::open_last_pass(ui.ctx());
         crate::panel::set_modal_open(ui.ctx(), modal);
+        if let Some(suite) = cx.resources.get::<suite::Suite>() {
+            let id = PanelId::new("composition");
+            let mut viewport = PanelContext::new(
+                &id,
+                "",
+                cx.stage,
+                cx.author,
+                cx.resources,
+                &mut self.requests,
+            );
+            (suite.viewport)(ui.ctx(), &mut viewport, &self.active, modal);
+        }
         if !modal {
             self.suite_keys(ui.ctx(), cx.stage);
             let hits = self.collect_shortcuts(ui.ctx(), cx.resources, None);

@@ -123,7 +123,39 @@ pub(crate) fn drop_paths(
     } else {
         ImportKind::Footage
     };
-    import_into(cx, paths, parent, comp, SequenceMode::Sequence, false, kind);
+    let suite = cx.resources.get::<bae_ui::suite::Suite>().is_some();
+    let mut models = paths.to_vec();
+    if suite {
+        models.retain(|p| {
+            if p.extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("blend"))
+            {
+                cx.invoke_with(bae_ui::action::ids::OPEN_PROJECT, json!({"path":p}));
+                false
+            } else {
+                true
+            }
+        });
+    }
+    let create = suite
+        && comp.is_none()
+        && models.iter().any(|p| {
+            p.extension().and_then(|e| e.to_str()).is_some_and(|s| {
+                matches!(
+                    s.to_ascii_lowercase().as_str(),
+                    "obj" | "gltf" | "glb" | "fbx"
+                )
+            })
+        });
+    import_into(
+        cx,
+        &models,
+        parent,
+        comp,
+        SequenceMode::Sequence,
+        create,
+        kind,
+    );
 }
 
 fn import_into(

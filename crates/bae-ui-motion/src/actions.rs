@@ -2513,7 +2513,7 @@ fn environment_background(cx: &mut PanelContext<'_>, session: &SharedSession) {
 /// Layer ▸ New ▸ 3D Shape (AE 26): a parametric mesh layer above the
 /// selected layers (the top without a selection), with the Labels page's
 /// Other 3D label; it becomes the selection.
-fn new_mesh(cx: &mut PanelContext<'_>, session: &SharedSession, shape: &str) {
+pub(crate) fn new_mesh(cx: &mut PanelContext<'_>, session: &SharedSession, shape: &str) {
     let stage = cx.stage;
     let (comp, index) = {
         let s = session.lock();

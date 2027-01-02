@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 pub struct Suite {
     pub import: fn(&Resources, PathBuf),
     pub reduce_motion: bool,
+    pub viewport: fn(&Context, &mut PanelContext<'_>, &str, bool),
 }
 pub const FACES: [(&str, &str, &str); 6] = [
     ("motion", "BetterEffects", "bae"),
@@ -60,8 +61,8 @@ pub fn install(app: &mut bae_app::AppBuilder, suite: Suite) {
         ("Animation", "动画"),
         ("Rendering", "渲染"),
         ("Compositing", "合成"),
-        ("Scene objects", "物体列表"),
-        ("Object properties", "物体属性"),
+        ("Scene objects", "物体"),
+        ("Object properties", "属性"),
         ("Color nodes", "节点"),
         ("Color wheels", "色轮"),
         ("Stills", "静帧库"),
@@ -214,6 +215,14 @@ struct Entry {
     rect: [f32; 4],
 }
 
+fn selected_text(text: &str, on: bool) -> egui::RichText {
+    let title = egui::RichText::new(text);
+    if on {
+        title.strong().color(egui::Color32::WHITE)
+    } else {
+        title
+    }
+}
 pub fn workspace(ctx: &Context) -> Option<String> {
     ctx.data(|d| d.get_temp(egui::Id::new("suite.workspace")))
 }
@@ -429,7 +438,13 @@ impl Workbench {
             });
             if index == 5 {
                 for (id, name) in [("blender", "Blender layout"), ("blend", "AE layout")] {
-                    if ui.selectable_label(self.active == id, tr(name)).clicked() {
+                    if ui
+                        .selectable_label(
+                            self.active == id,
+                            selected_text(tr(name), self.active == id),
+                        )
+                        .clicked()
+                    {
                         self.switch_workspace(id);
                     }
                 }
@@ -475,7 +490,8 @@ impl Workbench {
             if bar
                 .add_sized(
                     [w, rect.height() - 6.],
-                    egui::Button::new(tr(title)).selected(self.active == id),
+                    egui::Button::new(selected_text(tr(title), self.active == id))
+                        .selected(self.active == id),
                 )
                 .clicked()
                 && !self.switch_workspace(id)

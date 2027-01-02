@@ -27,6 +27,7 @@ mod ae_shells;
 pub mod artwork;
 mod assist;
 mod audio_analysis;
+pub mod blend;
 pub mod catalog;
 mod common;
 mod comp_effects;
@@ -192,6 +193,9 @@ impl AppModule for MotionUiModule {
     }
 
     fn build(&self, app: &mut AppBuilder) {
+        if app.resource::<bae_ui::suite::Suite>().is_some() {
+            blend::register(app);
+        }
         app.add_module(bae_motion::MotionModule);
         app.add_module(bae_script::ScriptModule);
         app.add_module(bae_ui::presets::AeWorkspaces);

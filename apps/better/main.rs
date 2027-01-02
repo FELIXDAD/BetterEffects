@@ -11,9 +11,11 @@ fn main() -> std::process::ExitCode {
                     import: |resources, path| match bae_ui::suite::face_for(&path) {
                         "draw" => bae_ui_draw::open_document(resources, path),
                         "photo" => bae_ui_photo::open_document(resources, path),
+                        "blend" => bae_ui_motion::blend::open(resources, path),
                         _ => {}
                     },
                     reduce_motion: false,
+                    viewport: bae_ui_motion::blend::viewport,
                 },
             );
             app.add_module(bae_ui_motion::MotionUiModule);
