@@ -1,10 +1,13 @@
 //! View-only state, scoped to this project and keyed by composition, never by tab index.
 use super::*;
-use serde::{Deserialize, Serialize};
+mod record;
+#[cfg(test)]
+mod stable;
 
 /// Each saved tab, the current panel and the cached rows share the same
 /// disclosure state until the user actually opens or closes a group.
-#[derive(Debug, Default, Clone, Serialize, Deserialize, Eq, PartialEq)]
+#[derive(Debug, Default, Clone, Eq, PartialEq)]
+#[cfg_attr(test, derive(serde::Serialize, serde::Deserialize))]
 pub(crate) struct Disclosure<T>(pub Arc<T>);
 
 impl<T> std::ops::Deref for Disclosure<T> {
@@ -21,8 +24,12 @@ impl<T: Clone> std::ops::DerefMut for Disclosure<T> {
     }
 }
 
-#[derive(Debug, Default, Clone, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Default, Clone)]
+#[cfg_attr(
+    test,
+    derive(PartialEq, serde::Serialize, serde::Deserialize),
+    serde(default)
+)]
 pub(crate) struct Tab {
     pub timeline: Option<(f32, Time, f32)>,
     pub viewer: Option<(Option<f32>, [f32; 2], bool)>,
@@ -55,8 +62,15 @@ impl Session {
     }
 
     fn read_tab(&mut self, next: Option<&PrimPath>) {
-        let empty = &mut Tab::default();
-        let tab = next.and_then(|key| self.tabs.get_mut(key)).unwrap_or(empty);
+        let Some(tab) = next.and_then(|key| self.tabs.get_mut(key)) else {
+            // No saved selection. Avoid allocating three empty disclosure sets.
+            self.graph_editor = false;
+            self.selected_layers.clear();
+            self.selected_props.clear();
+            self.selected_keys.clear();
+            self.graph_set.clear();
+            return;
+        };
         self.graph_editor = tab.graph;
         self.selected_layers = std::mem::take(&mut tab.layers);
         self.selected_props = std::mem::take(&mut tab.props);
@@ -66,23 +80,11 @@ impl Session {
 
     /// Optional extension of the existing view record. Older projects have none.
     pub fn tab_state(&self) -> serde_json::Value {
-        let mut tabs = self.tabs.clone();
-        if let Some(path) = &self.active_comp {
-            let tab = tabs.entry(path.clone()).or_default();
-            tab.graph = self.graph_editor;
-            tab.layers.clone_from(&self.selected_layers);
-            tab.keys.clone_from(&self.selected_keys);
-            tab.props.clone_from(&self.selected_props);
-            tab.curves.clone_from(&self.graph_set);
-        }
-        serde_json::to_value((tabs, &self.reveal)).unwrap_or_default()
+        record::save(self)
     }
 
     pub fn restore_tabs(&mut self, stage: &Stage, record: &serde_json::Value) {
-        let Ok((mut tabs, mut reveal)) = serde_json::from_value::<(
-            HashMap<PrimPath, Tab>,
-            HashMap<PrimPath, Reveal>,
-        )>(record.clone()) else {
+        let Some((mut tabs, mut reveal)) = record::read(record) else {
             return;
         };
         // A saved selection must not address an object in a different composition.

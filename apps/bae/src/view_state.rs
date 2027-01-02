@@ -69,7 +69,7 @@ pub fn restore(app: &mut App, doc: &Document) {
     }
     let saved = doc
         .manifest_field(MANIFEST_KEY)
-        .and_then(|v| serde_json::from_value::<ViewState>(v.clone()).ok());
+        .and_then(ViewState::from_record);
     let session = match app.resource::<SharedSession>() {
         Some(session) => session.clone(),
         None => {
@@ -448,7 +448,7 @@ fn stop_rendering(app: &App, dialogs: &mut dyn FileDialogs) -> bool {
 
 fn remember(app: &App, doc: &mut Document) {
     if let Some(view) = capture(app) {
-        let mut view = serde_json::to_value(view).unwrap();
+        let mut view = view.to_record();
         if let Some(session) = app.resource::<SharedSession>() {
             view["timelines"] = session.lock().tab_state();
         }
