@@ -59,7 +59,7 @@ AEGP Layer Suite	AEGP_SetLayerFlag	part	22 个开关里能改 20 个；不能把
 command	PF_Cmd_TRANSLATE_PARAMS_TO_PREFS	nothing	手册写明停用
 command	PF_Cmd_ARBITRARY_CALLBACK	part	支持新建、复制、释放、压平、还原、插值、比较和单列关键帧文本输出。
 command	PF_Cmd_COMPLETELY_GENERAL	part	同一合成中的插件可按目标图层的时间与关键帧互调。常驻插件和任意时间的表达式仍有限制。
-command	PF_Cmd_SMART_RENDER_GPU	part	Metal、CUDA、DirectX 12 可用，DirectX 需插件声明。设备未接受或本帧不支持时用处理器，不提供 OpenCL
+command	PF_Cmd_SMART_RENDER_GPU	part	助手支持 Metal、CUDA、DirectX 12 和 OpenCL。DirectX 需插件声明，设备未接受或本帧不支持时用 CPU。跨平台对照待测。
 event	PF_Event_KEYDOWN_OBSOLETE	nothing	手册写明停用
 out_flags	PF_OutFlag_WORKS_IN_PLACE	nothing	不看也对：BAE 总是按“要压平”处理
 out_flags	PF_OutFlag_SEQUENCE_DATA_NEEDS_FLATTENING	nothing	不看也对：BAE 总是按“要压平”处理
@@ -128,7 +128,7 @@ field	my_version	nothing	插件自报版本参与同名效果选择和磁盘帧�
 PF AE App Suite	PF_GetColorAtGlobalPoint	part	自绘事件在所在 BAE 窗口单次读回并按物理像素方形取样；跨窗口、窗口外或无结果返回 515
 field	offscreen_opengl_contextPV	part	Metal 设备 0 借出独立的离屏 CGL 上下文，查询不改变当前上下文。其他后端待测
 field	offscreen_opengl_devicePV	part	Metal 设备 0 为空。其他后端待测
-field	platformPV	part	Metal 设备 0 为空。其他后端待测
+field	platformPV	part	Metal 设备 0 为空。OpenCL 提供所选平台，待 AE 对照。
 field	samp_behave	part	公开模式 ZERO 按图外透明采样，未公开值待实测
 field	allow_asynch	part	允许异步时也在调用内算完，参数保持原值，待实测
 field	preview_ui_width	part	按窗口保留登记尺寸。未给端口时用登记值，已布局时用实测视口。独立预览窗口待 AE 核对

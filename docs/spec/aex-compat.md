@@ -419,12 +419,12 @@ BAE 对应：19 的三级线程（`SERIAL_GLOBAL` / `SERIAL_INSTANCE` / `CONCURR
 ### 3.11 GPU 渲染
 
 - 插件在 `GPU_DEVICE_SETUP` 时按框架初始化：macOS 是 Metal（旧版还有 OpenCL），Windows 是 CUDA 或 DirectX 12（DirectX 需要单独的标志）。插件可以对某个设备返回"不支持"，退回 CPU。
-- BAE（`bae-aex-runner` 的 `gpu.rs`、`gpu/directx.rs`）在 Windows 上先问 CUDA；没有 NVIDIA 显卡，或者插件不要 CUDA，再给声明了 `SUPPORTS_DIRECTX_RENDERING` 的插件 DirectX 12：最快的那张显卡上的 `ID3D12Device`、一个 `ID3D12CommandQueue`，世界是能写的缓冲区（`ID3D12Resource`）。设备、队列和缓冲区的种类照公开文档做，没和真 AE 比过，也没用真插件试过。插件用显卡画现在默认整个不开（要设 `BAE_AEX_GPU=1`），所以这一条平时用不到。OpenCL 不做：2026-12-30 查过装着的插件，没有只认它的。
+- BAE（`bae-aex-runner` 的 `gpu.rs`、`gpu/directx.rs`）在 Windows 上先问 CUDA；没有 NVIDIA 显卡，或者插件不要 CUDA，再给声明了 `SUPPORTS_DIRECTX_RENDERING` 的插件 DirectX 12：最快的那张显卡上的 `ID3D12Device`、一个 `ID3D12CommandQueue`，世界是能写的缓冲区（`ID3D12Resource`）。设备、队列和缓冲区的种类照公开文档做，没和真 AE 比过，也没用真插件试过。插件用显卡画现在默认整个不开（要设 `BAE_AEX_GPU=1`），所以这一条平时用不到。CUDA 和声明可用的 DirectX 12 都不可用或被拒绝后，尝试系统 OpenCL 驱动。助手按设备创建独立的上下文和顺序队列，向插件借出平台、设备、上下文、队列及缓冲区。没有驱动、设备不适配或插件拒绝时，继续走 CPU。OpenCL 和 DirectX 12 的选择顺序尚缺 Windows AE 对照。
 - 预渲染时宿主告诉插件计划用哪个框架；插件可以清掉"GPU 可用"强制 CPU。
 - `SMART_RENDER_GPU` 的输入输出是**设备上的线性缓冲区**（不是纹理），格式固定为 BGRA、每通道 32 位浮点，带行字节数。插件通过 `PF_GPUDeviceSuite1` 拿设备、上下文、命令队列等原生对象，在宿主的队列上提交自己的工作。
 - 宿主要负责同步：插件编码前，宿主的待提交工作要先提交；插件提交后，宿主的后续工作要等它完成。
 
-BAE 对应：19 的 `bae.gpu.native`（19 规格 §12）交出 wgpu 底下的 Metal / D3D12 设备、队列和资源句柄，01 的 `bae-gpu` 负责实现（19:R01-3）。兼容层用 GPU 计算着色器在 BAE 的 RGBA16F 纹理和 AE 的 BGRA128 线性缓冲区之间转换（几微秒）。**CUDA 和 OpenCL 第一版不支持**：Windows 上只有声明 DirectX 的插件走 GPU，其余走 CPU（CUDA 互操作由 19 规格 §12.5 留作可选 suite）。代码：`gpu::GpuFramework`、`GpuWorldDesc`、`interop_route`。附录 §11。
+BAE 对应：19 的 `bae.gpu.native`（19 规格 §12）交出 wgpu 底下的 Metal / D3D12 设备、队列和资源句柄，01 的 `bae-gpu` 负责实现（19:R01-3）。兼容层用 GPU 计算着色器在 BAE 的 RGBA16F 纹理和 AE 的 BGRA128 线性缓冲区之间转换（几微秒）。此处描述的是共享原生设备的方案。独立助手使用自己的设备和缓冲区，支持 Windows 的 CUDA、DirectX 12 和 OpenCL，尚未与主程序共用显存。代码：`gpu::GpuFramework`、`GpuWorldDesc`、`interop_route`。附录 §11。
 
 ### 3.12 自定义界面（事件与 Drawbot）
 
@@ -575,8 +575,8 @@ AE 提供 Premiere Memory Manager Suite 第 4 版的 16 个入口。实测 `Rese
 | 事件 | 13 | 3 |  |  |  |  |
 | 回调 | 134 | 5 |  |  | 1 |  |
 | 结构字段 | 264 | 26 |  |  | 23 |  |
-| 其余 | 21 | 7 |  |  | 4 |  |
-| 合计 | 1346 | 120 |  |  | 187 | 68 |
+| 其余 | 21 | 9 |  |  | 2 |  |
+| 合计 | 1346 | 122 |  |  | 185 | 68 |
 
 效果控件中的参数组可以自绘。组展开时才给插件画，收起时不请求绘图。插件在更新界面时指定的新尺寸按效果实例保存，未指定正高度的不额外占行。
 
@@ -749,7 +749,7 @@ macOS 上自制探针向 AE 26.2.1 查询设备 0，返回 0。Metal 框架编�
 | 宿主与插件之间的队列同步 | 19 规格 §12.3 的 begin/end 作用域 | ✅ | — |
 | GPU 失败时退回 CPU | `BAE_STATUS_FALLBACK`（19 规格 §8.7 第 7 条） | ✅ | — |
 | CUDA | `gpu.rs` | ✅ | — |
-| OpenCL | 不做：没有只认它的插件 | ⛔ | — |
+| OpenCL | 助手使用系统驱动和独立缓冲区 | 待 Windows AE 对照 | — |
 | 进程外的 GPU 效果 | 19 规格 §15.3 不支持 | ⛔（P3 评估 R01-02） | — |
 
 ### 4.9 界面、场景与其他
