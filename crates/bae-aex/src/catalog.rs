@@ -1287,7 +1287,9 @@ mod dialog_test;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bae_aex_host::catalog::{Crashes, DESCRIPTION_FORMAT, blocked_message};
+    use bae_aex_host::catalog::blocked_message;
+    #[cfg(target_os = "macos")]
+    use bae_aex_host::catalog::{Crashes, DESCRIPTION_FORMAT};
 
     /// A first search, with `describe` instead of a runner.
     fn first_with(

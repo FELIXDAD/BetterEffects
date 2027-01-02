@@ -80,7 +80,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let y = id.y + p.first_row;
     let row = select(y, p.native_height - 1u - y, p.native_height != 0u);
-    let at = bitcast<vec2<i32>>(p.origin) + vec2<i32>(id.x, row);
+    let at = bitcast<vec2<i32>>(p.origin) + vec2<i32>(vec2<u32>(id.x, row));
     let there = all(at >= vec2<i32>(0)) && all(at < vec2<i32>(p.texels));
     let c = select(vec4<f32>(0.0), textureLoad(src, at, 0), there);
     var a = clamp(c.a, 0.0, 1.0);
