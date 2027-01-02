@@ -1,0 +1,113 @@
+name: Check the Windows event loop during a five minute plugin stall
+'on':
+  push:
+    branches: [tmp/aex-resident-win2]
+permissions: {contents: read}
+defaults: {run: {shell: bash}}
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  size:
+    timeout-minutes: 210
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-latest, target: x86_64-pc-windows-msvc, cap: 53}
+    runs-on: ${{ matrix.os }}
+    env:
+      TARGET: ${{ matrix.target }}
+      CAP: ${{ matrix.cap }}
+    steps:
+    - uses: actions/checkout@v4
+      with: {persist-credentials: false, fetch-depth: 9}
+
+    - name: Compare release binaries on one Windows runner
+      run: |
+        set -euo pipefail
+        mkdir "$RUNNER_TEMP/results"
+        rustc -V | tee "$RUNNER_TEMP/results/toolchain.txt"
+        grep -F 'rustc 1.100.1 ' "$RUNNER_TEMP/results/toolchain.txt"
+        test -z "${RUSTFLAGS:-}"
+        export BEFORE=$(git rev-parse HEAD^^)
+        export AFTER=$(git rev-parse HEAD^)
+        echo "AFTER=$AFTER" >> "$GITHUB_ENV"
+        for label in before after; do
+          case "$label" in before) rev=$BEFORE;; after) rev=$AFTER;; esac
+          git switch --quiet --detach "$rev"
+          test "$(git rev-parse HEAD)" = "$rev"
+          export BAE_BUILD_SHA="$rev"
+          report="$RUNNER_TEMP/results/$label.json"
+          if [ "$RUNNER_OS" = Windows ]; then report=$(cygpath -m "$report"); fi
+          rc=0
+          cargo xtask size --no-breakdown --json "$report" || rc=$?
+          git diff --exit-code HEAD
+          python3 - "$report" "$rc" <<'PY'
+        import hashlib, json, os, sys, shutil
+        from pathlib import Path
+        report=Path(sys.argv[1])
+        data=json.loads(report.read_bytes())
+        bin=Path(data['binary'])
+        run=bin.with_name('bae-aex-runner'+bin.suffix)
+        image=bin.read_bytes()
+        files=list(Path('target').rglob('packages.deflate'))
+        found=[f for f in files if f.stat().st_size>0 and f.read_bytes() in image]
+        print('Packages',files,'matching',found)
+        pk=found[0] if found else None
+        assert data['version']=='0.2.19' and data['target']==os.environ['TARGET'] and data['enforced']
+        assert data['built_bytes']==bin.stat().st_size and run.stat().st_size>0
+        assert data['budget_bytes']==int(os.environ['CAP'])*1048576
+        assert data['pass']==(int(sys.argv[2])==0)==(data['bytes']<=data['budget_bytes'])
+        assert os.environ['BAE_BUILD_SHA'].encode() in bin.read_bytes()
+        dist=Path('dist')/report.stem
+        dist.mkdir(parents=True,exist_ok=True)
+        for file in [bin,run]:shutil.copy2(file,dist/file.name)
+        data.pop('binary')
+        data.update(commit=os.environ['BAE_BUILD_SHA'],helper=run.stat().st_size,packed=pk.stat().st_size if pk else None,
+                    packed_sha256=hashlib.sha256(pk.read_bytes()).hexdigest() if pk else None,sha256=hashlib.sha256(bin.read_bytes()).hexdigest())
+        report.write_text(json.dumps(data,indent=2))
+        print(data)
+        PY
+
+
+          mkdir -p "dist/$label"
+
+          printf '%s\n' "$rev" >"dist/$label/source.txt"
+        done
+    - name: Click the File menu throughout a five-minute idle callback
+      timeout-minutes: 30
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$AFTER"
+        export BAE_BUILD_SHA="$AFTER"
+        cargo build --locked --release -p bae-aex-runner --example stays
+        powershell -Command 'Set-DisplayResolution -Width 1920 -Height 1080 -Force'
+        python -m pip install --quiet comtypes pillow psutil
+        python -u tools/windows/resident_wait.py dist/after/bae.exe target/release/examples/stays.dll probe 2>&1 |tee "$RUNNER_TEMP/results/clicks.log"
+    - name: Check Windows event dispatch and lint
+      if: always() && !cancelled()
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$AFTER"
+        printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+        export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+        cargo test --locked -p bae-aex-runner -p bae-aex -p bae-aex-host --lib --no-fail-fast -- watchdog_names resident_delay effect::scripts::tests:: 2>&1 |tee "$RUNNER_TEMP/results/script.log"
+        cargo clippy --locked -p bae-shell -p bae-aex -p bae-aex-host -p bae-aex-runner --all-targets --no-deps --message-format short -- -D warnings 2>&1 |tee "$RUNNER_TEMP/results/lint.log"
+    - name: Collect two binaries and local test output
+      if: always()
+      run: |
+        cp -f probe/*.png probe/*.txt "$RUNNER_TEMP/results/" || true
+        tail -n 16 probe/bae.txt || true
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: checks
+        path: ${{ runner.temp }}/results
+        retention-days: 3
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: windows-pair
+        path: dist
+        retention-days: 3
