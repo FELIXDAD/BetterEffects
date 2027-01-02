@@ -303,7 +303,7 @@ pub(crate) fn edit_pins(
 /// yet (AE's Create Puppet Mesh): from then on every render builds the same
 /// mesh.
 fn store_traces(ui: &Ui, cx: &mut PanelContext<'_>, comp: &EvaluatedComp) {
-    use bae_effects::effects::puppet::{OUTLINES, take_trace, tracing};
+    use bae_effects::effects::puppet::{OUTLINES, take_trace_in, tracing};
     for e in comp
         .layers
         .iter()
@@ -316,7 +316,7 @@ fn store_traces(ui: &Ui, cx: &mut PanelContext<'_>, comp: &EvaluatedComp) {
             Some(Value::Bytes(b)) => !b.is_empty(),
             _ => false,
         };
-        if !stored && let Some(outlines) = take_trace(&e.path) {
+        if !stored && let Some(outlines) = take_trace_in(&e.path, cx.stage) {
             // No step of its own: undoing the pin takes it along.
             let mut params = args!({ "effect": e.path, "outlines": outlines });
             params[bae_model::BY_ITSELF] = true.into();

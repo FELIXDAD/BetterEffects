@@ -20,7 +20,7 @@
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, Weak};
 use std::time::{Duration, Instant};
 
@@ -102,6 +102,8 @@ enum Trace {
     },
     /// Read back, waiting for [`take_trace`].
     Ready { bounds: IRect, outlines: Value },
+    /// Taken: not read again for these bounds.
+    Taken { bounds: IRect },
 }
 
 const COPIED: u8 = 0;
@@ -189,15 +191,63 @@ pub fn take_trace(effect: &PrimPath) -> Option<Value> {
     {
         traces.remove(effect);
     }
-    // A reset or undo can reuse this path before another draw reads the
-    // stored outline. Leave no marker that would block the new binding.
-    if !matches!(traces.get(effect), Some(Trace::Ready { .. })) {
-        return None;
-    }
-    match traces.remove(effect) {
+    let bounds = match traces.get(effect) {
+        Some(Trace::Ready { bounds, .. }) => *bounds,
+        _ => return None,
+    };
+    match traces.insert(effect.clone(), Trace::Taken { bounds }) {
         Some(Trace::Ready { outlines, .. }) => Some(outlines),
         _ => None,
     }
+}
+
+// A failed store leaves no change in the stage journal. Keep its Taken
+// marker across draws, even when the viewer cannot edit the project.
+static TAKEN_AT: AtomicU64 = AtomicU64::new(0);
+
+/// Take an outline for the viewer and start watching for a new binding.
+pub fn take_trace_in(effect: &PrimPath, stage: &bae_model::Stage) -> Option<Value> {
+    let outline = take_trace(effect)?;
+    let _ = stage.changes_since(stage.revision());
+    TAKEN_AT.store(stage.revision(), Ordering::Relaxed);
+    Some(outline)
+}
+
+/// Called on the UI thread before scheduling a frame. A reset or undo can
+/// reuse the path and bounds before the renderer sees the stored outline.
+pub fn refresh_traces(stage: &bae_model::Stage) {
+    use bae_model::{Change, EventOrigin};
+    let previous = TAKEN_AT.load(Ordering::Relaxed);
+    if previous == 0 || previous == stage.revision() {
+        return;
+    }
+    let mut next = 0;
+    TRACES.lock().unwrap().retain(|effect, trace| {
+        if !matches!(trace, Trace::Taken { .. }) {
+            return true;
+        }
+        let keep = stage.changes_since(previous).is_some_and(|mut events| {
+            !events.any(|event| {
+                if matches!(event.origin, EventOrigin::Undo | EventOrigin::Redo) {
+                    return event.touches(effect);
+                }
+                event.changes.iter().any(|change| match change {
+                    Change::AttrChanged { path, attr, .. } => {
+                        path == effect && bae_model::effect::param_id(attr) == Some(OUTLINES)
+                    }
+                    Change::PrimMoved { from, to } => {
+                        from.is_prefix_of(effect) || to.is_prefix_of(effect)
+                    }
+                    other => other.path().is_prefix_of(effect),
+                })
+            })
+        });
+        if keep {
+            next = stage.revision();
+        }
+        keep
+    });
+    TAKEN_AT.store(next, Ordering::Relaxed);
 }
 
 /// Rigs made lately, the last used one last: one takes milliseconds, and the
@@ -635,7 +685,9 @@ fn trace(
     let rt = gpu::runtime(target.gpu());
     let mut traces = TRACES.lock().unwrap();
     let same = |t: &Trace| match t {
-        Trace::Pending { bounds: b, .. } | Trace::Ready { bounds: b, .. } => *b == bounds,
+        Trace::Pending { bounds: b, .. }
+        | Trace::Ready { bounds: b, .. }
+        | Trace::Taken { bounds: b } => *b == bounds,
     };
     if let Some(t) = traces.get_mut(effect)
         && same(t)
