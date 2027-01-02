@@ -3808,6 +3808,7 @@ mod tests {
                     kind: MediaKind::Movie,
                     format: "interrupted".into(),
                     video: Some(crate::VideoInfo {
+                        source_picture: None,
                         width: 1,
                         height: 1,
                         pixel_aspect: crate::PixelAspect::SQUARE,

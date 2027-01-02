@@ -5477,6 +5477,25 @@ fn footage_is_interpreted_from_scripts() {
     );
 }
 
+#[test]
+fn footage_field_order_and_quality_round_trip_through_the_interpret_command() {
+    let output = Fx::new().ok(r#"
+        bae.commands.invoke("prim.create", { path: "/moving", prim_type: "Asset" });
+        bae.commands.invoke("attr.set", { path: "/moving", attr: "duration", value: { type: "time", value: 2822400000 } });
+        var s = app.project.item(1).mainSource, orders = FieldSeparationType;
+        var r = [s.fieldSeparationType === orders.OFF, s.highQualityFieldSeparation];
+        s.fieldSeparationType = orders.LOWER_FIELD_FIRST;
+        s.highQualityFieldSeparation = true;
+        r.push(s.fieldSeparationType === orders.LOWER_FIELD_FIRST, s.highQualityFieldSeparation);
+        s.fieldSeparationType = orders.UPPER_FIELD_FIRST;
+        r.push(s.fieldSeparationType === orders.UPPER_FIELD_FIRST);
+        s.fieldSeparationType = orders.OFF;
+        r.push(s.fieldSeparationType === orders.OFF, s.highQualityFieldSeparation);
+        r
+    "#);
+    assert_eq!(output, json!([true, false, true, true, true, true, false]));
+}
+
 /// A solid has no frame rate, and a frame of it takes a second; a placeholder has the one it
 /// was given (AE 26.2.1).
 #[test]
