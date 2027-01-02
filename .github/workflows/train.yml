@@ -1,0 +1,43 @@
+name: Check translated viewports under D3D12
+'on':
+  push:
+    branches: [tmp/train-019-fx-view]
+permissions: {contents: read}
+jobs:
+  boundaries:
+    runs-on: windows-latest
+    timeout-minutes: 55
+    defaults:
+      run: {shell: bash}
+    env:
+      BAE_GPU_VALIDATION: '1'
+      BAE_REQUIRE_GPU: '1'
+      BAE_GPU_ADAPTER: software
+      BAE_GPU_BACKEND: dx12
+      CARGO_TERM_COLOR: never
+    steps:
+    - uses: actions/checkout@v4
+      with: {persist-credentials: false, fetch-depth: 2}
+    - uses: Swatinem/rust-cache@v2.9.3
+      with: {shared-key: x86_64-pc-windows-msvc-build, save-if: false}
+    - name: Verify the original crop cases and folded matte at full precision
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD^)" = 6aca514db9501c74d884c7f2d7d95d30fb28a197
+        test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/train.yml
+        failed=0
+        cargo clippy --locked -p bae-render -p bae-effects --all-targets -- -D warnings 2>&1 | tee lint.log || failed=1
+        cargo test --locked -p bae-effects --no-fail-fast --test whole_layers --test ink --test distort -- \
+          --nocapture --exact --test-threads=1 \
+          a_matte_does_not_change_the_viewport_of_a_folded_bezier_patch \
+          a_part_is_that_part_of_the_whole an_input_cropped_to_the_ink_draws_the_same_3 \
+          ae_bezier_warp_draws_the_folded_sheet_over_the_front bezier_warp_resolves_partial_coverage_outside_the_pixel_center \
+          2>&1 | tee cases.log || failed=1
+        test "$(grep -cE '^test result: ok' cases.log)" = 3 || failed=1
+        exit "$failed"
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: view
+        path: '*.log'
+        retention-days: 7
