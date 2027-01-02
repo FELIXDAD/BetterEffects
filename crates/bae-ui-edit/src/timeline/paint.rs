@@ -277,7 +277,7 @@ impl Look<'_> {
                 pos2(seen.left() + text_from, body.top() + 1.),
                 vec2(16., 16.),
             );
-            icon.paint(&p, at);
+            icon.paint(p, at);
             text_from += 18.;
         }
         let at = pos2(seen.left() + text_from, body.top() + 3.0);
