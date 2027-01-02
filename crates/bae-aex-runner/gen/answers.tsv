@@ -2,15 +2,15 @@
 # pretends: says that it is done, and is not. nothing: the same, and nothing is lost by it. part: some of it. other: not what AE says. none: not there.
 AEGP Register Suite	AEGP_RegisterCommandHook	part	通用插件和已选命令的效果插件均通过各自进程执行回调，未启动的效果菜单用登记时状态
 AEGP Register Suite	AEGP_RegisterUpdateMenuHook	part	通用插件和已选命令的效果插件均通过各自进程执行回调，未启动的效果菜单用登记时状态
-AEGP Register Suite	AEGP_RegisterArtisan	none	未接入这种登记，返回 515 并记录函数名
-AEGP Register Suite	AEGP_RegisterInteractiveArtisan	none	未接入这种登记，返回 515 并记录函数名
+AEGP Register Suite	AEGP_RegisterArtisan	none	正常登记返回 515。只为提供套件启动的副本跳过重复登记，返回 0 并记日志
+AEGP Register Suite	AEGP_RegisterInteractiveArtisan	none	正常登记返回 515。只为提供套件启动的副本跳过重复登记，返回 0 并记日志
 AEGP Register Suite	AEGP_RegisterIO	part	第 6 版保存通用插件登记的格式和回调，同签名按次序区分，独立进程可核验文件。仅报扩展名的考官在 AE 中未被调用，BAE 仍收。第 7、8 版和无效计数只返回成功并记日志，不发布格式。
 AEGP File Import Manager Suite	AEGP_RegisterImportFlavor	none	尚不支持这种导入登记，清零输出编号，返回 515 并记录函数名
 AEGP File Import Manager Suite	AEGP_RegisterImportFlavorFileTypes	none	未接入这种登记，返回 515 并记录函数名
 AEGP File Import Manager Suite	AEGP_RegisterImportFlavorImportCallbacks	none	未接入这种登记，返回 515 并记录函数名
 AEGP Register Suite	AEGP_RegisterTracker	none	未接入这种登记，返回 515 并记录函数名
 AEGP Register Suite	AEGP_RegisterVersionHook	none	AE 26.2.1 第 6 版返回 20，未调用钩子。BAE 同样返回 20 并记录函数名
-AEGP Register Suite	AEGP_RegisterAboutStringHook	none	AE 26.2.1 第 6 版返回 20，未调用钩子。BAE 同样返回 20 并记录函数名
+AEGP Register Suite	AEGP_RegisterAboutStringHook	none	AE 26.2.1 第 6 版返回 20，未调用钩子。BAE 正常启动同样返回 20。只为提供套件启动的副本跳过重复登记，返回 0 并记日志
 AEGP Register Suite	AEGP_RegisterAboutHook	none	AE 26.2.1 第 6 版返回 20，未调用钩子。BAE 同样返回 20 并记录函数名
 AEGP Register Suite	AEGP_RegisterPresetLocalizationString	none	未接入这种登记，返回 515 并记录函数名
 AEGP Register Suite	AEGP_RegisterIdleHook	part	效果自己登记的、常驻的通用插件登记的都会跑；只为借接口而启动的通用插件不跑
