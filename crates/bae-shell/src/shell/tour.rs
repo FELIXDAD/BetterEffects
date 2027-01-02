@@ -46,6 +46,14 @@ pub(super) fn drive(ctx: &Context, input: &mut RawInput) {
         ctx.data_mut(|d| d.insert_temp(egui::Id::new("tour.inspect"), line.clone()));
         return;
     }
+    if word == "text" {
+        if let Some((_, text)) = line.split_once(" text ") {
+            input
+                .events
+                .push(Event::Text(text.trim_end_matches(['\r', '\n']).to_owned()));
+        }
+        return;
+    }
     if word == "open" {
         if let Some((_, path)) = line.split_once(" open ") {
             ctx.data_mut(|d| {
@@ -235,7 +243,7 @@ pub(super) fn inspect(
     let drag = egui::DragAndDrop::payload::<bae_ui::drag::ItemDrag>(ctx);
     let selected = craft.map(|c| c.selection()).unwrap_or_default();
     let parts: Vec<_> = selected.parts.iter().map(|p| p.prim()).collect();
-    let status = json!({"open":selected.open,"time":selected.time,"parts":parts,"request":input,"workspace":workspace,"items":items,"labels":labels,"drag":drag.as_deref().map(|d|&d.0),
+    let status = json!({"cursor":format!("{:?}",output.platform_output.cursor_icon),"open":selected.open,"time":selected.time,"parts":parts,"request":input,"workspace":workspace,"items":items,"labels":labels,"drag":drag.as_deref().map(|d|&d.0),
     "down":ctx.input(|i|i.pointer.primary_down()),"hover":ctx.pointer_latest_pos().map(|p|[p.x,p.y]),
     "width":ctx.content_rect().width(),"height":ctx.content_rect().height(),"revision":stage.revision()});
     if let Some(file) = std::env::var_os("BETTER_TOUR") {
