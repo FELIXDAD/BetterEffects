@@ -1,0 +1,153 @@
+name: Check aex-format-020-linux2
+on:
+  push:
+    branches: ['tmp/aex-format-020-linux2']
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  BAE_GPU_BACKEND: vulkan
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 80
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers fonts-dejavu-core
+          rustup toolchain install 1.100 --profile minimal -c clippy,rustfmt --no-self-update
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          mkdir -m700 "$RUNNER_TEMP/xdg"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/xdg" >> "$GITHUB_ENV"
+          mkdir results
+          git rev-parse HEAD^ >results/source.txt
+      - name: Open with the released editor, make an edit and read it back in the current one
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          bash tools/ci/aex_linux.sh
+          asset=BAE-0.2.18-x86_64-linux.tar.gz
+          curl --retry 2 -fsSL "https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.18/$asset" -o "$RUNNER_TEMP/$asset"
+          echo "1cebadbf6fb8faa72dd6fd4dd2a9c27d8572aa60ce362f0cd348c19e4b85f221  $RUNNER_TEMP/$asset" |sha256sum -c -
+          tar xzf "$RUNNER_TEMP/$asset" -C "$RUNNER_TEMP"
+          export RELEASE="$RUNNER_TEMP/BAE-0.2.18-x86_64-linux/bae" BAE_HOME="$RUNNER_TEMP/.bae" BAE_AEX_ONLY_PLUGIN_PATH=1
+          export FIXTURE_DIR="$PWD/results"
+          cp tools/ci/edit.py results/
+          cat tools/ci/format-fixture.rs >>crates/bae-interop-ae/tests/import.rs
+          trap 'git restore --worktree -- crates/bae-interop-ae/tests/import.rs' EXIT
+          cargo test --locked -p bae-interop-ae --test import roundtrip_through_a_released_editor -- --nocapture 2>&1 |tee results/roundtrip.log
+          grep -F 'roundtrip_through_a_released_editor ... ok' results/roundtrip.log
+          sha256sum results/*.ae* results/*.bae >results/fixtures.sha256
+      - name: Save our generated fixture for the AE check
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bridge
+          path: |
+            results/bridge.aep
+            results/fixtures.sha256
+            results/roundtrip.log
+            results/source.txt
+          retention-days: 3
+          if-no-files-found: error
+      - name: Limit the duration of a service handler
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-aex-host --lib -- service_timeout_ 2>&1 |tee results/timeout.log
+          grep -F 'service_timeout_refuses_work_until_the_late_result_is_discarded ... ok' results/timeout.log
+      - name: Exercise panel requests from two real plug-in processes
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo build --locked -p bae-aex-runner --example window_answers --bin bae-aex-runner 2>&1 |tee results/build.log
+          cargo test --locked -p bae-aex-runner --test suites --no-fail-fast -- separate_plugins_see_the_same_live_toolbar_and_four_panel_colors touching_the_active_item_in_sequence_setup_reaches_the_host cancelling_an_analysis_leaves_no_window_and_the_next_frame_works 2>&1 |tee results/routes.log
+          test "$(grep -hcE '^test .* \.\.\. ok' results/routes.log)" = 3
+      - name: Verify the repaint guard and the panel and progress protocol
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-aex-host --lib -- application_services_reject info_messages_cross_the_wire repainting_a_control cancelling_the_last_job palette_slots_coalesce 2>&1 |tee results/UI.log
+          test "$(grep -hcE '^test .* \.\.\. ok' results/UI.log)" = 5
+      - name: Check a real file reader on the fallback and on reopen
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo build --locked -p bae-aex-runner --example aeio_reader --bin bae-aex-runner 2>&1 |tee results/reader.log
+          cargo test --locked -p bae-aex-runner -p bae-aex --lib --test aeio_open --no-fail-fast -- only_the_register_io_slot_changes_after_v6 the_file_process_can_negotiate_the_published_register_suite those_that_ask_for_idle_time_are_started 2>&1 |tee results/register.log
+          test "$(grep -hcE '^test .* \.\.\. ok' results/register.log)" = 3
+      - name: Verify the previous general menu enables an untouched command
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          files=(crates/bae-aex-runner/src/{general.rs,aegp.rs,aegp/menus.rs,stay.rs} crates/bae-aex-host/src/stay.rs crates/bae-aex/src/stay.rs)
+          t=crates/bae-aex-runner/tests/stays.rs
+          cp crates/bae-aex-runner/src/stay.rs "$RUNNER_TEMP/loop"
+          trap 'git restore --worktree -- "${files[@]}" "$t"; cp "$RUNNER_TEMP/loop" crates/bae-aex-runner/src/stay.rs' EXIT
+          git restore --source HEAD^^ --worktree -- "${files[@]}"
+          sed -n '/^mod app {$/,$p' "$RUNNER_TEMP/loop" >>crates/bae-aex-runner/src/stay.rs
+          sed -i 's/!startup.idle \&\& startup.resident()/!startup.idle/' "$t"
+          cargo build --locked -p bae-aex-runner --example stays --example scripts_at_start --bin bae-aex-runner 2>&1 |tee results/build-stays.log
+          status=0
+          cargo test --locked -p bae-aex-runner --test stays -- a_menu_only_plugin_can_enable_a_command_before_the_first_click 2>&1 |tee results/menu-old.log || status=$?
+          test "$status" = 101
+          grep -F 'assertion failed: startup.commands.iter().all(|c| !c.enabled)' results/menu-old.log
+      - name: Menu hooks without idle hooks and independent effect menus
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo build --locked -p bae-aex-runner --example stays --example scripts_at_start --bin bae-aex-runner
+          cargo test --locked -p bae-aex-runner --test stays --no-fail-fast -- an_effect_registers_its_own_window_command a_general_plugin_can_run_scripts_before_its_first_idle 2>&1 |tee results/menus.log
+          test "$(grep -hcE '^test .* \.\.\. ok' results/menus.log)" = 2
+          cargo test --locked -p bae-aex --lib -- menu_order_and_revision_do_not_depend_on_plugin_start_order idle_menu_changes_ask_for_one_refresh_without_rebuilding_the_menu menus_in_one_file_have_independent_states 2>&1 |tee results/menu-state.log
+          test "$(grep -hcE '^test .* \.\.\. ok' results/menu-state.log)" = 3
+      - name: Confirm the camera failure on the old toolbar before enabling its ID
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          ui=crates/bae-ui-motion/src/tools/mod.rs
+          ev=crates/bae-aex-runner/src/host/events.rs
+          trap 'git restore --worktree -- "$ui" "$ev"' EXIT
+          python3 - "$ui" "$ev" <<'PY'
+          import sys, subprocess, pathlib
+          for name,case in zip(sys.argv[1:],('commands_query_and_change_the_same_tool_as_the_user','helper_tools_match_ae_26_and_none_is_an_explicit_choice')):
+              old=subprocess.check_output(['git','show','ffe3f945538:'+name],text=True)
+              p=pathlib.Path(name)
+              code=p.read_text()
+              start=code.index('fn '+case+'(')
+              end=code.index('\n}',start) if 'tools/mod' in name else code.index('\n    }',start)
+              dest=old.index('fn '+case+'(')
+              stop=old.index('\n}',dest) if 'tools/mod' in name else old.index('\n    }',dest)
+              p.write_text(old[:dest]+code[start:end]+old[stop:])
+          PY
+          if cargo test --locked -p bae-ui-motion -p bae-aex-runner --lib --no-fail-fast -- commands_query_and_change_the_same_tool_as_the_user helper_tools_match_ae_26_and_none_is_an_explicit_choice 2>&1 |tee results/old-camera.log; then exit 1; fi
+          grep -E 'commands_query_and_change_the_same_tool_as_the_user .* FAILED' results/old-camera.log
+          grep -E 'helper_tools_match_ae_26_and_none_is_an_explicit_choice .* FAILED' results/old-camera.log
+      - name: Verify native toolbar selection and both helper suites
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-ui-motion -p bae-aex-runner --lib --no-fail-fast -- commands_query_and_change_the_same_tool_as_the_user helper_tools_match_ae_26_and_none_is_an_explicit_choice 2>&1 |tee results/camera.log
+          test "$(grep -hcE '^test .* \.\.\. ok' results/camera.log)" = 2
+      - name: Lint host, motion and interop changes
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p bae-motion -p bae-interop-ae -p bae-model -p bae-aex-host -p bae-aex --all-targets --no-deps --message-format short -- -D warnings 2>&1 |tee results/lint.log
+
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: checks
+          path: results
+          retention-days: 3
+          if-no-files-found: error
