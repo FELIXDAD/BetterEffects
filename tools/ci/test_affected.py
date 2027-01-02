@@ -80,7 +80,7 @@ class Downstream(unittest.TestCase):
 
 
 class Parts(unittest.TestCase):
-    TESTS = sorted([*SLOW_EFFECT_TESTS, "cc", "stack", "new_one"])
+    TESTS = sorted([*SLOW_EFFECT_TESTS, "cc", "stack", "new_one", "kept_pictures", "layer_styles"])
 
     def test_one_job_without_the_effects(self):
         for mode, packages, tests in [
@@ -91,23 +91,33 @@ class Parts(unittest.TestCase):
             self.assertEqual([j["name"] for j in jobs], ["Windows x64"])
             self.assertEqual((jobs[0]["tests"], jobs[0]["clippy"]), (tests, mode != "none"))
 
-    def test_with_the_effects_all_is_tested_once_in_three_jobs(self):
+    def test_with_the_effects_all_is_tested_once_in_six_jobs(self):
         for mode, packages, rest in [
             ("full", [], "--workspace --exclude bae-effects"),
             ("crates", ["bae", "bae-effects", "bae-render"], "-p bae -p bae-render"),
         ]:
             jobs = parts(mode, packages, self.TESTS)
-            self.assertEqual(len(jobs), 3)
-            # merge-train waits for that name: the job that comes after the three.
+            self.assertEqual(len(jobs), 6)
+            # merge-train waits for that name: the job that comes after all parts.
             self.assertNotIn("Windows x64", [j["name"] for j in jobs])
-            self.assertEqual([j["clippy"] for j in jobs], [False, False, True])
-            self.assertEqual(jobs[2]["tests"], rest)
-            calls = "\n".join(j["tests"] for j in jobs[:2]).split("\n")
+            self.assertEqual([j["clippy"] for j in jobs], [False] * 5 + [True])
+            self.assertEqual(jobs[-1]["tests"], rest)
+            self.assertEqual(jobs[-2]["tests"].splitlines(), ["-p bae-effects --lib", "-p bae-effects --doc"])
+            self.assertEqual(jobs[1]["tests"], "-p bae-effects --test stack")
+            self.assertEqual(jobs[2]["tests"], "-p bae-effects --test kept_pictures --test layer_styles")
+            self.assertEqual(jobs[3]["tests"], "-p bae-effects --test cc --test new_one")
+            calls = "\n".join(j["tests"] for j in jobs[:-1]).split("\n")
             self.assertTrue(all(c.startswith("-p bae-effects --") for c in calls), calls)
             words = " ".join(calls).split()
             named = [b for a, b in zip(words, words[1:]) if a == "--test"]
             self.assertEqual(sorted(named), self.TESTS)
             self.assertEqual([words.count(w) for w in ("--lib", "--doc")], [1, 1])
+
+    def test_no_empty_group_can_run_the_whole_crate(self):
+        for target in ("new_case", "ink", "whole_layers", "kept_pictures"):
+            jobs = parts("full", [], [target])
+            self.assertEqual(len(jobs), 3)
+            self.assertEqual(jobs[0]["tests"], f"-p bae-effects --test {target}")
 
     def test_without_the_effects_crate_one_job_does_it(self):
         self.assertEqual([j["tests"] for j in parts("full", [], [])], ["--workspace"])
