@@ -198,8 +198,31 @@ pub unsafe extern "C" fn GeneralMain(
                     return;
                 }
                 first = active == 1;
-                if first && s.PF_SetCurrentExtendedTool.unwrap()(pen) != 0 {
-                    return;
+                if first {
+                    let mut legacy = 99;
+                    for (tool, expected) in [(13, 7), (28, 0), (0, 0)] {
+                        if s.PF_SetCurrentExtendedTool.unwrap()(tool) != 0
+                            || s.PF_GetCurrentExtendedTool.unwrap()(&mut active) != 0
+                            || active != tool
+                        {
+                            return;
+                        }
+                        let mut rc = 3;
+                        with(
+                            &*basic,
+                            ae::kPFHelperSuite,
+                            1,
+                            |old: &ae::PF_HelperSuite1| {
+                                rc = old.PF_GetCurrentTool.unwrap()(&mut legacy);
+                            },
+                        );
+                        if rc != 0 || legacy != expected {
+                            return;
+                        }
+                    }
+                    if s.PF_SetCurrentExtendedTool.unwrap()(pen) != 0 {
+                        return;
+                    }
                 }
                 tool_ok = s.PF_GetCurrentExtendedTool.unwrap()(&mut active) == 0 && active == pen;
             },
