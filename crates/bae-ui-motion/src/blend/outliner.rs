@@ -19,9 +19,13 @@ impl Panel for Outliner {
         widgets::fill(ui, rect, theme::OUTLINER);
         let header = Rect::from_min_size(rect.min, vec2(rect.width(), theme::HEADER));
         widgets::fill(ui, header, theme::HEADER_BG);
+        let mark = Rect::from_min_size(header.min + vec2(4.0, 3.0), vec2(20.0, 20.0));
+        if widgets::editor_mark(ui, "outliner", mark).clicked() {
+            widgets::unfinished(cx);
+        }
         widgets::text_at(
             ui,
-            header.left_center() + vec2(8.0, 0.0),
+            header.left_center() + vec2(28.0, 0.0),
             Align2::LEFT_CENTER,
             &text("Outliner"),
             theme::TEXT,

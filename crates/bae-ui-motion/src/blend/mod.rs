@@ -7,6 +7,7 @@ mod outliner;
 mod properties;
 mod scene;
 mod theme;
+mod timeline;
 mod viewport_ui;
 mod widgets;
 
@@ -94,6 +95,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Switch", "切换"),
     ("Save As", "另存"),
     ("Open Project", "打开工程"),
+    ("Left mouse: select", "左键：选择"),
+    ("Middle mouse: orbit", "中键：环绕"),
+    ("Shift middle mouse: pan", "Shift 中键：平移"),
+    ("Wheel: zoom", "滚轮：缩放"),
 ];
 
 /// Blender's own glossary, even when a later table reused the English word.
@@ -184,6 +189,7 @@ struct Drag {
     axis: Option<usize>,
     from: egui::Pos2,
     time: Time,
+    typed: String,
 }
 #[derive(Clone, Default)]
 struct View {
@@ -197,9 +203,11 @@ struct View {
 pub fn viewport(ctx: &Context, cx: &mut PanelContext<'_>, workspace: &str, modal: bool) {
     let blender = workspace == "blender";
     theme::sync(ctx, blender);
+    ctx.data_mut(|d| d.insert_temp(Id::new("blend.nav"), blender));
     if blender {
         scene::seed(ctx, cx);
         chrome::show(ctx, cx);
+        timeline::show(ctx, cx);
     }
     let id = Id::new("blend.view");
     let mut view = ctx
@@ -250,23 +258,35 @@ pub fn viewport(ctx: &Context, cx: &mut PanelContext<'_>, workspace: &str, modal
     }
     if keys && let Some(comp) = comp {
         let hit = |k| ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
-        for (key, name) in [
-            (Key::F26, "active_camera"),
-            (Key::F27, "front"),
-            (Key::F29, "right"),
-            (Key::F31, "custom_1"),
-            (Key::F33, "top"),
-            (Key::F35, "back"),
-        ] {
-            if hit(key)
-                && let Some(v) = View3d::parse(name)
-            {
-                session
-                    .lock()
-                    .views3d
-                    .entry(comp.clone())
-                    .or_default()
-                    .switch(v);
+        if view.drag.is_none() {
+            for (key, name) in [
+                (Key::F26, "active_camera"),
+                (Key::F27, "front"),
+                (Key::F29, "right"),
+                (Key::F33, "top"),
+                (Key::F35, "back"),
+            ] {
+                if hit(key)
+                    && let Some(v) = View3d::parse(name)
+                {
+                    session
+                        .lock()
+                        .views3d
+                        .entry(comp.clone())
+                        .or_default()
+                        .switch(v);
+                }
+            }
+            // Numpad 5 toggles the orthographic front view and the user view.
+            if hit(Key::F31) {
+                let mut s = session.lock();
+                let views = s.views3d.entry(comp.clone()).or_default();
+                let next = if matches!(views.current, View3d::Ortho(_)) {
+                    View3d::Custom(1)
+                } else {
+                    View3d::Ortho(bae_render::camera::OrthoView::Front)
+                };
+                views.switch(next);
             }
         }
         if hit(Key::Tab) {
@@ -309,6 +329,7 @@ pub fn viewport(ctx: &Context, cx: &mut PanelContext<'_>, workspace: &str, modal
                         axis: None,
                         from: mouse,
                         time: t,
+                        typed: String::new(),
                     });
                 } else {
                     widgets::notice(cx, "Select an object");
@@ -321,14 +342,37 @@ pub fn viewport(ctx: &Context, cx: &mut PanelContext<'_>, workspace: &str, modal
                     d.axis = Some(axis);
                 }
             }
+            for (ch, key) in [
+                ('0', Key::Num0),
+                ('1', Key::Num1),
+                ('2', Key::Num2),
+                ('3', Key::Num3),
+                ('4', Key::Num4),
+                ('5', Key::Num5),
+                ('6', Key::Num6),
+                ('7', Key::Num7),
+                ('8', Key::Num8),
+                ('9', Key::Num9),
+                ('.', Key::Period),
+                ('-', Key::Minus),
+            ] {
+                if hit(key) {
+                    d.typed.push(ch);
+                }
+            }
+            if hit(Key::Backspace) {
+                d.typed.pop();
+            }
             let delta = mouse - d.from;
-            let value = keys::apply_delta(
-                d.attr,
-                d.base,
-                f64::from(delta.x),
-                f64::from(delta.y),
-                d.axis,
-            );
+            let value = keys::apply_typed(d.attr, d.base, d.axis, &d.typed).unwrap_or_else(|| {
+                keys::apply_delta(
+                    d.attr,
+                    d.base,
+                    f64::from(delta.x),
+                    f64::from(delta.y),
+                    d.axis,
+                )
+            });
             let cancel = hit(Key::Escape) || ctx.input(|i| i.pointer.secondary_clicked());
             let finish = hit(Key::Enter) || ctx.input(|i| i.pointer.primary_clicked());
             let edit = if cancel {
@@ -358,6 +402,8 @@ pub fn viewport(ctx: &Context, cx: &mut PanelContext<'_>, workspace: &str, modal
                         });
                     });
             }
+        } else {
+            shortcuts(ctx, cx, &session, &comp, layer.as_ref(), t);
         }
     }
     ctx.data_mut(|data| {
@@ -365,6 +411,74 @@ pub fn viewport(ctx: &Context, cx: &mut PanelContext<'_>, workspace: &str, modal
         data.insert_temp(Id::new("blend.mesh"), keys && view.mesh);
         data.insert_temp(id, view);
     });
+}
+
+fn shortcuts(
+    ctx: &Context,
+    cx: &mut PanelContext<'_>,
+    session: &crate::session::SharedSession,
+    comp: &PrimPath,
+    layer: Option<&PrimPath>,
+    t: Time,
+) {
+    let hit = |k| ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
+    let shift = |k| ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, k));
+    if shift(Key::D) {
+        if let Some(p) = layer {
+            let before = query::comp_layers(cx.stage, comp);
+            cx.invoke_with("layer.duplicate", json!({"layers": [p]}));
+            session.lock().expect(crate::session::Pending::NewLayers {
+                comp: comp.clone(),
+                before,
+            });
+        } else {
+            widgets::notice(cx, "Select an object");
+        }
+    }
+    if shift(Key::A) {
+        ctx.data_mut(|d| d.insert_temp(Id::new("blend.add"), true));
+    }
+    if hit(Key::X)
+        && let Some(p) = layer
+    {
+        cx.invoke_with("layer.delete", json!({"layers": [p], "time": t}));
+        session.lock().selected_layers.clear();
+    }
+    if hit(Key::Space) {
+        let mut s = session.lock();
+        if s.is_playing() {
+            s.stop();
+        } else if let Some(info) = query::comp_info(cx.stage, comp) {
+            s.play(&info);
+        }
+    }
+    if hit(Key::I) {
+        let Some(p) = layer else {
+            widgets::notice(cx, "Select an object");
+            return;
+        };
+        let mut edits = Vec::new();
+        for attr in [
+            "transform:position",
+            "transform:orientation",
+            "transform:scale",
+        ] {
+            if let Some(value) = common::current_value(
+                common::EvalCache::default().get(cx.stage),
+                cx.stage,
+                p,
+                attr,
+                t,
+            ) {
+                edits.push(json!({"path": p, "attr": attr, "time": t, "value": value}));
+            }
+        }
+        if edits.is_empty() {
+            widgets::notice(cx, "Select an object");
+        } else {
+            cx.invoke_with("attr.set_many", json!({"auto_key": true, "edits": edits}));
+        }
+    }
 }
 
 fn convert(source: &Path, dir: &Path) -> Result<PathBuf, String> {
@@ -472,6 +586,12 @@ mod tests {
         assert!((scale[1] - 110.0).abs() < 1e-6);
         assert_eq!(scale[0], 100.0);
         assert_eq!(scale[2], 100.0);
+        let typed =
+            super::keys::apply_typed("transform:position", [0.0, 10.0, 0.0], Some(0), "4").unwrap();
+        assert_eq!(typed, [4.0, 10.0, 0.0]);
+        assert!(
+            super::keys::apply_typed("transform:position", [0.0, 0.0, 0.0], None, "-").is_none()
+        );
         assert!(
             super::ZH
                 .iter()

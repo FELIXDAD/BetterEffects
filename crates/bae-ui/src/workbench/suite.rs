@@ -261,9 +261,13 @@ impl Workbench {
     }
 
     pub(super) fn remember_face(&mut self) {
-        if self.suite.is_some() {
-            let index = self.suite_index();
-            self.suite.as_mut().unwrap().last[index] = Some(self.active.clone());
+        if self.suite.is_none() {
+            return;
+        }
+        let index = self.suite_index();
+        let active = self.active.clone();
+        if let Some(nav) = &mut self.suite {
+            nav.last[index] = Some(active);
         }
     }
     fn choose(&mut self, index: usize) {

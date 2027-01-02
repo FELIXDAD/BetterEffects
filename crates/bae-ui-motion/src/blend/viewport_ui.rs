@@ -22,6 +22,7 @@ pub fn overlay(ui: &mut Ui, cx: &mut PanelContext<'_>, rect: Rect) {
     tool_shelf(ui, cx, shelf);
     nav(ui, cx, body);
     caption(ui, cx, body);
+    add_popup(ui, cx, pos2(rect.left() + 160.0, header.bottom()));
 }
 
 fn header_row(ui: &mut Ui, cx: &mut PanelContext<'_>, rect: Rect) {
@@ -84,6 +85,42 @@ fn header_row(ui: &mut Ui, cx: &mut PanelContext<'_>, rect: Rect) {
         if widgets::header_button(&mut end, &text(name)).clicked() {
             widgets::unfinished(cx);
         }
+    }
+}
+
+fn add_popup(ui: &Ui, cx: &mut PanelContext<'_>, origin: egui::Pos2) {
+    let open = ui.ctx().data(|d| {
+        d.get_temp::<bool>(egui::Id::new("blend.add"))
+            .unwrap_or(false)
+    });
+    if !open {
+        return;
+    }
+    let mut close = ui.input(|i| i.key_pressed(egui::Key::Escape));
+    egui::Area::new(egui::Id::new("blend.add.menu"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(origin)
+        .show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                for (name, shape) in [("Cube", "cube"), ("Sphere", "sphere"), ("Plane", "plane")] {
+                    if ui.button(text(name)).clicked() {
+                        add_mesh(cx, shape);
+                        close = true;
+                    }
+                }
+                if ui.button(text("Light object")).clicked() {
+                    add_kind(cx, LayerKind::Light);
+                    close = true;
+                }
+                if ui.button(text("Camera")).clicked() {
+                    add_kind(cx, LayerKind::Camera);
+                    close = true;
+                }
+            });
+        });
+    if close {
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::new("blend.add"), false));
     }
 }
 
@@ -160,7 +197,7 @@ fn tool_shelf(ui: &mut Ui, cx: &mut PanelContext<'_>, rect: Rect) {
     }
 }
 
-fn set_gizmo(cx: &mut PanelContext<'_>, mode: Option<tools::GizmoMode>) {
+fn set_gizmo(cx: &PanelContext<'_>, mode: Option<tools::GizmoMode>) {
     let tools = tools::shared(cx.resources);
     let mut tools = tools.lock();
     tools.set(Tool::Selection);
@@ -257,7 +294,7 @@ fn axis_cross(ui: &Ui, r: Rect, with_z: bool) {
     }
 }
 
-fn nav(ui: &mut Ui, cx: &mut PanelContext<'_>, body: Rect) {
+fn nav(ui: &Ui, cx: &mut PanelContext<'_>, body: Rect) {
     let origin = pos2(body.right() - 78.0, body.top() + 8.0);
     let ball = Rect::from_min_size(origin, vec2(64.0, 64.0));
     let p = ui.painter();
@@ -280,9 +317,9 @@ fn nav(ui: &mut Ui, cx: &mut PanelContext<'_>, body: Rect) {
         widgets::unfinished(cx);
     }
     let mut y = ball.bottom() + 8.0;
-    for _ in 0..4 {
+    for i in 0..4 {
         let r = Rect::from_min_size(pos2(body.right() - 36.0, y), vec2(22.0, 22.0));
-        let resp = ui.interact(r, ui.id().with(("nav", y.to_bits())), Sense::click());
+        let resp = ui.interact(r, ui.id().with(("nav", i)), Sense::click());
         p.circle_filled(
             r.center(),
             10.0,
@@ -297,10 +334,61 @@ fn nav(ui: &mut Ui, cx: &mut PanelContext<'_>, body: Rect) {
             10.0,
             Stroke::new(1.0, Color32::from_white_alpha(30)),
         );
+        nav_glyph(ui, r.center(), i);
         if resp.clicked() {
             widgets::unfinished(cx);
         }
         y += 26.0;
+    }
+}
+
+fn nav_glyph(ui: &Ui, c: egui::Pos2, kind: usize) {
+    let p = ui.painter();
+    let color = theme::TEXT;
+    match kind {
+        0 => {
+            p.circle_stroke(c + vec2(-1.0, -1.0), 3.2, Stroke::new(1.2, color));
+            p.line_segment(
+                [c + vec2(1.4, 1.4), c + vec2(4.2, 4.2)],
+                Stroke::new(1.3, color),
+            );
+        }
+        1 => {
+            p.line_segment(
+                [c + vec2(-4.5, 0.0), c + vec2(4.5, 0.0)],
+                Stroke::new(1.2, color),
+            );
+            p.line_segment(
+                [c + vec2(0.0, -4.5), c + vec2(0.0, 4.5)],
+                Stroke::new(1.2, color),
+            );
+        }
+        2 => {
+            p.line_segment(
+                [c + vec2(-4.0, 2.0), c + vec2(4.0, 2.0)],
+                Stroke::new(1.1, color),
+            );
+            p.line_segment(
+                [c + vec2(-3.0, 2.0), c + vec2(-1.5, -2.5)],
+                Stroke::new(1.1, color),
+            );
+            p.line_segment(
+                [c + vec2(3.0, 2.0), c + vec2(1.5, -2.5)],
+                Stroke::new(1.1, color),
+            );
+            p.line_segment(
+                [c + vec2(-1.5, -2.5), c + vec2(1.5, -2.5)],
+                Stroke::new(1.1, color),
+            );
+        }
+        _ => {
+            p.rect_stroke(
+                Rect::from_center_size(c, vec2(8.0, 8.0)),
+                1.0,
+                Stroke::new(1.1, color),
+                egui::StrokeKind::Inside,
+            );
+        }
     }
 }
 
@@ -366,14 +454,14 @@ pub fn outline(
             _ => 40.0,
         };
         let mut pts = [None; 8];
-        for i in 0..8 {
+        for (i, slot) in pts.iter_mut().enumerate() {
             let local = DVec3::new(
                 if i & 1 == 0 { -half } else { half },
                 if i & 2 == 0 { -half } else { half },
                 if i & 4 == 0 { -half } else { half },
             );
             let world = layer.world_matrix.transform_point3(local);
-            pts[i] = view.project(world, true).filter(|p| p.is_finite());
+            *slot = view.project(world, true).filter(|p| p.is_finite());
         }
         let stroke = Stroke::new(1.6, theme::ORANGE);
         for (a, b) in EDGES {

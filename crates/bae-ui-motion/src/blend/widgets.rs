@@ -152,6 +152,7 @@ pub fn num_cell(
     color: Color32,
     width: f32,
     speed: f64,
+    decimals: usize,
 ) -> Option<bool> {
     let (rect, resp) = ui.allocate_exact_size(vec2(width, theme::NUM_H), Sense::click_and_drag());
     let p = ui.painter();
@@ -170,18 +171,19 @@ pub fn num_cell(
     );
     chevron(p, left.center(), true, theme::TEXT_DIM);
     chevron(p, right.center(), false, theme::TEXT_DIM);
+    let font = FontId::proportional(10.0);
     p.text(
-        pos2(rect.left() + arrow + 2.0, rect.center().y),
+        pos2(rect.left() + arrow + 1.0, rect.center().y),
         Align2::LEFT_CENTER,
         letter,
-        FontId::proportional(11.0),
+        font.clone(),
         color,
     );
     p.text(
-        pos2(rect.right() - arrow - 4.0, rect.center().y),
+        pos2(rect.right() - arrow - 2.0, rect.center().y),
         Align2::RIGHT_CENTER,
-        format!("{value:.3}"),
-        FontId::proportional(11.0),
+        fit_decimals(*value, decimals, rect.width() - arrow * 2.0 - 14.0),
+        font,
         theme::TEXT,
     );
     if resp.dragged() {
@@ -211,8 +213,44 @@ pub fn num_cell(
     None
 }
 
+/// Drop decimals until the text fits the cell. The stored value is unchanged.
+fn fit_decimals(value: f64, decimals: usize, room: f32) -> String {
+    let mut d = decimals;
+    loop {
+        let shown = format!("{value:.d$}");
+        if d == 0 || shown.len() as f32 * 5.6 <= room.max(18.0) {
+            return shown;
+        }
+        d -= 1;
+    }
+}
+
+/// Small editor-type mark at the left of an area header. Clicking it is unfinished.
+pub fn editor_mark(ui: &Ui, salt: &str, rect: Rect) -> Response {
+    let resp = ui.interact(rect, ui.id().with(("blend.editor", salt)), Sense::click());
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(rect, 3.0, Color32::from_white_alpha(18));
+    }
+    let p = ui.painter();
+    let c = rect.center();
+    let box_r = Rect::from_center_size(c, vec2(11.0, 9.0));
+    p.rect_stroke(
+        box_r,
+        1.0,
+        Stroke::new(1.1, theme::TEXT),
+        egui::StrokeKind::Inside,
+    );
+    p.line_segment(
+        [c + vec2(-5.5, -1.2), c + vec2(5.5, -1.2)],
+        Stroke::new(1.1, theme::TEXT),
+    );
+    resp
+}
+
 fn chevron(p: &egui::Painter, center: Pos2, left: bool, color: Color32) {
-    let d = if left { -1.0 } else { 1.0 };
+    // The joint sits at x = -d, so a left arrow uses a positive d.
+    let d = if left { 1.0 } else { -1.0 };
     p.line_segment(
         [center + vec2(d * 2.0, -3.0), center + vec2(-d * 1.0, 0.0)],
         Stroke::new(1.0, color),

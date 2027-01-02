@@ -68,7 +68,7 @@ pub fn seed(ctx: &Context, cx: &mut PanelContext<'_>) {
     });
 }
 
-fn pick_cube(ctx: &Context, cx: &mut PanelContext<'_>, comp: &Option<PrimPath>) {
+fn pick_cube(ctx: &Context, cx: &PanelContext<'_>, comp: &Option<PrimPath>) {
     if !ctx.data(|d| d.get_temp::<bool>(Id::new(PICK)).unwrap_or(false)) {
         return;
     }

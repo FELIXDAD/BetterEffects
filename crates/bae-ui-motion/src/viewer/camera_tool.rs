@@ -413,6 +413,21 @@ pub(super) fn frame(
             {
                 let mut s = session.lock();
                 let views = s.views3d.entry(comp_path.clone()).or_default();
+                // Blender: middle orbits the scene, Shift-middle pans. AE still
+                // pans on the middle button.
+                let nav = ui.ctx().data(|d| {
+                    d.get_temp::<bool>(egui::Id::new("blend.nav"))
+                        .unwrap_or(false)
+                });
+                let (tool, button) = if nav && button == PointerButton::Middle {
+                    if ui.input(|i| i.modifiers.shift) {
+                        (Tool::PanCursor, PointerButton::Primary)
+                    } else {
+                        (Tool::OrbitScene, PointerButton::Primary)
+                    }
+                } else {
+                    (tool, button)
+                };
                 *drag = CameraDrag::new(tool, button, views, comp, size, view, pos);
             }
         }

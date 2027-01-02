@@ -931,8 +931,13 @@ impl Workbench {
         // AE has no status strip: the panels reach the window's bottom edge.
         // The status line (GPU, frame time) is drawn only while
         // STATUS_H is non-zero.
-        let status_rect = Rect::from_min_max(pos2(full.left(), full.bottom() - STATUS_H), full.max);
-        if STATUS_H > 0.0 {
+        // The Blender face keeps a thin status strip; the AE faces still have none.
+        let status_h = if blender_face { 22.0 } else { STATUS_H };
+        let status_rect = Rect::from_min_max(pos2(full.left(), full.bottom() - status_h), full.max);
+        if blender_face {
+            ui.painter().rect_filled(status_rect, 0.0, color::APP_BG);
+        }
+        if !blender_face && STATUS_H > 0.0 {
             ui.painter().rect_filled(status_rect, 0.0, color::PANEL);
             let mut status_ui = ui.new_child(
                 egui::UiBuilder::new()
@@ -947,7 +952,7 @@ impl Workbench {
                 .order(egui::Order::Foreground)
                 .interactable(self.notice_clickable)
                 .pivot(egui::Align2::LEFT_BOTTOM)
-                .fixed_pos(pos2(full.left() + 8.0, full.bottom() - 28.0))
+                .fixed_pos(pos2(full.left() + 8.0, full.bottom() - 28.0 - status_h))
                 .show(ui.ctx(), status);
         }
 

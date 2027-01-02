@@ -26,6 +26,8 @@ pub fn backdrop(painter: &egui::Painter, rect: egui::Rect) {
     painter.add(egui::Shape::mesh(mesh));
 }
 pub const HEADER: f32 = 26.0;
+pub const STATUS: f32 = 22.0;
+pub const PLAYHEAD: Color32 = Color32::from_rgb(56, 146, 255);
 pub const TOOL_W: f32 = 42.0;
 pub const PROPS_TAB: f32 = 33.0;
 pub const NUM_H: f32 = 20.0;

@@ -42,25 +42,32 @@ impl Panel for Properties {
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let rect = ui.max_rect();
         widgets::fill(ui, rect, theme::PROPS);
-        let tabs = Rect::from_min_size(rect.min, vec2(theme::PROPS_TAB, rect.height()));
-        widgets::fill(ui, tabs, theme::HEADER_BG);
-        tab_column(ui, cx, tabs, &mut self.tab);
-        let body = Rect::from_min_max(pos2(tabs.right(), rect.top()), rect.max);
-        let header = Rect::from_min_size(body.min, vec2(body.width(), theme::HEADER));
+        let header = Rect::from_min_size(rect.min, vec2(rect.width(), theme::HEADER));
         widgets::fill(ui, header, theme::HEADER_BG);
+        let mark = Rect::from_min_size(header.min + vec2(4.0, 3.0), vec2(20.0, 20.0));
+        if widgets::editor_mark(ui, "properties", mark).clicked() {
+            widgets::unfinished(cx);
+        }
         widgets::text_at(
             ui,
-            header.left_center() + vec2(8.0, 0.0),
+            header.left_center() + vec2(28.0, 0.0),
             Align2::LEFT_CENTER,
             &text("Properties"),
             theme::TEXT,
         );
+        let tabs = Rect::from_min_max(
+            pos2(rect.left(), header.bottom()),
+            pos2(rect.left() + theme::PROPS_TAB, rect.bottom()),
+        );
+        widgets::fill(ui, tabs, theme::HEADER_BG);
+        tab_column(ui, cx, tabs, &mut self.tab);
+        let body = Rect::from_min_max(pos2(tabs.right(), header.bottom()), rect.max);
         let session = common::session(cx.resources);
         let (layer, time) = {
             let s = session.lock();
             (s.selected_layers.first().cloned(), s.active_time())
         };
-        let content = Rect::from_min_max(pos2(body.left(), header.bottom()), body.max);
+        let content = body;
         let mut col =
             ui.new_child(egui::UiBuilder::new().max_rect(content.shrink2(vec2(4.0, 2.0))));
         if self.tab != 5 {
@@ -110,7 +117,7 @@ impl Panel for Properties {
     }
 }
 
-fn tab_column(ui: &mut Ui, cx: &mut PanelContext<'_>, rect: Rect, tab: &mut usize) {
+fn tab_column(ui: &Ui, cx: &mut PanelContext<'_>, rect: Rect, tab: &mut usize) {
     let mut y = rect.top() + 4.0;
     for (i, name) in TABS.iter().enumerate() {
         let r = Rect::from_min_size(pos2(rect.left() + 2.0, y), vec2(rect.width() - 4.0, 28.0));
@@ -242,7 +249,7 @@ fn vec3_row(ui: &mut Ui, label: &str, values: &mut [f64; 3], speed: f64) -> Opti
         let mut edit = None;
         for i in 0..3 {
             if let Some(live) =
-                widgets::num_cell(ui, &mut values[i], letters[i], colors[i], width, speed)
+                widgets::num_cell(ui, &mut values[i], letters[i], colors[i], width, speed, 3)
             {
                 let v = Value::Vec3(*values);
                 edit = Some(if live {

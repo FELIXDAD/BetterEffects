@@ -1437,7 +1437,9 @@ impl Panel for CompositionViewer {
             } else if w.pinch != 1.0 {
                 self.zoom_by(w.pinch, Some(pointer), area, &info, ppp);
             } else {
-                if w.notches != 0.0
+                if blender && w.notches != 0.0 {
+                    dolly_notches = w.notches;
+                } else if w.notches != 0.0
                     && self.prefs.dolly_wheel != 0.0
                     && self.has_3d_layers(cx.stage, &info.path)
                 {
@@ -1450,7 +1452,9 @@ impl Panel for CompositionViewer {
                         self.zoom_by(to / mag, around, area, &info, ppp);
                     }
                 }
-                self.pan += w.pan;
+                if !blender {
+                    self.pan += w.pan;
+                }
             }
         }
         // With a camera tool these drags pan and dolly the camera.
@@ -1460,13 +1464,21 @@ impl Panel for CompositionViewer {
             && ui.input(|i| i.modifiers.alt && !i.key_down(egui::Key::Space))
             && self.has_3d_layers(cx.stage, &info.path);
         let navigating = alt_drag || self.camera_drag.is_some();
-        let camera_tool = if alt_drag || (navigating && !selected_tool.is_camera()) {
+        let blend_middle = blender && resp.dragged_by(egui::PointerButton::Middle);
+        let camera_tool = if blend_middle {
+            if ui.input(|i| i.modifiers.shift) {
+                Tool::PanCursor
+            } else {
+                Tool::OrbitScene
+            }
+        } else if alt_drag || (navigating && !selected_tool.is_camera()) {
             Tool::OrbitCursor
         } else {
             selected_tool
         };
-        if (resp.dragged_by(egui::PointerButton::Middle)
-            || resp.dragged_by(egui::PointerButton::Secondary))
+        if !blender
+            && (resp.dragged_by(egui::PointerButton::Middle)
+                || resp.dragged_by(egui::PointerButton::Secondary))
             && !camera_tool.is_camera()
             && !navigating
         {
