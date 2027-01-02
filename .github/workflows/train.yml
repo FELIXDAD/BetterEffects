@@ -1,0 +1,38 @@
+name: File and Folder percent escapes on Linux
+'on':
+  push:
+    branches: [tmp/train-019-file4096]
+permissions: {contents: read}
+jobs:
+  decode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_TERM_COLOR: never
+    defaults: {run: {shell: bash}}
+    steps:
+    - uses: actions/checkout@v4
+      with: {persist-credentials: false, fetch-depth: 2}
+    - uses: Swatinem/rust-cache@v2.9.3
+      with: {shared-key: x86_64-unknown-linux-gnu-build, save-if: false}
+    - name: Validate the pre-merged source and run both regressions
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD^)" = 'e27fc67a939b8036c5024672fe54805093029cbf'
+        test "$(git rev-parse HEAD^^{tree})" = '6957b25c007df7ef30436020e88d2844a07ee3e2'
+        test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/train.yml
+        cargo fmt -p bae-script --check
+        cargo clippy --locked -p bae-script --all-targets -- -D warnings 2>&1 | tee clippy.log
+        cargo test --locked -p bae-script --lib -- --exact tests::file_decode_restores_reserved_uri_escapes tests::scriptui_images_decode_uri_paths_and_capture_temp_files 2>&1 | tee tests.log
+        grep -Fx 'test tests::file_decode_restores_reserved_uri_escapes ... ok' tests.log
+        grep -Fx 'test tests::scriptui_images_decode_uri_paths_and_capture_temp_files ... ok' tests.log
+        grep -F '2 passed; 0 failed; 0 ignored' tests.log
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: reviewed-linux
+        path: |
+          tests.log
+          clippy.log
+        retention-days: 7
