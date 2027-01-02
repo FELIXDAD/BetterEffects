@@ -256,6 +256,25 @@ fn an_effect_registers_its_own_window_command() {
         trial.waits_for("command 0 true");
         trial.resident.choose(command.id);
         trial.waits_for("command 0 false");
+        trial.resident.choose(command.id);
+        until("the effect shows its panel a second time", || {
+            trial
+                .lines()
+                .iter()
+                .filter(|l| *l == "command 0 true")
+                .count()
+                == 2
+        });
+        // The menu process creates one window, not a second copy of the
+        // panel whose handler was registered while describing the effect.
+        assert_eq!(
+            trial
+                .lines()
+                .iter()
+                .filter(|l| *l == "panel 7 true")
+                .count(),
+            1
+        );
     } else {
         trial.waits_for("command 1 false");
     }
