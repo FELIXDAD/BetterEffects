@@ -19,6 +19,11 @@ pub fn select_for_copy(ctx: &Context, path: PrimPath) {
     ctx.data_mut(|d| d.insert_temp(Id::new(ROW), path));
 }
 
+/// A document change invalidates a row chosen before the dialog opened.
+pub fn clear_copy_row(ctx: &Context) {
+    ctx.data_mut(|d| d.remove::<PrimPath>(Id::new(ROW)));
+}
+
 pub(in crate::workbench) fn take(ctx: &Context) -> Vec<PathBuf> {
     let mut files = Vec::new();
     ctx.input_mut(|i| {
@@ -152,7 +157,7 @@ impl Workbench {
 
     pub(super) fn clipboard(&mut self, ctx: &Context, stage: &Stage) {
         if ctx.input(|i| i.pointer.any_pressed()) {
-            ctx.data_mut(|d| d.remove::<PrimPath>(Id::new(ROW)));
+            clear_copy_row(ctx);
         }
         if ctx.input(|i| i.modifiers.alt || i.modifiers.shift) {
             return;

@@ -55,6 +55,9 @@ impl Craft for PhotoCraft {
         state.show(photo);
         if query::layer(stage, what).is_some() {
             state.select(vec![what.clone()]);
+        } else {
+            // Make the imported layer available even before the next canvas pass.
+            state.active(stage);
         }
         true
     }
