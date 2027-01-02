@@ -119,18 +119,26 @@ suite	AEGP Effect Suite	AEGP_GetEffectMatchName	20-aex-compat: what plug-ins got
 suite	AEGP Effect Suite	AEGP_GetInstalledKeyFromLayerEffect	20-aex-compat: what plug-ins got no answer to
 suite	AEGP Effect Suite	AEGP_GetLayerEffectByIndex	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Effect Suite	AEGP_GetLayerNumEffects	20-aex-compat: what the comp, its layers and saved values answer
+suite	AEGP IO In Suite	AEGP_GetInSpecAlphaLabel	aex-compat 3.16: AEIO reader in InitInSpecFromFile, IO In v8
+suite	AEGP IO In Suite	AEGP_GetInSpecDepth	aex-compat 3.16: AEIO reader in InitInSpecFromFile, IO In v8
+suite	AEGP IO In Suite	AEGP_GetInSpecDimensions	aex-compat 3.16: AEIO reader in InitInSpecFromFile, IO In v8
+suite	AEGP IO In Suite	AEGP_GetInSpecDuration	aex-compat 3.16: AEIO reader in InitInSpecFromFile, IO In v8
 suite	AEGP IO In Suite	AEGP_GetInSpecFilePath	tests/aeio_open.rs: BAE Three v2, AE 26.2.1 / IO In v8 during InitInSpecFromFile
+suite	AEGP IO In Suite	AEGP_GetInSpecNativeFPS	aex-compat 3.16: AEIO reader in InitInSpecFromFile, IO In v8
 suite	AEGP IO In Suite	AEGP_GetInSpecOptionsHandle	tests/aeio_open.rs: BAE Three v3, AE 26.2.1 / IO In v8 during FlattenOptions and DrawSparseFrame
+suite	AEGP IO In Suite	AEGP_GetInSpecSize	aex-compat 3.16: AEIO reader in InitInSpecFromFile, IO In v8
 suite	AEGP IO In Suite	AEGP_GetInSpecSoundChannels	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 2
 suite	AEGP IO In Suite	AEGP_GetInSpecSoundEncoding	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 2
 suite	AEGP IO In Suite	AEGP_GetInSpecSoundRate	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 48000
 suite	AEGP IO In Suite	AEGP_GetInSpecSoundSampleSize	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 2
+suite	AEGP IO In Suite	AEGP_InSpecGetRationalDimensions	aex-compat 3.16: AEIO reader in InitInSpecFromFile, IO In v8
 suite	AEGP IO In Suite	AEGP_SetInSpecAlphaLabel	tests/aeio_open.rs: BAE Three v2, AE 26.2.1 / IO In v8 during InitInSpecFromFile
 suite	AEGP IO In Suite	AEGP_SetInSpecDepth	tests/aeio_open.rs: BAE Three v2, AE 26.2.1 / IO In v8 during InitInSpecFromFile
 suite	AEGP IO In Suite	AEGP_SetInSpecDimensions	tests/aeio_open.rs: BAE Three v2, AE 26.2.1 / IO In v8 during InitInSpecFromFile
 suite	AEGP IO In Suite	AEGP_SetInSpecDuration	tests/aeio_open.rs: BAE Three v2, AE 26.2.1 / IO In v8 during InitInSpecFromFile
 suite	AEGP IO In Suite	AEGP_SetInSpecNativeFPS	tests/aeio_open.rs: BAE Three v2, AE 26.2.1 / IO In v8 during InitInSpecFromFile
 suite	AEGP IO In Suite	AEGP_SetInSpecOptionsHandle	tests/aeio_open.rs: BAE Three v2, AE 26.2.1 / IO In v8 during InitInSpecFromFile
+suite	AEGP IO In Suite	AEGP_SetInSpecSize	aex-compat 3.16: AEIO reader in InitInSpecFromFile, IO In v8
 suite	AEGP IO In Suite	AEGP_SetInSpecSoundChannels	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 2
 suite	AEGP IO In Suite	AEGP_SetInSpecSoundEncoding	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 2
 suite	AEGP IO In Suite	AEGP_SetInSpecSoundRate	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 48000
