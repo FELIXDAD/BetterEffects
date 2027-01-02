@@ -122,6 +122,39 @@ fn the_layer_alpha_is_traced_in_the_background() {
         bae_effects::effects::puppet::take_trace(&effect).is_none(),
         "taken once"
     );
+
+    // A reset can happen before a frame renders with the traced value.
+    // The effect path and layer size stay the same, but the input changes.
+    comp.layers[0].effects.insert(
+        0,
+        RenderEffect {
+            path: path("/comps/trace/layers/solid/effects/Wipe"),
+            enabled: true,
+            effect: "ADBE Linear Wipe".into(),
+            params: vec![
+                (1, bae_model::Value::Float(40.)),
+                (2, bae_model::Value::Float(90.)),
+            ],
+        },
+    );
+    let second = renderer
+        .render_frame(&comp, &RenderRequest::default())
+        .unwrap();
+    let input = renderer
+        .read_rgba8(&second, OutputAlpha::Premultiplied)
+        .unwrap();
+    let renewed = (0..100).find_map(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        bae_effects::effects::puppet::take_trace(&effect)
+    });
+    let trace =
+        bae_effects::effects::puppet::Mask::from_value(&renewed.expect("fresh trace")).unwrap();
+    assert!(trace.on.contains(&false) && trace.on.contains(&true));
+    // The pin translated the solid by four pixels after the wipe.
+    for x in [4usize, 27] {
+        let visible = input.data[4 * (16 * 64 + x + 4) + 3] > 8;
+        assert_eq!(trace.at(DVec2::new(x as f64 + 0.5, 16.5)), visible);
+    }
 }
 
 /// What meshes of After Effects cost a frame on the processor: five characters' worth of layers

@@ -1419,6 +1419,11 @@ impl bae_model::Command for ResetEffects {
                     write_attr(tx, e, &attr, AttrSpec::with_value(default))?;
                 }
             }
+            if match_name == crate::puppet::PUPPET
+                && !crate::puppet::pins_of(tx.stage(), e).is_empty()
+            {
+                crate::puppet::bind_mask(tx, &layer, e, p.time)?;
+            }
             // How much of its layer a layer parameter reads: its source again.
             for param in def.params.iter().filter(|p| p.kind == ParamKind::Layer) {
                 let id = bae_model::effect::layer_stage_id(param.id);

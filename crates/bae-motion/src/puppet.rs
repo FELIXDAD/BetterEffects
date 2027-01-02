@@ -131,6 +131,9 @@ impl Command for AddPin {
             return Err(fail(format!("unknown pin type `{}`", p.pin_type)));
         }
         let effect = puppet_effect(tx, layer, p.expansion, p.density)?;
+        if pins_of(tx.stage(), &effect).is_empty() {
+            bind_mask(tx, layer, &effect, p.time)?;
+        }
         // The Advanced engine's Starch pins are Puppet Pins of that type.
         let starch = p.pin_type == "starch" && is_legacy(tx.stage(), &effect);
         // AE: "Puppet Pin 1", "Overlap 1" …, numbered per kind.
@@ -260,6 +263,90 @@ impl Command for SetMesh {
         // Auto-traced Shapes (parameter 6).
         set(tx, &p.effect, &bae_model::effect::param_attr(6), p.outlines)
     }
+}
+
+/// AE 26.2.1 binds a closed Add mask at pin time, before its feather and
+/// offset. For combined or inverted masks the renderer traces the actual
+/// input to Puppet, including any earlier effects.
+fn mask_outline(stage: &bae_model::Stage, layer: &PrimPath, time: Time) -> Option<Value> {
+    use bae_anim::glam::DVec2;
+    use bae_anim::puppet::{Mask, TRACE_CELLS};
+    use bae_vector::kurbo::{self, Affine, PathEl, Shape};
+
+    let masks = stage.children(&layer.child("masks").ok()?);
+    let [mask] = masks.as_slice() else {
+        return None;
+    };
+    let view = stage.prim(mask)?;
+    if crate::text_path::mask_mode(stage, mask) != "add"
+        || view.value("inverted").and_then(Value::as_bool) == Some(true)
+    {
+        return None;
+    }
+    let in_comp = crate::effect::effects_in_comp_space(stage, layer);
+    let path = if in_comp || view.attr("path")?.expression.is_some() {
+        let comp = query::owning_comp(stage, layer)?;
+        let at = query::to_comp_time(stage, layer, time);
+        let frame = bae_anim::evaluate_comp(stage, &comp, at).ok()?;
+        let source = frame.layer(layer)?;
+        let shape = &source.masks.iter().find(|m| &m.path == mask)?.shape;
+        if !shape.closed || (in_comp && source.switches.three_d) {
+            // Perspective needs the renderer's camera projection.
+            return None;
+        }
+        let mut path = bae_vector::path::to_bez_path(shape);
+        if in_comp {
+            let m = source.world_matrix;
+            path.apply_affine(Affine::new([
+                m.x_axis.x, m.x_axis.y, m.y_axis.x, m.y_axis.y, m.w_axis.x, m.w_axis.y,
+            ]));
+        }
+        path
+    } else {
+        let Value::Bezier(shape) = query::sample_attr(stage, mask, "path", time)? else {
+            return None;
+        };
+        if !shape.closed {
+            return None;
+        }
+        bae_vector::path::to_bez_path(&shape)
+    };
+    let bounds = path.bounding_box();
+    let step = (bounds.width().max(bounds.height()) / TRACE_CELLS).max(1.0);
+    let mut points = Vec::new();
+    kurbo::flatten(path, step * 0.25, |el| {
+        if let PathEl::MoveTo(p) | PathEl::LineTo(p) = el {
+            points.push(DVec2::new(p.x, p.y));
+        }
+    });
+    if points.len() < 3 || !points.iter().all(|p| p.is_finite()) {
+        return None;
+    }
+    let mask = Mask::from_outline(&points);
+    (mask.area() > 0.0).then(|| mask.to_value())
+}
+
+/// Save the outline in the same undo step as the first pin or an explicit
+/// reset. Never replace geometry that came with a project or a pasted effect.
+pub(crate) fn bind_mask(
+    tx: &mut Transaction<'_>,
+    layer: &PrimPath,
+    effect: &PrimPath,
+    time: Time,
+) -> Result<(), CommandError> {
+    let saved = tx.stage().prim(effect).is_some_and(|e| {
+        [6, 7]
+            .iter()
+            .any(|id| match e.value(&bae_model::effect::param_attr(*id)) {
+                Some(Value::FloatList(v)) => !v.is_empty(),
+                Some(Value::Bytes(b)) => !b.is_empty(),
+                _ => false,
+            })
+    });
+    if !saved && let Some(outline) = mask_outline(tx.stage(), layer, time) {
+        set(tx, effect, &bae_model::effect::param_attr(6), outline)?;
+    }
+    Ok(())
 }
 
 /// Whether a Puppet effect's Puppet Engine is Legacy.
