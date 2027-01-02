@@ -602,6 +602,17 @@ fn a_paint_strokes_row_switches_mixes_and_drags() {
     let r = h.drag(&mut tl, end, end + second, Modifiers::NONE);
     h.apply(&r);
     assert_eq!(span(&h), [Time(SEC), Time(4 * SEC)]);
+    // A very short stroke still moves as one piece from just inside its end.
+    let length = (tl.last_axis.unwrap().per_point() * 10.).round() as i64;
+    h.run(
+        "paint.set_span",
+        json!({"stroke": stroke, "in_point": SEC, "out_point": SEC + length}),
+    );
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let at = bar_rect(&tl, &stroke).right_center() - vec2(1., 0.);
+    let r = h.drag(&mut tl, at, at + second, Modifiers::NONE);
+    h.apply(&r);
+    assert_eq!(span(&h), [Time(2 * SEC), Time(2 * SEC + length)]);
     // Clone settings are the Clone Stamp's only; the Brush has a color.
     let rows = |h: &H| {
         let props = crate::props::all_props(&h.stage, &layer);
@@ -1030,6 +1041,116 @@ fn skin_rows_and_bar_hits_change_together_and_restore() {
 }
 
 #[test]
+fn narrow_duration_bars_move_or_trim_at_every_pixel_as_the_cursor_shows() {
+    // At 100% a pixel center is half a point into the corresponding cell.
+    // The two exterior five-point grips work even on a ten-point bar.
+    for (width, inside) in [(10, 0), (19, 2), (30, 4), (60, 5)] {
+        let mut h = H::new();
+        let mut tl = h.bars();
+        let axis = tl.last_axis.unwrap();
+        let length = (axis.per_point() * f64::from(width)).round() as i64;
+        h.run(
+            "layer.trim",
+            json!({"layers":[h.layer], "in_point":2*SEC, "out_point":2*SEC+length}),
+        );
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        let b = bar_rect(&tl, &h.layer);
+        assert!((b.width() - width as f32).abs() < 0.01, "{b:?}");
+        for x in -5..width + 5 {
+            h.time += 1.;
+            let from = b.left_center() + vec2(x as f32 + 0.5, 0.);
+            let end = x >= width - inside;
+            let trim = x < inside || end;
+            h.frame(&mut tl, vec![Event::PointerMoved(from)], Modifiers::NONE);
+            let cursor = h
+                .cursor_image
+                .as_ref()
+                .map(|img| img.hotspot[0] * 2 < img.size[0]);
+            assert_eq!(cursor, trim.then_some(end), "width {width}, x={x}");
+            let to = from + vec2(if x < inside { -10. } else { 10. }, 0.);
+            let r = h.drag(&mut tl, from, to, Modifiers::NONE);
+            assert_eq!(r.invocations.len(), 1, "width {width}, x={x}");
+            let cmd = &r.invocations[0];
+            if trim {
+                assert_eq!(cmd.id, "layer.trim", "width {width}, x={x}");
+                assert!(
+                    cmd.params
+                        .get(if end { "out_point" } else { "in_point" })
+                        .is_some()
+                );
+            } else {
+                assert_eq!(cmd.id, "layer.shift_time", "width {width}, x={x}");
+            }
+        }
+    }
+}
+
+#[test]
+fn narrow_work_area_moves_inside_and_resizes_from_either_cap() {
+    for side in [-1, 0, 1] {
+        let mut h = H::new();
+        let start = 2 * SEC;
+        let end = start + SEC / 10;
+        h.run(
+            "comp.set_work_area",
+            json!({"comp":h.comp, "start":start, "end":end}),
+        );
+        let mut tl = h.bars();
+        let b = tl.last_work_area.unwrap();
+        assert!(b.width() < 12., "{b:?}");
+        let at = match side {
+            -1 => b.left_center() - vec2(4., 0.),
+            1 => b.right_center() + vec2(4., 0.),
+            _ => b.left_center() + vec2(1., 0.),
+        };
+        h.frame(&mut tl, vec![Event::PointerMoved(at)], Modifiers::NONE);
+        assert_eq!(h.cursor_image.is_some(), side != 0, "{side}");
+        let to = at + vec2(if side < 0 { -18. } else { 18. }, 0.);
+        let r = h.drag(&mut tl, at, to, Modifiers::NONE);
+        h.apply(&r);
+        let area = query::comp_info(&h.stage, &h.comp).unwrap().work_area;
+        assert_eq!(area.start.0 != start, side <= 0);
+        assert_eq!(area.end.0 != end, side >= 0);
+        assert_eq!((area.end - area.start).0 == end - start, side == 0);
+    }
+}
+
+#[test]
+fn narrow_duration_markers_move_between_the_head_and_tail() {
+    for layer in [false, true] {
+        for (width, offset, tail) in [(10., 9.5, false), (19., 12., false), (10., 4., true)] {
+            let mut h = H::new();
+            let mut tl = h.bars();
+            let owner = if layer { &h.layer } else { &h.comp };
+            let length = (tl.last_axis.unwrap().per_point() * width).round() as i64;
+            let params = json!({"owner":owner, "time":2*SEC, "duration":length});
+            let m = path(&h.run("marker.add", params)["path"]);
+            h.frame(&mut tl, vec![], Modifiers::NONE);
+            let at =
+                marker_pos(&tl, &m) + vec2(if tail { width as f32 + offset } else { offset }, 0.);
+            h.frame(&mut tl, vec![Event::PointerMoved(at)], Modifiers::NONE);
+            assert_eq!(h.cursor_image.is_some(), tail);
+            let r = h.drag(&mut tl, at, at + vec2(15., 0.), Modifiers::NONE);
+            assert_eq!(r.invocations.len(), 1);
+            assert_eq!(
+                r.invocations[0].id,
+                if tail { "marker.edit" } else { "marker.move" }
+            );
+            h.apply(&r);
+            let view = h.stage.prim(&m).unwrap();
+            let get = |a| {
+                query::static_value(&view, a)
+                    .and_then(|v| v.as_time())
+                    .unwrap()
+                    .0
+            };
+            assert_eq!(get("time") != 2 * SEC, !tail);
+            assert_eq!(get("duration") != length, tail);
+        }
+    }
+}
+
+#[test]
 fn short_bars_trim_both_ways_even_at_the_ends_of_the_comp() {
     let frame = SEC / 30;
     for frames in 1..=3 {
@@ -1055,6 +1176,16 @@ fn short_bars_trim_both_ways_even_at_the_ends_of_the_comp() {
                     let sign = if out { 1. } else { -1. };
                     let from = bar.center() + vec2(dx * sign, 0.);
                     h.frame(&mut tl, vec![Event::PointerMoved(from)], Modifiers::NONE);
+                    if !outside {
+                        assert!(h.cursor_image.is_none(), "move inside {bar:?}");
+                        let r = h.drag(&mut tl, from, from + vec2(24. * sign, 0.), Modifiers::NONE);
+                        assert_eq!(r.invocations[0].id, "layer.shift_time");
+                        h.apply(&r);
+                        let t = query::layer_timing(&h.stage, &layer);
+                        assert_ne!(t.in_point.0, a);
+                        assert_eq!((t.out_point - t.in_point).0, b - a);
+                        continue;
+                    }
                     let cursor = h.cursor_image.as_ref().expect("trim bracket");
                     assert_eq!(cursor.hotspot[0] * 2 < cursor.size[0], out);
                     let r = h.drag(&mut tl, from, from + vec2(24. * sign, 0.), Modifiers::NONE);

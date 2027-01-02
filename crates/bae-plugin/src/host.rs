@@ -93,6 +93,8 @@ pub struct ScanReport {
 /// A loaded plugin.
 #[derive(Debug)]
 pub struct LoadedPlugin {
+    /// User settings for this registration.
+    pub settings: Option<Arc<crate::settings::Controls>>,
     /// The package (manifest, effect definitions, shader sources).
     pub package: Package,
     /// Scope it was loaded from.
@@ -251,6 +253,7 @@ impl EffectRegistrar for AppEffectRegistries {
 /// The plugin host: owns loaded plugins and keeps the effect registries in sync.
 #[derive(Debug, Default)]
 pub struct PluginHost {
+    pub(crate) config: Option<PathBuf>,
     plugins: BTreeMap<String, LoadedPlugin>,
     pub(crate) scripts: crate::scripts::ScriptCommands,
     bindings: Option<Arc<dyn crate::scripts::ScriptBindings>>,
@@ -298,6 +301,7 @@ impl PluginHost {
         bindings: Option<Arc<dyn crate::scripts::ScriptBindings>>,
     ) -> Self {
         Self {
+            config: None,
             plugins: BTreeMap::new(),
             scripts,
             bindings,
@@ -601,8 +605,12 @@ impl PluginHost {
                 ));
             }
         }
+        let settings = (!package.manifest.settings.is_empty()).then(|| {
+            let dir = self.config.as_deref().filter(|_| scope != Scope::Project);
+            Arc::new(crate::settings::Controls::new(dir, &package.manifest))
+        });
         self.scripts
-            .install(&id, package.scripts.as_ref(), scope)
+            .install(&id, package.scripts.as_ref(), scope, settings.as_ref())
             .map_err(|e| LoadError::Invalid(vec![e]))?;
         self.remove_effects(&id, target);
         for effect in &effects {
@@ -613,6 +621,7 @@ impl PluginHost {
         }
         package.locale.publish(&package.manifest);
         let plugin = LoadedPlugin {
+            settings,
             written: package.root.as_deref().and_then(written),
             package,
             scope,
