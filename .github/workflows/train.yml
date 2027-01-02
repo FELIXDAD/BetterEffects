@@ -1,0 +1,96 @@
+name: VR Glow paired application sizes
+'on':
+  push:
+    branches: [tmp/train-019-glow-bytes2mac]
+permissions: {contents: read}
+defaults: {run: {shell: bash}}
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  size:
+    timeout-minutes: 175
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos-latest, target: aarch64-apple-darwin, cap: 44}
+    runs-on: ${{ matrix.os }}
+    env:
+      TARGET: ${{ matrix.target }}
+      CAP: ${{ matrix.cap }}
+    steps:
+    - uses: actions/checkout@v4
+      with: {persist-credentials: false, fetch-depth: 4}
+    - name: Measure both revisions with the delivery profile
+      run: |
+        set -euo pipefail
+        mkdir "$RUNNER_TEMP/results"
+        rustc -V | tee "$RUNNER_TEMP/results/toolchain.txt"
+        grep -F 'rustc 1.100.1 ' "$RUNNER_TEMP/results/toolchain.txt"
+        if [ "$RUNNER_OS" = macOS ]; then
+          export RUSTFLAGS="--remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$PWD=/bae --remap-path-prefix=$HOME=/home"
+        else
+          test -z "${RUSTFLAGS:-}"
+        fi
+        for label in before after; do
+          rev=b27159a5e0e0e8f5978ee6c9d733e0ae8c014984
+          if [ "$label" = after ]; then rev=f6c4d6c3e9ca84e58a9e60968c87548b4adc10e1; fi
+          git switch --quiet --detach "$rev"
+          test "$(git rev-parse HEAD)" = "$rev"
+          export BAE_BUILD_SHA="$rev"
+          report="$RUNNER_TEMP/results/$label.json"
+          if [ "$RUNNER_OS" = Windows ]; then report=$(cygpath -m "$report"); fi
+          rc=0
+          cargo xtask size --no-breakdown --json "$report" || rc=$?
+          git diff --exit-code HEAD
+          python3 - "$report" "$rc" <<'PY'
+        import hashlib, json, os, sys
+        from pathlib import Path
+        report=Path(sys.argv[1])
+        data=json.loads(report.read_bytes())
+        bin=Path(data['binary'])
+        run=bin.with_name('bae-aex-runner'+bin.suffix)
+        image=bin.read_bytes()
+        files=list(Path('target').rglob('packages.deflate'))
+        found=[f for f in files if f.stat().st_size>0 and f.read_bytes() in image]
+        print('Packages',files,'matching',found)
+        pk=found[0] if found else None
+        assert data['version']=='0.2.19' and data['target']==os.environ['TARGET'] and data['enforced']
+        assert data['built_bytes']==bin.stat().st_size and run.stat().st_size>0
+        assert data['budget_bytes']==int(os.environ['CAP'])*1048576
+        assert data['pass']==(int(sys.argv[2])==0)==(data['bytes']<=data['budget_bytes'])
+        assert os.environ['BAE_BUILD_SHA'].encode() in bin.read_bytes()
+        data.pop('binary')
+        data.update(commit=os.environ['BAE_BUILD_SHA'],helper=run.stat().st_size,packed=pk.stat().st_size if pk else None,
+                    packed_sha256=hashlib.sha256(pk.read_bytes()).hexdigest() if pk else None,sha256=hashlib.sha256(bin.read_bytes()).hexdigest())
+        report.write_text(json.dumps(data,indent=2))
+        print(data)
+        PY
+        done
+        python3 - <<'PY'
+        import json,os
+        from pathlib import Path
+        out=Path(os.environ['RUNNER_TEMP'])/'results'
+        before,after=(json.loads((out/(lab+'.json')).read_bytes()) for lab in ['before','after'])
+        assert before['sha256']!=after['sha256']
+        if before['packed_sha256'] and after['packed_sha256']:
+            assert before['packed_sha256']!=after['packed_sha256']
+        print('Deltas', {k:after[k]-before[k] for k in ['bytes','helper']})
+        assert after['pass'] and after['bytes']-before['bytes']<=500
+        PY
+    - name: Compare release shaders to unoptimized shaders
+      if: always() && runner.os == 'Windows'
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "f6c4d6c3e9ca84e58a9e60968c87548b4adc10e1"
+        python -m pip install Pillow
+        export BAE_GPU_BACKEND=dx12
+        python -u tools/windows/shipped_shaders.py target/release/bae.exe "$RUNNER_TEMP/images" --own --in-turn --only 'Mettle SkyBox Glow' 'Mettle SkyBox Blur' 2>&1 | tee "$RUNNER_TEMP/results/shipped.log"
+        grep -F 'RESULT ok' "$RUNNER_TEMP/results/shipped.log"
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: bytes-${{ runner.os }}
+        retention-days: 7
+        path: ${{ runner.temp }}/results/
