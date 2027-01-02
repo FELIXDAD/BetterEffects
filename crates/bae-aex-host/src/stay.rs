@@ -83,10 +83,38 @@ pub struct FileFormat {
     pub name: String,
     /// Lowercase input suffixes without a dot.
     pub extensions: Vec<String>,
+    /// Classic Mac file type / creator pairs, independent of suffixes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kinds: Vec<[i32; 2]>,
+    /// File Import Manager callbacks: bit 0 footage, bit 1 composition.
+    #[serde(default)]
+    pub import_modes: u8,
+    /// Companion suffix, classic file type and creator registered by the module.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub auxiliary: Vec<(String, i32, i32)>,
     /// The output suffix, if any.
     pub creates: Option<String>,
+    /// An installed file writer with the callbacks for a sequence of frames.
+    /// Older caches only know the suffix and cannot authorize a movie export.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub movie: Option<MovieOutput>,
     /// The two words of module capabilities, preserved separately.
     pub flags: [u32; 2],
+}
+
+/// Plain registration data. The function pointers stay in the runner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MovieOutput {
+    /// Width and height limits as declared by the module.
+    pub max_size: [i32; 2],
+    /// The module registered a format-options callback.
+    pub dialog: bool,
+    /// The live depth mask can change with the codec and is never cached.
+    #[serde(default)]
+    pub depths: bool,
+    /// The module advertises audio and accepts chunks of interleaved samples.
+    #[serde(default)]
+    pub audio: bool,
 }
 
 /// What a general plug-in asked for when it was started.

@@ -476,7 +476,12 @@ impl ImageSequenceSource {
     ) -> Result<Self, MediaError> {
         // (The first of the range may be missing.)
         let first_path = sequence.path_for(sequence.frames[0]);
+        let format = format.sequence_reader().unwrap_or(format);
         let first = format.open(&first_path)?;
+        let frame_rate = first
+            .native_sequence_rate()
+            .filter(|r| is_valid_rate(*r))
+            .unwrap_or(frame_rate);
         let mut info = first.info().clone();
         info.kind = MediaKind::ImageSequence;
         info.sequence = Some(sequence.info());
