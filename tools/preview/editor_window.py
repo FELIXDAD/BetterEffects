@@ -36,10 +36,10 @@ def grade_nodes():
 
 def color():
     state = open_face(5, "leonardo_color")
-    click(label(state, "抓取静帧"))
+    click(label(state, "抓取静帧", "Grab still"))
     initial = grade_nodes()
     send("Alt+S", 0.45)
-    x, y = label(state, "暗部", below=510)
+    x, y = label(state, "暗部", "Lift", below=510)
     y += 68
     before = grade_nodes()
     assert len(before) == len(initial) + 1
@@ -59,8 +59,8 @@ def color():
     moved = grade_nodes()
     for action in ("Cmd+W", "Alt+W", "Alt+Shift+R", "Cmd+W"):
         send(action, 0.45)
-    for title in ("重置节点调色", "重置调色"):
-        click(label(inspect(), title))
+    for title, key in (("重置节点调色", "Shift+Home"), ("重置调色", "Cmd+Home")):
+        send(key, 0.44)
         reset = grade_nodes()
         if title == "重置节点调色":
             assert reset.keys() == before.keys()
@@ -70,11 +70,12 @@ def color():
             assert len(reset) < len(moved)
         send("Cmd+Z", 0.45)
         assert grade_nodes() == moved, title
-    x, y = label(state, "适合")
-    click((x + 149, y))
+    send("Cmd+F", 0.42)
     assert not inspect()["labels"]
     send("Escape", 0.42)
-    assert label(inspect(), "抓取静帧")
+    assert not inspect()["labels"]
+    send("Cmd+F", 0.42)
+    assert label(inspect(), "抓取静帧", "Grab still")
     print("Program viewer, wheel calibration and reset history passed", flush=True)
 
 

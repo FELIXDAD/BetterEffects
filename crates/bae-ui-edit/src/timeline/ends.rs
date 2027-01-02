@@ -17,6 +17,7 @@ pub(super) struct Taking<'a> {
     pub x: f32,
     pub tool: Tool,
     pub other: bool,
+    pub center_roll: bool,
     pub ends: &'a Ends,
 }
 
@@ -26,6 +27,7 @@ pub(super) fn at(clips: &[Clip], scale: &Scale, taking: Taking<'_>) -> Option<Po
         x,
         tool,
         other,
+        center_roll,
         ends: own,
     } = taking;
     let how = match tool {
@@ -56,7 +58,8 @@ pub(super) fn at(clips: &[Clip], scale: &Scale, taking: Taking<'_>) -> Option<Po
     let head = after.map(|c| (c.path.clone(), Edge::In));
     let (ends, how) = match (tail, head) {
         (Some(tail), Some(head))
-            if how == Trim::Roll || (other && (own.both.0..own.both.1).contains(&off)) =>
+            if how == Trim::Roll
+                || ((center_roll || other) && (own.both.0..own.both.1).contains(&off)) =>
         {
             (vec![tail, head], Trim::Roll)
         }
@@ -161,6 +164,7 @@ mod tests {
                 x,
                 tool,
                 other,
+                center_roll: false,
                 ends,
             };
             let points = at(&clips, &scale, taking)?;
@@ -189,12 +193,52 @@ mod tests {
             Some("aOut+bIn Roll")
         );
         assert_eq!(taken(1305, Tool::Slip, false), None);
+        // Resolve's center rolls with no modifier, for both A and T.
+        let profile = bae_ui::suite::input::profile(4);
+        let point = |name| profile.measured(name).unwrap() as f32;
+        let measured = Ends {
+            left: point("trim_left"),
+            right: point("trim_right"),
+            both: (point("trim_roll_start"), point("trim_roll_end")),
+            ..**ends
+        };
+        for tool in [Tool::Selection, Tool::Ripple] {
+            for dx in -14..=15 {
+                let taken = at(
+                    &clips,
+                    &scale,
+                    Taking {
+                        x: scale.x(s(10.0)) + dx as f32,
+                        tool,
+                        other: false,
+                        center_roll: profile.gesture("trim_both", "roll"),
+                        ends: &measured,
+                    },
+                );
+                let want = match dx {
+                    -13..=-4 => vec![Edge::Out],
+                    -3..=4 => vec![Edge::Out, Edge::In],
+                    5..=14 => vec![Edge::In],
+                    _ => vec![],
+                };
+                if want.len() == 2 {
+                    assert_eq!(taken.as_ref().unwrap().how, Trim::Roll);
+                }
+                let got: Vec<_> = taken
+                    .into_iter()
+                    .flat_map(|p| p.ends)
+                    .map(|p| p.1)
+                    .collect();
+                assert_eq!(got, want, "offset {dx}");
+            }
+        }
         // With nothing on the other side.
         let end = scale.x(s(20.0));
         let taking = Taking {
             x: end + 2.0,
             tool: Tool::Roll,
             other: false,
+            center_roll: false,
             ends,
         };
         let points = at(&clips, &scale, taking).unwrap();
