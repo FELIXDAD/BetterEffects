@@ -1,0 +1,44 @@
+name: Paired native window cadence on the same display
+on:
+  push:
+    branches: ['tmp/window-cadence-*']
+permissions:
+  contents: read
+jobs:
+  pair:
+    runs-on: windows-latest
+    timeout-minutes: 145
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: 0
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - run: |
+          set -eu
+          cp -R .github/cadence "$RUNNER_TEMP/cadence"
+          git rev-parse HEAD^1 > "$RUNNER_TEMP/cadence/next.rev"
+          git rev-parse HEAD^2 > "$RUNNER_TEMP/cadence/base.rev"
+          git switch --detach HEAD^1
+          rustup toolchain install || rustup show
+          rustc -vV
+          python3 --version
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Alternate six real-window starts for each of the two source rates
+        run: bash "$RUNNER_TEMP/cadence/build.sh"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cadence-windows-latest
+          path: ${{ runner.temp }}/cadence/readings
+          retention-days: 3
+          if-no-files-found: warn
