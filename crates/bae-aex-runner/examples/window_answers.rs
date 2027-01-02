@@ -168,3 +168,78 @@ pub unsafe extern "C" fn EffectMain(
     }
     0
 }
+
+/// A general plug-in in two independent processes. The first chooses a tool
+/// and updates four swatches; the second must read those values from BAE.
+///
+/// # Safety
+/// Called at entry with the host's suite broker.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn GeneralMain(
+    basic: *mut ae::SPBasicSuite,
+    _: ae::A_long,
+    _: ae::A_long,
+    _: ae::AEGP_PluginID,
+    _: *mut ae::AEGP_GlobalRefcon,
+) -> ae::A_Err {
+    let mut first = false;
+    let mut tool_ok = false;
+    let mut colors_ok = false;
+    // SAFETY: interfaces and local values are live through their calls.
+    unsafe {
+        with(
+            &*basic,
+            ae::kPFHelperSuite2,
+            2,
+            |s: &ae::PF_HelperSuite2| {
+                let mut active = 0;
+                let pen = ae::PF_ExtendedSuiteTool_PEN_ADD_POINT as ae::PF_ExtendedSuiteTool;
+                if s.PF_GetCurrentExtendedTool.unwrap()(&mut active) != 0 {
+                    return;
+                }
+                first = active == 1;
+                if first && s.PF_SetCurrentExtendedTool.unwrap()(pen) != 0 {
+                    return;
+                }
+                tool_ok = s.PF_GetCurrentExtendedTool.unwrap()(&mut active) == 0 && active == pen;
+            },
+        );
+        with(
+            &*basic,
+            ae::kAEGPUtilitySuite,
+            13,
+            |s: &ae::AEGP_UtilitySuite6| {
+                let color = |x| ae::AEGP_ColorVal {
+                    redF: x,
+                    greenF: 0.25,
+                    blueF: 0.75,
+                    alphaF: 1.0,
+                };
+                if first
+                    && (s.AEGP_PaintPalSetForeColor.unwrap()(&color(0.125)) != 0
+                        || s.AEGP_PaintPalSetBackColor.unwrap()(&color(0.25)) != 0
+                        || s.AEGP_CharPalSetFillColor.unwrap()(&color(0.5)) != 0
+                        || s.AEGP_CharPalSetStrokeColor.unwrap()(&color(0.875)) != 0)
+                {
+                    return;
+                }
+                let mut swatch = color(0.0);
+                let mut there = 0;
+                let is = |c: &ae::AEGP_ColorVal, x| {
+                    [c.redF, c.greenF, c.blueF, c.alphaF] == [x, 0.25, 0.75, 1.0]
+                };
+                colors_ok = s.AEGP_PaintPalGetForeColor.unwrap()(&mut swatch) == 0
+                    && is(&swatch, 0.125)
+                    && s.AEGP_PaintPalGetBackColor.unwrap()(&mut swatch) == 0
+                    && is(&swatch, 0.25)
+                    && s.AEGP_CharPalGetFillColor.unwrap()(&mut there, &mut swatch) == 0
+                    && there != 0
+                    && is(&swatch, 0.5)
+                    && s.AEGP_CharPalGetStrokeColor.unwrap()(&mut there, &mut swatch) == 0
+                    && there != 0
+                    && is(&swatch, 0.875);
+            },
+        );
+    }
+    if tool_ok && colors_ok { 0 } else { 515 }
+}

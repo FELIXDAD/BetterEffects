@@ -618,3 +618,31 @@ fn what_suites_nobody_has_cost() {
     );
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+#[test]
+fn separate_plugins_see_the_same_live_toolbar_and_four_panel_colors() {
+    use bae_aex_host::windows;
+    use std::sync::atomic::{AtomicU8, Ordering};
+    let tool = Arc::new(AtomicU8::new(1));
+    let state = tool.clone();
+    windows::install_toolbar(move |id| {
+        if let Some(id) = id {
+            state.store(id, Ordering::Relaxed);
+        }
+        Some(state.load(Ordering::Relaxed))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = install(dir.path(), "window_answers", true);
+    let mut a = Runner::start(Path::new(RUNNER)).unwrap();
+    a.stay(&plugin, 0).unwrap();
+    assert_eq!(tool.load(Ordering::Relaxed), 4);
+    let colors = windows::notices().unwrap().palette;
+    assert_eq!(
+        colors,
+        [0.125, 0.25, 0.5, 0.875].map(|x| Some([x, 0.25, 0.75, 1.0]))
+    );
+    let mut b = Runner::start(Path::new(RUNNER)).unwrap();
+    assert_ne!(a.pid(), b.pid());
+    b.stay(&plugin, 0).unwrap();
+    assert!(windows::notices().is_none());
+}
