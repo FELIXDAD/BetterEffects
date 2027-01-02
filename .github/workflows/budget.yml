@@ -1,0 +1,46 @@
+name: Check Windows release bytes and scalar coverage
+on:
+  push:
+    branches: ['tmp/sdk-019-heavy-size-*']
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 175
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: 0
+      BAE_REQUIRE_GPU: 1
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 10
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Compare release sizes on the same runner
+        run: |
+          set -eu
+          for pair in base:d32e0236f8dcc54f677956c2e6f3fc2a2e9b858a puppet:470b74190f9d499d3d31ecad43e08df75c41ae64 both:HEAD; do
+            name=${pair%:*}
+            rev=${pair#*:}
+            git restore --source="$rev" -- crates
+            git diff --exit-code "$rev" -- crates
+            cargo xtask size --no-breakdown --json "$name.json" >"$name.log" 2>&1 || { tail -23 "$name.log"; test -f "$name.json"; }
+            tail -8 "$name.log"
+            python -c "import json; d=json.load(open('$name.json'));print('size bytes', '$name',d['bytes'], d['budget_bytes'], d['within_budget'])"
+          done
+      - name: Validate shader and input branches on D3D12
+        run: |
+          cargo test --locked -p bae-effects --test puppet -- --test-threads=1
+          cargo test --locked -p bae-effects --lib blur::tests:: -- --test-threads=1
+          cargo test --locked -p bae-ui-motion --lib viewer::tests::puppet:: -- --test-threads=1
+          cargo clippy --locked -p bae-effects -p bae-motion --all-targets -- -D warnings
