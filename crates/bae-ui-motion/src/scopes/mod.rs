@@ -637,7 +637,15 @@ impl Panel for ScopesPanel {
         for (i, scope) in shown.iter().enumerate() {
             let min = full.min + vec2((i % cols) as f32 * cell.x, (i / cols) as f32 * cell.y);
             let r = Rect::from_min_size(min, cell).shrink(10.0);
-            draw_scope(&p, *scope, r, handle, &self.state, space);
+            draw_scope(
+                &p,
+                *scope,
+                r,
+                handle,
+                &self.state,
+                space,
+                cx.panel.as_str() == "grade.scopes",
+            );
         }
     }
 
@@ -744,7 +752,13 @@ fn draw_scope(
     handle: Option<u64>,
     state: &State,
     space: Space,
+    grade: bool,
 ) {
+    let area = if grade && scope == Scope::Parade {
+        area.with_max_y(area.bottom() - 12.)
+    } else {
+        area
+    };
     let r = match scope {
         Scope::Vectorscope => {
             let s = area.width().min(area.height());
@@ -805,7 +819,18 @@ fn draw_scope(
             }
         }
         _ => {
-            for (position, left, right) in state.signal.scale(state.clamp) {
+            const LEVELS: [&str; 9] =
+                ["0", "128", "256", "384", "512", "640", "768", "896", "1023"];
+            let scale: Vec<_> = if grade && matches!(scope, Scope::Waveform | Scope::Parade) {
+                LEVELS
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, name)| (i as f32 / 8., name, ""))
+                    .collect()
+            } else {
+                state.signal.scale(state.clamp).collect()
+            };
+            for (position, left, right) in scale {
                 let y = r.bottom() - r.height() * position;
                 p.line_segment([pos2(r.left(), y), pos2(r.right(), y)], line);
                 p.text(

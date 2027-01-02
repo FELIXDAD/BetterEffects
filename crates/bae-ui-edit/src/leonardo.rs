@@ -268,32 +268,31 @@ fn nodes_ui(
             ),
             Sense::hover(),
         );
-        let y = space.center().y;
+        let y = space.center().y - 4.;
         let p = ui.painter();
         p.line_segment(
             [pos2(space.left() + 9., y), pos2(space.right() - 9., y)],
             Stroke::new(1.5, Color32::from_gray(142)),
         );
         for x in [space.left() + 10., space.right() - 10.] {
-            p.circle_filled(pos2(x, y), 4.5, Color32::from_rgb(98, 180, 132));
+            p.circle_filled(pos2(x, y), 6., skin::BAR);
+            p.circle_stroke(pos2(x, y), 5.5, Stroke::new(1.6, C::from_gray(171)));
+            p.circle_filled(pos2(x, y), 3., C::from_rgb(131, 187, 115));
         }
-        let left = space.center().x - 64. * nodes.len() as f32 + 14.;
+        let left = space.center().x - 64. * nodes.len() as f32 + 22.;
         for (i, node) in nodes.iter().enumerate() {
-            let rect = Rect::from_min_size(pos2(left + i as f32 * 128., y - 38.), vec2(100., 76.));
-            let hit = ui.interact(rect, ui.id().with(node), Sense::click());
+            let rect = Rect::from_min_size(pos2(left + i as f32 * 128., y - 29.), vec2(84., 65.));
+            let hit = ui
+                .interact(rect, ui.id().with(node), Sense::click())
+                .on_hover_text(crate::name_of(cx.stage, node));
             if hit.clicked() {
                 s.effects = vec![node.clone()];
             }
             let selected = chosen == Some(node);
-            let name = if is_grade(cx.stage, node) {
-                "Lumetri".into()
-            } else {
-                crate::name_of(cx.stage, node)
-            };
             let on = enabled(cx.stage, node);
-            p.rect_filled(rect, 4., Color32::from_gray(43));
+            p.rect_filled(rect, 6., skin::BAR);
             if let Some((id, _)) = program(ui) {
-                let photo = Rect::from_min_size(rect.min + vec2(4., 4.), vec2(92., 51.));
+                let photo = Rect::from_min_size(rect.min + vec2(5., 5.), vec2(74., 41.));
                 p.image(
                     id,
                     photo,
@@ -307,7 +306,7 @@ fn nodes_ui(
             }
             p.rect_stroke(
                 rect,
-                4.,
+                6.,
                 Stroke::new(
                     if selected { 2. } else { 1. },
                     if selected {
@@ -319,14 +318,24 @@ fn nodes_ui(
                 StrokeKind::Inside,
             );
             p.text(
-                pos2(rect.center().x, rect.bottom() - 11.),
+                pos2(rect.right() - 15., rect.bottom() - 10.),
                 egui::Align2::CENTER_CENTER,
-                format!("{:02}  {}", i + 1, name),
+                format!("{:02}", i + 1),
                 egui::FontId::proportional(11.),
                 if on { Color32::WHITE } else { Color32::GRAY },
             );
+            skin::glyph(
+                ui,
+                rect.left_bottom() + vec2(13., -10.),
+                "color",
+                skin::MUTED,
+                0.65,
+            );
             for x in [rect.left(), rect.right()] {
-                p.circle_filled(pos2(x, y), 3., CYAN);
+                for (dy, ink) in [(0., C::from_rgb(115, 201, 97)), (17., CYAN)] {
+                    p.circle_filled(pos2(x, y + dy), 4.6, skin::BAR);
+                    p.circle_filled(pos2(x, y + dy), 3.3, ink);
+                }
             }
         }
     });
@@ -351,7 +360,7 @@ impl Grade {
         let r = ui.max_rect();
         let (content, toolbar) = r.split_top_bottom_at_y((r.bottom() - 34.).max(r.top()));
         let (clips, tracks) =
-            content.split_top_bottom_at_y(content.top() + content.height() * 0.665);
+            content.split_top_bottom_at_y(content.top() + content.height() * 0.755);
         let p = ui.painter();
         p.rect_filled(clips, 0., skin::BAR);
         p.rect_filled(tracks, 0., skin::DARK);
@@ -366,7 +375,7 @@ impl Grade {
                     let Some(source) = &c.source else {
                         continue;
                     };
-                    let h = (clips.height() - 51.).clamp(25., 85.);
+                    let h = (clips.height() - 51.).clamp(25., 98.);
                     let (r, hit) = ui.allocate_exact_size(vec2(h * 1.78, h + 39.), Sense::click());
                     let track = t
                         .clips()
@@ -461,7 +470,7 @@ impl Grade {
                 .filter(|(_, track)| track.info.kind == TrackKind::Video)
                 .map(|(n, _)| n)
                 .collect();
-            let height = ((bar.height() - 10.) / video.len().max(1) as f32).min(18.);
+            let height = ((bar.height() - 10.) / video.len().max(1) as f32).min(10.);
             for (index, c) in t.clips() {
                 if let Some(n) = video.iter().position(|v| *v == index) {
                     let y = bar.bottom() - (n + 1) as f32 * height;
@@ -709,30 +718,137 @@ fn curve(ui: &mut Ui, e: &mut GradeEdit<'_, '_>, channel: &mut usize) {
             e.cx.notice(tr("Not implemented yet."));
         }
     }
-    let ui = &mut skin::child(ui, body.shrink(5.), "custom.curves");
+    let split = if body.width() > 335. {
+        (body.width() * 0.39).clamp(148., 202.)
+    } else {
+        0.
+    };
+    let (graph, side) = body.split_left_right_at_x(body.right() - split);
     let colors = [
-        Color32::WHITE,
-        Color32::LIGHT_RED,
-        Color32::LIGHT_GREEN,
-        Color32::LIGHT_BLUE,
+        C::WHITE,
+        C::from_rgb(227, 95, 85),
+        C::from_rgb(105, 201, 133),
+        C::from_rgb(103, 159, 236),
     ];
-    ui.horizontal(|ui| {
-        for (i, name) in ["Master", "R", "G", "B"].iter().enumerate() {
-            ui.selectable_value(
-                channel,
-                i,
-                egui::RichText::new(tr(name)).color(Color32::WHITE),
+    let side = if split > 0. {
+        side
+    } else {
+        body.with_max_y(body.top() + 24.)
+    };
+    let graph = if split > 0. {
+        graph
+    } else {
+        graph.with_min_y(body.top() + 25.)
+    };
+    let p = ui.painter();
+    p.rect_filled(side, 0., skin::DARK);
+    skin::label(
+        ui,
+        side.min + vec2(8., 15.),
+        Align2::LEFT_CENTER,
+        tr("Curve edit"),
+        11.,
+        skin::TEXT,
+    );
+    for (i, key) in ["Y", "R", "G", "B"].into_iter().enumerate() {
+        let center = pos2(side.right() - 93. + i as f32 * 21., side.top() + 15.);
+        let at = Rect::from_center_size(center, vec2(19., 19.));
+        let ink = colors[i];
+        if ui
+            .interact(at, ui.id().with(("curve.channel", i)), Sense::click())
+            .clicked()
+        {
+            *channel = i;
+        }
+        if *channel == i {
+            p.circle_filled(center, 8., ink);
+        } else {
+            p.circle_stroke(center, 8., Stroke::new(1., ink));
+        }
+        skin::center(
+            ui,
+            at,
+            key,
+            10.,
+            if i == *channel { skin::BAR } else { ink },
+        );
+    }
+    let b = Rect::from_center_size(pos2(side.right() - 11., side.top() + 15.), vec2(21., 20.));
+    if skin::button(ui, b, "reset", "Reset", false).clicked() {
+        let old = e.get(39);
+        e.put(
+            39,
+            bae_effects::lumetri_rgb_with(old.as_ref(), *channel, &[]),
+            true,
+        );
+    }
+    if split > 0. {
+        let step = ((side.height() - 45.) / 9.).min(25.);
+        for (i, ink) in colors.iter().enumerate() {
+            let y = side.top() + 43. + i as f32 * step;
+            let rail = Rect::from_min_max(
+                pos2(side.left() + 10., y - 7.),
+                pos2(side.right() - 65., y + 7.),
+            );
+            p.hline(rail.x_range(), y, Stroke::new(1.5, *ink));
+            p.circle_filled(rail.right_center(), 4., skin::MUTED);
+            let field = Rect::from_center_size(
+                side.right_top() + vec2(-40., y - side.top()),
+                vec2(33., 17.),
+            );
+            p.rect_filled(field, 2., skin::BAR);
+            skin::center(ui, field, "100", 10., skin::TEXT);
+            let reset = Rect::from_center_size(pos2(side.right() - 11., y), vec2(20., 18.));
+            skin::glyph(ui, reset.center(), "reset", skin::MUTED, 0.68);
+            let hit = ui.interact(
+                rail.union(reset),
+                ui.id().with(("curve.strength", i)),
+                Sense::click_and_drag(),
+            );
+            if hit.clicked() || hit.drag_started() {
+                e.cx.notice(tr("Not implemented yet."));
+            }
+        }
+        let y = side.top() + 42. + step * 4.4;
+        p.hline(side.x_range(), y - 12., Stroke::new(1., skin::EDGE));
+        skin::label(
+            ui,
+            pos2(side.left() + 8., y),
+            Align2::LEFT_CENTER,
+            tr("Soft Clip"),
+            11.,
+            skin::TEXT,
+        );
+        for (i, ch) in ["R", "G", "B"].iter().enumerate() {
+            let at = pos2(side.right() - 72. + i as f32 * 21., y);
+            p.circle_stroke(at, 8., Stroke::new(1., colors[i + 1]));
+            skin::label(ui, at, Align2::CENTER_CENTER, ch, 10., colors[i + 1]);
+        }
+        for (i, key) in ["Low", "High", "Low soft", "High soft"].iter().enumerate() {
+            let x = side.left() + 5. + side.width() * 0.5 * (i % 2) as f32;
+            let at = pos2(x, y + step * (1.6 + (i / 2) as f32));
+            skin::label(ui, at, Align2::LEFT_CENTER, tr(key), 10.5, skin::TEXT);
+            let field =
+                Rect::from_center_size(at + vec2(side.width() * 0.5 - 28., 0.), vec2(36., 18.));
+            p.rect_filled(field, 2., skin::BAR);
+            skin::center(
+                ui,
+                field,
+                if i < 2 { "50.0" } else { "0.0" },
+                10.,
+                skin::TEXT,
             );
         }
-        if ui.button(tr("Reset")).clicked() {
-            let old = e.get(39);
-            e.put(
-                39,
-                bae_effects::lumetri_rgb_with(old.as_ref(), *channel, &[]),
-                true,
-            );
+        let hit = ui.interact(
+            side.with_min_y(y - 9.),
+            ui.id().with("curve.soft"),
+            Sense::click_and_drag(),
+        );
+        if hit.clicked() || hit.drag_started() {
+            e.cx.notice(tr("Not implemented yet."));
         }
-    });
+    }
+    let ui = &mut skin::child(ui, graph.shrink(5.), "custom.curves");
     let old = e.get(39);
     let mut points = bae_effects::lumetri_rgb_points(old.as_ref(), *channel);
     if points.len() < 2 {

@@ -28,6 +28,12 @@ pub(super) fn register() {
         ("Pick black point", "选取黑点"),
         ("Pick white point", "选取白点"),
         ("Curves – Custom", "曲线 - 自定义"),
+        ("Curve edit", "编辑"),
+        ("Soft Clip", "柔化裁切"),
+        ("Low", "低区"),
+        ("High", "高区"),
+        ("Low soft", "低柔"),
+        ("High soft", "高柔"),
         ("Custom", "自定义"),
         ("Hue vs Hue", "色相 对 色相"),
         ("Hue vs Sat", "色相 对 饱和度"),
@@ -309,29 +315,25 @@ pub(super) fn show(ui: &mut Ui, e: &mut GradeEdit<'_, '_>) {
         }
         p.add(egui::Shape::mesh(mesh));
         p.circle_stroke(center, radius, Stroke::new(1.3, skin::BAR));
-        for fraction in [0.35, 0.67, 0.94] {
-            p.circle_stroke(
-                center,
-                radius * fraction,
-                Stroke::new(0.65, C::from_white_alpha(48)),
-            );
-        }
-        for i in 0..12 {
-            let a = i as f32 * std::f32::consts::TAU / 12.;
-            let d = vec2(a.cos(), a.sin()) * radius;
-            p.line_segment(
-                [center + d * 0.12, center + d * 0.98],
-                Stroke::new(0.6, C::from_black_alpha(65)),
-            );
-        }
+        let inner = radius * 0.909;
+        p.circle_filled(center, inner, C::from_rgb(50, 51, 55));
+        p.circle_stroke(center, inner, Stroke::new(1., skin::BAR));
+        let pen = Stroke::new(0.75, C::from_gray(104));
+        p.hline(center.x - inner..=center.x + inner, center.y, pen);
+        p.vline(center.x, center.y - inner..=center.y + inner, pen);
         let offset = vec2(
             ((2. * v[0] - v[1] - v[2]) / 1.5) as f32,
             ((v[1] - v[2]) / 0.8660254) as f32,
         );
-        let cursor = center + offset * radius;
-        p.circle_filled(cursor, 4., skin::BAR);
-        p.circle_stroke(cursor, 3.8, Stroke::new(1.5, skin::TEXT));
-        if clear.clicked() || hit.double_clicked() {
+        let cursor = center + offset * inner;
+        p.circle_filled(cursor, 3.2, skin::TEXT);
+        p.circle_stroke(cursor, 3.3, Stroke::new(0.8, skin::BAR));
+        let caption_hit = ui.interact(
+            Rect::from_center_size(caption, vec2(w * 0.4, 19.)),
+            id.with("caption"),
+            Sense::click(),
+        );
+        if clear.clicked() || hit.double_clicked() || caption_hit.double_clicked() {
             adjust(e, n, NEUTRAL, true);
         } else if (hit.dragged() || hit.drag_stopped() || hit.clicked())
             && let Some(pt) = hit.interact_pointer_pos()
