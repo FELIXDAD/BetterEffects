@@ -5,6 +5,7 @@ use bae_track::gpu;
 #[cfg(windows)]
 pub use bae_track::gpu::prepare_distribution;
 mod menu;
+mod plugin;
 pub(crate) use menu::{track_this_property, trackable_selection};
 #[cfg(test)]
 #[path = "tests/layout.rs"]
@@ -123,7 +124,7 @@ pub(crate) fn track_for_test(
     track: &PrimPath,
 ) -> Vec<bae_motion::tracker::Frame> {
     let ui = egui::Context::default();
-    let job = worker::start(cx, &ui, track, bae_model::Time::ZERO, 1, false).unwrap();
+    let job = worker::start(cx, &ui, track, bae_model::Time::ZERO, 1, false, None).unwrap();
     let mut frames = Vec::new();
     for update in &job.run.updates {
         match update {
@@ -274,6 +275,11 @@ pub(crate) fn register(app: &mut AppBuilder) {
             "BAE reanalyzed this effect. Results may differ from After Effects.",
             "这个效果重新跟踪过，可能和 AE 不完全一样。",
         ),
+        ("Missing tracker plug-in", "未找到跟踪器增效工具"),
+        ("Invalid tracker result", "跟踪器结果无效"),
+        ("Missing tracker reference", "缺少跟踪参考图"),
+        ("Missing plug-in runner", "缺少插件运行程序"),
+        ("Tracker requires 8-bit pictures", "插件点跟踪需要 8 位图像"),
         ("Analyze", "分析"),
         // Track Mask (AE 26's Chinese Tracker panel).
         ("Method:", "方法:"),
@@ -851,6 +857,7 @@ fn controls(
             session.lock().active_time(),
             dir,
             single,
+            None,
         ) {
             Ok(job) => s.job = Some(job),
             Err(e) => s.message = e,

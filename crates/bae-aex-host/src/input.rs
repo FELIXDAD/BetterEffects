@@ -1,8 +1,10 @@
 //! Source planes for effect frame services. Paths never come from the plug-in.
+mod worker;
 use crate::ipc::{CompLayer, ExrFrame, FrameContext};
 use crate::layers::CompList;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
+pub use worker::{TrackFrame, TrackPoint, Worker};
 
 /// The source file's native storage, independent of the requested PF data type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

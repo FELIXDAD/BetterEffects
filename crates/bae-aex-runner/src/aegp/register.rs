@@ -2,7 +2,7 @@
 //! asks about itself then. Suite-only copies must not publish the same UI again.
 //! Unavailable registrations keep their slots so a plug-in can handle the refusal.
 
-use std::ffi::{c_char, c_void};
+use std::ffi::{CStr, c_char, c_void};
 use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex, PoisonError};
 
@@ -118,18 +118,22 @@ unsafe extern "C" fn file_kind(
 }
 
 unsafe extern "C" fn tracker(
+    api: ae::A_Version,
     _: ae::A_Version,
-    _: ae::A_Version,
-    _: ae::AEGP_PluginID,
-    _: *const c_void,
-    _: *const c_char,
-    _: *const c_char,
-    entries: *const c_void,
+    id: ae::AEGP_PluginID,
+    _: ae::AEGP_GlobalRefcon,
+    key: *const c_char,
+    name: *const c_char,
+    entries: *const ae::PT_TrackerEntryPoints,
 ) -> ae::A_Err {
-    if entries.is_null() {
+    if entries.is_null() || key.is_null() || name.is_null() {
         return bad();
     }
-    unavailable("AEGP_RegisterTracker")
+    if api.majorS != 1 || !general::stays() || !general::is_primary(id) {
+        return unavailable("AEGP_RegisterTracker");
+    }
+    // SAFETY: the two names and table are borrowed for this registration.
+    unsafe { super::tracker::register(CStr::from_ptr(key), CStr::from_ptr(name), *entries) }
 }
 
 unsafe extern "C" fn preset_text(english: *const c_char, own: *const c_char) -> ae::A_Err {
@@ -184,10 +188,10 @@ static REGISTER_SUITE5: LazyLock<[Stub; STUB_SLOTS]> = LazyLock::new(|| {
         ae::A_Version,
         ae::A_Version,
         ae::AEGP_PluginID,
-        *const c_void,
+        ae::AEGP_GlobalRefcon,
         *const c_char,
         *const c_char,
-        *const c_void,
+        *const ae::PT_TrackerEntryPoints,
     ) -> ae::A_Err;
     type Text = unsafe extern "C" fn(*const c_char, *const c_char) -> ae::A_Err;
     table(
