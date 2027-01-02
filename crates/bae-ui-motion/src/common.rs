@@ -1641,7 +1641,27 @@ pub(crate) fn edit_peers(
     let mut out: Vec<PrimPath> = Vec::new();
     {
         let s = session.lock();
-        if s.selected_layers.len() > 1 && s.selected_layers.contains(&layer) {
+        // An explicit choice of masks, effects or shape groups takes
+        // precedence over finding the same ordinal on another layer.
+        let mask = crate::masks::is_mask(stage, path);
+        if !s.selected_groups.is_empty()
+            && (mask
+                || stage
+                    .prim(path)
+                    .is_some_and(|p| p.is_a(&PrimType::EFFECT) || p.is_a(&PrimType::SHAPE_GROUP)))
+        {
+            out.extend(
+                s.selected_groups
+                    .iter()
+                    .filter_map(|row| crate::session::group_prim(row))
+                    .filter(|p| same_owner(stage, path, p)),
+            );
+        }
+        if !out.is_empty() {
+            if !out.contains(path) {
+                out.clear();
+            }
+        } else if s.selected_layers.len() > 1 && s.selected_layers.contains(&layer) {
             out.extend(
                 s.selected_layers
                     .iter()
@@ -1656,6 +1676,9 @@ pub(crate) fn edit_peers(
                     .filter(|(p, a)| a == attr && p != path && same_owner(stage, path, p))
                     .map(|(p, _)| p.clone()),
             );
+        }
+        if mask {
+            out.retain(|p| !crate::masks::locked(stage, p));
         }
     }
     let mut seen = std::collections::HashSet::new();

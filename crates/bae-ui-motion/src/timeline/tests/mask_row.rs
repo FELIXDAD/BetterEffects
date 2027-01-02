@@ -447,3 +447,178 @@ fn mask_feedback_two_sources_replace_in_order_with_the_excess_at_the_end() {
     m.undo();
     assert_eq!(masks::masks_of(&m.h.stage, &m.h.layer), m.masks);
 }
+
+/// Select two masks of one layer and the second on another, by clicking
+/// the actual names. The first mask of the other layer is not a peer.
+fn across_layers() -> (Masks, PrimPath, PrimPath) {
+    let mut m = Masks::new();
+    let layer = m.h.layer("solid");
+    let [skip, picked] = [8., 50.].map(|x| {
+        let p = json!({"layer":layer, "kind":"rect", "position":[x,10.], "size":[20.,20.]});
+        path(&m.h.run("mask.create", p)["mask"])
+    });
+    m.tl.expanded.insert(layer.to_string());
+    m.tl.expanded.insert(format!("{layer}#masks"));
+    m.redraw();
+    m.redraw();
+    for (p, mods) in [
+        (&m.masks[0], Modifiers::NONE),
+        (&m.masks[1], Modifiers::COMMAND),
+        (&picked, Modifiers::COMMAND),
+    ] {
+        let row = crate::session::group_id(p).unwrap();
+        let at = m.tl.last_groups.iter().find(|(g, ..)| *g == row).unwrap().2;
+        m.h.click(&mut m.tl, at, mods);
+    }
+    assert_eq!(m.h.session().lock().selected_groups.len(), 3);
+    (m, picked, skip)
+}
+
+#[test]
+fn mask_feedback_cross_layer_selection_keeps_the_layers_and_drags_feather_together() {
+    let (mut m, other, skip) = across_layers();
+    assert_eq!(
+        m.h.session().lock().selected_layers,
+        [m.h.layer.clone(), other.layer().unwrap()]
+    );
+    m.open_first();
+    let at = m.beside("Mask Feather")[0].1.center();
+    let r = m.h.drag(&mut m.tl, at, at + vec2(13., 0.), Modifiers::NONE);
+    m.h.apply(&r);
+    let read =
+        |h: &H, p: &PrimPath| query::sample_attr(&h.stage, p, "feather", Time::ZERO).unwrap();
+    let first = read(&m.h, &m.masks[0]);
+    assert_ne!(first, Value::Vec2([0.; 2]));
+    assert_eq!(read(&m.h, &m.masks[1]), first);
+    assert_eq!(read(&m.h, &other), first);
+    assert_eq!(read(&m.h, &skip), Value::Vec2([0.; 2]));
+    m.undo();
+    for p in [&other, &m.masks[0], &m.masks[1]] {
+        assert_eq!(read(&m.h, p), Value::Vec2([0.; 2]));
+    }
+}
+
+#[test]
+fn mask_feedback_scrubbing_is_relative_typing_is_absolute_and_locks_hold() {
+    use crate::common::Edit;
+    let (mut m, other, skip) = across_layers();
+    let h = &mut m.h;
+    let [first, second, locked] = [0, 1, 2].map(|i| m.masks[i].clone());
+    h.session()
+        .lock()
+        .selected_groups
+        .push(crate::session::group_id(&locked).unwrap());
+    h.run(
+        "attr.set",
+        json!({"path":locked, "attr":"locked","value":Value::Bool(true)}),
+    );
+    for (attr, start, delta) in [("opacity", 100., -10.), ("expansion", 0., 12.)] {
+        let values = |h: &H| {
+            [&first, &second, &other, &skip, &locked].map(|p| {
+                query::sample_attr(&h.stage, p, attr, Time::ZERO)
+                    .unwrap()
+                    .as_f64()
+                    .unwrap()
+            })
+        };
+        h.run(
+            "attr.set",
+            json!({"path":other,"attr":attr,"value":float(40.)}),
+        );
+        let old = values(h);
+        let value = Value::Float(start + delta);
+        h.edit(&first, attr, Edit::Live(value.clone()));
+        let scrub = h.session().lock().scrub.clone().unwrap();
+        assert_eq!(
+            scrub.value_for(&other, attr),
+            Some(&Value::Float(40. + delta))
+        );
+        assert_eq!(scrub.value_for(&skip, attr), None);
+        h.apply(&h.edit(&first, attr, Edit::Commit(value)));
+        assert_eq!(
+            values(h),
+            [start + delta, start + delta, 40. + delta, start, start]
+        );
+        h.undo();
+        assert_eq!(values(h), old);
+        h.apply(&h.edit(&first, attr, Edit::Commit(Value::Float(45.))));
+        assert_eq!(values(h), [45., 45., 45., start, start]);
+        h.undo();
+        assert_eq!(values(h), old);
+    }
+}
+
+#[test]
+fn mask_feedback_switches_and_color_change_together_in_one_step() {
+    let (mut m, other, skip) = across_layers();
+    for (attr, value) in [
+        ("mode", Value::Enum("subtract".into())),
+        ("inverted", Value::Bool(true)),
+        ("color", Value::Color([0.75, 0.25, 0.1, 1.])),
+    ] {
+        let values = |m: &Masks| {
+            [&m.masks[0], &m.masks[1], &other, &skip, &m.masks[2]]
+                .map(|p| query::sample_attr(&m.h.stage, p, attr, Time::ZERO))
+        };
+        let old = values(&m);
+        let mut r = PanelRequests::default();
+        let id = PanelId::new("timeline");
+        let mut cx = PanelContext::new(
+            &id,
+            "timeline",
+            &m.h.stage,
+            &m.h.author,
+            &m.h.resources,
+            &mut r,
+        );
+        masks::set_from_row(
+            &mut cx,
+            &m.h.session(),
+            &m.masks[0],
+            Time::ZERO,
+            attr,
+            value.clone(),
+        );
+        m.h.apply(&r);
+        let after = values(&m);
+        assert_eq!(
+            &after[..3],
+            &[Some(value.clone()), Some(value.clone()), Some(value)]
+        );
+        assert_eq!(&after[3..], &old[3..]);
+        m.undo();
+        assert_eq!(values(&m), old);
+    }
+}
+
+#[test]
+fn mask_feedback_selected_effects_and_shape_groups_also_have_edit_peers() {
+    let mut h = H::new();
+    let a = layers::slider(&mut h);
+    let b = layers::slider(&mut h);
+    h.session()
+        .lock()
+        .select_effects(vec![a.clone(), b.clone()]);
+    assert_eq!(
+        crate::common::edit_peers(&h.stage, &h.session(), &a, "slider"),
+        [b]
+    );
+    let first = h.run(
+        "shape.add",
+        json!({"comp":h.comp, "kind":"rect","position":[0,0],"size":[30,40]}),
+    );
+    let layer = path(&first["layer"]);
+    let a = path(&first["group"]);
+    let b = path(
+        &h.run(
+            "shape.add",
+            json!({"layer":layer,"kind":"rect","position":[60,0],"size":[30,40]}),
+        )["group"],
+    );
+    let s = h.session();
+    s.lock().selected_layers = vec![layer];
+    s.lock().selected_groups = [&a, &b]
+        .map(|p| crate::session::group_id(p).unwrap())
+        .into();
+    assert_eq!(crate::common::edit_peers(&h.stage, &s, &a, ROT), [b]);
+}
