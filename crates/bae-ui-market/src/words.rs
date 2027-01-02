@@ -166,6 +166,17 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Version", "版本"),
     ("Updated", "更新日期"),
     ("Size", "大小"),
+    ("Plug-in Settings", "插件设置"),
+    ("Show Name", "显示名字"),
+    (
+        "Show the Agent’s name beside the pointer.",
+        "在指针旁显示 Agent 的名字。",
+    ),
+    (
+        "Scale the Agent and its pointer together.",
+        "小伙伴和指针一起缩放。",
+    ),
+    ("Restore Defaults", "恢复默认"),
     ("Category", "分类"),
     ("License", "许可证"),
     ("See license file", "见许可证文件"),
