@@ -108,6 +108,7 @@ pub(super) fn drive(ctx: &Context, input: &mut RawInput) {
         return;
     }
     input.focused = true;
+    input.events.push(Event::ModifiersChanged(Default::default()));
     let mut it = line.split_whitespace().skip(1);
     let Some(word) = it.next() else { return };
     eprintln!("input {line} viewport {:?}", ctx.content_rect());
@@ -139,7 +140,7 @@ pub(super) fn drive(ctx: &Context, input: &mut RawInput) {
         modifiers = egui::Modifiers::COMMAND | egui::Modifiers::ALT;
         modifiers.mac_cmd = cfg!(target_os = "macos");
     }
-    input.modifiers = modifiers;
+    input.events.push(Event::ModifiersChanged(modifiers));
     for pressed in [true, false] {
         input.events.push(Event::Key {
             key,
