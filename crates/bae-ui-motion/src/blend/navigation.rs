@@ -79,18 +79,42 @@ impl Rig {
         )) * units;
     }
     fn zoom(&mut self, notches: f64) {
-        self.distance = (self.distance * 1.2_f64.powf(-notches)).clamp(0.01, 1.0e8);
+        let step = input::profile()
+            .measured("wheel")
+            .expect("wheel calibration");
+        self.distance = (self.distance * step.powf(-notches)).clamp(0.01, 1.0e8);
     }
-    fn gesture(&mut self, motion: Motion, delta: Vec2, view: &View) {
+    fn gesture(&mut self, motion: Motion, delta: Vec2, view: &View, drag_y: Option<f32>) {
         match motion {
-            Motion::Orbit => self.orbit(f64::from(delta.x) * 0.007, f64::from(delta.y) * 0.007),
+            Motion::Orbit => {
+                let step = input::profile()
+                    .measured("orbit_degrees_per_point")
+                    .expect("orbit calibration")
+                    .to_radians();
+                self.orbit(-f64::from(delta.x) * step, -f64::from(delta.y) * step);
+            }
             Motion::Pan => self.pan(delta, view),
-            Motion::Zoom => self.zoom(-f64::from(delta.y) / 32.),
+            Motion::Zoom => {
+                if let Some(y) = drag_y {
+                    // In Dolly mode the zoom factor depends on the distance
+                    // from the press to the upper edge, not the viewport centre.
+                    let margin = input::profile()
+                        .measured("ctrl_middle_top_margin")
+                        .expect("dolly calibration");
+                    let factor = 1. + 2. * f64::from(delta.y) / (f64::from(y.max(0.)) + margin);
+                    self.distance = (self.distance * factor).clamp(0.01, 1.0e8);
+                } else {
+                    self.zoom(-f64::from(delta.y) / 32.);
+                }
+            }
         }
     }
     fn command(&mut self, action: Action, view: &View, focus: Option<DVec3>) {
         use Action::*;
-        let step = 15f64.to_radians();
+        let step = input::profile()
+            .measured("keypad_orbit_degrees")
+            .expect("keypad calibration")
+            .to_radians();
         match action {
             Axis(axis) => {
                 self.aligned = Some(axis);
@@ -121,7 +145,12 @@ impl Rig {
                 }
             }
             Pan(x, y) => self.pan(egui::vec2(-f32::from(x), f32::from(y)) * 32., view),
-            Orbit(x, y) => self.orbit(f64::from(x) * step, f64::from(y) * step),
+            Orbit(x, y) => {
+                // Numpad steps preserve orthographic views. A free orbit
+                // from an aligned view switches to perspective instead.
+                self.aligned = None;
+                self.orbit(f64::from(x) * step, -f64::from(y) * step);
+            }
             Zoom(n) => self.zoom(f64::from(n)),
             Frame => {
                 if let Some(point) = focus {
@@ -194,6 +223,11 @@ pub(crate) fn navigate(
     area: Rect,
     focus: Option<DVec3>,
 ) -> Option<Camera> {
+    let mut area = area;
+    if bae_ui::suite::workspace(ctx).as_deref() == Some("blender") {
+        area.min.y += super::theme::HEADER;
+        area.min.x += super::theme::TOOL_W;
+    }
     let id = Id::new("blend.orbit");
     let (mut nav, commands) = ctx.data_mut(|d| {
         d.insert_temp(Id::new("blend.body"), area);
@@ -252,7 +286,7 @@ pub(crate) fn navigate(
                         nav.active = false;
                         if *unit == MouseWheelUnit::Point {
                             if let Some(motion) = input::motion(*modifiers) {
-                                rig.gesture(motion, *delta, view);
+                                rig.gesture(motion, *delta, view, None);
                             }
                         } else {
                             let n = if delta.y == 0. { delta.x } else { delta.y };
@@ -293,7 +327,7 @@ pub(crate) fn navigate(
                     && at != origin
                 {
                     rig = base;
-                    rig.gesture(motion, at - origin, view);
+                    rig.gesture(motion, at - origin, view, Some(origin.y - area.top()));
                     nav.active = false;
                 }
                 if !i.pointer.button_down(PointerButton::Middle) {

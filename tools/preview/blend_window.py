@@ -4,7 +4,7 @@ Start with --safe-mode, an isolated BAE_HOME and the same BETTER_TOUR file as th
 All input is scoped to the application's own event queue, including on macOS.
 """
 
-from math import isclose
+from math import cos, dist, isclose, radians, sin
 import time
 
 from transfer_window import click, inspect, send
@@ -132,12 +132,49 @@ def edit(base):
     print("PASS edit mode, vertex movement and undo", flush=True)
 
 
+def calibration(base):
+    """Blender 5.1 factory settings, obtained in a separate native window."""
+    x, y = base["origin"]
+    at("move", (x, y))
+    front = keys("F27", "F25")
+    assert front["ortho"]
+    x, y = front["origin"]
+    horizontal = gesture("middle-", (x, y), (x + 40, y))
+    a = radians(16)
+    assert near(horizontal["camera"][8:11], (sin(a), 0, cos(a))), horizontal
+    assert not horizontal["ortho"]
+    send("F27")
+    vertical = gesture("middle-", (x, y), (x, y - 40))
+    assert near(vertical["camera"][8:11], (0, -sin(a), cos(a))), vertical
+    b = radians(15)
+    for key, direction in [
+        ("F28", (0, -sin(b), cos(b))), ("F34", (0, sin(b), cos(b))),
+        ("F30", (sin(b), 0, cos(b))), ("F32", (-sin(b), 0, cos(b))),
+    ]:
+        stepped = keys("F27", key)
+        assert stepped["ortho"] and near(stepped["camera"][8:11], direction), (key, stepped)
+    eye = keys("F27", "F31")
+    pivot = front["camera"][12:15]
+    def depth(v):
+        return dist(pivot, v["camera"][12:15])
+    wheel = keys(f"wheel {x} {y} 0 1")
+    assert isclose(depth(eye) / depth(wheel), 1.2, rel_tol=1e-5), wheel
+    # Drag up 20 points at two different offsets from the header.
+    for offset in (183.5, 343.5):
+        y = front["body"][1] + 26 + offset
+        prior = view()
+        dolly = gesture("ctrl-middle-", (x, y), (x, y - 20))
+        assert isclose(depth(dolly) / depth(prior), 1 - 40 / (offset + 10), rel_tol=1e-5), dolly
+    print("PASS measured turntable, keypad pitch/yaw, dolly and wheel ratio", flush=True)
+
+
 def run():
     base = open_scene()
     aligned = navigation(base)
     selection(aligned)
     transforms(aligned)
     edit(aligned)
+    calibration(view())
 
 
 if __name__ == "__main__":

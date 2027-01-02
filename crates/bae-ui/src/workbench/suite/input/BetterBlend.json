@@ -64,10 +64,13 @@
   },
   "measurements": {
     "threshold": null,
-    "wheel": null,
+    "wheel": 1.2,
     "middle": null,
     "modifiers": null,
     "cursor": null,
-    "cancel": null
+    "cancel": null,
+    "orbit_degrees_per_point": 0.4,
+    "keypad_orbit_degrees": 15,
+    "ctrl_middle_top_margin": 10
   }
 }

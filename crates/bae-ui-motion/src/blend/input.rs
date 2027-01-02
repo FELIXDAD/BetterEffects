@@ -42,7 +42,7 @@ fn mods(m: Modifiers) -> u8 {
         | (u8::from(m.ctrl || m.command || m.mac_cmd) * CTRL)
         | (u8::from(m.alt) * ALT)
 }
-fn profile() -> &'static bae_ui::suite::input::Profile {
+pub(super) fn profile() -> &'static bae_ui::suite::input::Profile {
     bae_ui::suite::input::profile(5)
 }
 
