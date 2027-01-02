@@ -1,0 +1,39 @@
+name: Check project handoff linux2
+on:
+  push:
+    branches: ['tmp/baez-no-loss-linux2']
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: actions/checkout@v4
+        with:
+          ref: v0.2.18
+          path: previous
+          persist-credentials: false
+      - name: Handoff
+        run: |
+          set -eo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq libfontconfig1-dev libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libvulkan1 mesa-vulkan-drivers
+          export BAE_HOME="$RUNNER_TEMP/bae-test"
+          result=0
+          cargo test --locked -p bae-package --test pack --test verify -- repack_embedded_child find_files_fills failed_pixel --nocapture || result=1
+          python3 handoff_speed.py || result=1
+          cargo clippy --locked -p bae-package -p bae-model -p bae-shell -p bae-ui-motion -p bae-render -p bae-interop-ae --all-targets --message-format short -- -D warnings || result=1
+          cargo test --locked -p bae-ui-motion --lib dialogs::package_project:: || result=1
+          cargo test --locked -p bae-ui-motion --lib dialogs::collect_files:: || result=1
+          cargo test --locked -p bae-interop-ae --test write_aep collected_alias_opens || result=1
+          exit $result
