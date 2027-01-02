@@ -17,14 +17,13 @@ fn length(s: &str) -> Option<f64> {
 }
 
 fn property<'a>(node: Node<'a, '_>, name: &str) -> Option<&'a str> {
-    let css = node
+    let mut css = node
         .attribute("style")
         .unwrap_or_default()
         .split(';')
         .rev()
         .filter_map(|v| v.split_once(':'));
-    css.into_iter()
-        .find(|(k, _)| k.trim() == name)
+    css.find(|(k, _)| k.trim() == name)
         .map(|(_, v)| v.trim())
         .or_else(|| node.attribute(name))
 }

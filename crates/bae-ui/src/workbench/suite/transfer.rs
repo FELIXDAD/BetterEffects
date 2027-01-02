@@ -59,7 +59,8 @@ impl Workbench {
         cx: &WorkbenchContext<'_>,
         files: Vec<PathBuf>,
     ) {
-        if files.is_empty() && ctx.input(|i| i.raw.hovered_files.is_empty()) {
+        let carrying = egui::DragAndDrop::has_payload_of_type::<crate::drag::ItemDrag>(ctx);
+        if !carrying && files.is_empty() && ctx.input(|i| i.raw.hovered_files.is_empty()) {
             return;
         }
         let Some(suite) = cx.resources.get::<Suite>() else {
@@ -73,6 +74,32 @@ impl Workbench {
                 .find(|f| f.rect.contains(pos))
         });
         let destination = hit.and_then(|f| target(f.panel.kind()));
+        if carrying {
+            if destination != Some("composition")
+                || self.craft().and_then(|c| c.selection().open).is_some()
+            {
+                return;
+            }
+            let Some(items) = egui::DragAndDrop::payload::<crate::drag::ItemDrag>(ctx) else {
+                return;
+            };
+            if !items.0.iter().all(|p| {
+                cx.stage
+                    .prim(p)
+                    .is_some_and(|v| bae_model::document::is_still(&v))
+            }) {
+                return;
+            }
+            crate::drag::accept(ctx);
+            if ctx.input(|i| i.pointer.primary_released()) {
+                let sources: Vec<_> = items.0.iter().map(|p| json!({"existing":p})).collect();
+                let params = json!({"target":"composition","sources":sources});
+                self.requests
+                    .invocations
+                    .push(Invocation::with_params("suite.place", params));
+                egui::DragAndDrop::clear_payload(ctx);
+            }
+        }
         if let Some(frame) = hit
             && destination.is_some()
         {
@@ -84,6 +111,29 @@ impl Workbench {
                 Stroke::new(2., color::ACCENT),
                 StrokeKind::Inside,
             );
+        }
+        if !carrying && hit.is_some() && destination.is_none() {
+            if let Some(pos) = ctx.pointer_latest_pos() {
+                let painter =
+                    ctx.layer_painter(LayerId::new(Order::Tooltip, Id::new("suite.file_drop")));
+                let text = tr("This panel cannot accept files");
+                let galley = painter.layout_no_wrap(
+                    text.into(),
+                    crate::theme::small(),
+                    egui::Color32::WHITE,
+                );
+                let mut rect =
+                    Rect::from_min_size(pos + vec2(12., 16.), galley.size() + vec2(12., 8.));
+                rect = rect.translate(vec2(
+                    (ctx.content_rect().right() - rect.right()).min(0.),
+                    (ctx.content_rect().bottom() - rect.bottom()).min(0.),
+                ));
+                painter.rect_filled(rect, 3., egui::Color32::from_gray(38));
+                painter.galley(rect.min + vec2(6., 4.), galley, egui::Color32::WHITE);
+                ctx.set_cursor_icon(egui::CursorIcon::NotAllowed);
+            }
+            ctx.data_mut(|d| d.remove::<bool>(Id::new(DETAILS)));
+            return;
         }
         if files.is_empty() {
             return;
@@ -104,11 +154,20 @@ impl Workbench {
         if ctx.input(|i| i.pointer.any_pressed()) {
             ctx.data_mut(|d| d.remove::<PrimPath>(Id::new(ROW)));
         }
-        let key = |event: &Event, key: Key| matches!(event,Event::Key{key:k,pressed:true,modifiers,..} if *k==key && (modifiers.command||modifiers.ctrl));
+        if ctx.input(|i| i.modifiers.alt || i.modifiers.shift) {
+            return;
+        }
+        let key = |event: &Event, key: Key| matches!(event,Event::Key{key:k,pressed:true,modifiers,..} if *k==key && (modifiers.command||modifiers.ctrl) && !modifiers.shift && !modifiers.alt);
         let copy = |e: &Event| matches!(e, Event::Copy) || key(e, Key::C);
         let paste = |e: &Event| matches!(e, Event::Paste(_)) || key(e, Key::V);
         let (copying, pasting) =
             ctx.input(|i| (i.events.iter().any(copy), i.events.iter().any(paste)));
+        if !copying && !pasting {
+            if ctx.input(|i| i.events.iter().any(|e| matches!(e, Event::Cut))) {
+                self.suite.as_mut().unwrap().copied.clear();
+            }
+            return;
+        }
         let index = self.suite_index();
         if copying {
             let selected = self.craft().map(|c| c.selection()).unwrap_or_default();

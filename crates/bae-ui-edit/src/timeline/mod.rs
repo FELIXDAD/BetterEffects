@@ -593,6 +593,8 @@ impl TimelinePanel {
         let shown = grip.shown(cx.stage, t, held);
         if shown.is_some() {
             bae_ui::drag::accept(ui.ctx());
+        } else if bae_ui::suite::enabled(ui.ctx()) {
+            bae_ui::drag::reject(ui.ctx(), "This track cannot accept video");
         }
         (shown, edge)
     }
