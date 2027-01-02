@@ -1,0 +1,25 @@
+name: Originals baseline
+on: { push: { branches: ['tmp/originals-020-baseline'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, BAE_GPU_VALIDATION: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  check:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: macos-latest, target: aarch64-apple-darwin }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '6e5a6363e61e4000718ff91874db1c298ec22d12' }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: '${{ matrix.target }}-build', save-if: false }
+      - name: Measure shipped executable
+        run: |
+          BAE_BUILD_SHA=6e5a6363e61e4000718ff91874db1c298ec22d12 cargo xtask size --no-breakdown --json size-report.json || test -s size-report.json
+          jq -c '{bytes, budget_bytes, target}' size-report.json
