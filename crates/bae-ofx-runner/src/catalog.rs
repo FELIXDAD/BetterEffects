@@ -1,6 +1,7 @@
 //! Trusted bundle index. No dynamic loading and no shared images in this process.
 use bae_aex_host::catalog::{
-    Answer, Cache, Effects, IndexReply, IndexRequest, ProbeReply, Query, read_cached, stamp,
+    Answer, Effects, IndexCache, IndexReply, IndexRequest, Prepared, ProbeReply, Query,
+    read_cached, stamp,
 };
 use bae_aex_host::ipc::RunnerError;
 use bae_ipc::{protocol_output, read_message, write_message};
@@ -19,10 +20,10 @@ impl Channel {
             bae_model::read_json(&bytes).map_err(io::Error::other)?;
         Ok(query)
     }
-    fn send(&mut self, answer: Answer) -> io::Result<()> {
+    fn send(&mut self, answer: Answer<Prepared>) -> io::Result<()> {
         write_message(&mut self.output, &IndexReply::Catalog(answer))
     }
-    fn inspect(&mut self) -> io::Result<Result<Effects, RunnerError>> {
+    fn inspect(&mut self) -> io::Result<Result<Effects<Prepared>, RunnerError>> {
         self.send(Answer::Inspect)?;
         Ok(match self.next()? {
             Query::Results(message) => match bae_model::read_json(message.as_bytes()) {
@@ -50,7 +51,7 @@ pub fn catalog() -> io::Result<()> {
     let Query::Open(file, again) = pipe.next()? else {
         return Err(io::ErrorKind::InvalidData.into());
     };
-    let cache = Cache::open(&file, &std::env::current_exe()?).shared();
+    let cache = IndexCache::open(&file, &std::env::current_exe()?).shared();
     let mut bundles = bae_ofx_host::discover(&bae_ofx_host::roots());
     bundles.sort_by_cached_key(|(path, _)| {
         let c = cache.lock();
@@ -100,14 +101,18 @@ pub fn catalog() -> io::Result<()> {
         }
         for entry in &mut entries {
             if let Ok(info) = entry {
-                let Some(def) = info.native.as_mut().filter(|d| {
-                    d.match_name.starts_with("ofx/") && d.match_name == info.match_name
-                }) else {
+                let name = info.get("match_name").and_then(Prepared::as_str);
+                let native = info
+                    .get("native")
+                    .and_then(|d| d.get("match_name"))
+                    .and_then(Prepared::as_str);
+                if name != native || !name.is_some_and(|id| id.starts_with("ofx/")) {
                     *entry = Err("Invalid OpenFX description".into());
                     continue;
-                };
+                }
                 if !group.is_empty() {
-                    def.category = format!("{}/{}", bae_ofx_host::CATEGORY, group);
+                    info["native"]["category"] =
+                        Prepared::String(format!("{}/{}", bae_ofx_host::CATEGORY, group));
                 }
             }
         }

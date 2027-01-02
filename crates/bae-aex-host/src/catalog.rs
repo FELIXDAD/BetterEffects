@@ -11,14 +11,14 @@ use std::time::UNIX_EPOCH;
 
 /// What a plug-in file's effects set up, as of the file's stamp.
 #[derive(Clone, Serialize, Deserialize)]
-pub struct CachedFile {
+pub struct CachedFile<T = EffectInfo> {
     /// File size and modification time when these effects were read.
     pub stamp: (u64, u64),
     /// Descriptions or individual failures in the plug-in’s declared order.
-    pub effects: Vec<Result<EffectInfo, String>>,
+    pub effects: Effects<T>,
 }
 
-impl CachedFile {
+impl<T> CachedFile<T> {
     /// Why the file's effects were not there, if none of `effects` was: it did not start.
     pub fn failed(&self, effects: &[Installed]) -> Option<&str> {
         if effects.is_empty() {
@@ -78,7 +78,7 @@ pub const DESCRIPTION_FORMAT: u32 = 2;
 /// The descriptions of the installed plug-ins, kept from one BAE build to the
 /// next while [`DESCRIPTION_FORMAT`] stays.
 #[derive(Serialize, Deserialize)]
-pub struct Cache {
+pub struct Records<T> {
     #[serde(skip)]
     /// Whether a scan has changed any record since the last write.
     pub changed: bool,
@@ -89,7 +89,7 @@ pub struct Cache {
     pub runner: (u64, u64),
     /// What each file's effects set up. A crash is not kept here: it is
     /// tried again ([`Cache::crashes`]).
-    pub files: BTreeMap<PathBuf, CachedFile>,
+    pub files: BTreeMap<PathBuf, CachedFile<T>>,
     /// Plug-in files that crashed the runner when described: tried again
     /// at the next start, until [`CRASHES_BEFORE_GIVING_UP`] starts in a
     /// row crashed; then not until the file or the runner changes. (The
@@ -176,20 +176,29 @@ pub fn stamp(path: &Path) -> (u64, u64) {
     (meta.map_or(0, |m| m.len()), modified)
 }
 
-impl Cache {
+/// The editor reads its existing typed AE records. The index process
+/// forwards a JSON description produced by the isolated probe, preserving
+/// every field without linking a second EffectDef and ParamDescriptor decoder.
+pub type Cache = Records<EffectInfo>;
+/// Prepared descriptions remain JSON objects until the editor reads them.
+pub type Prepared = serde_json::Value;
+/// The same cache and crash policy, with the probe payload left intact.
+pub type IndexCache = Records<Prepared>;
+
+impl<T: Serialize + serde::de::DeserializeOwned> Records<T> {
     /// Load compatible records for this helper build.
     pub fn open(path: &Path, runner_exe: &Path) -> Self {
         let runner = stamp(runner_exe);
         match std::fs::read(path)
             .ok()
-            .and_then(|b| bae_model::read_json::<Cache>(&b).ok())
+            .and_then(|b| bae_model::read_json::<Self>(&b).ok())
         {
             Some(c) if c.runner == runner && c.format == DESCRIPTION_FORMAT => c,
             // Another BAE build: only what the last one could not read.
             Some(mut c) if c.format == DESCRIPTION_FORMAT => {
                 c.files
                     .retain(|_, file| file.effects.iter().all(|e| e.is_ok()));
-                Cache {
+                Self {
                     changed: true,
                     format: DESCRIPTION_FORMAT,
                     runner,
@@ -200,7 +209,7 @@ impl Cache {
                 let (crashes, silent, blocked) = found
                     .map(|c| (c.crashes, c.silent, c.blocked))
                     .unwrap_or_default();
-                Cache {
+                Self {
                     changed: false,
                     format: DESCRIPTION_FORMAT,
                     runner,
@@ -240,16 +249,16 @@ pub fn of_file(path: &Path, why: String) -> String {
 /// Read one library, without holding the cache lock while waiting for the runner.
 /// A self-describing host has no static list of effects before the first read.
 #[allow(clippy::too_many_arguments)]
-pub fn read_cached(
-    cache: &Mutex<Cache>,
-    describe: &DescribeFn<'_>,
+pub fn read_cached<T: Clone>(
+    cache: &Mutex<Records<T>>,
+    describe: &DescribeFn<'_, T>,
     path: &Path,
     effects: &[Installed],
     stamp: (u64, u64),
     wanted: bool,
     again: bool,
     blocked: Option<String>,
-) -> (Effects, Option<String>) {
+) -> (Effects<T>, Option<String>) {
     let mut cache = cache.lock();
     // Crashes of this file as it is, by this runner.
     let crashed = cache
@@ -349,7 +358,9 @@ pub fn read_cached(
                 // one of them lacks something of BAE's; Adobe's own BAE does not need.)
                 let lacks = |e: &&String| e.contains(NOT_PROVIDED);
                 let mut errors = file.effects.iter().filter_map(|e| e.as_ref().err());
-                let whole = file.failed(effects).filter(|_| !is_adobes(path));
+                let whole = file
+                    .failed(effects)
+                    .filter(|_| effects.is_empty() || !is_adobes(path));
                 not_loaded = (errors.find(lacks).map(String::as_str).or(whole))
                     .filter(|why| before.as_deref() != Some(why))
                     .map(str::to_owned);
@@ -367,11 +378,12 @@ pub fn read_cached(
 }
 
 /// An isolated probe, told whether the project needs the file now.
-pub type DescribeFn<'a> = dyn Fn(&Path, bool) -> Result<Effects, RunnerError> + 'a;
+pub type DescribeFn<'a, T = EffectInfo> =
+    dyn Fn(&Path, bool) -> Result<Effects<T>, RunnerError> + 'a;
 
 /// The index process reads the cache but never loads foreign code. The editor
 /// still owns the per-file runner and its timeout, window and crash handling.
-pub type Effects = Vec<Result<EffectInfo, String>>;
+pub type Effects<T = EffectInfo> = Vec<Result<T, String>>;
 /// One step in a supervised index pass.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Query {
@@ -393,17 +405,17 @@ pub enum Query {
 }
 /// One response from the trusted index.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub enum Answer {
+pub enum Answer<T = EffectInfo> {
     /// Candidates in cache and search priority order.
     Paths(Vec<PathBuf>),
     /// A cache miss requires the editor to supervise one isolated probe.
     Inspect,
     /// Ready-to-register effects and an optional diagnostic.
-    File(Effects, Option<String>),
+    File(Effects<T>, Option<String>),
     /// The pass has finished.
     Closed,
 }
-impl Cache {
+impl<T> Records<T> {
     /// Allow other requests to look up files while a probe is outstanding.
     pub fn shared(self) -> Mutex<Self> {
         Mutex::new(self)
@@ -421,7 +433,7 @@ pub enum IndexRequest {
 #[derive(Deserialize)]
 pub enum ProbeReply {
     /// The original list in plug-in order.
-    Described(Effects),
+    Described(Effects<Prepared>),
     /// A refusal or loading error for this bundle.
     Failed(String),
 }
@@ -429,5 +441,5 @@ pub enum ProbeReply {
 #[derive(Serialize)]
 pub enum IndexReply {
     /// The response to one index request.
-    Catalog(Answer),
+    Catalog(Answer<Prepared>),
 }

@@ -20,8 +20,8 @@ BetterEffects 启动后在后台发现系统插件。选择一个图层，在「
 
 ## 设备渲染与画面手柄
 
-- 使用支持 Float 和 RGBA 的设备插件时，编辑器在已有的 GPU 转换中准备从左下角起算的直通 RGBA32F。助手按实际可用设备协商 CUDA、Metal 或 OpenCL Buffer。画面由同一组对齐的共享页传递。队列结束后再交回输出，导入着色器按插件声明处理直通、预乘或不透明 Alpha。
-- Metal 直接引用共享缓冲区。CUDA 注册共享页，OpenCL 使用 `CL_MEM_USE_HOST_PTR`。驱动可能在设备内部复制。编辑器端的 Metal 或 Direct3D 12 只有通过现有的直接映射探针才直读共享页，Linux Vulkan 等后端沿用暂存和上传路径。这里没有提供独立显卡显存全程驻留的保证。未声明 OpenCL Image 支持。
+- 使用支持 Float 和 RGBA 的设备插件时，编辑器在已有的 GPU 转换中准备从左下角起算的直通 RGBA32F。助手按实际可用设备协商 CUDA、Metal 或 OpenCL Buffer。助手与编辑器优先交接同一设备的缓冲区。队列结束后再交回输出，导入着色器按插件声明处理直通、预乘或不透明 Alpha。
+- Metal 使用统一内存共享页。设备本地缓冲区的代码待实测，Windows 通过 D3D12 共享资源接 CUDA，Linux 通过 Vulkan 文件描述符接 CUDA 或支持外部内存的 OpenCL。显卡标识不同或导入失败时，CUDA 注册共享页，OpenCL 使用 `CL_MEM_USE_HOST_PTR`，编辑器无法直接映射时会回读和上传。未声明 OpenCL Image 支持。
 - 插件允许 CPU 渲染，且设备初始化失败、平面格式不兼容或插件返回 `kOfxStatGPUOutOfMemory`、`kOfxStatGPURenderFailed` 时，助手可在本次调用中改走 CPU。取消、授权拒绝和一般插件错误不会触发重试。
 - 支持 Interact V1、DrawSuite V1、ParametricParameter V1 和 Dialog V1。画面手柄沿用编辑器的投影，拖动坐标经过逆变换。键盘接口收到按键时补发对应的抬键事件。曲线可增删和移动控制点，用分段线性插值求值，各通道随效果参数存为二进制。曲线本身暂不支持按时间动画。
 - 旧式手柄使用助手内的兼容 OpenGL 上下文和透明帧缓冲，回传裁去空白的图像。旧式纹理渲染用相同的离屏上下文，包含上传和读回。在扫描或渲染期间请求模态对话框会失败。参数编辑触发的请求在结束变更回调后交给助手主线程。
