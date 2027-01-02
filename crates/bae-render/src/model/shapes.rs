@@ -205,6 +205,7 @@ pub fn mesh(m: &MeshState) -> Option<Model> {
         }],
         textures: Vec::new(),
         bounds_cache: Default::default(),
+        surface_index: Default::default(),
         centre: [0.0; 3],
         size: 1.0,
         cameras: Vec::new(),

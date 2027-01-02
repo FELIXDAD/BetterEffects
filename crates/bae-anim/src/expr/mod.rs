@@ -170,6 +170,27 @@ thread_local! {
     static MEMO_POOL: RefCell<Memo> = RefCell::new(Memo::default());
 }
 
+/// Geometry remains in the renderer. The expression engine supplies the
+/// current evaluated scene and the layer index of the tracking null.
+pub trait SceneDepth: Send + Sync + std::fmt::Debug {
+    fn occlusion(&self, scene: &crate::EvaluatedComp, layer: usize) -> f64;
+}
+
+type DepthFactory = fn(&bae_model::Stage) -> Arc<dyn SceneDepth>;
+pub(crate) static DEPTH_FACTORY: std::sync::OnceLock<DepthFactory> = std::sync::OnceLock::new();
+
+pub fn set_scene_depth(factory: DepthFactory) {
+    let _ = DEPTH_FACTORY.set(factory);
+}
+
+/// One source frame for all labels in an expression pass. An absent frame
+/// while sampling means the scene read itself.
+struct DepthFrame {
+    key: (usize, Time),
+    scene: Option<Arc<crate::EvaluatedComp>>,
+    values: HashMap<usize, f64>,
+}
+
 /// Project settings and footage items for expressions (`colorDepth`,
 /// `thisProject`, `footage(name)`, a footage layer's `source`).
 #[derive(Debug, Default)]
@@ -184,6 +205,7 @@ pub(crate) struct ProjectInfo {
     pub(crate) extendscript: bool,
     /// Display name, path, facts.
     pub(crate) assets: Vec<(String, PrimPath, crate::AssetInfo)>,
+    pub(crate) depth: Option<Arc<dyn SceneDepth>>,
 }
 
 /// State of one top-level evaluation.
@@ -192,6 +214,7 @@ pub(crate) struct Scope {
     project: Arc<ProjectInfo>,
     /// Layer pixels for `sampleImage` (none: transparent black).
     samples: Option<Arc<crate::ImageSamples>>,
+    depth: Option<DepthFrame>,
     by_path: HashMap<PrimPath, usize>,
     by_name: HashMap<String, usize>,
     memo: Memo,
@@ -241,6 +264,7 @@ impl Scope {
             comps,
             project: Arc::default(),
             samples: None,
+            depth: None,
             by_path,
             by_name,
             memo: MEMO_POOL.with(|p| std::mem::take(&mut *p.borrow_mut())),
@@ -355,6 +379,52 @@ fn scope_project() -> Arc<ProjectInfo> {
             .map(|s| s.project.clone())
             .unwrap_or_default()
     })
+}
+
+fn occlusion(ctx: &Ctx<'_>, comp: &CompiledComp, c: usize, li: usize, ct: Time) -> f64 {
+    let project = scope_project();
+    let Some(depth) = &project.depth else {
+        return 0.;
+    };
+    let key = (c, ct);
+    note_dependency(c, li);
+    note_read(|| ExprRead::prim(comp.path.clone(), ReadKind::Subtree, Some(ct)));
+    // A hit can depend on any moving model between the camera and the point.
+    note_untracked();
+    let cached = SCOPE.with(|s| {
+        let mut s = s.borrow_mut();
+        let state = s.as_mut()?;
+        if let Some(frame) = &state.depth {
+            if frame.scene.is_none() {
+                return Some(Err(0.));
+            }
+            if frame.key == key {
+                if let Some(value) = frame.values.get(&li) {
+                    return Some(Err(*value));
+                }
+                return Some(Ok(frame.scene.clone()?));
+            }
+        }
+        state.depth = Some(DepthFrame {
+            key,
+            scene: None,
+            values: HashMap::new(),
+        });
+        None
+    });
+    let scene = match cached {
+        Some(Err(value)) => return value,
+        Some(Ok(scene)) => scene,
+        None => Arc::new(comp.evaluate(ct, ct, c, Some(ctx), None)),
+    };
+    let value = depth.occlusion(&scene, li).clamp(0., 1.);
+    SCOPE.with(|s| {
+        if let Some(frame) = s.borrow_mut().as_mut().and_then(|s| s.depth.as_mut()) {
+            frame.scene = Some(scene);
+            frame.values.insert(li, value);
+        }
+    });
+    value
 }
 
 /// A footage item as expressions see it.
@@ -3896,6 +3966,20 @@ fn install_host<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
         })?,
     )?;
 
+    h.set(
+        "occlusionAtTime",
+        Function::new(ctx.clone(), |ctx: Ctx<'js>, c: i32, l: i32, time: f64| {
+            let comp = comp_or_throw(&ctx, c)?;
+            let li = layer_or_throw(&ctx, &comp, l)?;
+            Ok::<_, rquickjs::Error>(occlusion(
+                &ctx,
+                &comp,
+                c as usize,
+                li,
+                Time::from_seconds(time),
+            ))
+        })?,
+    )?;
     h.set(
         "sourceTime",
         Function::new(ctx.clone(), |ctx: Ctx<'js>, c: i32, l: i32, time: f64| {

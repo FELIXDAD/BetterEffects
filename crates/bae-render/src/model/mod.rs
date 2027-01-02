@@ -36,6 +36,8 @@ pub struct Model {
     pub textures: Vec<Texture>,
     /// [`Self::bounds`], once computed.
     pub bounds_cache: std::sync::OnceLock<[[f32; 3]; 2]>,
+    /// Lazy triangle ranges for picking and tracking. Released with the model.
+    surface_index: std::sync::OnceLock<surface::Index>,
     /// The file's box before [`Self::normalize`]: its centre (AE axes) and
     /// largest side (model units).
     pub centre: [f32; 3],
@@ -181,7 +183,8 @@ impl Model {
         let parts: usize = self.parts.iter().map(Part::byte_size).sum();
         let textures: usize = self.textures.iter().map(|t| t.rgba.len()).sum();
         let motion = self.motion.as_ref().map_or(0, motion::Motion::byte_size);
-        (parts + textures + motion) as u64
+        (parts + textures + motion + self.surface_index.get().map_or(0, surface::Index::bytes))
+            as u64
     }
 
     /// The box around its triangles (model space): min and max corners.
@@ -220,6 +223,7 @@ impl Model {
             materials,
             textures,
             bounds_cache: Default::default(),
+            surface_index: Default::default(),
             centre: [0.0; 3],
             size: 1.0,
             cameras: Vec::new(),
