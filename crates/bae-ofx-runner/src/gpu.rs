@@ -121,7 +121,25 @@ pub(crate) fn render(
     s: &Sample,
     layout: &FrameLayout,
     map: &mut [u8],
-) -> Result<(), String> {
+) -> Result<bool, String> {
+    let mut submitted = false;
+    let result = run(module, q, s, layout, map, &mut submitted);
+    if !submitted && result.is_err() && module.cpu_supported() {
+        // No GPU action ran. A driver may have gone away after discovery
+        // or the instance may have requested a non-RGBA clip format.
+        return Ok(false);
+    }
+    result
+}
+
+fn run(
+    module: &mut Module,
+    q: &bae_ofx_host::Sample,
+    s: &Sample,
+    layout: &FrameLayout,
+    map: &mut [u8],
+    submitted: &mut bool,
+) -> Result<bool, String> {
     let device = *devices()
         .iter()
         .find(|d| d.api() as u32 == module.accelerator())
@@ -207,10 +225,15 @@ pub(crate) fn render(
         [out.width(), out.height()],
         layout.output.clone(),
     )?;
-    let status = device.scoped(&mut || module.render_on(q.instance, &planes, s, device.queue()));
+    *submitted = true;
+    let mut rendered = false;
+    let status = device.scoped(&mut || {
+        rendered = module.render_on(q.instance, &planes, s, device.queue())?;
+        Ok(())
+    });
     // The output's queue fence precedes the lifetime end of every input.
     for buffer in buffers.iter_mut().rev() {
         buffer.finish()?;
     }
-    status
+    status.map(|()| rendered)
 }

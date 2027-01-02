@@ -68,7 +68,13 @@ impl Image {
         })
     }
 
-    pub fn transfer(&mut self, shared: &mut [u8], depth: Depth, output_alpha: Option<i32>) {
+    pub fn transfer(
+        &mut self,
+        shared: &mut [u8],
+        depth: Depth,
+        output_alpha: Option<i32>,
+        native: bool,
+    ) {
         let writing = output_alpha.is_some();
         let host = match depth {
             Depth::Eight => 0,
@@ -88,15 +94,21 @@ impl Image {
                 self.block.len() * 4,
             )
         };
-        for (src, dst) in shared
-            .chunks_exact_mut(stride)
-            .zip(data.chunks_exact_mut(width * step))
-        {
+        // The ordinary shared layout is top-down ARGB. A CPU retry after
+        // device or format negotiation keeps the bottom-up RGBA transport.
+        let alpha_at = if native { 3 * m } else { 0 };
+        for (y, src) in shared.chunks_exact_mut(stride).enumerate() {
+            let row = if native {
+                self.plane.h as usize - 1 - y
+            } else {
+                y
+            };
+            let dst = &mut data[row * width * step..(row + 1) * width * step];
             for (argb, rgba) in src.chunks_exact_mut(4 * m).zip(dst.chunks_exact_mut(step)) {
                 if writing {
                     argb.fill(0);
                     if channels == 3 {
-                        encode(1., &mut argb[..m], host);
+                        encode(1., &mut argb[alpha_at..alpha_at + m], host);
                     }
                 }
                 let alpha = if output_alpha == Some(1) && channels == 4 {
@@ -105,13 +117,19 @@ impl Image {
                     1.
                 };
                 for (j, p) in rgba.chunks_exact_mut(n).enumerate() {
-                    let at = if channels == 1 { 0 } else { (j + 1) % 4 * m };
+                    let at = if channels == 1 {
+                        alpha_at
+                    } else if native {
+                        j * m
+                    } else {
+                        (j + 1) % 4 * m
+                    };
                     let q = &mut argb[at..at + m];
                     if writing {
                         let mut v = decode(p, self.depth);
-                        if at == 0 && output_alpha == Some(2) {
+                        if at == alpha_at && output_alpha == Some(2) {
                             v = 1.;
-                        } else if at != 0 && alpha != 0. {
+                        } else if at != alpha_at && alpha != 0. {
                             v /= alpha;
                         }
                         encode(v, q, host)
@@ -142,9 +160,9 @@ mod tests {
                 {
                     *p = v.to_ne_bytes();
                 }
-                im.transfer(&mut pixels, Depth::Float, None);
+                im.transfer(&mut pixels, Depth::Float, None, false);
                 pixels.fill(0);
-                im.transfer(&mut pixels, Depth::Float, Some(0));
+                im.transfer(&mut pixels, Depth::Float, Some(0), false);
                 let a = decode(&pixels[0..4], 3);
                 let r = decode(&pixels[4..8], 3);
                 assert!((a - if channels == 3 { 1. } else { 0.5 }).abs() < 0.003);

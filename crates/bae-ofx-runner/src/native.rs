@@ -486,6 +486,10 @@ impl Module {
             return Err("OpenFX requires GPU frame memory".into());
         }
         self.render_on(id, planes, sample, ptr::null_mut())
+            .map(|_| ())
+    }
+    pub fn cpu_supported(&self) -> bool {
+        self.d.cpu != 0
     }
     pub fn accelerator(&self) -> u32 {
         self.d.accelerator
@@ -496,9 +500,9 @@ impl Module {
         planes: &[Plane],
         sample: &Sample,
         queue: Handle,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         // SAFETY: the planes, pixel storage and optional flag live through this call.
-        check(unsafe {
+        let status = unsafe {
             ofx_render(
                 self.handle,
                 id,
@@ -507,7 +511,13 @@ impl Module {
                 sample.cancel,
                 queue,
             )
-        })
+        };
+        // Only the two GPU-specific status codes invite a CPU retry. A
+        // cancellation, ordinary effect error or licence refusal must stand.
+        if !queue.is_null() && self.cpu_supported() && matches!(status, 1001 | 1002) {
+            return Ok(false);
+        }
+        check(status).map(|()| true)
     }
 }
 fn check(status: i32) -> Result<(), String> {

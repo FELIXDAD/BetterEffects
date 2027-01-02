@@ -113,11 +113,14 @@ fn render(module: &mut Module, q: &Sample, map: &mut [u8]) -> Result<Reply, Stri
         if flag.is_some_and(|f| f.load(Ordering::Relaxed) != 0) {
             return Ok(Reply::Cancelled);
         }
-        status?;
-        // Matched by FrameHold::native_alpha. Preserve premultiplied and
-        // opaque GPU outputs directly in the editor's import pass.
-        *bytes.last_mut().unwrap() = module.output_alpha(id) as u8;
-        return rendered(module, id);
+        if status? {
+            // Matched by FrameHold::native_alpha. Preserve premultiplied and
+            // opaque GPU outputs directly in the editor's import pass.
+            *bytes.last_mut().unwrap() = module.output_alpha(id) as u8;
+            return rendered(module, id);
+        }
+        // CPU fallback normalizes any output to straight RGBA.
+        *bytes.last_mut().unwrap() = 0;
     }
     let mut frames = Vec::new();
     let mut add =
@@ -125,7 +128,7 @@ fn render(module: &mut Module, q: &Sample, map: &mut [u8]) -> Result<Reply, Stri
             let (depth, channels) = module.format(id, port);
             if channels != 0 && !size.contains(&0) {
                 let mut image = Image::new(depth, channels, port, time, origin, size)?;
-                image.transfer(&mut bytes[range], f.depth, None);
+                image.transfer(&mut bytes[range], f.depth, None, q.context.native_rgba);
                 frames.push(image);
             }
             Ok(())
@@ -160,6 +163,7 @@ fn render(module: &mut Module, q: &Sample, map: &mut [u8]) -> Result<Reply, Stri
         &mut bytes[layout.output],
         f.depth,
         Some(module.output_alpha(id)),
+        q.context.native_rgba,
     );
     rendered(module, id)
 }
