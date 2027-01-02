@@ -14,7 +14,7 @@ fn main() -> std::process::ExitCode {
                         "blend" => bae_ui_motion::blend::open(resources, path),
                         _ => {}
                     },
-                    reduce_motion: false,
+                    reduce_motion: reduce_motion(),
                     viewport: bae_ui_motion::blend::viewport,
                 },
             );
@@ -25,4 +25,30 @@ fn main() -> std::process::ExitCode {
             bae_shell::photo_source(app, bae_ui_photo::footage);
         },
     })
+}
+
+fn reduce_motion() -> bool {
+    #[cfg(target_os = "macos")]
+    return std::process::Command::new("defaults")
+        .args(["read", "com.apple.universalaccess", "reduceMotion"])
+        .output()
+        .is_ok_and(|r| r.status.success() && String::from_utf8_lossy(&r.stdout).trim() == "1");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        return std::process::Command::new("reg")
+            .creation_flags(0x08000000)
+            .args([
+                "query",
+                r"HKCU\Control Panel\Desktop\WindowMetrics",
+                "/v",
+                "MinAnimate",
+            ])
+            .output()
+            .is_ok_and(|r| {
+                r.status.success() && String::from_utf8_lossy(&r.stdout).trim().ends_with('0')
+            });
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    false
 }

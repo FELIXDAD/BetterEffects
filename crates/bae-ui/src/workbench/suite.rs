@@ -1,6 +1,8 @@
 //! The preview keeps the document, history and every craft alive for the lifetime of the window.
+mod animation;
 use super::*;
 use crate::Node;
+pub(crate) use animation::{Painted, mark};
 use bae_model::{PrimPath, Time};
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -193,6 +195,7 @@ pub fn install(app: &mut bae_app::AppBuilder, suite: Suite) {
 
 #[derive(Default)]
 pub(super) struct Navigator {
+    animation: animation::Transition,
     trail: Vec<Parent>,
     last: [Option<String>; 6],
     origin: Option<(Rect, bool)>,

@@ -875,6 +875,7 @@ fn first_tab(node: &Node) -> Option<PanelId> {
 
 /// The dock widget and its transient interaction state.
 pub struct Dock {
+    pub(crate) suite_paint: Option<Vec<crate::suite::Painted>>,
     pub layout: Layout,
     focused: Option<FrameId>,
     maximized: Option<FrameId>,
@@ -932,6 +933,7 @@ impl Dock {
         layout.floating.retain(|f| !f.root.is_empty());
         layout.root.normalize();
         Dock {
+            suite_paint: None,
             layout,
             focused: None,
             maximized: None,
@@ -1531,7 +1533,19 @@ impl Dock {
 
         for &(fid, frect) in &frames {
             if let Some(frame) = self.frame(fid).cloned() {
+                let mark = (tree == Tree::Main && self.suite_paint.is_some())
+                    .then(|| crate::suite::mark(ui));
                 self.frame_ui(ui, frect, &frame, host);
+                if let (Some(start), Some(paint), Some(panel)) =
+                    (mark, &mut self.suite_paint, frame.active_panel())
+                {
+                    paint.push(crate::suite::Painted {
+                        panel: panel.clone(),
+                        rect: frect,
+                        start,
+                        end: crate::suite::mark(ui),
+                    });
+                }
                 let tab_row = if frame.stacked {
                     0.0
                 } else if frame.small_tabs {

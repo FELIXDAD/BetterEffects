@@ -975,7 +975,21 @@ impl Workbench {
             requests: &mut self.requests,
             focused,
         };
+        if self.suite.is_some() {
+            self.dock.suite_paint.get_or_insert_default().clear();
+        }
         self.dock.show(&mut child, &mut host);
+        if let (Some(nav), Some(frames)) = (&mut self.suite, &self.dock.suite_paint) {
+            nav.animate(
+                &child,
+                dock_rect,
+                &self.active,
+                frames,
+                cx.resources
+                    .get::<suite::Suite>()
+                    .is_some_and(|s| s.reduce_motion),
+            );
+        }
         self.apply_panel_requests(cx);
         self.module_dialogs(ui.ctx(), cx);
         self.shortcut_window(ui.ctx());
