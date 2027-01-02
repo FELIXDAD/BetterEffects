@@ -145,6 +145,27 @@ impl Profile {
             .and_then(|b| b.get(action))
             .is_some_and(|c| take(ctx, c))
     }
+    /// A modal tool consumes events in their original order, before global
+    /// bindings. Its own context can be narrower than a workspace or page.
+    pub fn tool_binding(
+        &self,
+        context: &str,
+        key: egui::Key,
+        modifiers: egui::Modifiers,
+    ) -> Option<&str> {
+        self.bindings
+            .get(context)?
+            .iter()
+            .find_map(|(name, chord)| {
+                (chord.key == key
+                    && chord.shift == modifiers.shift
+                    && chord.alt == modifiers.alt
+                    && (chord.command || chord.mac_ctrl)
+                        == (modifiers.command || modifiers.ctrl || modifiers.mac_cmd))
+                    .then_some(name.as_str())
+            })
+    }
+
     pub fn gesture(&self, control: &str, operation: &str) -> bool {
         self.pointer.get(control).is_some_and(|s| s == operation)
     }

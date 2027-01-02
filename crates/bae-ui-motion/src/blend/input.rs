@@ -42,58 +42,54 @@ fn mods(m: Modifiers) -> u8 {
         | (u8::from(m.ctrl || m.command || m.mac_cmd) * CTRL)
         | (u8::from(m.alt) * ALT)
 }
-const VIEW: &[(Key, u8, Action)] = &[
-    (F26, NONE, Camera),
-    (F27, NONE, Axis(Front)),
-    (F29, NONE, Axis(Right)),
-    (F33, NONE, Axis(Top)),
-    (F27, CTRL, Axis(Back)),
-    (F29, CTRL, Axis(Left)),
-    (F33, CTRL, Axis(Bottom)),
-    (F28, NONE, Orbit(0, -1)),
-    (F30, NONE, Orbit(-1, 0)),
-    (F32, NONE, Orbit(1, 0)),
-    (F34, NONE, Orbit(0, 1)),
-    (F28, CTRL, Pan(0, -1)),
-    (F30, CTRL, Pan(-1, 0)),
-    (F32, CTRL, Pan(1, 0)),
-    (F34, CTRL, Pan(0, 1)),
-    (F31, NONE, Projection),
-    (F35, NONE, Opposite),
-    (F25, NONE, Frame),
-    (F25, CTRL, Frame),
-    (F23, NONE, Zoom(1)),
-    (F24, NONE, Zoom(-1)),
-    (Equals, CTRL, Zoom(1)),
-    (Minus, CTRL, Zoom(-1)),
-    (G, NONE, Grab),
-    (R, NONE, Rotate),
-    (S, NONE, Scale),
-    (Tab, NONE, Edit),
-    (A, NONE, SelectAll),
-    (A, ALT, Deselect),
-    (I, CTRL, Invert),
-    (B, NONE, Box),
-];
-const TRANSFORM: &[(Key, u8, Action)] = &[
-    (X, NONE, Lock(0)),
-    (Y, NONE, Lock(1)),
-    (Z, NONE, Lock(2)),
-    (X, SHIFT, Plane(0)),
-    (Y, SHIFT, Plane(1)),
-    (Z, SHIFT, Plane(2)),
-    (G, NONE, Grab),
-    (R, NONE, Rotate),
-    (S, NONE, Scale),
-    (Enter, NONE, Confirm),
-    (Escape, NONE, Cancel),
-    (Backspace, NONE, Erase),
-    (Period, NONE, Character('.')),
-    (Comma, NONE, Character('.')),
-    (F25, NONE, Character('.')),
-    (Minus, NONE, Character('-')),
-    (F24, NONE, Character('-')),
-];
+fn profile() -> &'static bae_ui::suite::input::Profile {
+    bae_ui::suite::input::profile(5)
+}
+
+fn action(name: &str) -> Option<Action> {
+    Some(match name {
+        "camera" => Camera,
+        "front" => Axis(Front),
+        "right" => Axis(Right),
+        "top" => Axis(Top),
+        "back" => Axis(Back),
+        "left" => Axis(Left),
+        "bottom" => Axis(Bottom),
+        "orbit_down" => Orbit(0, -1),
+        "orbit_left" => Orbit(-1, 0),
+        "orbit_right" => Orbit(1, 0),
+        "orbit_up" => Orbit(0, 1),
+        "pan_down" => Pan(0, -1),
+        "pan_left" => Pan(-1, 0),
+        "pan_right" => Pan(1, 0),
+        "pan_up" => Pan(0, 1),
+        "projection" => Projection,
+        "opposite" => Opposite,
+        "frame" | "frame_all" => Frame,
+        "zoom_in" | "zoom_in_alt" => Zoom(1),
+        "zoom_out" | "zoom_out_alt" => Zoom(-1),
+        "grab" => Grab,
+        "rotate" => Rotate,
+        "scale" => Scale,
+        "edit" => Edit,
+        "select_all" => SelectAll,
+        "deselect" => Deselect,
+        "invert" => Invert,
+        "box" => Box,
+        "x" => Lock(0),
+        "y" => Lock(1),
+        "z" => Lock(2),
+        "yz" => Plane(0),
+        "xz" => Plane(1),
+        "xy" => Plane(2),
+        "confirm" => Confirm,
+        "cancel" => Cancel,
+        "erase" => Erase,
+        "decimal" | "comma" | "keypad_decimal" => Character('.'),
+        "minus" | "keypad_minus" => Character('-'),
+        _ => return None,
+    })
+}
 const DIGITS: [[Key; 10]; 2] = [
     [Num0, Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9],
     [F26, F27, F28, F29, F30, F31, F32, F33, F34, F35],
@@ -105,13 +101,20 @@ pub(super) enum Motion {
     Pan,
     Zoom,
 }
-const MIDDLE: &[(u8, Motion)] = &[
-    (NONE, Motion::Orbit),
-    (SHIFT, Motion::Pan),
-    (CTRL, Motion::Zoom),
-];
 pub(super) fn motion(m: Modifiers) -> Option<Motion> {
-    MIDDLE.iter().find(|(k, _)| mods(m) == *k).map(|p| p.1)
+    let control = match mods(m) {
+        NONE => "middle",
+        SHIFT => "shift_middle",
+        CTRL => "ctrl_middle",
+        _ => return None,
+    };
+    [
+        ("orbit", Motion::Orbit),
+        ("pan", Motion::Pan),
+        ("zoom", Motion::Zoom),
+    ]
+    .into_iter()
+    .find_map(|(op, motion)| profile().gesture(control, op).then_some(motion))
 }
 
 pub(super) fn hovered(ctx: &Context) -> bool {
@@ -130,11 +133,8 @@ fn binding(key: Key, m: Modifiers, modal: bool) -> Option<Action> {
             }
         }
     }
-    let table = if modal { TRANSFORM } else { VIEW };
-    table
-        .iter()
-        .find(|(k, mask, _)| *k == key && *mask == modifiers)
-        .map(|p| p.2)
+    let context = if modal { "transform" } else { "viewport" };
+    action(profile().tool_binding(context, key, m)?)
 }
 
 /// Process events in arrival order. Key repeats repeat navigation and digits
@@ -165,12 +165,12 @@ pub(super) fn actions(ctx: &Context, mut modal: bool) -> Vec<Action> {
                     pressed: true,
                     button: PointerButton::Primary,
                     ..
-                } if modal => Confirm,
+                } if modal && profile().gesture("transform_primary", "confirm") => Confirm,
                 Event::PointerButton {
                     pressed: true,
                     button: PointerButton::Secondary,
                     ..
-                } if modal => Cancel,
+                } if modal && profile().gesture("transform_secondary", "cancel") => Cancel,
                 _ => return true,
             };
             match action {
