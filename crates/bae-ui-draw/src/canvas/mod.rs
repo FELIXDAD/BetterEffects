@@ -2,6 +2,7 @@
 
 mod boards;
 mod builder;
+mod context;
 mod direct;
 mod eyedropper;
 mod freehand;
@@ -58,6 +59,7 @@ pub mod ids {
     pub const FIT_ARTBOARD: &str = "draw.fit_artboard";
     pub const FIT_ALL: &str = "draw.fit_all";
     pub const ACTUAL_SIZE: &str = "draw.actual_size";
+    pub const CONTEXT_BAR: &str = "draw.context_bar";
     pub const RULERS: &str = "draw.rulers";
     pub const SMART_GUIDES: &str = "draw.smart_guides";
     pub const SNAP_TO_POINT: &str = "draw.point_snap";
@@ -77,6 +79,7 @@ pub struct Canvas {
     state: SharedDraw,
     looks: HashMap<PrimPath, Look>,
     tiles: Option<Tiles>,
+    context_paint: crate::paint::Painted,
     select: Select,
     shapes: Shapes,
     direct: Direct,
@@ -109,6 +112,7 @@ impl Canvas {
             state,
             looks: HashMap::new(),
             tiles: None,
+            context_paint: Default::default(),
             select: Select::default(),
             shapes: Shapes::default(),
             direct: Direct::default(),
@@ -612,7 +616,7 @@ impl Panel for Canvas {
                         }
                     });
                 }
-                let (page, vertical) = page.split_left_right_at_x(page.right() - 16.);
+                let (page, vertical) = page.split_left_right_at_x(page.right() - 13.);
                 let horizontal = status.with_min_x((status.left() + 418.).min(status.right()));
                 rails = Some((vertical, horizontal));
                 page
@@ -703,6 +707,9 @@ impl Panel for Canvas {
         };
         let units = tiles.units();
         self.work(ui, cx, &response, screen, &units, !taken);
+        if rails.is_some() {
+            self.context_bar(ui, cx, screen);
+        }
     }
 
     fn save_state(&self) -> Option<serde_json::Value> {

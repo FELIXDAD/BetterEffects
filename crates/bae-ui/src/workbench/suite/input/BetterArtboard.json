@@ -4,7 +4,9 @@
   "bindings": {},
   "pointer": {
     "tool_group": "secondary_click",
-    "tool_options": "double_click"
+    "tool_options": "double_click",
+    "selection_bar": "select",
+    "selection_more": "click"
   },
   "measurements": {
     "threshold": null,
@@ -36,9 +38,16 @@
     "flyout_border": 0.67,
     "toolbar_width": 41,
     "tool_height": 24,
+    "context_single": 378,
+    "context_multiple": 444,
+    "context_height": 36,
+    "context_gap": 30,
+    "context_menu_width": 131.33,
+    "context_menu_row": 22,
     "flyout_hold": null
   },
   "sources": [
+    "docs/reference/ai/interaction/contextual-task-bar.md",
     "docs/reference/ai/interaction/tool-flyouts.md",
     "docs/reference/ai/interaction/tool-double-click.md",
     "crates/bae-ui-draw/windows/tools.txt"
