@@ -5321,6 +5321,13 @@ unsafe extern "C" fn get_platform_data(
     if data.is_null() {
         return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
     }
+    // The Mac examiner observed 516 and no resource or SP plug-in handle.
+    // These are normal capability checks even before a module path is known.
+    if which as u32 == ae::PF_PlatData_RES_REFNUM as u32
+        || which as u32 == ae::PF_PlatData_SP_PLUG_REF as u32
+    {
+        return ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err;
+    }
     if which as u32 == ae::PF_PlatData_MAIN_WND as u32 {
         // (AE has none on a Mac.)
         #[cfg(not(windows))]

@@ -343,3 +343,5 @@ command	PF_Cmd	PF_Cmd_ARBITRARY_CALLBACK	aex-compat 3.16: AE 26.2.1, native keyf
 arbitrary data function	PF_Arbitrary	PF_Arbitrary_PRINT_SIZE_FUNC	aex-compat 3.16: AE 26.2.1, native keyframe copy, size 5 and print flags 0
 arbitrary data function	PF_Arbitrary	PF_Arbitrary_PRINT_FUNC	aex-compat 3.16: AE 26.2.1, native keyframe copy, size 5 and print flags 0
 command	PF_Cmd	PF_Cmd_COMPLETELY_GENERAL	aex-compat 3.14: AE 26.2.1, 200% target at 3/2 seconds, clock 76800/51200, step 1024, value 91
+get_platform_data	PF_PlatData	PF_PlatData_RES_REFNUM	tests/examiner/ae-26.2.1.tsv:238 Mac, error 516 and zero first eight bytes
+get_platform_data	PF_PlatData	PF_PlatData_SP_PLUG_REF	tests/examiner/ae-26.2.1.tsv:240 Mac, error 516 and zero first eight bytes

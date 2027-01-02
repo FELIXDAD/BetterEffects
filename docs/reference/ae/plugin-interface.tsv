@@ -1281,9 +1281,9 @@
 平台数据	PF_PlatData		PF_PlatData_MAIN_WND	做了			有	
 平台数据	PF_PlatData		PF_PlatData_EXE_FILE_PATH_DEPRECATED	做了			有	
 平台数据	PF_PlatData		PF_PlatData_RES_FILE_PATH_DEPRECATED	做了			有	
-平台数据	PF_PlatData		PF_PlatData_RES_REFNUM	没做	报“没有”；老 Mac 才用			
+平台数据	PF_PlatData		PF_PlatData_RES_REFNUM	一半	Mac 版 AE 26.2.1 返回 516，输出前八字节仍为零。Windows 待核。	host.rs:5316	有	量过
 平台数据	PF_PlatData		PF_PlatData_RES_DLLINSTANCE	做了			有	
-平台数据	PF_PlatData		PF_PlatData_SP_PLUG_REF	没做	报“没有”；老 Mac 才用			
+平台数据	PF_PlatData		PF_PlatData_SP_PLUG_REF	一半	Mac 版 AE 26.2.1 返回 516，输出前八字节仍为零。Windows 待核。	host.rs:5316	有	量过
 平台数据	PF_PlatData		PF_PlatData_BUNDLE_REF	做了				
 平台数据	PF_PlatData		PF_PlatData_EXE_FILE_PATH_W	做了			有	
 平台数据	PF_PlatData		PF_PlatData_RES_FILE_PATH_W	做了				

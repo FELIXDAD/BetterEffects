@@ -84,8 +84,8 @@ parameter UI flag	PF_PUI_RADIO_BUTTON	unused	PF_ParamDef 文档明确仅适用 P
 change flag	PF_ChangeFlag_SET_TO_VARY	nothing	手册写明没做
 change flag	PF_ChangeFlag_SET_TO_CONSTANT	nothing	手册写明没做
 get_callback_addr	PF_Callback_OBSOLETE0	nothing	
-get_platform_data	PF_PlatData_RES_REFNUM	none	报“没有”；老 Mac 才用
-get_platform_data	PF_PlatData_SP_PLUG_REF	none	报“没有”；老 Mac 才用
+get_platform_data	PF_PlatData_RES_REFNUM	part	Mac 版 AE 26.2.1 返回 516，输出前八字节仍为零。Windows 待核。
+get_platform_data	PF_PlatData_SP_PLUG_REF	part	Mac 版 AE 26.2.1 返回 516，输出前八字节仍为零。Windows 待核。
 callback	abort	part	渲染只查本帧的取消信号，命令只查询本线程当前进度条。无可取消操作时继续
 callback	progress	nothing	BAE 没有单帧的进度条
 callback	app	none	报错并写日志

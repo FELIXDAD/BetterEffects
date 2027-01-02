@@ -219,7 +219,13 @@ pub unsafe extern "C" fn EffectMain(
         } else if cmd as i64 == ae::PF_Cmd_PARAMS_SETUP as i64 {
             (*out).num_params = 1;
             let i = &*input;
-            if let Some(get) = i.utils.as_ref().and_then(|u| u.get_platform_data) {
+            // The original Mac examiner already recorded these errors. Only
+            // enable them in a comparison fixture or on the other platform.
+            let platform = cfg!(windows)
+                || log::folder()
+                    .as_ref()
+                    .is_some_and(|d| d.join("probe-platform").is_file());
+            if platform && let Some(get) = i.utils.as_ref().and_then(|u| u.get_platform_data) {
                 for (field, which) in [
                     ("RES_REFNUM", ae::PF_PlatData_RES_REFNUM),
                     ("SP_PLUG_REF", ae::PF_PlatData_SP_PLUG_REF),
