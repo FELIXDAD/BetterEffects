@@ -317,7 +317,7 @@ fn pre_render_settings() -> OmSettings {
 /// (the comp's name, a QuickTime movie), then queues `comp` with
 /// [`RenderQueue::add_pre_render`]. Cancel queues nothing (AE 26.2.1).
 /// Returns whether it queued.
-pub(crate) fn pre_render(cx: &PanelContext<'_>, comp: &CompInfo) -> bool {
+pub(crate) fn pre_render(cx: &PanelContext<'_>, comp: &CompInfo, replace: bool) -> bool {
     let format = shared(cx.resources).lock().format_for(Purpose::PreRender);
     let request = bae_ui::files::SaveRequest {
         title: tr("Output Movie To").to_owned(),
@@ -335,7 +335,13 @@ pub(crate) fn pre_render(cx: &PanelContext<'_>, comp: &CompInfo) -> bool {
     else {
         return false;
     };
-    shared(cx.resources).lock().add_pre_render(comp, &path);
+    let queue = shared(cx.resources);
+    let mut queue = queue.lock();
+    let id = queue.add_pre_render(comp, &path);
+    // An OpenFX export must not replace composition references in the original.
+    if !replace && let Some(item) = queue.item_mut(id) {
+        item.post_render = PostRender::None;
+    }
     true
 }
 

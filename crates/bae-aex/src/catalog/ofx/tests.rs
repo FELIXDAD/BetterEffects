@@ -134,7 +134,7 @@ fn installed_gain_survives_save_as_and_renders_in_the_graph() {
         &gpu,
         IRect::new(0, 0, 64, 64),
         1.,
-        &[[0.8, 0.4, 0.2, 1.]; 4096],
+        &vec![[0.8, 0.4, 0.2, 1.]; 4096],
     )
     .unwrap();
     let params = EffectParams::new(&instance);

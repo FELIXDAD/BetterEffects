@@ -49,7 +49,13 @@ fn bounds(module: &mut Module, q: &Sample) -> Result<Reply, String> {
         ports: [0; 256],
         frames: [0.; 256],
     };
-    module.prepare(q.instance, &s, &q.values, Some(&mut plan))?;
+    module.prepare(
+        q.instance,
+        &s,
+        &q.values,
+        &q.context.animation,
+        Some(&mut plan),
+    )?;
     let rect = |[left, top, right, bottom]: [i32; 4]| Rect {
         left,
         top,
@@ -72,7 +78,7 @@ fn bounds(module: &mut Module, q: &Sample) -> Result<Reply, String> {
         input: Some(rect(plan.roi)),
         times,
         renders: vec![],
-        values_at: vec![],
+        values_at: module.asked(q.instance),
         moments_at: vec![],
         mixed: None,
         varies: Some(true),
@@ -91,7 +97,7 @@ fn render(module: &mut Module, q: &Sample, map: &mut [u8]) -> Result<Reply, Stri
     let flag = q.cancellable.then(|| unsafe { AtomicU8::from_ptr(end) });
     let s = sample(q, flag)?;
     let id = q.instance;
-    module.prepare(id, &s, &q.values, None)?;
+    module.prepare(id, &s, &q.values, &q.context.animation, None)?;
     let mut frames = Vec::new();
     let mut add =
         |port, time, origin, size: [u32; 2], range: std::ops::Range<usize>| -> Result<(), String> {
@@ -132,7 +138,12 @@ fn render(module: &mut Module, q: &Sample, map: &mut [u8]) -> Result<Reply, Stri
         .last_mut()
         .unwrap()
         .transfer(&mut bytes[layout.output], f.depth, true);
-    Ok(Reply::Rendered)
+    let asked = module.asked(id);
+    if asked.is_empty() {
+        Ok(Reply::Rendered)
+    } else {
+        Ok(Reply::RenderedAsking(asked, vec![], vec![]))
+    }
 }
 
 #[derive(Default)]
@@ -189,8 +200,12 @@ impl State {
                 at,
                 values,
                 frame,
+                context,
                 ..
             } => Request::Bounds(Sample {
+                context: bae_ofx_host::Context {
+                    animation: context.animation,
+                },
                 instance,
                 at,
                 values,
@@ -207,8 +222,12 @@ impl State {
                 others,
                 shm,
                 cancellable,
+                context,
                 ..
             } => Request::Render(Sample {
+                context: bae_ofx_host::Context {
+                    animation: context.animation,
+                },
                 instance,
                 at,
                 values,
@@ -224,6 +243,7 @@ impl State {
             Reply::Loaded(info) => R::Loaded(*info),
             Reply::Bounds(plan) => R::Bounds(plan),
             Reply::Rendered => R::Rendered,
+            Reply::RenderedAsking(a, b, c) => R::RenderedAsking(a, b, c),
             Reply::Done => R::Done,
             Reply::Cancelled => R::Cancelled,
             Reply::Failed(reason) => R::Failed(reason),

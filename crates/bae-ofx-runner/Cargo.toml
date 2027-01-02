@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 bae-aex-host.workspace = true
+bae-anim.workspace = true
 bae-ipc.workspace = true
 bae-model.workspace = true
 bae-ofx-host.workspace = true
