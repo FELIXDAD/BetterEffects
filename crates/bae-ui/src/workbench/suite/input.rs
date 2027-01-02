@@ -102,7 +102,13 @@ pub(super) fn destination(ctx: &Context) -> Option<usize> {
 }
 impl Profile {
     pub(in crate::workbench) fn filter(&self, page: &str, base: &str, keys: &mut Keymap) {
-        let own = self.bindings.get(page).filter(|_| base == self.base);
+        // A viewport shortcut is also reserved outside its panel. Otherwise
+        // hovering Properties and pressing G would activate the AE pen tool.
+        let own = self
+            .bindings
+            .get(page)
+            .or_else(|| self.bindings.get("viewport"))
+            .filter(|_| base == self.base);
         if base == self.base && !self.commands.is_empty() {
             let mapped: Vec<_> = self
                 .commands
