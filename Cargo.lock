@@ -1541,6 +1541,7 @@ dependencies = [
  "parking_lot",
  "png",
  "roxmltree",
+ "ruzstd",
  "serde",
  "serde_json",
  "tempfile",

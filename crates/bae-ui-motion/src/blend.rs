@@ -1,14 +1,17 @@
 //! The scene view is a camera on the motion session. Objects are ordinary layers.
 use crate::{Tool, common, session::Pending, tools, viewer::view3d::View3d};
-use bae_app::{AppBuilder, Resources};
+use bae_app::AppBuilder;
 use bae_model::{LayerKind, PrimPath, Time, Value};
 use bae_motion::query;
-use bae_ui::{Actions, Invocation, Panel, PanelContext, PanelKind, tr};
+use bae_ui::{Panel, PanelContext, PanelKind, tr};
 use egui::{Context, Id, Key, Ui};
 use serde_json::json;
-use std::path::{Path, PathBuf};
+#[path = "blend_file.rs"]
+mod file;
+pub use file::open;
 
 pub(crate) fn register(app: &mut AppBuilder) {
+    file::register(app);
     bae_ui::i18n::register(&[
         ("New Scene", "新建场景"),
         ("Scene", "场景"),
@@ -26,10 +29,6 @@ pub(crate) fn register(app: &mut AppBuilder) {
         ("Lock axis", "锁定轴"),
         ("Import model", "导入模型"),
         ("Could not import model.", "模型导入失败。"),
-        (
-            "Install Blender to open .blend files.",
-            "打开 .blend 需要先安装 Blender。",
-        ),
         ("Converting in Blender…", "正在使用 Blender 转换…"),
         (
             "Blender could not export the scene.",
@@ -581,92 +580,4 @@ pub fn viewport(ctx: &Context, cx: &mut PanelContext<'_>, workspace: &str, modal
 
 fn notice(cx: &mut PanelContext<'_>, text: &str) {
     cx.invoke_with(bae_ui::action::ids::NOTICE, json!({"text":tr(text)}));
-}
-
-fn convert(source: &Path, dir: &Path) -> Result<PathBuf, String> {
-    let mut candidates = vec![PathBuf::from(
-        "/Applications/Blender.app/Contents/MacOS/Blender",
-    )];
-    if let Some(programs) = std::env::var_os("ProgramFiles") {
-        let root = PathBuf::from(programs).join("Blender Foundation");
-        if let Ok(versions) = std::fs::read_dir(root) {
-            candidates.extend(versions.flatten().map(|d| d.path().join("blender.exe")));
-        }
-    }
-    let blender = candidates
-        .into_iter()
-        .find(|f| f.is_file())
-        .unwrap_or_else(|| PathBuf::from("blender"));
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let folder = dir.join("models").join(stamp.to_string());
-    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-    let out = folder.join("scene.glb");
-    let status = std::process::Command::new(blender)
-        .args(["--background", "--factory-startup", "--disable-autoexec"])
-        .arg(source)
-        .args([
-            "--python-exit-code",
-            "1",
-            "--python-expr",
-            "import bpy,sys; bpy.ops.export_scene.gltf(filepath=sys.argv[-1],export_format='GLB')",
-            "--",
-        ])
-        .arg(&out)
-        .status()
-        .map_err(|_| tr("Install Blender to open .blend files.").to_owned())?;
-    if status.success() && out.is_file() {
-        Ok(out)
-    } else {
-        Err(tr("Blender could not export the scene.").to_owned())
-    }
-}
-
-pub fn open(resources: &Resources, path: PathBuf) {
-    let Some(actions) = resources.get::<Actions>().cloned() else {
-        return;
-    };
-    let Some(dir) = resources
-        .get::<bae_platform::AppDirs>()
-        .map(|d| d.data.clone())
-    else {
-        return;
-    };
-    let session = common::session(resources);
-    let comp = session.lock().active_comp.clone();
-    std::thread::spawn(move || {
-        let say = |text: &str| {
-            actions.send(Invocation::with_params(
-                bae_ui::action::ids::NOTICE,
-                json!({"text":text}),
-            ))
-        };
-        let file = if path
-            .extension()
-            .is_some_and(|s| s.eq_ignore_ascii_case("blend"))
-        {
-            say(tr("Converting in Blender…"));
-            match convert(&path, &dir) {
-                Ok(file) => file,
-                Err(e) => {
-                    say(&e);
-                    return;
-                }
-            }
-        } else {
-            path
-        };
-        let probe = bae_import::probe(&[file], &Default::default());
-        if probe.files.is_empty() {
-            say(tr("Could not import model."));
-            return;
-        }
-        let mut params = json!({"files":probe.files,"create_comp":comp.is_none()});
-        if let Some(c) = comp {
-            params["comp"] = json!(c);
-        }
-        actions.send(Invocation::with_params("item.import", params));
-    });
 }

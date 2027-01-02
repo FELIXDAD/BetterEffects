@@ -16,6 +16,7 @@
 //! * [`console`] — Windows console attachment for the GUI-subsystem binary.
 
 mod awake;
+pub mod blender;
 pub mod cli;
 pub mod clipboard;
 #[cfg(windows)]

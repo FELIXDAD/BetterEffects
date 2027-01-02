@@ -1,19 +1,25 @@
-//! What programs' installers wrote down for the whole machine in Windows' registry
-//! (`HKEY_LOCAL_MACHINE`), to read. Elsewhere there is nothing.
+//! Read-only Windows application registration. The default hive is HKLM.
+#[cfg(windows)]
+use windows_sys::Win32::System::Registry::{HKEY, HKEY_LOCAL_MACHINE};
 
 /// The names of the keys in `key` (`SOFTWARE\…`).
 #[cfg(windows)]
 pub fn keys(key: &str) -> Vec<String> {
+    keys_in(HKEY_LOCAL_MACHINE, key)
+}
+
+#[cfg(windows)]
+pub(crate) fn keys_in(hive: HKEY, key: &str) -> Vec<String> {
     use windows_sys::Win32::Foundation::ERROR_SUCCESS;
     use windows_sys::Win32::System::Registry::{
-        HKEY, HKEY_LOCAL_MACHINE, KEY_READ, RegCloseKey, RegEnumKeyExW, RegOpenKeyExW,
+        KEY_READ, RegCloseKey, RegEnumKeyExW, RegOpenKeyExW,
     };
     let mut found = Vec::new();
     let mut open: HKEY = std::ptr::null_mut();
     let key = wide(key);
     // SAFETY: the name ends in a zero; what was opened is closed below.
     unsafe {
-        let opened = RegOpenKeyExW(HKEY_LOCAL_MACHINE, key.as_ptr(), 0, KEY_READ, &mut open);
+        let opened = RegOpenKeyExW(hive, key.as_ptr(), 0, KEY_READ, &mut open);
         if opened != ERROR_SUCCESS {
             return found;
         }
@@ -44,18 +50,23 @@ pub fn keys(key: &str) -> Vec<String> {
 /// The text of `value` in `key`.
 #[cfg(windows)]
 pub fn text(key: &str, value: &str) -> Option<String> {
+    text_in(HKEY_LOCAL_MACHINE, key, value)
+}
+
+#[cfg(windows)]
+pub(crate) fn text_in(hive: HKEY, key: &str, value: &str) -> Option<String> {
     use windows_sys::Win32::Foundation::ERROR_SUCCESS;
-    use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
+    use windows_sys::Win32::System::Registry::{RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegGetValueW};
     let (key, value) = (wide(key), wide(value));
     let mut text = [0u16; 1024];
     let mut bytes = size_of_val(&text) as u32;
     // SAFETY: the names end in a zero, and `text` has `bytes` bytes.
     let read = unsafe {
         RegGetValueW(
-            HKEY_LOCAL_MACHINE,
+            hive,
             key.as_ptr(),
             value.as_ptr(),
-            RRF_RT_REG_SZ,
+            RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ,
             std::ptr::null_mut(),
             text.as_mut_ptr().cast(),
             &mut bytes,
