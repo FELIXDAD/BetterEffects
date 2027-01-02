@@ -4,7 +4,7 @@
 // BAE_LAYERS.copy(comp, layers, file)  writes the layers as an interchange file, for BAE to paste.
 // BAE_LAYERS.paste(comp, file)         puts the layers of BAE's project `file` (an .aep of one comp
 //                                      called "BAE Clipboard" and what that uses) into `comp`, above
-//                                      its selected layers. One undo step.
+//                                      its selected layers. AE can split the undo group on project import.
 // BAE_LAYERS.answer(does, file, to)    does either ("copy", "paste") for BAE, with the open comp, and
 //                                      writes to the file `to` how it went.
 // Neither saves the project or gives it another file, nor touches the clipboard.
