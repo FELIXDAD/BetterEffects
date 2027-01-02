@@ -210,7 +210,8 @@ impl egui::DroppedFile for File {
 pub(super) fn inspect(
     ctx: &Context,
     output: &egui::FullOutput,
-    stage: &bae_model::Stage,
+    doc: &crate::document::Document,
+    status: &crate::ui::StatusInfo,
     workspace: &str,
     craft: Option<&dyn bae_ui::Craft>,
 ) {
@@ -220,6 +221,7 @@ pub(super) fn inspect(
     else {
         return;
     };
+    let stage = doc.stage();
     let mut labels = Vec::new();
     for shape in &output.shapes {
         if let egui::Shape::Text(t) = &shape.shape {
@@ -277,7 +279,10 @@ pub(super) fn inspect(
     let selected = craft.map(|c| c.selection()).unwrap_or_default();
     let parts: Vec<_> = selected.parts.iter().map(|p| p.prim()).collect();
     let blend = ctx.data_mut(|d| d.remove_temp::<serde_json::Value>(egui::Id::new("blend.probe")));
-    let status = json!({"blend":blend,"values":values,"cursor":format!("{:?}",output.platform_output.cursor_icon),"open":selected.open,"time":selected.time,"parts":parts,"request":input,"workspace":workspace,"items":items,"labels":labels,"drag":drag.as_deref().map(|d|&d.0),
+    let status = json!({
+        "file":doc.location(),"dirty":doc.is_dirty(),"saving":doc.is_saving(),
+        "notice":status.notice,"generation":doc.generation(),
+        "blend":blend,"values":values,"cursor":format!("{:?}",output.platform_output.cursor_icon),"open":selected.open,"time":selected.time,"parts":parts,"request":input,"workspace":workspace,"items":items,"labels":labels,"drag":drag.as_deref().map(|d|&d.0),
     "down":ctx.input(|i|i.pointer.primary_down()),"hover":ctx.pointer_latest_pos().map(|p|[p.x,p.y]),
     "width":ctx.content_rect().width(),"height":ctx.content_rect().height(),"revision":stage.revision()});
     if let Some(file) = std::env::var_os("BETTER_TOUR") {

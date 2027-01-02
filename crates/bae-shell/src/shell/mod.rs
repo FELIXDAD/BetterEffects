@@ -1396,6 +1396,28 @@ impl PreviewNotice {
     }
 }
 
+#[test]
+fn preview_notice_waits_for_content_and_rechecks_on_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut notice = PreviewNotice {
+        marker: dir.path().join("notice"),
+        checked: None,
+    };
+    let mut doc = Document::new(None);
+    assert!(!notice.needed(&doc));
+    let demo = dir.path().join("native.bpr");
+    std::fs::write(
+        &demo,
+        include_bytes!("../../../../docs/trial/demo/演示.bae"),
+    )
+    .unwrap();
+    doc.open(&demo).unwrap();
+    assert!(notice.needed(&doc));
+    assert!(!notice.needed(&doc));
+    doc.new_project();
+    assert!(!notice.needed(&doc));
+}
+
 struct Shell {
     // While the worker runs, remember a picker request made after it started.
     loading_skins: Option<bool>,
@@ -5840,7 +5862,8 @@ impl Shell {
             tour::inspect(
                 &view.egui_ctx,
                 &output,
-                document.stage(),
+                document,
+                status,
                 workspace.active_workspace(),
                 workspace.craft().as_deref(),
             );

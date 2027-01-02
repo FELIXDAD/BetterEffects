@@ -73,8 +73,8 @@ pub fn is_suite() -> bool {
 pub static PRODUCTS: &[&Product] = &[&BAE, &BAI, &BPR, &BPS];
 
 /// The day this program was packed for people to try, `2026-12-27`: a pack that is not released
-/// yet (`cargo xtask dist --trial`, docs/packs.md). It keeps to itself: its folders are its own,
-/// and projects of the other programs are opened as copies.
+/// yet (`cargo xtask dist --trial`, docs/packs.md). Its folders are separate.
+/// The suite uses its own folders too but edits all six native formats in place.
 pub fn trial() -> Option<&'static str> {
     if is_suite() {
         return Some("2027-01-03");

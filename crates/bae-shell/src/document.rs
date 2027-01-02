@@ -2519,8 +2519,8 @@ impl Document {
         Ok(())
     }
 
-    // A native Save dialog may already have confirmed replacement. In the
-    // preview, only a new document saved by this session can be updated.
+    // A native Save dialog may already have confirmed replacement. The
+    // preview can update the open project but cannot overwrite another one.
     fn preview_destination(&self, target: &Path, update: bool) -> anyhow::Result<()> {
         if !bae_platform::is_suite() {
             return Ok(());

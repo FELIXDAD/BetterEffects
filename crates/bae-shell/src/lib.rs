@@ -162,8 +162,11 @@ pub fn main(program: Program) -> ExitCode {
 
 /// What `bae update` and the window bring up to date.
 fn this_product() -> bae_update::Product {
+    update_product(bae_platform::product())
+}
+
+fn update_product(product: &bae_platform::Product) -> bae_update::Product {
     let mut updates = bae_update::Product::bae(bae_platform::VERSION);
-    let product = bae_platform::product();
     if *product != bae_platform::BAE {
         // Only BAE is released and signed by the stable channel.
         updates.name = product.name.into();
@@ -417,6 +420,20 @@ mod tests {
     use bae_ui::{MenuItemSpec, PanelKind, WorkspacePreset};
 
     use super::*;
+
+    #[test]
+    fn preview_cannot_use_the_stable_release_channel() {
+        let preview = update_product(&bae_platform::SUITE);
+        assert!(preview.keys.is_empty());
+        assert!(preview.releases.is_empty());
+        assert!(preview.package.is_empty());
+        assert_eq!(preview.program, "better");
+        let stable = update_product(&bae_platform::BAE);
+        let upstream = bae_update::Product::bae(bae_platform::VERSION);
+        assert_eq!(stable.keys, upstream.keys);
+        assert_eq!(stable.releases, upstream.releases);
+        assert_eq!(stable.package, upstream.package);
+    }
 
     /// A program without the Motion workspace is put together (it was not, once: a start-up
     /// task insisted on something of Motion's), has nothing of it, and no menu item that
