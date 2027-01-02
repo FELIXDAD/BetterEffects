@@ -1,0 +1,50 @@
+name: Check timeline state compatibility
+on:
+  push:
+    branches: [tmp/size-019-tabs-test3]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  BAE_GPU_VALIDATION: 0
+jobs:
+  checks:
+    timeout-minutes: 105
+    runs-on: ubuntu-latest
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 8 }
+      - run: |
+          rustup show
+          sudo apt-get update -qq
+          sudo apt-get install -y -q libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers libvulkan1 xvfb xauth fonts-noto-cjk dbus-x11 > /dev/null
+          printf '[profile.dev.package."*"]\nopt-level=0\n[profile.dev.package.bae-track]\nopt-level=0\n' > "$RUNNER_TEMP/fast.toml"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-unknown-linux-gnu-build, save-if: false }
+      - name: Prepare temporary harness
+        run: cp tools/ci/{probe.py,tabs-probe.rs} "$RUNNER_TEMP/"
+
+      - name: Original command tests
+        if: '!cancelled()'
+        run: cargo --config "$RUNNER_TEMP/fast.toml" test --locked -p bae-motion --test commands -- a_new_parent_changes_keyframes_as_in_ae feedback019_an_insert_between_two_easy_eases_follows_the_old_curve parenting_keeps_the_layer_in_place stopwatch_set_at_and_keyframe_assistants --exact --test-threads=1
+      - name: Original view, cache and interaction tests plus compatibility
+        if: '!cancelled()'
+        run: |
+          set -euo pipefail
+          git switch --detach 718ebf448e3634dc34dae44a3421a29313abb467
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg"
+          mkdir -m700 -p "$XDG_RUNTIME_DIR"
+          xvfb-run -a cargo --config "$RUNNER_TEMP/fast.toml" test --locked --no-fail-fast -p bae-render -p bae-ui-motion -p bae-shell -p bae-host --lib -- cache::tests::feedback019_a_retimed_picture_never_confirms_the_source effects::tests::dragging_an_effect_ends_typing_in_the_search_field effects::tests::feedback019_effect_category_and_effect_highlight_inside_their_rows session::tabs::feedback019_switching_and_closing_tabs_restore_their_own_curves session::tests::another_project_keeps_what_is_not_the_last_ones tests::footage_points::feedback019_footage_keys_and_the_first_handle_trim_the_source_only tests::footage_points::only_what_is_between_the_points_plays tests::footage_points::the_in_and_out_points_are_dragged_in_the_ruler tests::footage_points::the_part_between_the_points_goes_into_the_open_comp tests::gpu_preview_renders_a_value_drag_in_the_background tests::playback_expressions::nested_remapped_motion_blur_keeps_only_unaffected_frames tests::playback_worker::feedback019_remapped_precomp_checks_the_composite_before_reusing_pixels timeline::tests::layer_bars::feedback019_a_long_movie_can_be_moved_by_its_clipped_ends timeline::tests::layer_bars::layer_bar_drags_move_snap_and_trim timeline::tests::layer_bars::short_bars_trim_both_ways_even_at_the_ends_of_the_comp timeline::tests::layers::parent_pick_whip_shift_and_cmd_click timeline::tests::layers::zoom_twirl_and_paste_at_time_shortcuts timeline::tests::no_comp::feedback019_saved_outline_keeps_filtered_folds_and_only_its_own_selection timeline::tests::no_comp::feedback019_timeline_restores_scroll_zoom_and_outline_by_comp timeline::tests::reveal_keys::a_key_closes_what_it_has_listed_and_replaces_the_rest timeline::tests::reveal_keys::a_listed_group_opened_with_its_arrow_lists_all_that_is_in_it timeline::tests::reveal_keys::a_new_expression_is_scrolled_to timeline::tests::reveal_keys::an_effect_e_lists_opens_with_its_arrow timeline::tests::reveal_keys::an_expression_from_a_script_opens_nothing timeline::tests::reveal_keys::an_expression_that_is_added_opens_the_way_to_it timeline::tests::reveal_keys::each_key_lists_what_it_does_in_ae timeline::tests::reveal_keys::feedback019_properties_stopwatch_keeps_the_filtered_rows timeline::tests::reveal_keys::shift_adds_to_an_open_layer_and_takes_away timeline::tests::reveal_keys::the_first_property_of_a_key_decides timeline::tests::reveal_keys::the_keys_leave_the_selection timeline::tests::reveal_keys::the_keys_on_a_3d_layer_a_camera_a_light_and_a_null timeline::tests::reveal_keys::the_keys_on_several_layers timeline::tests::reveal_keys::the_keys_on_sound_and_on_separated_dimensions timeline::tests::switches::batch_parent_whip_skips_the_selected_target view_state::tests::saved_comps_and_times_come_back viewer::tests::display::a_dragged_number_is_known_as_one_when_it_is_let_go viewer::tests::drag::a_dragged_number_never_shows_its_old_value_as_the_button_goes_up viewer::tests::guides::dragged_mask_vertices_snap_to_guides viewer::tests::masks::feedback019_mask_release_can_follow_the_physical_sample viewer::tests::view3d::a_camera_drag_reaches_effect_layer_queries_before_release viewer::tests::view3d::interrupted_gizmo_drag_discards_the_preview view::tests::view_record_matches_the_saved_schema view::tests::the_open_comps_of_an_ae_project_are_read_and_written view_state::tests:: session::tabs::stable:: session::tabs::record:: session::moves::tests:: --test-threads=1 2>&1 | tee "$RUNNER_TEMP/green.log"
+
+      - name: Validate release timing input
+        if: '!cancelled()'
+        run: python3 "$RUNNER_TEMP/probe.py" tabs check
+      - name: Formatting
+        if: '!cancelled()'
+        run: cargo fmt -p bae-ui-motion -p bae-host -p bae-shell --check
+      - name: Clippy
+        if: '!cancelled()'
+        run: cargo --config "$RUNNER_TEMP/fast.toml" clippy --locked -p bae-ui-motion -p bae-host -p bae-shell --all-targets --no-deps -- -D warnings
