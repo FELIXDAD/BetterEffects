@@ -1,0 +1,77 @@
+name: Check native callback errors, reader fields, identical frames and release helper sizes
+on:
+  push:
+    branches: ['tmp/aex-019-reclaim-windows*']
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    runs-on: windows-latest
+    timeout-minutes: 82
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 12
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          rustup toolchain install || rustup show
+          cp tools/ci/{helper-size.py,paired-reader.rs} "$RUNNER_TEMP/"
+          mkdir results
+          git rev-parse HEAD^ >results/source.txt
+          echo "FIXED=$(git rev-parse HEAD^)" >> "$GITHUB_ENV"
+          echo "CAPS=2b88bfed182ac0d3021ff54cf4a1eac2d40a4c75" >> "$GITHUB_ENV"
+          echo "BASE=438b8795fc89c0370b7ed7e9485b4a56f28af887" >> "$GITHUB_ENV"
+          rustc -Vv >results/compiler.txt
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Measure the three Windows helpers with the same compiler and remapping
+        run: |
+          set -euo pipefail
+          python -u "$RUNNER_TEMP/helper-size.py" "$BASE" "$CAPS" "$FIXED" 2>&1 |tee results/build.log
+      - name: Verify the native slots and error handling
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          git switch --detach "$FIXED"
+          git diff --exit-code "$FIXED" -- crates
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          cargo test --locked -p bae-aex-runner --lib -- --test-threads=1 unavailable_registrations_do_not_claim unavailable_version_and_about_hooks channel_queries_distinguish both_app_suites_refresh_once a_channel_provider_is_not only_the_register_io_slot_changes a_versions_functions_take_what_they_take_in_ae aegp::input::tests --skip image_readback_is_per_spec --skip rational_bounds_allow 2>&1 |tee results/native.log
+          grep -F '9 passed; 0 failed' results/native.log
+          cargo build --locked -p bae-aex-runner --example aeio_reader --example window_answers
+          cargo test --locked -p bae-aex-runner --test aeio_draw --test suites -- --test-threads=1 reading_back_the_input_spec_preserves optional_windows_keep_working_without_a_desktop_host 2>&1 |tee results/plugins.log
+          test "$(grep -c '1 passed; 0 failed' results/plugins.log)" = 2
+      - name: Check the real target without the measurement harness
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p bae-aex-runner --all-targets --no-deps --message-format short -- -D warnings 2>&1 |tee results/lint.log
+      - name: Interleave two release processes reading the same movie
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cat "$RUNNER_TEMP/paired-reader.rs" >>crates/bae-aex-runner/tests/aeio_draw.rs
+          export BUILD_PAIR="$(cygpath -w "$PWD/dist")"
+          cargo test --locked -p bae-aex-runner --test aeio_draw -- --nocapture paired_reader_warm_path 2>&1 |tee results/time.log
+          grep -F '1 passed; 0 failed' results/time.log
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-readers-and-replies-binaries
+          path: dist/
+          retention-days: 3
+          if-no-files-found: warn
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-readers-and-replies
+          path: results
+          retention-days: 3
+          if-no-files-found: error
