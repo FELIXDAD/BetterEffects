@@ -246,7 +246,7 @@ impl Clipboard {
         (self.ahead.own() != Some(now) && source.has_styles()).then_some(source)
     }
 
-    /// Only external keyframe text should supersede the lossless internal keys.
+    /// An external text copy must not replay old internal keys.
     pub(crate) fn external_copy(&self) -> bool {
         self.source
             .as_deref()

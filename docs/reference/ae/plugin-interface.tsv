@@ -1103,7 +1103,7 @@
 命令	PF_Cmd		PF_Cmd_AUDIO_RENDER	做了			有	
 命令	PF_Cmd		PF_Cmd_AUDIO_SETUP	做了			有	
 命令	PF_Cmd		PF_Cmd_AUDIO_SETDOWN	做了			有	
-命令	PF_Cmd		PF_Cmd_ARBITRARY_CALLBACK	一半	支持新建、复制、释放、压平、还原、插值、比较和单列关键帧文本交换。	host/arbitrary.rs:124	有	量过
+命令	PF_Cmd		PF_Cmd_ARBITRARY_CALLBACK	一半	支持新建、复制、释放、压平、还原、插值、比较和单列关键帧文本输出。	host/arbitrary.rs:124	有	量过
 命令	PF_Cmd		PF_Cmd_SMART_PRE_RENDER	做了			有	
 命令	PF_Cmd		PF_Cmd_SMART_RENDER	做了			有	
 命令	PF_Cmd		PF_Cmd_GET_FLATTENED_SEQUENCE_DATA	做了			有	量过
@@ -1214,7 +1214,7 @@
 事件	PF_Event		PF_Event_DRAW	做了			有	
 事件	PF_Event		PF_Event_DEACTIVATE	做了			有	
 事件	PF_Event		PF_Event_CLOSE_CONTEXT	做了			有	
-事件	PF_Event		PF_Event_IDLE	一半	活动时每秒最多 30 次。连续 8 次没有响应后降到每秒两次，再过 6 次暂停。交互后恢复。		有	
+事件	PF_Event		PF_Event_IDLE	一半	活动时每秒最多 30 次。连续 8 次没有响应后降到每秒两次，再过 6 次暂停。交互后恢复。	plugin_ui.rs	有	未实测
 事件	PF_Event		PF_Event_KEYDOWN_OBSOLETE	做了	手册写明停用			
 事件	PF_Event		PF_Event_ADJUST_CURSOR	做了				
 事件	PF_Event		PF_Event_KEYDOWN	一半	只选一个效果时，画面面板把未绑定的按键交给它。点过自绘控件或手柄后先给它，再执行未处理的快捷键。Ctrl、Cmd 由 BAE 处理		有	
@@ -1233,7 +1233,7 @@
 自定义数据	PF_Arbitrary		PF_Arbitrary_COMPARE_FUNC	一半	编辑无动画的值时调用。插件说相同且保存字节也相同才略过，不能比较仍保留编辑		有	
 自定义数据	PF_Arbitrary		PF_Arbitrary_PRINT_SIZE_FUNC	一半	复制一列私有参数的关键帧时查询各值的文本长度，长度含结尾零字节。	host/arbitrary.rs:152	有	量过
 自定义数据	PF_Arbitrary		PF_Arbitrary_PRINT_FUNC	一半	按插件给定的长度和标志 0 请求文本。项目内部的复制保留原始字节。	host/arbitrary.rs:165	有	量过
-自定义数据	PF_Arbitrary		PF_Arbitrary_SCAN_FUNC	一半	对所选单列参数尝试解析外部文本。任意一行失败则整列不写入。AE 原生粘贴未观察到此调用。	host/arbitrary.rs:185	有	未实测
+自定义数据	PF_Arbitrary		PF_Arbitrary_SCAN_FUNC	一半	助手可按名称扫描整列。AE 原生与纯文本粘贴均未观察到扫描，时间轴保留原始键或忽略外部纯文本。	host/arbitrary.rs:185	有	未实测
 回调	PF_Callback		PF_Callback_BEGIN_SAMPLING	做了				
 回调	PF_Callback		PF_Callback_SUBPIXEL_SAMPLE	做了			有	
 回调	PF_Callback		PF_Callback_AREA_SAMPLE	做了			有	

@@ -57,7 +57,7 @@ PF GPU Device Suite	AcquireExclusiveDeviceAccess	nothing	没有要清、要锁�
 PF GPU Device Suite	ReleaseExclusiveDeviceAccess	nothing	没有要清、要锁的
 AEGP Layer Suite	AEGP_SetLayerFlag	part	22 个开关里能改 20 个；不能把图层变成空对象，“每个子图层分开渲染”BAE 没有
 command	PF_Cmd_TRANSLATE_PARAMS_TO_PREFS	nothing	手册写明停用
-command	PF_Cmd_ARBITRARY_CALLBACK	part	支持新建、复制、释放、压平、还原、插值、比较和单列关键帧文本交换。
+command	PF_Cmd_ARBITRARY_CALLBACK	part	支持新建、复制、释放、压平、还原、插值、比较和单列关键帧文本输出。
 command	PF_Cmd_COMPLETELY_GENERAL	part	同一合成中的插件可按目标图层的时间与关键帧互调。常驻插件和任意时间的表达式仍有限制。
 command	PF_Cmd_SMART_RENDER_GPU	part	Metal、CUDA、DirectX 12 可用，DirectX 需插件声明。设备未接受或本帧不支持时用处理器，不提供 OpenCL
 event	PF_Event_KEYDOWN_OBSOLETE	nothing	手册写明停用
@@ -76,7 +76,7 @@ arbitrary data function	PF_Arbitrary_COPY_FUNC	part	取流值和编辑默认值�
 arbitrary data function	PF_Arbitrary_NEW_FUNC	part	缺少默认句柄时询问插件新建，已有非空数据沿用原来的还原路径
 arbitrary data function	PF_Arbitrary_PRINT_SIZE_FUNC	part	复制一列私有参数的关键帧时查询各值的文本长度，长度含结尾零字节。
 arbitrary data function	PF_Arbitrary_PRINT_FUNC	part	按插件给定的长度和标志 0 请求文本。项目内部的复制保留原始字节。
-arbitrary data function	PF_Arbitrary_SCAN_FUNC	part	对所选单列参数尝试解析外部文本。任意一行失败则整列不写入。AE 原生粘贴未观察到此调用。
+arbitrary data function	PF_Arbitrary_SCAN_FUNC	part	助手可按名称扫描整列。AE 原生与纯文本粘贴均未观察到扫描，时间轴保留原始键或忽略外部纯文本。
 parameter flag	PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE	unused	PF_ParamDef 文档明确仅适用 Premiere，AE 忽略。保留原始位，按普通图层取样
 parameter flag	PF_ParamFlag_unused1	nothing	
 parameter type	PF_Param_CUSTOM	none	停用的
