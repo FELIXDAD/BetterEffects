@@ -386,7 +386,7 @@ mod tests {
         unsafe {
             let v: ae::A_Version = std::mem::zeroed();
             let mut draw: ae::PR_ArtisanEntryPoints = std::mem::zeroed();
-            let record = (&raw mut draw).cast();
+            let record: ae::PT_TrackerEntryPoints = std::mem::zeroed();
             let calls = std::mem::zeroed();
             let mut flavor = 91;
             let made = import_flavor(name, &mut flavor);
@@ -398,7 +398,7 @@ mod tests {
             let interactive = handlers.AEGP_RegisterInteractiveArtisan.unwrap()(
                 v, v, id, none, name, name, &mut draw,
             );
-            let track = tracker(v, v, id, none, name, name, record);
+            let track = tracker(v, v, id, std::ptr::null_mut(), name, name, &record);
             let preset = preset_text(name, name);
             assert_eq!(
                 [made, kinds, set, create, interactive, track, preset],

@@ -186,7 +186,7 @@ fn a_registered_point_tracker_does_not_need_an_idle_loop() {
     .unwrap();
     let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
     let stays = runner.stay(&plugin, 0).unwrap();
-    assert!(!stays.resident());
+    assert!(!stays.idle && stays.commands.is_empty());
     let trackers = stays.trackers.unwrap();
     assert_eq!(trackers.len(), 1);
     let tracker = &trackers[0];
