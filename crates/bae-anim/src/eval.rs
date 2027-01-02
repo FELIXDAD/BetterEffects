@@ -1572,6 +1572,7 @@ fn compile_layer(
     if kind == LayerKind::Mesh {
         for (a, d) in [
             ("mesh:shape", Value::Enum("cube".into())),
+            ("mesh:offsets", Value::FloatList(Vec::new())),
             ("mesh:width", Value::Float(200.0)),
             ("mesh:height", Value::Float(200.0)),
             ("mesh:depth", Value::Float(200.0)),
@@ -2580,6 +2581,10 @@ impl CompiledComp {
                     let num = |attr: &str, default: f64| percent(attr, default).max(0.0);
                     let on = |attr: &str| opt(attr).and_then(|v| v.as_bool()).unwrap_or(true);
                     out[i].mesh = Some(crate::evaluated::MeshState {
+                        vertex_offsets: match opt("mesh:offsets") {
+                            Some(Value::FloatList(values)) => values,
+                            _ => Vec::new(),
+                        },
                         shape: opt("mesh:shape")
                             .and_then(|v| v.as_str().map(str::to_owned))
                             .unwrap_or_else(|| "cube".to_owned()),

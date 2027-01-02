@@ -119,6 +119,7 @@ fn out_of_focus() -> RenderComp {
 fn models() -> RenderComp {
     let mesh = |shape: &str, base_color: [f64; 4]| {
         LayerContent::Mesh(Box::new(bae_anim::MeshState {
+            vertex_offsets: Vec::new(),
             shape: shape.into(),
             width: 60.0,
             height: 60.0,

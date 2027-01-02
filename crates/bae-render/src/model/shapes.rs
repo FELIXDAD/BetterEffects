@@ -18,6 +18,9 @@ use super::{Material, Model, Part};
 /// Feeds the shape's parameters to `h` (render cache keys).
 pub fn hash_shape(m: &MeshState, h: &mut impl Hasher) {
     m.shape.hash(h);
+    for offset in &m.vertex_offsets {
+        offset.to_bits().hash(h);
+    }
     for v in [
         m.width,
         m.height,
@@ -189,6 +192,23 @@ pub fn mesh(m: &MeshState) -> Option<Model> {
         return None;
     }
     part.face_outwards();
+    // Never apply edits from a mesh with a different vertex count.
+    if !m.vertex_offsets.is_empty() && m.vertex_offsets.len() == part.positions.len() * 3 {
+        for (point, offset) in part
+            .positions
+            .iter_mut()
+            .zip(m.vertex_offsets.as_chunks::<3>().0)
+        {
+            for (p, d) in point.iter_mut().zip(offset) {
+                let value = *p + *d as f32;
+                if value.is_finite() {
+                    *p = value;
+                }
+            }
+        }
+        part.normals = super::smooth_normals(&part.positions, &part.indices);
+    }
+
     let [r, g, b, a] = m.base_color.map(|c| c as f32);
     let glow = (m.emission_intensity / 100.0).max(0.0) as f32;
     let [er, eg, eb, _] = m.emission_color.map(|c| c as f32);
@@ -722,6 +742,7 @@ mod tests {
     fn shape(name: &str) -> MeshState {
         MeshState {
             shape: name.to_owned(),
+            vertex_offsets: Vec::new(),
             width: 200.0,
             height: 200.0,
             depth: 200.0,

@@ -1,0 +1,297 @@
+//! A free camera belongs to a viewport. Navigation never writes camera keys.
+use super::input::{self, Action, Motion};
+use crate::{render::View, viewer::view3d};
+use bae_anim::{
+    EvaluatedComp,
+    glam::{DMat4, DVec2, DVec3},
+};
+use bae_render::camera::{Camera, OrthoView, Projection};
+use egui::{Context, Event, Id, MouseWheelUnit, PointerButton, Pos2, Rect, Vec2};
+
+#[derive(Clone, Copy)]
+struct Rig {
+    pivot: DVec3,
+    rotation: DMat4,
+    distance: f64,
+    zoom: f64,
+    ortho: bool,
+    aligned: Option<OrthoView>,
+}
+impl Rig {
+    fn new(camera: Camera, size: DVec2) -> Self {
+        let depth = camera.view().transform_point3((size * 0.5).extend(0.)).z;
+        let distance = if depth > 1. {
+            depth
+        } else {
+            camera.zoom.max(1.)
+        };
+        let rotation = DMat4::from_cols(
+            camera
+                .world
+                .x_axis
+                .truncate()
+                .normalize_or(DVec3::X)
+                .extend(0.),
+            camera
+                .world
+                .y_axis
+                .truncate()
+                .normalize_or(DVec3::Y)
+                .extend(0.),
+            camera.direction().extend(0.),
+            bae_anim::glam::DVec4::W,
+        );
+        Self {
+            pivot: camera.position() + camera.direction() * distance,
+            rotation,
+            distance,
+            zoom: camera.zoom.max(1.),
+            ortho: false,
+            aligned: None,
+        }
+    }
+    fn camera(self) -> Camera {
+        let position = if self.ortho {
+            self.pivot
+        } else {
+            self.pivot - self.rotation.z_axis.truncate() * self.distance
+        };
+        let mut camera = Camera::new(DMat4::from_translation(position) * self.rotation, self.zoom);
+        if self.ortho {
+            camera.projection = Projection::Orthographic {
+                scale: self.zoom / self.distance,
+            };
+        }
+        camera
+    }
+    fn orbit(&mut self, dx: f64, dy: f64) {
+        if self.aligned.take().is_some() {
+            self.ortho = false;
+        }
+        self.rotation = DMat4::from_rotation_y(-dx) * self.rotation * DMat4::from_rotation_x(dy);
+    }
+    fn pan(&mut self, delta: Vec2, view: &View) {
+        let units = self.distance / (self.zoom * f64::from(view.scale).max(0.0001));
+        self.pivot -= self.rotation.transform_vector3(DVec3::new(
+            f64::from(delta.x / view.aspect),
+            f64::from(delta.y),
+            0.,
+        )) * units;
+    }
+    fn zoom(&mut self, notches: f64) {
+        self.distance = (self.distance * 1.2_f64.powf(-notches)).clamp(0.01, 1.0e8);
+    }
+    fn gesture(&mut self, motion: Motion, delta: Vec2, view: &View) {
+        match motion {
+            Motion::Orbit => self.orbit(f64::from(delta.x) * 0.007, f64::from(delta.y) * 0.007),
+            Motion::Pan => self.pan(delta, view),
+            Motion::Zoom => self.zoom(-f64::from(delta.y) / 32.),
+        }
+    }
+    fn command(&mut self, action: Action, view: &View, focus: Option<DVec3>) {
+        use Action::*;
+        let step = 15f64.to_radians();
+        match action {
+            Axis(axis) => {
+                self.aligned = Some(axis);
+                self.rotation = axis.rotation();
+                self.ortho = true;
+            }
+            Projection => {
+                self.ortho = !self.ortho;
+                self.aligned = None;
+            }
+            Opposite => {
+                if let Some(axis) = self.aligned {
+                    use OrthoView::*;
+                    self.command(
+                        Axis(match axis {
+                            Front => Back,
+                            Back => Front,
+                            Left => Right,
+                            Right => Left,
+                            Top => Bottom,
+                            Bottom => Top,
+                        }),
+                        view,
+                        focus,
+                    );
+                } else {
+                    self.rotation *= DMat4::from_rotation_y(std::f64::consts::PI);
+                }
+            }
+            Pan(x, y) => self.pan(egui::vec2(-f32::from(x), f32::from(y)) * 32., view),
+            Orbit(x, y) => self.orbit(f64::from(x) * step, f64::from(y) * step),
+            Zoom(n) => self.zoom(f64::from(n)),
+            Frame => {
+                if let Some(point) = focus {
+                    self.pivot = point;
+                    self.distance = self.zoom * 0.65;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Navigation {
+    world: Option<Rig>,
+    active: bool,
+    drag: Option<(Pos2, Motion, Rig, bool)>,
+}
+impl Default for Navigation {
+    fn default() -> Self {
+        Self {
+            world: None,
+            active: true,
+            drag: None,
+        }
+    }
+}
+pub(super) fn enqueue(ctx: &Context, action: Action) {
+    ctx.data_mut(|d| {
+        d.get_temp_mut_or_default::<Vec<Action>>(Id::new("blend.navigation"))
+            .push(action)
+    });
+}
+
+pub(super) fn reset(ctx: &Context) {
+    ctx.data_mut(|d| {
+        d.remove::<Navigation>(Id::new("blend.orbit"));
+        d.remove::<Vec<Action>>(Id::new("blend.navigation"));
+        d.remove::<View>(Id::new("blend.projection"));
+    });
+}
+
+pub(crate) fn navigate(
+    ctx: &Context,
+    comp: &EvaluatedComp,
+    view: &View,
+    size: DVec2,
+    area: Rect,
+    focus: Option<DVec3>,
+) -> Option<Camera> {
+    let id = Id::new("blend.orbit");
+    let (mut nav, commands) = ctx.data_mut(|d| {
+        d.insert_temp(Id::new("blend.body"), area);
+        (
+            d.remove_temp::<Navigation>(id).unwrap_or_default(),
+            d.remove_temp::<Vec<Action>>(Id::new("blend.navigation"))
+                .unwrap_or_default(),
+        )
+    });
+    let current = view3d::active_camera(comp, size);
+    let initial = || Rig::new(current, size);
+    let mut rig = nav.world.unwrap_or_else(initial);
+    for command in commands {
+        if command == Action::Camera {
+            nav.active = !nav.active;
+            continue;
+        }
+        if nav.active {
+            rig = initial();
+        }
+        nav.active = false;
+        rig.command(command, view, focus);
+    }
+    let hover = input::hovered(ctx);
+    let transforming = ctx.data(|d| {
+        d.get_temp::<bool>(Id::new("blend.transform"))
+            .unwrap_or(false)
+    });
+    ctx.input_mut(|i| {
+        if hover && !transforming {
+            for event in &i.events {
+                match event {
+                    Event::PointerButton {
+                        button: PointerButton::Middle,
+                        pressed: true,
+                        modifiers,
+                        pos,
+                        ..
+                    } => {
+                        if let Some(mode) = input::motion(*modifiers) {
+                            if nav.active {
+                                rig = initial();
+                            }
+                            nav.drag = Some((*pos, mode, rig, nav.active));
+                        }
+                    }
+                    Event::MouseWheel {
+                        unit,
+                        delta,
+                        modifiers,
+                        ..
+                    } => {
+                        if nav.active {
+                            rig = initial();
+                        }
+                        nav.active = false;
+                        if *unit == MouseWheelUnit::Point {
+                            if let Some(motion) = input::motion(*modifiers) {
+                                rig.gesture(motion, *delta, view);
+                            }
+                        } else {
+                            let n = if delta.y == 0. { delta.x } else { delta.y };
+                            if modifiers.shift || modifiers.ctrl || modifiers.command {
+                                rig.pan(
+                                    if modifiers.shift {
+                                        egui::vec2(n * 32., 0.)
+                                    } else {
+                                        egui::vec2(0., n * 32.)
+                                    },
+                                    view,
+                                );
+                            } else {
+                                rig.zoom(f64::from(n));
+                            }
+                        }
+                    }
+                    Event::Zoom(factor) if *factor > 0. => {
+                        if nav.active {
+                            rig = initial();
+                        }
+                        nav.active = false;
+                        rig.distance = (rig.distance / f64::from(*factor)).clamp(0.01, 1.0e8);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if let Some((origin, motion, base, was_active)) = nav.drag {
+            if i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
+                || i.pointer.secondary_pressed()
+            {
+                rig = base;
+                nav.active = was_active;
+                nav.drag = None;
+            } else {
+                if let Some(at) = i.pointer.interact_pos()
+                    && at != origin
+                {
+                    rig = base;
+                    rig.gesture(motion, at - origin, view);
+                    nav.active = false;
+                }
+                if !i.pointer.button_down(PointerButton::Middle) {
+                    nav.drag = None;
+                }
+            }
+        }
+    });
+    if nav.drag.is_some() {
+        ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+    }
+    nav.world = Some(rig);
+    let free = (!nav.active).then(|| rig.camera());
+    let projection = View {
+        camera: Some((free.unwrap_or(current), size)),
+        ..*view
+    };
+    ctx.data_mut(|d| {
+        d.insert_temp(Id::new("blend.projection"), projection);
+        d.insert_temp(id, nav);
+    });
+    free
+}
