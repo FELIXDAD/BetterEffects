@@ -3028,37 +3028,6 @@ impl Panel for CompositionViewer {
         if let Some(d) = &self.shape {
             d.paint(&painter, &view);
         }
-        // AE: the Pen or Add Vertex tool on a motion path adds a Position
-        // keyframe at the frame clicked.
-        self.pen.press_taken = matches!(effective, Tool::Pen | Tool::AddVertex)
-            && self.pen.drawing.is_none()
-            && resp.hovered()
-            && ui.input(|i| i.pointer.primary_pressed())
-            && !(effective == Tool::Pen && tools.lock().selected_pen().is_some())
-            && pointer.is_some_and(|pos| motion_path::add_key(&self.motion_path, cx, pos));
-        let pen = pen_tool::frame(
-            &mut self.pen,
-            ui,
-            &resp,
-            cx,
-            &session,
-            &info,
-            &comp,
-            &view,
-            effective,
-            &painter,
-            None,
-        );
-        // Each point of the Pen and each press of a shape tool turn Toggle Mask and Shape
-        // Path Visibility on, also when it was turned off by hand in between; a tool taken or
-        // a mask selected does not (AE 26.2.1).
-        let pressed = resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_down());
-        let drawing = self.pen.places_point() || effective.is_shape() && pressed;
-        if drawing && !self.was_drawing {
-            session.lock().view_options.paths = true;
-            ui.ctx().request_repaint();
-        }
-        self.was_drawing = drawing;
         feather_tool::frame(
             &mut self.feather,
             ui,
@@ -3182,8 +3151,15 @@ impl Panel for CompositionViewer {
                 &info,
                 &comp,
                 &view,
-                if puppet.owns {
+                if puppet.owns
+                    || self.pen.busy()
+                    || self.pen.drawing.is_some()
+                    || (tool == Tool::Pen && tools.lock().selected_pen().is_some())
+                {
                     Tool::PuppetPosition
+                } else if tool == Tool::Pen && effective == Tool::Selection && command {
+                    // A held Command key still converts a motion-path point.
+                    Tool::Pen
                 } else {
                     effective
                 },
@@ -3193,6 +3169,31 @@ impl Panel for CompositionViewer {
                 None,
             )
         };
+        // A path press must never also begin a mask or a shape.
+        self.pen.press_taken = path.owns;
+        let pen = pen_tool::frame(
+            &mut self.pen,
+            ui,
+            &resp,
+            cx,
+            &session,
+            &info,
+            &comp,
+            &view,
+            effective,
+            &painter,
+            None,
+        );
+        // Each point of the Pen and each press of a shape tool turn Toggle Mask and Shape
+        // Path Visibility on, also when it was turned off by hand in between; a tool taken or
+        // a mask selected does not (AE 26.2.1).
+        let pressed = resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_down());
+        let drawing = self.pen.places_point() || effective.is_shape() && pressed;
+        if drawing && !self.was_drawing {
+            session.lock().view_options.paths = true;
+            ui.ctx().request_repaint();
+        }
+        self.was_drawing = drawing;
         let guide_busy = guides::frame(
             &mut self.rulers,
             ui,
@@ -3211,13 +3212,13 @@ impl Panel for CompositionViewer {
         } else if points.owns {
             points.cursor.map(cursor::Cursor::System)
         } else if path.owns || sketching || guide_busy {
-            path.cursor.map(cursor::Cursor::System)
+            path.cursor
         } else {
             puppet
                 .cursor
                 .or(points.cursor)
-                .or(path.cursor)
                 .map(cursor::Cursor::System)
+                .or(path.cursor)
                 .or_else(|| {
                     select_tool::frame(
                         &mut self.select,
