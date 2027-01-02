@@ -1,0 +1,145 @@
+name: Check input services on native hosts
+on:
+  push:
+    branches: ['tmp/sdk-s4-native-*']
+permissions:
+  contents: read
+env:
+  BASELINE: "671e3daa7b77c7b713bf9df6b367544a845c783e"
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    strategy:
+      max-parallel: 2
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 155
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 100
+      - run: |
+          set -euo pipefail
+          mkdir results
+          git rev-parse HEAD^ >results/source.txt
+          git diff --exit-code HEAD^ HEAD -- crates apps
+          git merge-base --is-ancestor "$BASELINE" HEAD
+          rustup toolchain install || rustup show
+          rustc -vV | tee results/compiler.txt
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          cargo build --locked -p bae-aex-runner --bin bae-aex-runner --example tracker_answers --example reads_depth --example talks --example arbitrary_answers --example sampling_answers --example port_answers --example declares_directx 2>&1 |tee results/build.log
+      - name: Check frame services and parameter lifecycle
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          for test in ('stays', 'input_events', 'key_column'):
+              p = Path(f'crates/bae-aex-runner/tests/{test}.rs')
+              s=p.read_text()
+              def save(m):
+                  key=s[:m.start()].rsplit('fn ',1)[1].split('(')[0]
+                  name=m[1]
+                  return m[0] + f'\n    if let Some(output) = std::env::var_os("EXAM_RESULTS") {{ std::fs::write(std::path::Path::new(&output).join("{key}.tsv"), &{name}).unwrap(); }}'
+              s,count=re.subn(r'let (log|text) = std::fs::read_to_string\([^;]+?"answers\.tsv"\)\)\.unwrap\(\);',save,s)
+              assert count>0,test
+              p.write_text(s)
+          PY
+          export EXAM_RESULTS="$PWD/results"
+          if [[ "$RUNNER_OS" == Windows ]]; then export EXAM_RESULTS="$(cygpath -m "$EXAM_RESULTS")"; fi
+          cargo test --locked -p bae-aex-runner --lib --test input_events --test stays --test depth --test suites --test declares_directx --no-fail-fast -- --test-threads=1 what_a_plugin_keeps_comes_back_when_it_changes the_tracker_observes_the_native_five_frame_sequence tracker_preserves_fractional_bounds_and_ignores_disabled_points point_tracking_uses_the_selected_world_and_keeps_context_between_frames tracker_options_survive_two_independent_runners a_registered_point_tracker_does_not_need_an_idle_loop reverse_mapped_moments_preserve_integer_ids_and_interleave_vectors three_frames_from_an_exr_depth_channel_match_every_sample a_plugin_calls_the_other_effects_on_its_layer each_frame_chooses_between_smart_render_and_gpu directx_requires_the_plugin_flag_and_enabled_gpu_rendering an_absent_default_is_created_and_disposed a_private_copy_protects_the_default_even_if_the_plugin_aliased_it an_equal_comparison_never_discards_new_serialized_bytes arbitrary_clipboard_converts_whole_columns_and_releases_partial_scans only_a_port_without_a_view_uses_its_registered_dimensions clipped_controls_finish_input_with_a_title_and_without_painting a_plugin_gets_keys_and_idle_time only_a_control_requesting_async_frames_gets_a_second_draw both_app_suites_refresh_once_without_a_parameter_change deprecated_platform_queries_return_the_measured_error a_control_publishes_text_color_and_a_single_refresh_for_a_click empty_arbitrary_default_is_created_for_the_installed_column missing_batch_slots_do_not_disable_pixel_sampling an_untransformed_view_does_not_copy_the_source_to_a_second_world the_batch_table_is_present_with_six_empty_slots_across_both_interfaces what_was_compared_is_there callback_addresses_are_the_tables_functions 2>&1 |tee results/native.log
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          n = sum(map(int,re.findall(r'test result: ok\. (\d+) passed',Path('results/native.log').read_text())))
+          assert n==28,n
+          PY
+      - name: Check the real arbitrary column
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          export EXAM_RESULTS="$PWD/results"
+          if [[ "$RUNNER_OS" == Windows ]]; then export EXAM_RESULTS="$(cygpath -m "$EXAM_RESULTS")"; fi
+          cargo test --locked -p bae-aex-runner --test key_column -- the_effect_controls_its_text 2>&1 | tee results/keys.log
+          grep -F '1 passed; 0 failed' results/keys.log
+      - name: Lint updated crates
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          git restore --worktree crates/bae-aex-runner/tests/{input_events,stays,key_column}.rs
+          cargo clippy --locked -p bae-aex-host -p bae-aex-runner -p bae-aex -p bae-render -p bae-ui-motion -p bae-track -p bae-media --all-targets --no-deps --message-format short -- -D warnings 2>&1 |tee results/lint.log
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          path: results
+          name: s4-proof-${{ matrix.os }}
+          retention-days: 7
+          if-no-files-found: error
+      - name: Compare release sizes against the common project fields
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          git restore --worktree .cargo/config.toml
+          git diff --exit-code HEAD -- crates apps
+          df -h .
+          dest="$PWD/results/delivery"
+          mkdir "$dest"
+          cp results/source.txt "$dest/"
+          for rev in "$(git rev-parse HEAD^)" "$BASELINE"; do
+            git switch --quiet --detach "$rev"
+            export BAE_BUILD_SHA="$rev"
+            report="$dest/$rev.json"
+            if [[ "$RUNNER_OS" == Windows ]]; then report="$(cygpath -m "$report")"; fi
+            rc=0
+            cargo xtask size --no-breakdown --json "$report" || rc=$?
+            python3 - "$report" "$rc" <<'PY'
+          import json,os,sys,shutil,subprocess,platform
+          from pathlib import Path
+          report=Path(sys.argv[1])
+          data=json.loads(report.read_bytes())
+          exe=Path(data['binary'])
+          runner=exe.with_name('bae-aex-runner'+exe.suffix)
+          data["helper_built"]=runner.stat().st_size
+          if sys.platform=="darwin":
+              copy=report.with_name(runner.name)
+              shutil.copy2(runner,copy)
+              page="16384" if platform.machine()=="arm64" else "4096"
+              subprocess.run(["codesign","--force","--sign","-","--pagesize",page,copy],check=True)
+              subprocess.run(["codesign","--verify","--strict",copy],check=True)
+              runner=copy
+          assert data['built_bytes']==exe.stat().st_size and runner.stat().st_size>0
+          assert data['pass']==(int(sys.argv[2])==0)
+          data.update(commit=os.environ['BAE_BUILD_SHA'],helper=runner.stat().st_size)
+          if sys.platform=='darwin': runner.unlink()
+          data.pop('binary')
+          report.write_text(json.dumps(data,indent=2))
+          print(data)
+          PY
+          done
+          cd "$dest"
+          python3 - <<'PY'
+          from pathlib import Path
+          import os,json
+          load=lambda sha:json.loads(Path(sha+'.json').read_text())
+          before,after=load(os.environ['BASELINE']),load(Path('source.txt').read_text().strip())
+          diff={k:after[k]-before[k] for k in ('built_bytes','bytes','helper','helper_built')}
+          Path('delta.json').write_text(json.dumps(diff,indent=2))
+          print(diff)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          path: results
+          name: s4-${{ matrix.os }}
+          retention-days: 7
+          if-no-files-found: error
