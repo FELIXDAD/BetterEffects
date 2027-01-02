@@ -70,6 +70,14 @@ pub(crate) fn changed() -> Option<Vec<MenuCommand>> {
     CHANGED.load(Ordering::Relaxed).then(commands)
 }
 
+/// Only the owner runs these hooks. Copies loaded for a suite register no menu hooks.
+pub(crate) fn updates_menus() -> bool {
+    !MENU_HOOKS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_empty()
+}
+
 /// Asks the plug-in what of its own can be chosen now.
 pub(crate) fn asked() {
     let hooks = MENU_HOOKS
@@ -103,6 +111,11 @@ pub(crate) fn asked() {
 /// The user chose `command`.
 pub(crate) fn chosen(command: i32) {
     asked();
+    // The host may have queued the click before a changed selection reached
+    // this process. Do not dispatch a command its owner now leaves disabled.
+    if general::general_menu() && !all().iter().any(|c| c.id == command && c.enabled) {
+        return;
+    }
     let mut hooks = HOOKS.lock().unwrap_or_else(PoisonError::into_inner).clone();
     hooks.retain(|h| h.command == 0 || h.command == command);
     let _doing = crate::crash::doing("a menu command");
@@ -207,7 +220,9 @@ unsafe extern "C" fn insert(
             name,
             menu: menu as i32,
             after: after as i32,
-            enabled: true,
+            // The general command in AE 26.2.1 case 109 stayed disabled
+            // until its owner enabled it. Effect discovery runs no such hook.
+            enabled: !general::general_menu(),
             checked: false,
         });
         CHANGED.store(true, Ordering::Relaxed);

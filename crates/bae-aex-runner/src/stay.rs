@@ -179,6 +179,7 @@ pub fn stay(
     let reply = match started {
         Ok(()) => Reply::Stays(Stays {
             retry_io,
+            menu_updates: Some(effect.is_none() && aegp::updates_menus()),
             idle: effect.is_none() && aegp::has_idle_hooks(),
             commands: aegp::commands(),
             formats: Some(crate::aeio::registered().descriptions()),
