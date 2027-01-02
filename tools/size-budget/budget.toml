@@ -32,6 +32,7 @@
 # ProRes 导出时是 49.50 MiB。0.2.7 照旧只收修复，不因为放宽就收新功能。
 # 详见 docs/ARCHITECTURE.md 第 11 节、docs/spec/dependencies.md 第 9 节。
 # 检查方：cargo xtask size
+# 2027-01-02 经用户同意，0.2.19 沿用 0.2.18 的主程序上限，其他版本的预算不变。
 [app]
 description = "bae executable (release, stripped)"
 max_mib = 50.0
@@ -39,18 +40,18 @@ enforced = true
 
 [app.targets."aarch64-apple-darwin"]
 max_mib = 42.0
-version_max_mib = { "0.2.18" = 44.0 }
+version_max_mib = { "0.2.18" = 44.0, "0.2.19" = 44.0 }
 
 # Intel Mac 首次演练签名后主程序为 53,165,376 字节，0.2.18 经批准改为 53 MiB。
 [app.targets."x86_64-apple-darwin"]
 max_mib = 50.0
-version_max_mib = { "0.2.18" = 53.0 }
+version_max_mib = { "0.2.18" = 53.0, "0.2.19" = 53.0 }
 
 # 2026-12-31 经用户同意，0.2.16 将 Windows 主程序上限从 51 调到 52 MiB。
 # 批量设置轨道遮罩、复制图层样式等四项改动合测后，旧上限只剩 17,920 字节。
 [app.targets."x86_64-pc-windows-msvc"]
 max_mib = 52.0
-version_max_mib = { "0.2.18" = 53.0 }
+version_max_mib = { "0.2.18" = 53.0, "0.2.19" = 53.0 }
 
 # Linux ELF links Vulkan/SPIR-V, X11+Wayland and AT-SPI/zbus (58.19 MiB stripped;
 # 26.58 MiB as tar.gz).
