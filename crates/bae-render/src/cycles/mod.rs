@@ -85,7 +85,7 @@ impl Image {
                     .collect()
             });
             let lut = &*LUT;
-            for p in self.half.chunks_exact(8) {
+            for p in self.half.as_chunks::<8>().0 {
                 let c = |i: usize| u16::from_le_bytes([p[i], p[i + 1]]);
                 if c(6) == 0x3c00 {
                     bytes.extend_from_slice(&[

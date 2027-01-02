@@ -530,9 +530,9 @@ fn render(client: &mut Client, device: &str, job: &Job) -> Answer {
                             .collect()
                     });
                     let table = &*LUT;
-                    for pixel in data.chunks_exact_mut(8) {
+                    for pixel in data.as_chunks_mut::<8>().0 {
                         let alpha = u16::from_le_bytes([pixel[6], pixel[7]]);
-                        for v in pixel[..6].chunks_exact_mut(2) {
+                        for v in pixel[..6].as_chunks_mut::<2>().0 {
                             let half = u16::from_le_bytes([v[0], v[1]]);
                             let encoded = if alpha == 0x3c00 {
                                 table[half as usize]
