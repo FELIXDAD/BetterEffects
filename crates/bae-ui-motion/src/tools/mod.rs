@@ -1634,6 +1634,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Cycle Dolly Camera Tools", "循环切换推拉摄像机工具"),
     ("3D Parametric Mesh Tools", "3D 参数化网格工具"),
     // Tool options (AE-UI-100).
+    ("More Tool Options", "更多工具选项"),
     ("Tool Creates Shape", "工具创建形状"),
     ("Tool Creates Mask", "工具创建蒙版"),
     ("Fill:", "填充:"),

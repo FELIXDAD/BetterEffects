@@ -45,9 +45,19 @@ pub use shortcuts::{CommandEntry, ShortcutsInUse};
 
 /// Height of the status strip at the bottom of the window.
 pub const STATUS_H: f32 = 0.0;
-/// Width of the workspace bar at the right of the toolbar (AE 26 at 1920 pt:
-/// its divider at x 1353, Default … Libraries and » fit).
-const WORKSPACE_BAR_W: f32 = 567.0;
+/// Width of the workspace bar at the right of the toolbar on wide screens
+/// (AE 26 at 1920 pt: its divider at x 1353, Default … Libraries and » fit).
+const WORKSPACE_BAR_MAX_W: f32 = 567.0;
+/// Narrowest width the workspace bar shrinks to (fits at least one workspace
+/// label and the » overflow button).
+const WORKSPACE_BAR_MIN_W: f32 = 140.0;
+/// Left-side toolbar width (tools + options + badge) preserved before
+/// expanding the workspace bar in automatic mode.
+const TOOLBAR_LEFT_TARGET: f32 = 1230.0;
+/// Minimum width reserved for the tools when dragging the workspace bar wider.
+const TOOLBAR_LEFT_MIN: f32 = 160.0;
+// The badge starts near the middle of the toolbar, as in AE's right-side
+// status area. It is clamped against the workspace bar at narrow widths.
 
 /// What the workbench remembers between sessions.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -80,6 +90,10 @@ pub struct WorkbenchState {
     pub hidden: Vec<String>,
     /// Workspaces the user created with "Save as New Workspace".
     pub custom: BTreeMap<String, CustomWorkspace>,
+    /// Custom width of the workspace bar at the right of the toolbar (`None`:
+    /// automatic, matching AE's `switcherwidth = -1`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_bar_width: Option<f32>,
 }
 
 /// A user-created workspace.
@@ -844,18 +858,67 @@ impl Workbench {
             pos2(full.right(), top + metrics::TOOLBAR_H),
         );
         ui.painter().rect_filled(toolbar, 0.0, color::PANEL);
-        let bar_w = WORKSPACE_BAR_W.min(toolbar.width() * 0.5);
+        let min_bar_w = WORKSPACE_BAR_MIN_W.min(toolbar.width() * 0.35);
+        let max_bar_w = (toolbar.width() - TOOLBAR_LEFT_MIN).max(min_bar_w);
+        let auto_bar_w = (toolbar.width() - TOOLBAR_LEFT_TARGET)
+            .clamp(min_bar_w, WORKSPACE_BAR_MAX_W.min(max_bar_w));
+        let mut bar_w = self
+            .state
+            .workspace_bar_width
+            .map_or(auto_bar_w, |w| w.clamp(min_bar_w, max_bar_w));
+        let divider_id = ui.id().with("bae-workspace-divider");
+        let divider_x = full.right() - bar_w;
+        let divider_hit =
+            Rect::from_x_y_ranges(divider_x - 4.0..=divider_x + 4.0, toolbar.y_range());
+        let divider_resp = ui
+            .interact(divider_hit, divider_id, egui::Sense::click_and_drag())
+            .labeled(egui::WidgetType::ResizeHandle, tr("Resize Workspace Bar"));
+        if divider_resp.hovered() || divider_resp.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
+        if crate::clicks::double_clicked(&divider_resp) {
+            self.state.workspace_bar_width = None;
+            bar_w = auto_bar_w;
+            self.save_requested = true;
+        } else if divider_resp.dragged() {
+            let taken_id = divider_id.with("taken");
+            if let Some(pointer) = divider_resp.interact_pointer_pos().map(|p| p.x) {
+                if divider_resp.drag_started() {
+                    let at = ui
+                        .input(|i| i.pointer.press_origin())
+                        .map_or(pointer, |p| p.x);
+                    ui.data_mut(|d| d.insert_temp(taken_id, at - divider_x));
+                }
+                let taken: f32 = ui.data(|d| d.get_temp(taken_id)).unwrap_or(0.0);
+                let new_x = (pointer - taken).round();
+                let new_w = (full.right() - new_x).clamp(min_bar_w, max_bar_w);
+                self.state.workspace_bar_width = Some(new_w);
+                bar_w = new_w;
+            }
+        }
+        if divider_resp.drag_stopped() {
+            self.save_requested = true;
+        }
         let ws_rect = Rect::from_min_max(pos2(full.right() - bar_w, toolbar.top()), toolbar.max);
+        let divider_color = if divider_resp.dragged() {
+            color::ACCENT
+        } else if divider_resp.hovered() {
+            color::DIVIDER
+        } else {
+            color::APP_BG
+        };
         ui.painter().vline(
             ws_rect.left() - 0.5,
             toolbar.y_range(),
-            egui::Stroke::new(1.0, color::APP_BG),
+            egui::Stroke::new(1.0, divider_color),
         );
         let mut tools_right = ws_rect.left();
         if let Some(badge) = cx.resources.get::<Arc<dyn ToolbarBadge>>().cloned() {
+            let badge_right = (ws_rect.left() - 8.0).max(toolbar.left());
+            let badge_left = toolbar.center().x.min(badge_right);
             let area = Rect::from_min_max(
-                pos2(toolbar.center().x, toolbar.top()),
-                pos2(ws_rect.left() - 8.0, toolbar.bottom()),
+                pos2(badge_left, toolbar.top()),
+                pos2(badge_right, toolbar.bottom()),
             );
             let mut child = ui.new_child(
                 egui::UiBuilder::new()
@@ -866,7 +929,7 @@ impl Workbench {
                 self.requests.invocations.push(inv);
             }
             if child.min_rect().width() > 0.0 {
-                tools_right = child.min_rect().left() - 8.0;
+                tools_right = child.min_rect().left();
             }
         }
         let keymap_id = self.keymap_id();
@@ -995,9 +1058,10 @@ impl Workbench {
             );
             y += 2.0;
         }
+        let left = toolbar.left() + 12.0;
         let area = Rect::from_min_max(
-            toolbar.min + vec2(12.0, 4.0),
-            pos2(right - 8.0, toolbar.bottom() - 4.0),
+            pos2(left, toolbar.top() + 4.0),
+            pos2((right - 8.0).max(left), toolbar.bottom() - 4.0),
         );
         let mut row = ui.new_child(
             egui::UiBuilder::new()
@@ -1018,9 +1082,10 @@ impl Workbench {
     }
 
     fn tools(&mut self, ui: &mut Ui, toolbar: Rect, right: f32) {
+        let left = toolbar.left() + 20.0;
         let area = Rect::from_min_max(
-            toolbar.min + vec2(20.0, 8.0),
-            pos2(right - 8.0, toolbar.bottom() - 8.0),
+            pos2(left, toolbar.top() + 8.0),
+            pos2((right - 8.0).max(left), toolbar.bottom() - 8.0),
         );
         let mut tools = ui.new_child(
             egui::UiBuilder::new()
@@ -3120,5 +3185,159 @@ mod tests {
         assert!(!reserved("Cmd+S"));
         assert!(!reserved("F9"));
         assert!(!reserved("Cmd+Alt+S"));
+    }
+
+    #[test]
+    fn workspace_bar_divider_drags_persists_and_resets() {
+        let (kinds, presets, keymaps, actions) = registries();
+        let mut wb =
+            Workbench::with_registries(kinds, presets, keymaps, actions, WorkbenchState::default());
+        let ctx = crate::testing::ctx_with_fonts();
+        let stage = Stage::new();
+        let author = AuthorId::system();
+        let resources = Resources::new();
+        let mut time = 0.0_f64;
+        let mut run = |wb: &mut Workbench, width: f32, events: Vec<Event>| {
+            time += 0.05;
+            let cx = WorkbenchContext {
+                stage: &stage,
+                author: &author,
+                resources: &resources,
+                title: "BAE",
+                dirty: false,
+            };
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 800.0))),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let mut full = ctx.run_ui(input, |ui| {
+                wb.ui(ui, &cx, |_| {});
+            });
+            full.textures_delta.clear();
+        };
+
+        // Default automatic width leaves workspace_bar_width as None.
+        run(&mut wb, 1280.0, vec![]);
+        assert_eq!(wb.state().workspace_bar_width, None);
+        let divider_y = crate::titlebar::height() + metrics::TOOLBAR_H * 0.5;
+        let auto_w = (1280.0 - TOOLBAR_LEFT_TARGET).clamp(WORKSPACE_BAR_MIN_W, WORKSPACE_BAR_MAX_W);
+        let start_x = 1280.0 - auto_w;
+
+        // Drag divider left by 200 pt -> workspace bar widens by 200 pt.
+        run(
+            &mut wb,
+            1280.0,
+            vec![
+                Event::PointerMoved(pos2(start_x, divider_y)),
+                Event::PointerButton {
+                    pos: pos2(start_x, divider_y),
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+        );
+        run(
+            &mut wb,
+            1280.0,
+            vec![Event::PointerMoved(pos2(start_x - 200.0, divider_y))],
+        );
+        run(
+            &mut wb,
+            1280.0,
+            vec![Event::PointerButton {
+                pos: pos2(start_x - 200.0, divider_y),
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        let saved_w = wb
+            .state()
+            .workspace_bar_width
+            .expect("custom workspace bar width saved");
+        assert!(
+            (saved_w - (auto_w + 200.0)).abs() <= 2.0,
+            "expected ~{}, got {saved_w}",
+            auto_w + 200.0
+        );
+        assert!(wb.take_save_request(), "drag stop requests state save");
+
+        // Double-clicking the divider resets back to automatic (None).
+        let new_x = 1280.0 - saved_w;
+        for _ in 0..2 {
+            run(
+                &mut wb,
+                1280.0,
+                vec![
+                    Event::PointerMoved(pos2(new_x, divider_y)),
+                    Event::PointerButton {
+                        pos: pos2(new_x, divider_y),
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            );
+            run(
+                &mut wb,
+                1280.0,
+                vec![Event::PointerButton {
+                    pos: pos2(new_x, divider_y),
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Modifiers::NONE,
+                }],
+            );
+        }
+        assert_eq!(wb.state().workspace_bar_width, None);
+    }
+
+    #[test]
+    fn toolbar_badge_area_is_never_inverted_on_narrow_windows() {
+        struct RecordingBadge(Arc<std::sync::Mutex<Option<Rect>>>);
+        impl ToolbarBadge for RecordingBadge {
+            fn ui(&self, ui: &mut Ui, _: &Resources, _: &Stage) -> Option<Invocation> {
+                *self.0.lock().unwrap() = Some(ui.max_rect());
+                ui.allocate_exact_size(vec2(60.0, 22.0), egui::Sense::hover());
+                None
+            }
+        }
+        let recorded = Arc::new(std::sync::Mutex::new(None));
+        let (kinds, presets, keymaps, actions) = registries();
+        let mut wb =
+            Workbench::with_registries(kinds, presets, keymaps, actions, WorkbenchState::default());
+        let ctx = crate::testing::ctx_with_fonts();
+        let stage = Stage::new();
+        let author = AuthorId::system();
+        let mut resources = Resources::new();
+        resources.insert::<Arc<dyn ToolbarBadge>>(Arc::new(RecordingBadge(recorded.clone())));
+        let cx = WorkbenchContext {
+            stage: &stage,
+            author: &author,
+            resources: &resources,
+            title: "BAE",
+            dirty: false,
+        };
+        for width in [600.0_f32, 900.0, 1280.0] {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 700.0))),
+                ..Default::default()
+            };
+            let mut full = ctx.run_ui(input, |ui| {
+                wb.ui(ui, &cx, |_| {});
+            });
+            full.textures_delta.clear();
+            let rect = recorded.lock().unwrap().expect("badge drawn");
+            assert!(
+                rect.width() >= 0.0 && rect.min.x <= rect.max.x,
+                "inverted badge rect at width {width}: {rect:?}"
+            );
+            if width >= 600.0 {
+                assert!(rect.width() > 0.0, "badge disappeared at width {width}");
+            }
+        }
     }
 }

@@ -370,6 +370,7 @@ const ZH: &[(&str, &str)] = &[
     ("Panel Menu", "面板菜单"),
     ("More Panels", "更多面板"),
     ("Lock", "锁定"),
+    ("Resize Workspace Bar", "调整工作区栏宽度"),
     ("Workspace Menu", "工作区菜单"),
     ("Time-Vary Stopwatch", "时间变化秒表"),
     ("Go to Previous Keyframe", "转到上一关键帧"),

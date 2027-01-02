@@ -188,7 +188,7 @@ fn the_others_show_as_faces_in_the_toolbar() {
 /// their place either way.
 #[test]
 fn faces_give_way_in_a_narrow_window() {
-    for (width, faces) in [(1440.0, true), (1300.0, false)] {
+    for (width, faces) in [(1440.0, true), (1000.0, false)] {
         let mut h = gui_sized(Gui::new(), egui::vec2(width, 900.0));
         new_comp(&mut h);
         let comp = h.state().active_comp().expect("a comp");
