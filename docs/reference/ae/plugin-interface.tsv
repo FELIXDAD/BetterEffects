@@ -182,9 +182,9 @@
 接口函数	AEGP Effect Suite	5	AEGP_GetIsInternalEffect	做了		aegp.rs:1821	有	量过
 接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavor	一半	登记独立进程中的导入格式，编号供启动期间关联文件类型和回调	aegp/fim.rs:41	有	量过
 接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavorFileTypes	一半	按类型、创建者及扩展名筛选可用格式，经典文件类型待跨平台核验	aegp/fim.rs:83	有	量过
-接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavorImportCallbacks	一半	接受标志 1、2 的回调。AE 在标志为 0 时报 68::68，未得到正常返回码	aegp/fim.rs:130	有	量过
-接口函数	AEGP File Import Manager Suite	3 4	AEGP_SetImportedItem	一半	只接受本次导入创建的同目录素材，尚未开放多项工程导入	aegp/fim.rs:191	有	
-接口函数	AEGP File Import Manager Suite	4	AEGP_FileSequenceImportOptionsFromFIMImportOptions	一半	从有效导入上下文返回序列范围和排序选项，AE 回读待核	aegp/fim.rs:177	有	
+接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavorImportCallbacks	和 AE 不同	BAE 接受标志 1 和 2。AE 无窗口登记标志 1 返回 3，标志 0 弹出 68::68，标志 2 未单测	aegp/fim.rs:130	有	量过
+接口函数	AEGP File Import Manager Suite	3 4	AEGP_SetImportedItem	一半	仅选择本次导入创建的同目录素材。AE 登记失败，回调未执行	aegp/fim.rs:191	有	登记失败，未执行
+接口函数	AEGP File Import Manager Suite	4	AEGP_FileSequenceImportOptionsFromFIMImportOptions	一半	从导入上下文返回序列范围和排序选项。AE 登记失败，回调未执行	aegp/fim.rs:177	有	登记失败，未执行
 接口函数	AEGP Footage Suite	11	AEGP_GetMainFootageFromItem	做了		aegp/footage.rs:188	有	量过
 接口函数	AEGP Footage Suite	11	AEGP_GetProxyFootageFromItem	做了		aegp/footage.rs:188	有	量过
 接口函数	AEGP Footage Suite	11	AEGP_GetFootageNumFiles	做了		aegp/footage.rs:223	有	量过
@@ -244,33 +244,33 @@
 接口函数	AEGP IO In Suite	6 7 8	AEGP_ClearInSpecNativeStartTime	一半	读取或更新素材起始时间，清除后回到 0/1。负起点待比对	aegp/input.rs:322	有	量过
 接口函数	AEGP IO In Suite	6 7 8	AEGP_GetInSpecNativeDisplayDropFrame	一半	保存输入模块指定的丢帧显示标志，未核时间码显示	aegp/input.rs:325	有	量过
 接口函数	AEGP IO In Suite	6 7 8	AEGP_SetInSpecNativeDisplayDropFrame	一半	保存输入模块指定的丢帧显示标志，未核时间码显示	aegp/input.rs:326	有	量过
-接口函数	AEGP IO In Suite	6 7 8	AEGP_SetInSpecStillSequenceNativeFPS	一半	静帧序列取首个文件声明的帧率，未指定时沿用导入偏好。待在 AE 核对无时间输入	aegp/input.rs:406	有	
+接口函数	AEGP IO In Suite	6 7 8	AEGP_SetInSpecStillSequenceNativeFPS	一半	静帧序列取首个文件声明的帧率，未指定时沿用导入偏好。AE 两张静帧读回 25 fps	aegp/input.rs:406	有	量过
 接口函数	AEGP IO In Suite	7 8	AEGP_SetInSpecColorSpaceFromCICP	一半	记录输入模块声明的色彩信息。AE 在本次导入中返回成功，未比对转换后的像素	aegp/input.rs:381	有	量过
 接口函数	AEGP IO In Suite	8	AEGP_SetInSpecColorSpaceFromCICP2	一半	记录输入模块声明的色彩信息。AE 在本次导入中返回成功，未比对转换后的像素	aegp/input.rs:393	有	量过
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecOptionsHandle	一半	输出描述符分别保存插件选项，替换时交还旧句柄。跨平台重开待核	aegp/output.rs:264	有	量过
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecOptionsHandle	一半	输出描述符分别保存插件选项，替换时交还旧句柄。跨平台重开待核	aegp/output.rs:253	有	量过
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecFilePath	一半	分配独立的 UTF-16 文件名句柄，保留调用方的保留字节。系统路径待核	aegp/output.rs:272	有	量过
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecFPS	一半	从当前输出描述符读取图像设置，已测 64×34、24 位逐行输出。其他组合待核	aegp/output.rs:325	有	量过
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecNativeFPS	一半	在有效输出描述符上校验并保存设置。AE 写入的返回码和回读值待核	aegp/output.rs:326	有	
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecNativeFPS	一半	输出选项变化时写回原值，AE 写入与回读均返回 0。其他值及错误码待核	aegp/output.rs:326	有	量过
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecDepth	一半	从当前输出描述符读取图像设置，已测 64×34、24 位逐行输出。其他组合待核	aegp/output.rs:478	有	量过
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecDepth	一半	在有效输出描述符上校验并保存设置。AE 写入的返回码和回读值待核	aegp/output.rs:479	有	
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecDepth	一半	输出选项变化时写回原值，AE 写入与回读均返回 0。其他值及错误码待核	aegp/output.rs:479	有	量过
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecInterlaceLabel	一半	从当前输出描述符读取图像设置，已测 64×34、24 位逐行输出。其他组合待核	aegp/output.rs:344	有	量过
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecInterlaceLabel	一半	在有效输出描述符上校验并保存设置。AE 写入的返回码和回读值待核	aegp/output.rs:345	有	
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecInterlaceLabel	一半	输出选项变化时写回原值，AE 写入与回读均返回 0。其他值及错误码待核	aegp/output.rs:345	有	量过
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecAlphaLabel	一半	从当前输出描述符读取图像设置，已测 64×34、24 位逐行输出。其他组合待核	aegp/output.rs:506	有	量过
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecAlphaLabel	一半	在有效输出描述符上校验并保存设置。AE 写入的返回码和回读值待核	aegp/output.rs:485	有	
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecAlphaLabel	一半	输出选项变化时写回原值，AE 写入与回读均返回 0。其他值及错误码待核	aegp/output.rs:485	有	量过
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecDuration	一半	初始化时为静帧、时长 0/0。开始写电影后取选定区间时长，单张输出待核	aegp/output.rs:495	有	量过
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecDuration	一半	在有效输出描述符上校验并保存设置。AE 写入的返回码和回读值待核	aegp/output.rs:496	有	
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecDuration	一半	在输出选项变化回调中写时长，AE 写入并读回 1001/24000，均返回 0	aegp/output.rs:496	有	量过
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecDimensions	一半	从当前输出描述符读取图像设置，已测 64×34、24 位逐行输出。其他组合待核	aegp/output.rs:282	有	量过
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecHSF	一半	从当前输出描述符读取图像设置，已测 64×34、24 位逐行输出。其他组合待核	aegp/output.rs:333	有	量过
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecHSF	一半	在有效输出描述符上校验并保存设置。AE 写入的返回码和回读值待核	aegp/output.rs:334	有	
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecHSF	一半	输出选项变化时写回原值，AE 写入与回读均返回 0。其他值及错误码待核	aegp/output.rs:334	有	量过
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecSoundRate	一半	按输出设置提供采样率、编码、样本字节数和声道数。AE 核过双声道 48 kHz	aegp/output.rs:320	有	量过
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecSoundRate	一半	在有效输出描述符上校验并保存设置。AE 写入的返回码和回读值待核	aegp/output.rs:320	有	
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecSoundRate	一半	输出选项变化时写回原值，AE 写入与回读均返回 0。其他值及错误码待核	aegp/output.rs:320	有	量过
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecSoundEncoding	一半	按输出设置提供采样率、编码、样本字节数和声道数。AE 核过双声道 48 kHz	aegp/output.rs:321	有	量过
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecSoundEncoding	一半	在有效输出描述符上校验并保存设置。AE 写入的返回码和回读值待核	aegp/output.rs:321	有	
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecSoundEncoding	一半	输出选项变化时写回原值，AE 写入与回读均返回 0。其他值及错误码待核	aegp/output.rs:321	有	量过
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecSoundSampleSize	一半	按输出设置提供采样率、编码、样本字节数和声道数。AE 核过双声道 48 kHz	aegp/output.rs:322	有	量过
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecSoundSampleSize	一半	在有效输出描述符上校验并保存设置。AE 写入的返回码和回读值待核	aegp/output.rs:322	有	
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecSoundSampleSize	一半	输出选项变化时写回原值，AE 写入与回读均返回 0。其他值及错误码待核	aegp/output.rs:322	有	量过
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecSoundChannels	一半	按输出设置提供采样率、编码、样本字节数和声道数。AE 核过双声道 48 kHz	aegp/output.rs:323	有	量过
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecSoundChannels	一半	在有效输出描述符上校验并保存设置。AE 写入的返回码和回读值待核	aegp/output.rs:323	有	
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecSoundChannels	一半	输出选项变化时写回原值，AE 写入与回读均返回 0。其他值及错误码待核	aegp/output.rs:323	有	量过
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecIsStill	一半	初始化时为静帧、时长 0/0。开始写电影后取选定区间时长，单张输出待核	aegp/output.rs:374	有	量过
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecPosterTime	一半	从当前输出描述符读取图像设置，已测 64×34、24 位逐行输出。其他组合待核	aegp/output.rs:352	有	量过
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecStartFrame	一半	显示首帧在时间线起点上加一。AE 已核起点 37、显示 38	aegp/output.rs:375	有	量过
@@ -302,7 +302,7 @@
 接口函数	AEGP Item Suite	3 4 5	AEGP_GetItemSolidColor	做了		aegp/footage.rs:504	有	量过
 接口函数	AEGP Item Suite	3 4 5 6 7 10 11 13 14	AEGP_CreateNewFolder	做了		aegp/library.rs:168	有	量过
 接口函数	AEGP Item Suite	3 4 5 6 7 10 11 13 14	AEGP_SetItemCurrentTime	做了		aegp/library.rs:210	有	量过
-接口函数	AEGP Item Suite	3 4	AEGP_RenderNewItemSoundData	一半	按项目编号和时间取声音，第 3、4 版的 AE 回读待核	aegp/item_sound.rs:142	有	
+接口函数	AEGP Item Suite	3 4	AEGP_RenderNewItemSoundData	一半	按项目和时间取声音。AE 第 3 和第 4 版的合成各取回 480 帧双声道样本，未核任意重采样	aegp/item_sound.rs:142	有	量过
 接口函数	AEGP Item Suite	4 5	AEGP_SetSolidColor	做了		aegp/footage.rs:510	有	量过
 接口函数	AEGP Item Suite	4 5	AEGP_SetSolidDimensions	做了		aegp/footage.rs:516	有	量过
 接口函数	AEGP Item Suite	6 7 10 11 13	AEGP_GetItemCommentLength	做了		aegp/items.rs:195	有	量过
@@ -623,24 +623,24 @@
 接口函数	AEGP Render Suite	5 8	AEGP_RenderAndCheckoutLayerFrame	一半	按目标合成时间和独立横纵步长取本合成或嵌套合成的图层。放大时的原始细节待比图	aegp/render.rs:535	有	量过
 接口函数	AEGP Render Suite	8	AEGP_RenderAndCheckoutLayerFrame_Async	一半	常驻插件按工程快照启动后台取图，回到发起线程交还。取消时返回 517 与仍需归还的回执	aegp/later.rs:48	有	量过
 接口函数	AEGP Render Suite	8	AEGP_CancelAsyncRequest	做了		aegp/later.rs:86	有	量过
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_RegisterListener	一半	按通用插件和用户数据登记、注销。脚本渲染和手动渲染均未观察到 AE 触发监听回调，尚无会话查询依据	aegp/queue.rs:640	有	量过
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_DeregisterListener	一半	按通用插件和用户数据登记、注销。脚本渲染和手动渲染均未观察到 AE 触发监听回调，尚无会话查询依据	aegp/queue.rs:661	有	量过
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetProjectName	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetAppVersion	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetNumJobItems	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemID	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetNumJobItemRenderSettings	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemRenderSetting	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetNumJobItemOutputModules	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetNumJobItemOutputModuleSettings	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemOutputModuleSetting	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetNumJobItemOutputModuleWarnings	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemOutputModuleWarning	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetNumJobItemFrameProperties	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemFrameProperty	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetNumJobItemOutputModuleProperties	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemOutputModuleProperty	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemFrameThumbnail	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_RegisterListener	一半	按插件和用户数据登记、注销，AE 依次返回 0、0、0。手动、脚本、单项通知和逐帧日志均未收到回调	aegp/queue/monitor.rs:30	有	量过
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_DeregisterListener	一半	按插件和用户数据登记、注销，AE 依次返回 0、0、0。手动、脚本、单项通知和逐帧日志均未收到回调	aegp/queue/monitor.rs:59	有	量过
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetProjectName	一半	返回渲染工程文件名，未保存时为空	aegp/queue/monitor.rs:334	有	照文档，没有 AE 对照
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetAppVersion	一半	返回当前 BAE 版本	aegp/queue/monitor.rs:344	有	照文档，没有 AE 对照
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetNumJobItems	一半	只包含本次渲染的队列项，编号在结束回调后失效	aegp/queue/monitor.rs:354	有	照文档，没有 AE 对照
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemID	一半	只包含本次渲染的队列项，编号在结束回调后失效	aegp/queue/monitor.rs:362	有	照文档，没有 AE 对照
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetNumJobItemRenderSettings	一半	以队列中选中项的渲染设置、合成名和帧范围为准	aegp/queue/monitor.rs:378	有	照文档，没有 AE 对照
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemRenderSetting	一半	以队列中选中项的渲染设置、合成名和帧范围为准	aegp/queue/monitor.rs:386	有	照文档，没有 AE 对照
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetNumJobItemOutputModules	一半	按队列项提供输出模块数	aegp/queue/monitor.rs:370	有	照文档，没有 AE 对照
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetNumJobItemOutputModuleSettings	一半	读取本次输出模块的格式、通道及其可用设置	aegp/queue/monitor.rs:393	有	照文档，没有 AE 对照
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemOutputModuleSetting	一半	读取本次输出模块的格式、通道及其可用设置	aegp/queue/monitor.rs:405	有	照文档，没有 AE 对照
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetNumJobItemOutputModuleWarnings	一半	按实际输出模块收集本次渲染警告，去重并保留到队列结束	aegp/queue/monitor.rs:419	有	照文档，没有 AE 对照
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemOutputModuleWarning	一半	按实际输出模块收集本次渲染警告，去重并保留到队列结束	aegp/queue/monitor.rs:427	有	照文档，没有 AE 对照
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetNumJobItemFrameProperties	一半	只读当前帧回调对应的模块、尺寸及可用的帧号，回调结束后帧编号失效	aegp/queue/monitor.rs:464	有	照文档，没有 AE 对照
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemFrameProperty	一半	只读当前帧回调对应的模块、尺寸及可用的帧号，回调结束后帧编号失效	aegp/queue/monitor.rs:472	有	照文档，没有 AE 对照
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetNumJobItemOutputModuleProperties	一半	按输出模块读取文件名和序列标志，略去目录	aegp/queue/monitor.rs:438	有	照文档，没有 AE 对照
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemOutputModuleProperty	一半	按输出模块读取文件名和序列标志，略去目录	aegp/queue/monitor.rs:450	有	照文档，没有 AE 对照
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemFrameThumbnail	一半	用当前提交帧生成等比 JPEG，最长边不超过 160，按请求上限再缩小，回填实际尺寸	aegp/queue/monitor.rs:484	有	照文档，没有 AE 对照
 接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_IsStreamLegal	做了		aegp/streams.rs:929	有	量过
 接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_CanVaryOverTime	做了		aegp/streams.rs:951		量过
 接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_GetNewLayerStream	做了		aegp/streams.rs:1033	有	量过
@@ -1688,15 +1688,15 @@
 结构字段	AEGP_MaskFeather		type_	做了			有	
 结构字段	AEGP_KeyframeEase		speedF	做了				
 结构字段	AEGP_KeyframeEase		influenceF	做了				
-结构字段	AEGP_FootageInterp		il	一半	读写逐行和上下场顺序，未知顺序拒绝写入。AE 素材回读待核		有	
+结构字段	AEGP_FootageInterp		il	一半	读写逐行和场序。AE 主素材下场优先读到 1,1，代理待核		有	量过
 结构字段	AEGP_FootageInterp		al	做了			有	
 结构字段	AEGP_FootageInterp		pd	做了			有	
 结构字段	AEGP_FootageInterp		loop_	做了				
 结构字段	AEGP_FootageInterp		pix_aspect_ratio	做了				
 结构字段	AEGP_FootageInterp		native_fpsF	做了				
 结构字段	AEGP_FootageInterp		conform_fpsF	做了				
-结构字段	AEGP_FootageInterp		depthL	一半	只返回素材明确声明的位深，未声明时为零。AE 素材回读待核		有	
-结构字段	AEGP_FootageInterp		motion_dB	一半	分场启用时读写高质量分场标志。AE 素材回读待核		有	
+结构字段	AEGP_FootageInterp		depthL	一半	只读已声明的位深，未声明时为零。AE 主素材读到 24，代理待核		有	量过
+结构字段	AEGP_FootageInterp		motion_dB	一半	分场时读写高质量标志。AE 主素材启用后返回 1，代理待核		有	量过
 结构字段	AEGP_SoundDataFormat		sample_rateF	做了				
 结构字段	AEGP_SoundDataFormat		encoding	做了				
 结构字段	AEGP_SoundDataFormat		bytes_per_sampleL	做了				

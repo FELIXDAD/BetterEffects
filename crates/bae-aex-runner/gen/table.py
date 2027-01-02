@@ -103,7 +103,7 @@ HOME = {"Keyframe": "keyframes", "Layer": "layers", "Comp": "comp.rs", "Item": "
 # arithmetic above a call to slot! is not a literal index. Name the
 # implementation for the current version rather than borrowing an older
 # slot number or another suite's same-named entry.
-HOME.update({"Render Options": "pictures", "Tracker Utility": "tracker", "Canvas": "artisan/canvas"})
+HOME.update({"RenderQueue Monitor": "queue/monitor", "Render Options": "pictures", "Tracker Utility": "tracker", "Canvas": "artisan/canvas"})
 for suite, targets in [
     ("AEGP Layer Render Options Suite", [
         "new_from_layer", "new_from_effect", "new_from_effect", "duplicate", "dispose",
@@ -181,6 +181,12 @@ for (owner, name), versions in suites.items():
     checked = "量过" if (owner, name) in compared else ""
     if not checked and owner == "Premiere Memory Manager Suite":
         checked = "未实测"
+    if not checked and owner == "AEGP RenderQueue Monitor Suite" and state == "一半":
+        checked = "照文档，没有 AE 对照"
+    if not checked and owner == "AEGP File Import Manager Suite" and name in {
+        "AEGP_SetImportedItem", "AEGP_FileSequenceImportOptionsFromFIMImportOptions",
+    }:
+        checked = "登记失败，未执行"
     out.append(["接口函数", owner, " ".join(map(str, sorted(asked))), name, state, how, at, test, checked])
 for group, owner, version, name, has, where in rows:
     if group in ("suite", "group"):

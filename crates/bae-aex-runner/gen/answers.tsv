@@ -7,7 +7,7 @@ AEGP Register Suite	AEGP_RegisterInteractiveArtisan	none	正常登记返回 515�
 AEGP Register Suite	AEGP_RegisterIO	part	第 6 版保存通用插件登记的格式和回调，同签名按次序区分，独立进程可核验文件。仅报扩展名的考官在 AE 中未被调用，BAE 仍收。第 7、8 版和无效计数只返回成功并记日志，不发布格式。
 AEGP File Import Manager Suite	AEGP_RegisterImportFlavor	part	登记独立进程中的导入格式，编号供启动期间关联文件类型和回调
 AEGP File Import Manager Suite	AEGP_RegisterImportFlavorFileTypes	part	按类型、创建者及扩展名筛选可用格式，经典文件类型待跨平台核验
-AEGP File Import Manager Suite	AEGP_RegisterImportFlavorImportCallbacks	part	接受标志 1、2 的回调。AE 在标志为 0 时报 68::68，未得到正常返回码
+AEGP File Import Manager Suite	AEGP_RegisterImportFlavorImportCallbacks	other	BAE 接受标志 1 和 2。AE 无窗口登记标志 1 返回 3，标志 0 弹出 68::68，标志 2 未单测
 AEGP Register Suite	AEGP_RegisterTracker	none	未接入这种登记，返回 515 并记录函数名
 AEGP Register Suite	AEGP_RegisterVersionHook	none	AE 26.2.1 第 6 版返回 20，未调用钩子。BAE 同样返回 20 并记录函数名
 AEGP Register Suite	AEGP_RegisterAboutStringHook	none	AE 26.2.1 第 6 版返回 20，未调用钩子。BAE 正常启动同样返回 20。只为提供套件启动的副本跳过重复登记，返回 0 并记日志
@@ -118,7 +118,7 @@ PF Color Settings Suite	AEGP_GetBlendingTables	nothing	只有三维渲染器问�
 PF Color Settings Suite	AEGP_XformWorkingToViewColorSpace	part	BAE 的合成面板照工作空间显示，照抄一份
 AEGP Item View Suite	AEGP_GetItemViewPlaybackTime	part	空闲和交互时查询指定预览的播放状态和当前画面时间；渲染回调报告所渲染帧
 AEGP Render Suite	AEGP_RenderNewItemSoundData	part	按请求的项目编号和时间取合成或素材声音，帧内首次询问时补取。失效编号不回退到当前合成
-AEGP Item Suite	AEGP_RenderNewItemSoundData	part	按项目编号和时间取声音，第 3、4 版的 AE 回读待核
+AEGP Item Suite	AEGP_RenderNewItemSoundData	part	按项目和时间取声音。AE 第 3 和第 4 版的合成各取回 480 帧双声道样本，未核任意重采样
 AEGP Render Suite	AEGP_CheckinRenderedFrame	nothing	我们试的那样 AE 也拒绝
 AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame_Async	part	常驻插件按工程快照启动后台取图，回到发起线程交还。取消时返回 517 与仍需归还的回执
 AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	part	首次取图返回空指针，重绘后交回回执，工程版本或时间改变后重取。独立图在回调期间后台启动，当前输入取自编辑器
@@ -145,8 +145,8 @@ Premiere Memory Manager Suite	AddBlock		AE 也返回未实现，不登记回调�
 Premiere Memory Manager Suite	TouchBlock	none	没有登记的缓存块，返回未实现
 Premiere Memory Manager Suite	RemoveBlock	none	没有登记的缓存块，返回未实现
 Premiere Memory Manager Suite	AdjustReservedMemorySize	none	没有预留的内存，返回未实现
-AEGP RenderQueue Monitor Suite	AEGP_RegisterListener	part	按通用插件和用户数据登记、注销。脚本渲染和手动渲染均未观察到 AE 触发监听回调，尚无会话查询依据
-AEGP RenderQueue Monitor Suite	AEGP_DeregisterListener	part	按通用插件和用户数据登记、注销。脚本渲染和手动渲染均未观察到 AE 触发监听回调，尚无会话查询依据
+AEGP RenderQueue Monitor Suite	AEGP_RegisterListener	part	按插件和用户数据登记、注销，AE 依次返回 0、0、0。手动、脚本、单项通知和逐帧日志均未收到回调
+AEGP RenderQueue Monitor Suite	AEGP_DeregisterListener	part	按插件和用户数据登记、注销，AE 依次返回 0、0、0。手动、脚本、单项通知和逐帧日志均未收到回调
 PF_ChannelDesc	name	part	未找到时清空描述，尚不能提供 EXR 等素材有效通道的字段
 PF_ChannelDesc	channel_type	part	未找到时清空描述，尚不能提供 EXR 等素材有效通道的字段
 PF_ChannelDesc	data_type	part	未找到时清空描述，尚不能提供 EXR 等素材有效通道的字段
@@ -192,19 +192,35 @@ AEGP IO Out Suite	AEGP_GetOutSpecFrameTime	part	输出开始后按精确时间�
 AEGP IO Out Suite	AEGP_GetOutSpecIsDropFrame	part	从当前输出描述符读取图像设置，已测 64×34、24 位逐行输出。其他组合待核
 AEGP IO Out Suite	AEGP_GetOutSpecStartTime	part	输出开始后按精确时间基给起点，单帧时间按 AE 第 8、9 版给 0/0。其他时间基待核
 AEGP IO Out Suite	AEGP_GetOutSpecColorSpaceAsCICPIfCompatible	part	按输出设置返回独立的颜色配置或可用的 CICP。AE 已测未嵌入 ICC 的情形
-AEGP File Import Manager Suite	AEGP_SetImportedItem	part	只接受本次导入创建的同目录素材，尚未开放多项工程导入
-AEGP File Import Manager Suite	AEGP_FileSequenceImportOptionsFromFIMImportOptions	part	从有效导入上下文返回序列范围和排序选项，AE 回读待核
-AEGP IO In Suite	AEGP_SetInSpecStillSequenceNativeFPS	part	静帧序列取首个文件声明的帧率，未指定时沿用导入偏好。待在 AE 核对无时间输入
-AEGP IO Out Suite	AEGP_SetOutSpecAlphaLabel	part	在有效输出描述符上校验并保存设置。AE 写入的返回码和回读值待核
-AEGP IO Out Suite	AEGP_SetOutSpecDepth	part	在有效输出描述符上校验并保存设置。AE 写入的返回码和回读值待核
-AEGP IO Out Suite	AEGP_SetOutSpecDuration	part	在有效输出描述符上校验并保存设置。AE 写入的返回码和回读值待核
-AEGP IO Out Suite	AEGP_SetOutSpecHSF	part	在有效输出描述符上校验并保存设置。AE 写入的返回码和回读值待核
-AEGP IO Out Suite	AEGP_SetOutSpecInterlaceLabel	part	在有效输出描述符上校验并保存设置。AE 写入的返回码和回读值待核
-AEGP IO Out Suite	AEGP_SetOutSpecNativeFPS	part	在有效输出描述符上校验并保存设置。AE 写入的返回码和回读值待核
-AEGP IO Out Suite	AEGP_SetOutSpecSoundChannels	part	在有效输出描述符上校验并保存设置。AE 写入的返回码和回读值待核
-AEGP IO Out Suite	AEGP_SetOutSpecSoundEncoding	part	在有效输出描述符上校验并保存设置。AE 写入的返回码和回读值待核
-AEGP IO Out Suite	AEGP_SetOutSpecSoundRate	part	在有效输出描述符上校验并保存设置。AE 写入的返回码和回读值待核
-AEGP IO Out Suite	AEGP_SetOutSpecSoundSampleSize	part	在有效输出描述符上校验并保存设置。AE 写入的返回码和回读值待核
-AEGP_FootageInterp	depthL	part	只返回素材明确声明的位深，未声明时为零。AE 素材回读待核
-AEGP_FootageInterp	il	part	读写逐行和上下场顺序，未知顺序拒绝写入。AE 素材回读待核
-AEGP_FootageInterp	motion_dB	part	分场启用时读写高质量分场标志。AE 素材回读待核
+AEGP File Import Manager Suite	AEGP_SetImportedItem	part	仅选择本次导入创建的同目录素材。AE 登记失败，回调未执行
+AEGP File Import Manager Suite	AEGP_FileSequenceImportOptionsFromFIMImportOptions	part	从导入上下文返回序列范围和排序选项。AE 登记失败，回调未执行
+AEGP IO In Suite	AEGP_SetInSpecStillSequenceNativeFPS	part	静帧序列取首个文件声明的帧率，未指定时沿用导入偏好。AE 两张静帧读回 25 fps
+AEGP IO Out Suite	AEGP_SetOutSpecAlphaLabel	part	输出选项变化时写回原值，AE 写入与回读均返回 0。其他值及错误码待核
+AEGP IO Out Suite	AEGP_SetOutSpecDepth	part	输出选项变化时写回原值，AE 写入与回读均返回 0。其他值及错误码待核
+AEGP IO Out Suite	AEGP_SetOutSpecDuration	part	在输出选项变化回调中写时长，AE 写入并读回 1001/24000，均返回 0
+AEGP IO Out Suite	AEGP_SetOutSpecHSF	part	输出选项变化时写回原值，AE 写入与回读均返回 0。其他值及错误码待核
+AEGP IO Out Suite	AEGP_SetOutSpecInterlaceLabel	part	输出选项变化时写回原值，AE 写入与回读均返回 0。其他值及错误码待核
+AEGP IO Out Suite	AEGP_SetOutSpecNativeFPS	part	输出选项变化时写回原值，AE 写入与回读均返回 0。其他值及错误码待核
+AEGP IO Out Suite	AEGP_SetOutSpecSoundChannels	part	输出选项变化时写回原值，AE 写入与回读均返回 0。其他值及错误码待核
+AEGP IO Out Suite	AEGP_SetOutSpecSoundEncoding	part	输出选项变化时写回原值，AE 写入与回读均返回 0。其他值及错误码待核
+AEGP IO Out Suite	AEGP_SetOutSpecSoundRate	part	输出选项变化时写回原值，AE 写入与回读均返回 0。其他值及错误码待核
+AEGP IO Out Suite	AEGP_SetOutSpecSoundSampleSize	part	输出选项变化时写回原值，AE 写入与回读均返回 0。其他值及错误码待核
+AEGP_FootageInterp	depthL	part	只读已声明的位深，未声明时为零。AE 主素材读到 24，代理待核
+AEGP_FootageInterp	il	part	读写逐行和场序。AE 主素材下场优先读到 1,1，代理待核
+AEGP_FootageInterp	motion_dB	part	分场时读写高质量标志。AE 主素材启用后返回 1，代理待核
+AEGP RenderQueue Monitor Suite	AEGP_GetAppVersion	part	返回当前 BAE 版本
+AEGP RenderQueue Monitor Suite	AEGP_GetJobItemFrameProperty	part	只读当前帧回调对应的模块、尺寸及可用的帧号，回调结束后帧编号失效
+AEGP RenderQueue Monitor Suite	AEGP_GetJobItemFrameThumbnail	part	用当前提交帧生成等比 JPEG，最长边不超过 160，按请求上限再缩小，回填实际尺寸
+AEGP RenderQueue Monitor Suite	AEGP_GetJobItemID	part	只包含本次渲染的队列项，编号在结束回调后失效
+AEGP RenderQueue Monitor Suite	AEGP_GetJobItemOutputModuleProperty	part	按输出模块读取文件名和序列标志，略去目录
+AEGP RenderQueue Monitor Suite	AEGP_GetJobItemOutputModuleSetting	part	读取本次输出模块的格式、通道及其可用设置
+AEGP RenderQueue Monitor Suite	AEGP_GetJobItemOutputModuleWarning	part	按实际输出模块收集本次渲染警告，去重并保留到队列结束
+AEGP RenderQueue Monitor Suite	AEGP_GetJobItemRenderSetting	part	以队列中选中项的渲染设置、合成名和帧范围为准
+AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemFrameProperties	part	只读当前帧回调对应的模块、尺寸及可用的帧号，回调结束后帧编号失效
+AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemOutputModuleProperties	part	按输出模块读取文件名和序列标志，略去目录
+AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemOutputModuleSettings	part	读取本次输出模块的格式、通道及其可用设置
+AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemOutputModuleWarnings	part	按实际输出模块收集本次渲染警告，去重并保留到队列结束
+AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemOutputModules	part	按队列项提供输出模块数
+AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemRenderSettings	part	以队列中选中项的渲染设置、合成名和帧范围为准
+AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItems	part	只包含本次渲染的队列项，编号在结束回调后失效
+AEGP RenderQueue Monitor Suite	AEGP_GetProjectName	part	返回渲染工程文件名，未保存时为空

@@ -34,6 +34,9 @@ command	PF_Cmd	PF_Cmd_GET_FLATTENED_SEQUENCE_DATA	20-aex-compat: sequence data f
 command	PF_Cmd	PF_Cmd_SEQUENCE_FLATTEN	20-aex-compat: sequence data for rendering
 command	PF_Cmd	PF_Cmd_SEQUENCE_RESETUP	20-aex-compat: sequence data for rendering
 command	PF_Cmd	PF_Cmd_SEQUENCE_SETUP	20-aex-compat: sequence data for rendering
+field	AEGP_FootageInterp	depthL	aex-compat 3.16: main footage, 24-bit lower field first, high quality
+field	AEGP_FootageInterp	il	aex-compat 3.16: main footage, 24-bit lower field first, high quality
+field	AEGP_FootageInterp	motion_dB	aex-compat 3.16: main footage, 24-bit lower field first, high quality
 field	PF_ChannelDesc	channel_type	aex-compat 3.16: solid and depth channel queries, channel_type
 field	PF_ChannelDesc	data_type	aex-compat 3.16: solid and depth channel queries, data_type
 field	PF_ChannelDesc	dimension	aex-compat 3.16: solid and depth channel queries, dimension
@@ -123,9 +126,9 @@ suite	AEGP Effect Suite	AEGP_GetEffectMatchName	20-aex-compat: what plug-ins got
 suite	AEGP Effect Suite	AEGP_GetInstalledKeyFromLayerEffect	20-aex-compat: what plug-ins got no answer to
 suite	AEGP Effect Suite	AEGP_GetLayerEffectByIndex	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Effect Suite	AEGP_GetLayerNumEffects	20-aex-compat: what the comp, its layers and saved values answer
-suite	AEGP File Import Manager Suite	AEGP_RegisterImportFlavor	aex-compat 3.16: import registration, flag zero stops before return
-suite	AEGP File Import Manager Suite	AEGP_RegisterImportFlavorFileTypes	aex-compat 3.16: import registration, flag zero stops before return
-suite	AEGP File Import Manager Suite	AEGP_RegisterImportFlavorImportCallbacks	aex-compat 3.16: import registration, flag zero stops before return
+suite	AEGP File Import Manager Suite	AEGP_RegisterImportFlavor	aex-compat 3.16: format and file type registration, both return zero
+suite	AEGP File Import Manager Suite	AEGP_RegisterImportFlavorFileTypes	aex-compat 3.16: format and file type registration, both return zero
+suite	AEGP File Import Manager Suite	AEGP_RegisterImportFlavorImportCallbacks	aex-compat 3.16: import registration, flag zero dialog and headless flag one returns 3
 suite	AEGP IO In Suite	AEGP_AddAuxExtMap	aex-compat 3.16: reader clock, labels and source colour
 suite	AEGP IO In Suite	AEGP_ClearInSpecNativeStartTime	aex-compat 3.16: reader clock, labels and source colour
 suite	AEGP IO In Suite	AEGP_GetInSpecAlphaLabel	aex-compat 3.16: AEIO reader in InitInSpecFromFile, IO In v8
@@ -164,6 +167,7 @@ suite	AEGP IO In Suite	AEGP_SetInSpecSoundChannels	tests/aeio_sound.rs: BAE Puls
 suite	AEGP IO In Suite	AEGP_SetInSpecSoundEncoding	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 2
 suite	AEGP IO In Suite	AEGP_SetInSpecSoundRate	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 48000
 suite	AEGP IO In Suite	AEGP_SetInSpecSoundSampleSize	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 2
+suite	AEGP IO In Suite	AEGP_SetInSpecStillSequenceNativeFPS	aex-compat 3.16: no-time two-file sequence at 25 fps
 suite	AEGP IO Out Suite	AEGP_GetNewOutSpecColorProfile	aex-compat 3.16: writer clock, format and module
 suite	AEGP IO Out Suite	AEGP_GetOutSpecAlphaLabel	aex-compat 3.16: writer clock, format and module
 suite	AEGP IO Out Suite	AEGP_GetOutSpecColorSpaceAsCICPIfCompatible	aex-compat 3.16: writer clock, format and module
@@ -189,7 +193,17 @@ suite	AEGP IO Out Suite	AEGP_GetOutSpecSoundRate	aex-compat 3.16: writer clock, 
 suite	AEGP IO Out Suite	AEGP_GetOutSpecSoundSampleSize	aex-compat 3.16: writer clock, format and module
 suite	AEGP IO Out Suite	AEGP_GetOutSpecStartFrame	aex-compat 3.16: writer clock, format and module
 suite	AEGP IO Out Suite	AEGP_GetOutSpecStartTime	aex-compat 3.16: writer clock, format and module
+suite	AEGP IO Out Suite	AEGP_SetOutSpecAlphaLabel	aex-compat 3.16: OutputInfoChanged, identity write and readback
+suite	AEGP IO Out Suite	AEGP_SetOutSpecDepth	aex-compat 3.16: OutputInfoChanged, identity write and readback
+suite	AEGP IO Out Suite	AEGP_SetOutSpecDuration	aex-compat 3.16: OutputInfoChanged, changed duration 1001/24000 and readback
+suite	AEGP IO Out Suite	AEGP_SetOutSpecHSF	aex-compat 3.16: OutputInfoChanged, identity write and readback
+suite	AEGP IO Out Suite	AEGP_SetOutSpecInterlaceLabel	aex-compat 3.16: OutputInfoChanged, identity write and readback
+suite	AEGP IO Out Suite	AEGP_SetOutSpecNativeFPS	aex-compat 3.16: OutputInfoChanged, identity write and readback
 suite	AEGP IO Out Suite	AEGP_SetOutSpecOptionsHandle	aex-compat 3.16: writer clock, format and module
+suite	AEGP IO Out Suite	AEGP_SetOutSpecSoundChannels	aex-compat 3.16: OutputInfoChanged, identity write and readback
+suite	AEGP IO Out Suite	AEGP_SetOutSpecSoundEncoding	aex-compat 3.16: OutputInfoChanged, identity write and readback
+suite	AEGP IO Out Suite	AEGP_SetOutSpecSoundRate	aex-compat 3.16: OutputInfoChanged, identity write and readback
+suite	AEGP IO Out Suite	AEGP_SetOutSpecSoundSampleSize	aex-compat 3.16: OutputInfoChanged, identity write and readback
 suite	AEGP Item Suite	AEGP_GetItemComment	20-aex-compat: what plug-ins got no answer to
 suite	AEGP Item Suite	AEGP_GetItemDimensions	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Item Suite	AEGP_GetItemFlags	20-aex-compat: what the comp, its layers and saved values answer
@@ -198,6 +212,7 @@ suite	AEGP Item Suite	AEGP_GetItemName	20-aex-compat: what the comp, its layers 
 suite	AEGP Item Suite	AEGP_GetItemParentFolder	20-aex-compat: what plug-ins got no answer to
 suite	AEGP Item Suite	AEGP_GetItemPixelAspectRatio	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Item Suite	AEGP_GetItemType	20-aex-compat: what the comp, its layers and saved values answer
+suite	AEGP Item Suite	AEGP_RenderNewItemSoundData	aex-compat 3.16: Item v3/v4 and Render v5 stereo samples and disposal
 suite	AEGP Keyframe Suite	AEGP_GetKeyframeTime	20-aex-compat: what plug-ins got no answer to
 suite	AEGP Keyframe Suite	AEGP_GetStreamNumKFs	20-aex-compat: what plug-ins got no answer to
 suite	AEGP Layer Mask Suite	AEGP_GetLayerMaskByIndex	20-aex-compat: what the comp, its layers and saved values answer
