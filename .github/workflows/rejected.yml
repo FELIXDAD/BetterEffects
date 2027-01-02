@@ -1,0 +1,19 @@
+name: Incomplete media picture check
+on: { push: { branches: ['tmp/green019-source-*'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_TEST_DEBUG: '0', BAE_REQUIRE_GPU: '1' }
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends libfontconfig1-dev libfreetype-dev libasound2-dev libvulkan1 mesa-vulkan-drivers
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-unknown-linux-gnu-build, save-if: false }
+      - name: A reported GPU error with a blank chroma plane
+        run: cargo test --locked -p bae-render --test footage_incomplete -- the_fifth_rejected_picture --nocapture
