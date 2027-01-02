@@ -1752,6 +1752,14 @@ impl Panel for CompositionViewer {
             });
             g.prepare_effects(cx.resources, cx.stage, &info.path, busy, input, focused);
         }
+        // The free camera replaces the composition camera during navigation.
+        // Do not request a second frame from the playback renderer underneath.
+        let navigating = blend_controls
+            && playback.is_none()
+            && ui.input(|i| {
+                i.pointer.middle_down()
+                    && i.pointer.press_origin().is_some_and(|p| area.contains(p))
+            });
         let mut completed = None;
         if let Some(gpu) = self.gpu.as_mut() {
             if let Some((generation, item)) = &session.lock().solid_reload {
@@ -1760,7 +1768,7 @@ impl Panel for CompositionViewer {
             gpu.purge(session.lock().purge);
             gpu.playback.set_raster_root(blend_view);
             gpu.purge_snapshots(session.lock().snapshot_purge);
-            if editing {
+            if editing || navigating {
                 self.idle = None;
                 gpu.playback.stop();
                 if let Some(pass) = playback.as_ref().and_then(|pb| pb.caching.clone()) {
@@ -2135,7 +2143,13 @@ impl Panel for CompositionViewer {
             // thread has made the next one.
             g.never_waits = true;
             // Edits render on the live thread, never on this one.
-            g.live_edit = editing.then(|| ui.input(|i| !i.raw.events.is_empty()));
+            g.live_edit = if editing {
+                Some(ui.input(|i| !i.raw.events.is_empty()))
+            } else {
+                // A changed camera is already part of LiveRequest. Duplicate
+                // repaints need only poll the completed image, not resubmit it.
+                navigating.then_some(false)
+            };
             g.edit_overrides = if follow { edits } else { Vec::new() };
         }
         // Display colour management for every preview (stills, playback,

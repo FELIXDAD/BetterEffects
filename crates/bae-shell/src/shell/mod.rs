@@ -5618,14 +5618,11 @@ impl ApplicationHandler<UserEvent> for Shell {
         }
         #[cfg(feature = "preview-tour")]
         if tour::active() {
-            if self
-                .last_present
-                .is_none_or(|t| t.elapsed() >= Duration::from_millis(28))
-            {
+            if self.view.as_ref().is_some_and(|v| tour::due(&v.egui_ctx)) {
                 self.redraw(event_loop);
             }
             event_loop.set_control_flow(ControlFlow::WaitUntil(
-                Instant::now() + Duration::from_millis(15),
+                Instant::now() + Duration::from_millis(4),
             ));
             return;
         }

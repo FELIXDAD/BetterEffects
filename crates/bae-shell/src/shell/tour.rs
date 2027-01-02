@@ -7,7 +7,27 @@ pub(super) fn active() -> bool {
     bae_platform::is_suite() && std::env::var_os("BETTER_TOUR").is_some()
 }
 
+// File-driven events have no native winit wake-up. A new command should
+// trigger a redraw just like a native pointer event, without waiting for
+// the idle tour timer. drive() still consumes only the newest command.
+pub(super) fn due(ctx: &Context) -> bool {
+    if ctx
+        .data(|d| d.get_temp::<std::time::Instant>(egui::Id::new("tour.redraw")))
+        .is_none_or(|t| t.elapsed() >= Duration::from_millis(28))
+    {
+        return true;
+    }
+    let Some(path) = std::env::var_os("BETTER_TOUR") else {
+        return false;
+    };
+    let Ok(line) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    ctx.data(|d| d.get_temp::<String>(egui::Id::new("preview.tour")).as_ref() != Some(&line))
+}
+
 pub(super) fn drive(ctx: &Context, input: &mut RawInput) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("tour.redraw"), std::time::Instant::now()));
     let Some(file) = std::env::var_os("BETTER_TOUR") else {
         return;
     };
