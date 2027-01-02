@@ -248,6 +248,15 @@ pub fn layout_layer(fonts: &mut FontSystem, layer: &EvaluatedLayer) -> TextLayou
     let Some(doc) = &layer.text else {
         return TextLayout::empty(TextPaint::NONE);
     };
+    layout_edited(fonts, layer, doc)
+}
+
+/// Apply the layer's evaluated animation and path to text being edited.
+pub fn layout_edited(
+    fonts: &mut FontSystem,
+    layer: &EvaluatedLayer,
+    doc: &bae_model::TextDocument,
+) -> TextLayout {
     let path = layer.text_path.as_ref().and_then(|options| {
         let mask = layer.masks.iter().find(|m| m.path == options.mask)?;
         Some((&mask.shape, options))

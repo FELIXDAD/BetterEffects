@@ -40,21 +40,22 @@ pub(crate) fn start_worker(init_fonts: impl FnOnce() + Send + 'static) {
                         continue;
                     };
                     let scale = f64::from(preview.scale);
-                    let image = bae_text::render::preview_image(&preview.layout, scale).map(
-                        |(b, image)| {
-                            let size = [usize::from(image.width()), usize::from(image.height())];
-                            let pixels = egui::ColorImage::from_rgba_premultiplied(
-                                size,
-                                image.data_as_u8_slice(),
-                            );
-                            let texture = ctx.load_texture(
-                                "text preview",
-                                pixels,
-                                egui::TextureOptions::LINEAR,
-                            );
-                            (texture, [b.x0, b.y0, b.x1, b.y1])
-                        },
-                    );
+                    let limit = ctx.input(|i| i.max_texture_side);
+                    let image = bae_text::render::preview_image_limited(
+                        &preview.layout,
+                        scale,
+                        limit,
+                    )
+                    .map(|(b, image)| {
+                        let size = [usize::from(image.width()), usize::from(image.height())];
+                        let pixels = egui::ColorImage::from_rgba_premultiplied(
+                            size,
+                            image.data_as_u8_slice(),
+                        );
+                        let texture =
+                            ctx.load_texture("text preview", pixels, egui::TextureOptions::LINEAR);
+                        (texture, [b.x0, b.y0, b.x1, b.y1])
+                    });
                     let _ = preview.image.set(image);
                     ctx.request_repaint();
                 }
@@ -77,6 +78,7 @@ impl Preview {
         doc: &TextDocument,
         scale: f32,
         raster: bool,
+        layer: Option<&bae_anim::EvaluatedLayer>,
     ) -> Option<Arc<Self>> {
         let scale = bucket(scale);
         let previous = painter.ctx().data(|d| d.get_temp::<Arc<Self>>(id));
@@ -90,7 +92,7 @@ impl Preview {
         let layout = match &previous {
             Some(p) if p.doc == *doc => p.layout.clone(),
             _ => {
-                let Some(layout) = crate::ae_panels::character::hit_layout(doc) else {
+                let Some(layout) = crate::ae_panels::character::edit_layout(doc, layer) else {
                     painter
                         .ctx()
                         .request_repaint_after(std::time::Duration::from_millis(25));
