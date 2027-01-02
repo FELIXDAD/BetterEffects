@@ -18,12 +18,21 @@ fn reject_impossible_frame_sizes_before_mapping() {
 
 #[test]
 fn read_three_frames_out_of_order_in_one_mapping() {
+    check_frames([255, 0, 0, 128]);
+}
+
+#[test]
+fn reading_back_the_input_spec_preserves_every_pixel_of_three_frames() {
+    check_frames(*b"info");
+}
+
+fn check_frames(first: [u8; 4]) {
     let dir = tempfile::tempdir().unwrap();
     let plugin = install(dir.path(), "aeio_reader", true);
     let mut runner = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();
     let readers = runner.file_formats(&plugin).unwrap();
     let path = dir.path().join("three.b3f");
-    let colours = [[255, 0, 0, 128], [0, 255, 0, 64], [0, 0, 255, 192]];
+    let colours = [first, [0, 255, 0, 64], [0, 0, 255, 192]];
     let mut bytes = *b"BAE3............";
     bytes[4..].copy_from_slice(colours.as_flattened());
     std::fs::write(&path, bytes).unwrap();
