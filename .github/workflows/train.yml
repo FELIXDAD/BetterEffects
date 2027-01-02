@@ -1,0 +1,56 @@
+name: Check active composition in the frozen macos-latest package
+'on':
+  push:
+    branches: ['tmp/train-019-active-mac2']
+permissions: {}
+jobs:
+  active:
+    runs-on: macos-latest
+    permissions: {contents: write}
+    timeout-minutes: 32
+    defaults: {run: {shell: bash}}
+    env:
+      PYTHONUTF8: '1'
+      BAE_GPU_VALIDATION: '0'
+      SEAL_LANG: en
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, fetch-depth: 2}
+      - name: Fetch and verify the official package
+        env: {GH_TOKEN: '${{ github.token }}'}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '054b08da6c847362c24e6e1b2479e83590171cf2'
+          test "$(gh release view cand-0.2.19-2 --json isDraft,isPrerelease,targetCommitish --jq 'select(.isDraft and .isPrerelease) | .targetCommitish')" = '054b08da6c847362c24e6e1b2479e83590171cf2'
+          gh release download cand-0.2.19-2 -p 'BAE-0.2.19-aarch64-macos.dmg' -D archive
+          python3 -c 'from pathlib import Path; import hashlib; assert hashlib.sha256(Path("archive/BAE-0.2.19-aarch64-macos.dmg").read_bytes()).hexdigest()=="6d1894780012f80d6b8c896d67e7986dadf6a5a1fa75baf08fbaf1624057dd78"'
+      - name: Locked viewer, render queue, reopen and panel tabs
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = Windows ]; then
+            export BAE_GPU_ADAPTER=software BAE_GPU_BACKEND=dx12
+            python -m pip install --quiet Pillow comtypes
+          else
+            python3 -m venv "$RUNNER_TEMP/venv"
+            source "$RUNNER_TEMP/venv/bin/activate"
+            python -m pip install --quiet Pillow
+          fi
+          python - <<'PY'
+          from pathlib import Path
+          import sys,subprocess
+          sys.path.insert(0,'tools/windows')
+          from seal_package import unpack
+          exe=unpack(Path('archive/BAE-0.2.19-aarch64-macos.dmg').resolve(),Path('subject').resolve())
+          assert b'054b08da6c847362c24e6e1b2479e83590171cf2' in exe.read_bytes()
+          cases='locked queue create reopen controls en150 zh100 zh150 navigate precompose closed floating extension missing recovery'.split()
+          subprocess.run([sys.executable,'-X','utf8','-u','tools/windows/active_queue.py',exe,'results','--cases',*cases],check=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: active-mac2
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            results/*.png
+            results/views.jsonl
