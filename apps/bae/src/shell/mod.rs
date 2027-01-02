@@ -837,9 +837,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     if recovering {
         workspace.settings_dialog().recover_skin(&prefs.current());
     }
-    if let Some(session) = app.resource::<bae_ui_motion::SharedSession>() {
-        session.lock().use_system_clipboard();
-    }
+    // Keep this test window's default isolated clipboard on both platforms.
     workspace.restore_project_workspace(&document);
     let panels = Proxy::new(proxy.clone());
     workspace.watch_ae_panels(&app, move |key| {
@@ -5302,8 +5300,6 @@ impl Shell {
                             });
                         }
                     }
-                    #[cfg(windows)]
-                    "Ctrl+V" => input.events.push(egui::Event::Paste(String::new())),
                     _ => {}
                 }
             }
