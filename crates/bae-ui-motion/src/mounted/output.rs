@@ -1,9 +1,10 @@
 //! Only a verified set of originals may reach a local-copy render.
 use super::*;
+use bae_model::ColdSort as _;
 use bae_package::RenderSpan;
 use bae_render::AssetFiles;
 use bae_ui::{dialog, tr};
-use std::sync::mpsc;
+use parking_lot::Condvar;
 
 pub(crate) struct Check(
     Arc<Core>,
@@ -24,11 +25,54 @@ enum Answer {
     Cancel,
 }
 
+// Both the file worker and the dialog return one value. A single slot
+// keeps the render worker interruptible without allocating message queues.
+struct Reply<T> {
+    value: Mutex<Option<T>>,
+    ready: Condvar,
+}
+
+impl<T> Reply<T> {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            value: Mutex::new(None),
+            ready: Condvar::new(),
+        })
+    }
+
+    fn send(&self, value: T) {
+        *self.value.lock() = Some(value);
+        self.ready.notify_one();
+    }
+
+    fn wait(
+        self: &Arc<Self>,
+        stopped: &dyn Fn() -> bool,
+        timeout: Option<Duration>,
+    ) -> Result<T, String> {
+        let start = Instant::now();
+        loop {
+            if stopped() {
+                return Err(String::new());
+            }
+            let mut slot = self.value.lock();
+            if let Some(value) = slot.take() {
+                return Ok(value);
+            }
+            // The producer has gone away, or the mount is unresponsive.
+            if Arc::strong_count(self) == 1 || timeout.is_some_and(|d| start.elapsed() >= d) {
+                return Err(unavailable());
+            }
+            self.ready.wait_for(&mut slot, Duration::from_millis(100));
+        }
+    }
+}
+
 pub(super) struct Question {
     count: usize,
     bytes: u64,
     shortage: u64,
-    answer: mpsc::Sender<Answer>,
+    answer: Arc<Reply<Answer>>,
 }
 
 impl Mounted {
@@ -45,10 +89,8 @@ impl Mounted {
         }
         let (network, metered) = (self.0.network)();
         let profile = self.0.settings.join(key(network.as_bytes()));
-        let Some(policy) = std::fs::read(&profile)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Policy>(&b).ok())
-            .filter(|p| !metered && p.remote() && p.role == Role::Export)
+        let Some(policy) =
+            Policy::read(&profile).filter(|p| !metered && p.remote() && p.role == Role::Export)
         else {
             return Ok(());
         };
@@ -114,7 +156,7 @@ impl State {
             .then_some(Answer::Cancel)
         });
         if let Some(answer) = answer {
-            let _ = q.answer.send(answer);
+            q.answer.send(answer);
             self.output = None;
         }
         true
@@ -133,6 +175,16 @@ impl Check {
         ranges: &[RenderSpan],
         files: &mut AssetFiles,
         stopped: impl Fn() -> bool,
+    ) -> Result<(), String> {
+        self.prepare_batch(snapshot, ranges, files, &stopped)
+    }
+
+    fn prepare_batch(
+        self,
+        snapshot: Arc<PreviewSnapshot>,
+        ranges: &[RenderSpan],
+        files: &mut AssetFiles,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<(), String> {
         let core = self.0;
         let cancelled = || stopped() || core.closed.load(Ordering::Acquire);
@@ -156,7 +208,8 @@ impl Check {
             return Ok(());
         }
         // Isolate filesystem calls that could hang on an unmounted share.
-        let (tx, rx) = mpsc::channel();
+        let reply = Reply::new();
+        let worker = reply.clone();
         let joined = core.address.is_some();
         let locator = if joined {
             // A linked document's relative paths and mappings might name
@@ -168,7 +221,7 @@ impl Check {
         let ranges = ranges.to_vec();
         let root = core.cache.clone();
         let proxies = self.3;
-        let _ = std::thread::Builder::new().spawn(move || {
+        background(move || {
             let Ok(stage) = snapshot.restore() else {
                 return;
             };
@@ -206,25 +259,12 @@ impl Check {
                 missing.push(path.to_string());
                 true
             });
-            missing.sort();
+            missing.cold_sort();
             let pending = plan.pending(&root);
-            let _ = tx.send((plan, offline, pending, missing));
+            worker.send((plan, offline, pending, missing));
         });
-        let start = Instant::now();
-        let (plan, offline, (count, bytes), missing) = loop {
-            if cancelled() {
-                return Err(String::new());
-            }
-            match rx.recv_timeout(Duration::from_millis(100)) {
-                Ok(found) => break found,
-                Err(mpsc::RecvTimeoutError::Timeout)
-                    if start.elapsed() < Duration::from_secs(30) =>
-                {
-                    continue;
-                }
-                _ => return Err(unavailable()),
-            }
-        };
+        let (plan, offline, (count, bytes), missing) =
+            reply.wait(&cancelled, Some(Duration::from_secs(30)))?;
         if !missing.is_empty() {
             return Err(format!(
                 "{}\n{}",
@@ -244,7 +284,7 @@ impl Check {
                     return Err(unavailable());
                 };
                 let shortage = space::missing(&core.cache, bytes);
-                let (answer, rx) = mpsc::channel();
+                let answer = Reply::new();
                 {
                     let mut s = core.state.lock();
                     if s.profile != profile || s.output.is_some() {
@@ -254,21 +294,18 @@ impl Check {
                         count,
                         bytes,
                         shortage,
-                        answer,
+                        answer: answer.clone(),
                     });
                 }
                 ctx.request_repaint();
-                loop {
-                    if cancelled() {
+                match answer.wait(&cancelled, None) {
+                    Ok(Answer::Copy) => {}
+                    Ok(Answer::Direct) => return Ok(()),
+                    Ok(Answer::Cancel) => return Err(String::new()),
+                    Err(error) => {
                         core.state.lock().output = None;
                         ctx.request_repaint();
-                        return Err(String::new());
-                    }
-                    match rx.recv_timeout(Duration::from_millis(150)) {
-                        Ok(Answer::Copy) => break,
-                        Ok(Answer::Direct) => return Ok(()),
-                        Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                        _ => return Err(String::new()),
+                        return Err(error);
                     }
                 }
             }
@@ -280,29 +317,24 @@ impl Check {
                 s.preparing = true;
                 s.remaining = count;
             }
-            let copy = || core.copy(&plan, &profile, true, &cancelled);
-            let result = if let Some(report) = self.2 {
+            // The CLI reports at block boundaries on the copy thread. No
+            // separate timer thread or progress messages for interactive jobs.
+            let last = std::cell::Cell::new(Instant::now());
+            if let Some(report) = self.2 {
                 report(count);
-                std::thread::scope(|scope| {
-                    let (done, wait) = mpsc::channel::<()>();
-                    let state = &core.state;
-                    scope.spawn(move || {
-                        while let Err(mpsc::RecvTimeoutError::Timeout) =
-                            wait.recv_timeout(Duration::from_secs(10))
-                        {
-                            let n = state.lock().remaining;
-                            if n > 0 {
-                                report(n)
-                            }
-                        }
-                    });
-                    let result = copy();
-                    drop(done);
-                    result
-                })
-            } else {
-                copy()
-            };
+            }
+            let result = core.copy(&plan, &profile, true, &|| {
+                if let Some(report) = self.2
+                    && last.get().elapsed() >= Duration::from_secs(10)
+                {
+                    last.set(Instant::now());
+                    let n = core.state.lock().remaining;
+                    if n > 0 {
+                        report(n);
+                    }
+                }
+                cancelled()
+            });
             {
                 let mut s = core.state.lock();
                 s.preparing = false;
@@ -766,7 +798,7 @@ fn check_original(case: &str) {
             if let Some(q) = mount.0.state.lock().output.take() {
                 assert_eq!((q.count, q.bytes), (1, 7));
                 assert!(!worker.is_finished());
-                q.answer.send(answer).unwrap();
+                q.answer.send(answer);
                 break;
             }
             assert!(start.elapsed() < Duration::from_secs(5) && !worker.is_finished());

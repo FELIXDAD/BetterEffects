@@ -48,6 +48,10 @@ struct Policy {
 }
 
 impl Policy {
+    fn read(path: &Path) -> Option<Self> {
+        serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+    }
+
     fn remote(self) -> bool {
         self.mode == Mode::Remote || (self.mode == Mode::Auto && self.slow)
     }
@@ -78,6 +82,11 @@ struct State {
 }
 
 type Route = fn(&Path, Option<&str>) -> bool;
+
+// Route detection, copying, settings and cleanup share one thread entry point.
+fn background(work: impl FnOnce() + Send + 'static) {
+    std::thread::spawn(Box::new(work) as Box<dyn FnOnce() + Send>);
+}
 
 struct Core {
     generation: u64,
@@ -213,7 +222,7 @@ impl Mounted {
         let snapshot = rebuild.then(|| PreviewSnapshot::take(stage));
         let ctx = ctx.clone();
         let core = self.0.clone();
-        std::thread::spawn(move || {
+        background(move || {
             let result = core.inspect(snapshot);
             let mut s = core.state.lock();
             s.scanning = false;
@@ -289,10 +298,7 @@ impl Core {
             return Ok(());
         }
         let mut policy: Policy = if changed {
-            std::fs::read(&profile)
-                .ok()
-                .and_then(|b| serde_json::from_slice(&b).ok())
-                .unwrap_or_default()
+            Policy::read(&profile).unwrap_or_default()
         } else {
             self.state.lock().policy
         };

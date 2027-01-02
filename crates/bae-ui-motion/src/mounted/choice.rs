@@ -134,7 +134,7 @@ impl Mounted {
             let core = self.0.clone();
             let profile = state.profile.clone();
             let ctx = ctx.clone();
-            thread::spawn(move || {
+            background(move || {
                 let result = core.copy(&plan, &profile, false, &|| false);
                 let mut s = core.state.lock();
                 s.choice.working = false;
@@ -158,7 +158,7 @@ impl Mounted {
     fn persist(&self, state: &State) {
         let profile = state.profile.clone();
         let core = self.0.clone();
-        thread::spawn(move || {
+        background(move || {
             let _guard = core.writes.lock();
             let state = core.state.lock();
             if state.profile != profile {

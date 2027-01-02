@@ -55,7 +55,7 @@ impl Mounted {
             s.choice.done = 0;
             s.clearing = true;
         }
-        std::thread::spawn(move || {
+        background(move || {
             let _guard = core.as_ref().map(|c| c.writer.lock());
             clean(&root, true);
             if let Some(core) = &core {

@@ -38,7 +38,8 @@ pub fn current() -> (String, bool) {
         .filter(|a| !a.internal)
         .map(|a| format!("{}:{}", a.connection, a.address))
         .collect();
-    connections.sort_unstable();
+    use bae_model::ColdSort as _;
+    connections.cold_sort();
     let identity = format!("{name}\0{}\0{metered}", connections.join("\0"));
     (bae_model::asset::mounted::key(identity.as_bytes()), metered)
 }
@@ -168,7 +169,7 @@ fn volume_source(path: &Path) -> Option<String> {
     // SAFETY: the kernel fills the full structure on success.
     let mut fs: libc::statfs = unsafe { std::mem::zeroed() };
     // SAFETY: path is terminated and fs is writable.
-    if unsafe { libc::statfs(path.as_ptr(), &mut fs) } != 0 || fs.f_flags & libc::MNT_LOCAL != 0 {
+    if unsafe { libc::statfs(path.as_ptr(), &mut fs) } != 0 {
         return None;
     }
     let kind: Vec<_> = fs
@@ -179,6 +180,9 @@ fn volume_source(path: &Path) -> Option<String> {
         .collect();
     if matches!(kind.as_slice(), b"s3fs" | b"goofys" | b"mountpoint-s3") {
         return Some("s3://".to_owned());
+    }
+    if fs.f_flags & (libc::MNT_LOCAL as u32) != 0 {
+        return None;
     }
     let bytes: Vec<_> = fs
         .f_mntfromname

@@ -1,6 +1,7 @@
 //! Original files needed on this machine, resolved off the UI thread.
 use super::*;
 use crate::{AssetLocation, AssetLocator, sequence};
+use bae_model::ColdSort as _;
 use bae_model::asset::mounted::{Original, key};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -283,7 +284,7 @@ impl Scan<'_> {
             }
         }
         self.visiting.remove(path);
-        edges.sort_unstable();
+        edges.cold_sort();
         let mut sum = 0;
         let mut peak = 0;
         for (_, delta) in edges {
