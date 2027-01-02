@@ -523,6 +523,7 @@ impl<'a> MockPass<'a> {
             software: crate::input::project_software(stage),
             placed: false,
             merged: Vec::new(),
+            external_renderer: None,
         };
 
         let layer_paths = layer_paths(stage, path);

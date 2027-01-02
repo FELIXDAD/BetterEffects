@@ -1098,13 +1098,14 @@
       get: function () { return Math.round(this.displayStartTime * this.frameRate); },
       set: function (v) { this.displayStartTime = Math.round(Number(v)) / this.frameRate; },
     },
-    renderers: { get: function () { return ["ADBE Advanced 3d", "ADBE Calder", "ADBE Ernst"]; } },
-    // AE takes any name: one it does not know is Classic 3D.
+    renderers: { get: function () { return ["ADBE Advanced 3d", "ADBE Calder", "ADBE Ernst"].concat(H("renderers")); } },
     renderer: {
-      get: function () { return { advanced_3d: "ADBE Calder", cinema_4d: "ADBE Ernst" }[this._i().renderer] || "ADBE Advanced 3d"; },
-      set: function (v) {
-        H("setComp", { path: this._p, field: "renderer", value: { "ADBE Calder": "advanced_3d", "ADBE Ernst": "cinema_4d" }[v] || "classic_3d" });
+      get: function () {
+        var key = this._i().renderer;
+        if (key.indexOf("artisan:") === 0) return key.slice("artisan:".length);
+        return { advanced_3d: "ADBE Calder", cinema_4d: "ADBE Ernst" }[key] || "ADBE Advanced 3d";
       },
+      set: compSetter("renderer"),
     },
     bgColor: { get: function () { return this._i().bgColor.slice(); }, set: compSetter("bgColor") },
     workAreaStart: { get: function () { return this._i().workAreaStart; }, set: compSetter("workAreaStart") },

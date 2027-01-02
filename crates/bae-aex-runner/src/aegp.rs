@@ -64,6 +64,7 @@ const STUBBED_SUITES: [&[u8]; 38] = [
     b"AEGP IO In Suite\0",
     b"AEGP IO Out Suite\0",
     ae::kAEGPRenderQueueMonitorSuite,
+    ae::kAEGPCanvasSuite,
 ];
 
 /// Function slots of a stubbed suite (more than any of them has).
@@ -1057,6 +1058,7 @@ fn by_name(
 
 mod adv_app;
 mod application;
+pub mod artisan;
 mod camera;
 mod collections;
 mod comp;
@@ -1171,6 +1173,15 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
     let v = |n: u32| version == n as i32;
     let found: *const c_void = match name {
         n if n == ae::kAEGPPFInterfaceSuite => padded_suite!(name, *PF_INTERFACE_SUITE),
+        n if n == ae::kAEGPQueryXformSuite && matches!(version, 1 | 4) => {
+            artisan::canvas::query::suite(version)?
+        }
+        n if n == ae::kAEGPCanvasSuite && matches!(version, 9 | 10 | 11 | 13 | 14) => {
+            artisan::canvas::suite(version)?
+        }
+        n if n == ae::kAEGPArtisanUtilSuite && matches!(version, 1 | 2) => {
+            padded_suite!(name, artisan::UTIL)
+        }
         n if n == ae::kAEGPLayerSuite => layers::suite(version)?,
         n if n == ae::kAEGPCollectionSuite => collections::suite(version)?,
         n if n == ae::kAEGPColorSettingsSuite => color_settings_suite(version)?,

@@ -792,7 +792,7 @@ unsafe extern "C" fn new_world(
 
 /// AEGP_Dispose (worlds).
 unsafe extern "C" fn dispose_world(world: ae::AEGP_WorldH) -> ae::A_Err {
-    if world.is_null() {
+    if world.is_null() || super::artisan::canvas::borrowed(world) {
         return bad();
     }
     let world = world.cast::<ae::PF_EffectWorld>();

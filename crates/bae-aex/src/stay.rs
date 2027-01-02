@@ -19,12 +19,14 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use bae_aex_host::ipc::{PluginScript, Runner, RunnerError, ScriptOutcome};
-pub use bae_aex_host::stay::{Keys, MenuCommand};
+pub use bae_aex_host::stay::{Artisan, Keys, MenuCommand};
+mod renderers;
 use bae_aex_host::stay::{Now, Resident, Serves, Stays};
 use bae_plugin::{Notice, NoticeKind, Notices};
 use bae_render::effect::CompFacts;
 pub use fx_console::{ConsoleFavorite, ConsoleItem, ConsoleSettings, ConsoleShortcut};
 use parking_lot::{Condvar, Mutex};
+pub use renderers::{Renderers, renderers};
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::stamp;
@@ -84,9 +86,13 @@ fn is_started(known: Option<&Known>, runner: (u64, u64)) -> bool {
                     && (stays.retry_io
                         || (stays.menu_updates.is_none() && !stays.commands.is_empty())
                         || stays
-                            .formats
+                        .formats
+                        .as_ref()
+                        .is_none_or(|formats| !formats.is_empty())
+                        || stays
+                            .artisans
                             .as_ref()
-                            .is_none_or(|formats| !formats.is_empty())))
+                            .is_none_or(|entries| !entries.is_empty())))
         }
         Err(why) => why != ADOBES,
     };
@@ -612,7 +618,9 @@ fn known_files(files: &[PathBuf], kept: &Path) -> BTreeMap<PathBuf, Known> {
 /// A command without a window can use readers discovered by the desktop.
 /// It must not start residents or wait for a window owner.
 pub(crate) fn cached_readers(files: &[PathBuf], runner_exe: &Path, kept: &Path) {
-    readers(runner_exe, &known_files(files, kept));
+    let known = known_files(files, kept);
+    renderers::publish(files, &known);
+    readers(runner_exe, &known);
 }
 
 /// Starts those of the general plug-ins in `files` that stay, once BAE's window is there, and FX
@@ -638,11 +646,12 @@ pub(crate) fn start(
     });
     let kept = &starts.kept;
     files.dedup();
+    let mut pending = Vec::new();
     let mut probes = Vec::new();
-    files.retain_mut(|path| {
+    for path in &files {
         // (From here on the user starts it with the preference, or ends it.)
         if is_replaced(path) {
-            return false;
+            continue;
         }
         let mut kept = kept.lock();
         let known = kept.files.get(path);
@@ -653,11 +662,11 @@ pub(crate) fn start(
             show(path, None, stays.commands.clone());
         }
         if !is_started(known, runner) {
-            return false;
+            continue;
         }
         if known.is_some_and(|k| k.stays.as_ref().is_ok_and(|s| !s.resident())) {
-            probes.push(std::mem::take(path));
-            return false;
+            probes.push(path);
+            continue;
         }
         let adobes = known.is_none() && bae_aex_host::scan::is_adobes(path);
         if adobes {
@@ -668,16 +677,18 @@ pub(crate) fn start(
                 crashes: 0,
             };
             kept.files.insert(path.clone(), known);
+        } else {
+            pending.push(path);
         }
-        !adobes
-    });
+    }
     kept.lock().save();
-    let any = !files.is_empty() || !probes.is_empty();
+    let any = !pending.is_empty() || !probes.is_empty();
     // On the scan thread, after the window and the usual resident starts.
     // TURN and Runner::drop limit extra discovery processes to one at a time.
-    for path in files.into_iter().chain(probes) {
-        starts.start(path, None, None);
+    for path in pending.into_iter().chain(probes) {
+        starts.start(path.clone(), None, None);
     }
+    renderers::publish(&files, &kept.lock().files);
     readers(runner_exe, &kept.lock().files);
     starts.report(startup, |_| true, any);
 }
@@ -1059,12 +1070,14 @@ mod tests {
                 retry_io: false,
                 formats: Some(Vec::new()),
                 preset_names: Vec::new(),
+                artisans: Some(Vec::new()),
             })
         };
         let menu = |menu_updates| {
             Ok(Stays {
                 menu_updates,
                 commands: vec![MenuCommand::default()],
+                artisans: Some(Vec::new()),
                 formats: Some(Vec::new()),
                 ..Stays::default()
             })

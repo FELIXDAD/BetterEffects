@@ -642,6 +642,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         super::comp_settings::MOTION_BLUR_HELP,
         "“每帧样本”控制经典 3D 图层、形状图层和特定效果的运动模糊样本数。需要时，二维图层运动会自动使用更大的每帧样本，最高可达“自适应采样限制”指定的值。",
     ),
+    ("Renderer unavailable", "渲染器不可用"),
     (
         super::comp_settings::RENDERER_HELP,
         "所选渲染器确定合成中的 3D 图层可以使用的功能，以及它们如何与 2D 图层交互。",

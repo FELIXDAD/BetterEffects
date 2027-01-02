@@ -1636,7 +1636,10 @@ impl Renderer {
                     self.content_hash(comp),
                 )
             });
+        // The graph adds an interactive renderer's viewport and display state
+        // to the root key. A composition-only hit can be for a different view.
         if let Some((key, hash)) = &lookup
+            && (last || comp.external_renderer.is_none())
             && !self.histogram_pending()
             && self.frames.content_hash(key) == Some(*hash)
             && let Some(image) = self.frames.get(key)

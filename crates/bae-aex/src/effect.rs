@@ -131,7 +131,7 @@ pub struct Plugin {
 }
 
 /// A runner's frame memory as a GPU buffer, and which memory it is.
-type MemoryBuffer = Option<(u64, FrameBuffers)>;
+pub(crate) type MemoryBuffer = Option<(u64, FrameBuffers)>;
 
 #[derive(Default)]
 struct State {
@@ -2754,17 +2754,15 @@ impl AexEffect {
 
     fn at(params: &EffectParams<'_>) -> FrameTime {
         let ([scale, step], stretch) = (ae_time_base(params.frame_rate), params.layer_time_scale);
-        // A frame is `step`, whatever becomes of 1000/1001.
-        let rate = f64::from(params.frame_rate.num) / f64::from(params.frame_rate.den.max(1));
-        let mut seconds = params.time.as_seconds();
         if stretch == 1.0 {
             return FrameTime {
-                time: (seconds * rate * f64::from(step)).round() as i32,
+                time: comp_ticks(params.time, params.frame_rate, step),
                 step: step as i32,
                 scale,
             };
         }
         let [scale, step] = stretched([scale, step], stretch);
+        let mut seconds = params.time.as_seconds();
         if stretch < 0.0 {
             seconds -= bae_aex_host::ipc::BACKWARDS;
         }
@@ -4104,7 +4102,7 @@ fn ms_between(a: Instant, b: Instant) -> String {
 
 /// Submits what `ctx` recorded so far and waits for the GPU to finish it
 /// (before the plug-in reads what the GPU wrote).
-fn flush(ctx: &mut EncodeContext<'_>) -> Result<(), String> {
+pub(crate) fn flush(ctx: &mut EncodeContext<'_>) -> Result<(), String> {
     let index = submit(ctx);
     ctx.gpu
         .device()
@@ -4207,7 +4205,7 @@ fn available_slot<T>(
 /// The runner's frame memory, at least `len` bytes, and its buffers on the
 /// GPU (made again with the memory). Before the memory is made anew, the
 /// GPU finishes what reads the old one.
-fn memory_buffer(
+pub(crate) fn memory_buffer(
     ctx: &mut EncodeContext<'_>,
     runner: &mut Runner,
     cache: &mut MemoryBuffer,
@@ -4228,7 +4226,7 @@ fn memory_buffer(
     Ok((frames, memory))
 }
 
-fn kind_of(kind: bae_render::effect::LayerKind) -> LayerKind {
+pub(crate) fn kind_of(kind: bae_render::effect::LayerKind) -> LayerKind {
     match kind {
         bae_render::effect::LayerKind::Av => LayerKind::Av,
         bae_render::effect::LayerKind::Text => LayerKind::Text,
@@ -4567,6 +4565,12 @@ fn working_colors(
     })
 }
 
+/// A frame is exactly `step` even at fractional rates such as 30000/1001.
+pub(crate) fn comp_ticks(time: bae_model::Time, rate: bae_model::FrameRate, step: u32) -> i32 {
+    let fps = f64::from(rate.num) / f64::from(rate.den.max(1));
+    (time.as_seconds() * fps * f64::from(step)).round() as i32
+}
+
 /// AE's units of time in a comp at `rate`: how many are a second, and how many
 /// a frame, as its projects have them (`cdta`) and plug-ins see them (AE 26.2.1
 /// at eighteen rates). Particles are born at random by them: CC Particle World's
@@ -4752,7 +4756,7 @@ fn footage(f: &bae_render::effect::FootageFacts) -> bae_aex_host::ipc::Footage {
 
 /// An AE layer id for `layer`: its path's hash, the same in every frame (0
 /// is no layer in AE).
-fn layer_id(layer: &PrimPath) -> u32 {
+pub(crate) fn layer_id(layer: &PrimPath) -> u32 {
     use std::hash::{Hash, Hasher};
     let mut h = std::hash::DefaultHasher::new();
     layer.hash(&mut h);

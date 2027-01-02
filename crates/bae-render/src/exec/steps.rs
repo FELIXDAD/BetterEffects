@@ -168,7 +168,7 @@ fn schedule(graph: &RenderGraph) -> Vec<usize> {
         NodeKind::Mix(_) => 3,
         NodeKind::Effect(_) => 4,
         NodeKind::DepthBlur(_) => 5,
-        NodeKind::ShadowMap(_) => 6,
+        NodeKind::ShadowMap(_) | NodeKind::External(_) => 6,
         NodeKind::Mesh(_) => 7,
         NodeKind::Sky(_) => 8,
         NodeKind::Composite(_) => 9,
@@ -355,7 +355,7 @@ impl Planner<'_> {
             NodeKind::Mask(m) if self.masks.is_some() && !m.rasters.is_empty() => {
                 return Some((Use::Mask, in_rows(texels_of(m))));
             }
-            NodeKind::Mask(_) | NodeKind::ShadowMap(_) => return None,
+            NodeKind::Mask(_) | NodeKind::ShadowMap(_) | NodeKind::External(_) => return None,
             NodeKind::Source(s) if let Some(size) = s.source.whole_texture(&s.request) => {
                 return Some((Use::Written, size.map(bucket)));
             }

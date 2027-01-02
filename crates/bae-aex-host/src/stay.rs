@@ -126,6 +126,45 @@ pub struct MovieOutput {
     pub audio: bool,
 }
 
+/// A renderer a general plug-in can supply. Function pointers and private
+/// state belong to the runner that loaded the library.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Artisan {
+    /// Stable, untranslated renderer key.
+    pub match_name: String,
+    /// Name for the current locale.
+    pub name: String,
+    /// Registered for the interactive viewer.
+    pub interactive: bool,
+    /// Major and minor revision of the renderer API.
+    pub api: [i16; 2],
+    /// Major and minor revision of the renderer.
+    pub version: [i16; 2],
+    /// The renderer supplies a query callback.
+    pub query: bool,
+    /// A settings dialog and a way to save its result.
+    #[serde(default)]
+    pub options: bool,
+    /// The renderer supplies its own About dialog.
+    #[serde(default)]
+    pub about: bool,
+}
+
+impl Artisan {
+    /// Exact discovery key for reopening a renderer. The prefix has fixed
+    /// width, so even names containing punctuation are unambiguous. Neither
+    /// localized labels nor dialog capabilities participate in matching.
+    pub fn identity(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(9 + self.match_name.len());
+        bytes.push(u8::from(self.interactive));
+        for part in self.api.into_iter().chain(self.version) {
+            bytes.extend_from_slice(&part.to_le_bytes());
+        }
+        bytes.extend_from_slice(self.match_name.as_bytes());
+        bytes
+    }
+}
+
 /// What a general plug-in asked for when it was started.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stays {
@@ -142,6 +181,9 @@ pub struct Stays {
     /// None in the cache from before runners reported file formats.
     #[serde(default)]
     pub formats: Option<Vec<FileFormat>>,
+    /// None for a cache predating external renderer discovery.
+    #[serde(default)]
+    pub artisans: Option<Vec<Artisan>>,
     /// English and localized spellings of marked names in animation presets.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub preset_names: Vec<(String, String)>,

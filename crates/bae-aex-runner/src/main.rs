@@ -1248,6 +1248,7 @@ fn serve() -> u8 {
     let mut kept = AllKept::default();
     let pictures = Pictures::default();
     let _last = SetDown;
+    let mut artisan = None;
     let mut turn = general::turn();
     if let (Ok(output), Ok(mut input)) = (output.try_clone(), input.try_clone()) {
         turn.through(output, move || {
@@ -1414,6 +1415,18 @@ fn serve() -> u8 {
                 return u8::from(written.is_err());
             }
             Request::Stay {
+                plugin,
+                job: Some(job),
+                ..
+            } => {
+                if state.files.is_some() || state.module.is_some() {
+                    Reply::Failed("service needs a dedicated runner".into())
+                } else {
+                    bae_aex_runner::artisan::run(&mut artisan, &plugin, &job)
+                }
+            }
+            Request::Stay {
+                job: None,
                 plugin,
                 effect,
                 owner,

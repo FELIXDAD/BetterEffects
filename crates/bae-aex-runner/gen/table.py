@@ -44,6 +44,8 @@ for path in sorted((crate / "src").rglob("*.rs")):
     tests += parts[1] if len(parts) > 1 else ""
 for path in (crate / "tests").rglob("*.rs"):
     tests += path.read_text(encoding="utf-8")
+# The subprocess integration tests install and call this example.
+tests += (crate / "examples/artisan.rs").read_text(encoding="utf-8")
 examined = (crate / "tests/examiner/ae-26.2.1.tsv")
 examined = examined.read_text(encoding="utf-8") if examined.exists() else ""
 words = set(re.findall(r"\w+", tests))
@@ -103,7 +105,7 @@ HOME = {"Keyframe": "keyframes", "Layer": "layers", "Comp": "comp.rs", "Item": "
 # arithmetic above a call to slot! is not a literal index. Name the
 # implementation for the current version rather than borrowing an older
 # slot number or another suite's same-named entry.
-HOME.update({"RenderQueue Monitor": "queue/monitor", "Render Options": "pictures", "Tracker Utility": "tracker", "Canvas": "artisan/canvas"})
+HOME.update({"RenderQueue Monitor": "queue/monitor", "Render Options": "pictures", "Tracker Utility": "tracker", "Canvas": "artisan/canvas", "QueryXform": "artisan/canvas/query", "Artisan Util": "aegp/artisan.rs"})
 for suite, targets in [
     ("AEGP Layer Render Options Suite", [
         "new_from_layer", "new_from_effect", "new_from_effect", "duplicate", "dispose",
@@ -132,9 +134,13 @@ def place(owner, name):
     if not found:
         return "", ""
     want = HOME.get(owner.replace("AEGP ", "").replace(" Suite", ""))
+    # Canvas lists the legacy signature first and the current one last.
+    if owner == "AEGP Canvas Suite":
+        found = list(reversed(found))
     file, function = next((f for f in found if want and want in f[0]), found[0])
     if (file, function) not in line_of:
-        file = next((f for f, n in line_of if n == function), file)
+        matches = [f for f, n in line_of if n == function]
+        file = next((f for f in matches if want and want in f), next(iter(matches), file))
     line = line_of.get((file, function))
     return (f"{file}:{line}" if line else file), function
 

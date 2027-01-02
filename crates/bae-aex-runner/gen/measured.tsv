@@ -94,9 +94,51 @@ parameter flag	PF_ParamFlag	PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE	aex-compat 3.
 suite	AE Plugin Helper Suite	PF_GetCurrentTool	aex-compat 3.16: live tools
 suite	AE Plugin Helper Suite2	PF_GetCurrentExtendedTool	aex-compat 3.16: live tools
 suite	AE Plugin Helper Suite2	PF_SetCurrentExtendedTool	aex-compat 3.16: live tools
+suite	AEGP Artisan Util Suite	AEGP_GetGlobalContextFromInstanceContext	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Artisan Util Suite	AEGP_GetGlobalData	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Artisan Util Suite	AEGP_GetInstanceContextFromQueryContext	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Artisan Util Suite	AEGP_GetInstanceContextFromRenderContext	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Artisan Util Suite	AEGP_GetInstanceData	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Artisan Util Suite	AEGP_GetRenderData	aex-compat 3.16: scene contexts and a 65 by 33 frame
 suite	AEGP Camera Suite	AEGP_GetCameraFilmSize	20-aex-compat: which streams a layer has
 suite	AEGP Camera Suite	AEGP_GetCameraType	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Camera Suite	AEGP_GetDefaultCameraDistanceToImagePlane	20-aex-compat: what the comp, its layers and saved values answer
+suite	AEGP Canvas Suite	AEGP_ArtisanMustRenderAsLayer	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_CheckRenderReceipt	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_DisposeRenderReceipt	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_DisposeTexture	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GenerateRenderReceipt	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetBinType	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetCompDestinationBuffer	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetCompRenderTime	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetCompShutterTime	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetCompToRender	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetFieldRender	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetLayerAndSubLayerFromLayerContext	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetLayerFromLayerContext	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetNthLayerContextToRender	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetNumBinsToRender	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetNumLayersToRender	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetNumberOfSoftwareEffects	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetROI	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetRenderDownsampleFactor	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetRenderLayerBounds	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetRenderLayerToWorldXform	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetRenderLayerToWorldXform2D3D	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetRenderOpacity	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetTopLayerFromLayerContext	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetTrackMatteContext	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_IsBlankCanvas	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_IsRenderLayerActive	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_MapCompToLayerTime	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_RenderLayerPlus	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_RenderLayerPlusWithReceipt	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_RenderTexture	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_RenderTextureWithReceipt	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_ReportArtisanProgress	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_SetArtisanLayerProgress	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_SetNthBin	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_SetRenderDownsampleFactor	aex-compat 3.16: scene contexts and a 65 by 33 frame
 suite	AEGP Comp Suite	AEGP_GetCompBGColor	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Comp Suite	AEGP_GetCompDisplayDropFrame	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Comp Suite	AEGP_GetCompDisplayStartTime	20-aex-compat: what the comp, its layers and saved values answer
@@ -275,6 +317,15 @@ suite	AEGP Proj Suite	AEGP_GetNumProjects	20-aex-compat: where the project is
 suite	AEGP Proj Suite	AEGP_GetProjectName	20-aex-compat: where the project is
 suite	AEGP Proj Suite	AEGP_GetProjectPath	20-aex-compat: where the project is
 suite	AEGP Proj Suite	AEGP_ProjectIsDirty	20-aex-compat: where the project is
+suite	AEGP QueryXform Suite	AEGP_QueryXformGetCamera	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP QueryXform Suite	AEGP_QueryXformGetComp	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP QueryXform Suite	AEGP_QueryXformGetDstType	aex-compat 3.16: transform query
+suite	AEGP QueryXform Suite	AEGP_QueryXformGetLayer	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP QueryXform Suite	AEGP_QueryXformGetSrcType	aex-compat 3.16: transform query
+suite	AEGP QueryXform Suite	AEGP_QueryXformGetTransformTime	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP QueryXform Suite	AEGP_QueryXformGetViewTime	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP QueryXform Suite	AEGP_QueryXformGetXform	aex-compat 3.16: transform query
+suite	AEGP QueryXform Suite	AEGP_QueryXformSetXform	aex-compat 3.16: transform query
 suite	AEGP Register Suite	AEGP_RegisterAboutHook	aex-compat 3.16: Register 6 in GeneralMain, error 20
 suite	AEGP Register Suite	AEGP_RegisterAboutStringHook	aex-compat 3.16: Register 6 in GeneralMain, error 20
 suite	AEGP Register Suite	AEGP_RegisterIO	tests/aeio.rs: v6 registration result only, not file dispatch

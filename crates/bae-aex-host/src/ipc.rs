@@ -1379,15 +1379,23 @@ pub struct FrameLayout {
 impl FrameLayout {
     /// The layout of `frame` with `others`.
     pub fn new(frame: &Frame, others: &[OtherFrame]) -> FrameLayout {
+        Self::regions(
+            frame.input_len(),
+            others.iter().map(|o| o.len(frame.depth)),
+            frame.output_len(),
+        )
+    }
+
+    pub(crate) fn regions(first: usize, rest: impl Iterator<Item = usize>, last: usize) -> Self {
         let mut at = 0;
         let mut region = |len: usize| {
             let start = at;
             at = (start + len + WORLD_SLACK).next_multiple_of(REGION_ALIGN);
             start..start + len
         };
-        let input = region(frame.input_len());
-        let others = others.iter().map(|o| region(o.len(frame.depth))).collect();
-        let output = region(frame.output_len());
+        let input = region(first);
+        let others = rest.map(&mut region).collect();
+        let output = region(last);
         let len = (output.end + WORLD_SLACK + 1).next_multiple_of(REGION_ALIGN);
         FrameLayout {
             input,
@@ -1770,6 +1778,7 @@ pub enum FileRead {
 
 mod files;
 pub use files::*;
+mod jobs;
 
 /// A request to the runner.
 #[derive(Debug, Serialize, Deserialize)]
@@ -1874,6 +1883,10 @@ pub enum Request {
     /// The general plug-in `plugin` starts and stays: [`Reply::Stays`], then the runner
     /// goes on by itself ([`crate::stay`]).
     Stay {
+        /// A synchronous job in a dedicated general plug-in process.
+        /// Without one the plug-in enters the ordinary resident loop.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        job: Option<String>,
         /// Its file.
         plugin: PathBuf,
         /// A menu command of this effect in the file, or a general plug-in.
@@ -2416,6 +2429,7 @@ impl FrameHold {
 /// A running `bae-aex-runner`.
 pub struct Runner {
     services: crate::service::Services,
+    scene: Option<jobs::Session>,
     child: Helper,
     /// Open until the runner is let go.
     stdin: Option<RunnerInput>,
@@ -2608,6 +2622,7 @@ impl Runner {
             .map_err(|e| RunnerError::Start(e.to_string()))?;
         Ok(Runner {
             services: Default::default(),
+            scene: None,
             child,
             stdin: Some(stdin),
             replies,
@@ -3209,17 +3224,21 @@ impl Runner {
                 let reply = self.reply(message);
                 if signalled && matches!(reply, Err(RunnerError::Cancelled)) {
                     // Only a runner that mapped this frame can have polled its flag.
-                    self.mapped = true;
+                    self.mapped = self.shm.is_some();
                     return Err(RunnerError::Superseded);
                 }
                 return reply;
             }
             let now = std::time::Instant::now();
             if cancellable && !signalled && self.wanted.as_ref().is_some_and(|wanted| !wanted()) {
-                self.shm.as_mut().unwrap().signal();
-                signalled = true;
+                signalled = if let Some(memory) = &mut self.shm {
+                    memory.signal();
+                    true
+                } else {
+                    self.services.signal()
+                };
                 // Give a cooperative writer one poll interval to close its file.
-                if self.patience.min.is_zero() {
+                if signalled && self.patience.min.is_zero() {
                     last.0 = now;
                     continue;
                 }
@@ -3799,6 +3818,7 @@ impl Runner {
         mut script: impl FnMut(&PluginScript) -> ScriptOutcome,
     ) -> Result<Stays, RunnerError> {
         let mut request = Request::Stay {
+            job: None,
             plugin: plugin.to_owned(),
             effect,
             owner,

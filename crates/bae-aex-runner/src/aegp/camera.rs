@@ -323,7 +323,7 @@ unsafe extern "C" fn set_film_size(
     if when.layer.kind != LayerKind::Camera {
         return bad();
     }
-    if super::draws() {
+    if super::draws() || super::artisan::canvas::in_callback() {
         return super::locked();
     }
     crate::gaps::not_yet("a camera's own film size");
@@ -336,13 +336,18 @@ unsafe extern "C" fn set_film_size(
 /// AEGP_GetCamera: only a renderer of whole comps (an artisan) has what it is asked with; AE
 /// (26.2.1) refuses any other so.
 unsafe extern "C" fn camera_of(
-    _: ae::PR_RenderContextH,
-    _: *const ae::A_Time,
+    r: ae::PR_RenderContextH,
+    at: *const ae::A_Time,
     camera: *mut ae::AEGP_LayerH,
 ) -> ae::A_Err {
     // SAFETY: the plug-in's out value.
-    if let Some(out) = unsafe { camera.as_mut() } {
-        *out = std::ptr::null_mut();
+    if let Some(out) = unsafe { fresh(camera) }
+        && !r.is_null() && super::artisan::canvas::in_callback()
+        // SAFETY: the suite lends this optional time to the current renderer.
+        && let Some(layer) = super::artisan::canvas::camera(r, unsafe { at.as_ref() }.copied())
+    {
+        *out = layer;
+        return ok();
     }
     crate::gaps::refused(ae::A_Err_STRUCT as ae::A_Err)
 }

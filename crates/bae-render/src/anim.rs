@@ -598,6 +598,7 @@ impl AnimEvaluator {
             software: crate::input::project_software(stage),
             placed: false,
             merged: Vec::new(),
+            external_renderer: ec.external_renderer.clone(),
         };
         let is_joined = joined.is_some();
         let switches = joined.unwrap_or_else(|| self.switches_of(ec));
