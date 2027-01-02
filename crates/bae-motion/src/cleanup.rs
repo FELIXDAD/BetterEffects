@@ -142,7 +142,7 @@ pub struct ConsolidateFootage;
 
 /// What makes two footage items the same: the file and how it is interpreted,
 /// or a solid's name, size and color.
-fn identity(stage: &Stage, item: &PrimPath) -> Option<String> {
+pub(crate) fn identity(stage: &Stage, item: &PrimPath) -> Option<String> {
     let v = stage.prim(item)?;
     let get = |a: &str| format!("{:?}", query::static_value(&v, a));
     let kind = get("kind");

@@ -356,6 +356,7 @@ const EDIT: &[Node] = &[
     it(196615, "Copy with Property Links", "motion.edit.copy_with_property_links", "", B, Done),
     it(196616, "Copy with Relative Property Links", "motion.edit.copy_with_relative_property_links", "", B, Done),
     it(196617, "Copy Expression Only", "motion.edit.copy_expression_only", "", C, Done),
+    it(super::BAE_ONLY, "Copy to After Effects", "motion.edit.copy_to_after_effects", "", B, Done),
     it(196618, "Paste", "edit.paste", "", B, Done),
     it(196619, "Paste Reversed Keyframes", "motion.edit.paste_reversed_keyframes", "", C, Done),
     it(196620, "Paste Text and Match Formatting", "motion.edit.paste_text_and_match_formatting", "", E, Done),

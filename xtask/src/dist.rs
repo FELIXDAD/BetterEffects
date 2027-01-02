@@ -860,6 +860,12 @@ pub fn info_plist(version: &str, built: u64) -> String {
                 ("CFBundleURLSchemes", strings(&["bae"])),
             ])]),
         ),
+        // What macOS shows when BAE first has After Effects do something: pasting layers
+        // that were copied there, Edit ▸ Copy to After Effects.
+        (
+            "NSAppleEventsUsageDescription",
+            Str("To copy layers from and to After Effects. 用来和 After Effects 互相复制图层。"),
+        ),
         // A `.bae` or `.baez` project is one file. A `.bae` folder of an earlier
         // version is a package: Finder shows it as one document that opens in BAE on
         // double-click too.

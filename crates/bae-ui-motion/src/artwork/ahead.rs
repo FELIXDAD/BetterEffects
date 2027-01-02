@@ -96,9 +96,19 @@ impl Ahead {
 
     /// Whether another program's artwork is what was copied last.
     pub fn is_last(&self, source: &dyn Source) -> bool {
-        let state = self.state.lock();
         let (now, artwork) = source.glance();
-        artwork && now.is_some() && now != state.own && !(state.fetching && state.copied_here)
+        artwork && self.copied_elsewhere(now)
+    }
+
+    /// Whether what was copied last are layers of After Effects.
+    pub fn is_ae(&self, source: &dyn Source) -> bool {
+        source.has_ae_layers() && self.copied_elsewhere(source.glance().0)
+    }
+
+    /// Whether the last copy is not BAE's.
+    fn copied_elsewhere(&self, now: Option<u64>) -> bool {
+        let state = self.state.lock();
+        now.is_some() && now != state.own && !(state.fetching && state.copied_here)
     }
 
     /// A window of BAE came to the front, or left it.

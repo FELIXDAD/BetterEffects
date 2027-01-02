@@ -81,6 +81,8 @@ pub struct ImportPlan {
     /// How the AE project defines the plug-ins' effects it has, `/project`
     /// attributes ([`set_project`]).
     pub definitions: Vec<(String, Value)>,
+    /// Where each item of the file goes, the deepest first.
+    pub moved: Vec<(PrimPath, PrimPath)>,
 }
 
 /// Plans the import of `doc` (read from `file`) into `stage`. Read only.
@@ -365,7 +367,16 @@ pub(crate) fn plan_for(
         report: ctx.report,
         settings: ctx.settings,
         definitions,
+        moved: ctx.moved,
     })
+}
+
+/// Takes the `definitions` of plug-ins' effects the project does not have yet.
+pub fn take_definitions(
+    tx: &mut bae_model::Transaction<'_>,
+    definitions: Vec<(String, Value)>,
+) -> bae_model::Result<()> {
+    set_project(tx, Vec::new(), definitions)
 }
 
 /// Take `settings` for the project, and the `definitions` of plug-ins'

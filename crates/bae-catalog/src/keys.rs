@@ -723,6 +723,8 @@ pub const KEYS: &[Key] = &[
     // Shown in AE 26's Edit ▸ Purge menu but not in its shortcut file.
     k("Menu", "QuickApply", "Ctrl+Return", "motion.edit.quick_apply", "", B, Done, 0),
     k("Menu", "PurgeAllCaches", "Alt+Z", "motion.edit.purge", r#"{"what":"all_caches"}"#, B, Done, 0),
+    // BAE's own, not a shortcut of AE's on either system: E for After Effects.
+    k("Menu", "CopyToAfterEffects", "Alt+Shift+E", "motion.edit.copy_to_after_effects", "", B, Done, 0),
 ];
 
 /// AE 26.2.1 macOS defaults that are not the Windows chord with Ctrl → Cmd and

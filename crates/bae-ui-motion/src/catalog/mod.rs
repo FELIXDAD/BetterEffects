@@ -56,6 +56,7 @@ const READS: &[&str] = &[
     "motion.edit.copy_with_property_links",
     "motion.edit.copy_with_relative_property_links",
     "motion.edit.copy_expression_only",
+    "motion.edit.copy_to_after_effects",
     "motion.select_all",
     "motion.deselect_all",
     "motion.edit.select_label_group",

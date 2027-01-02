@@ -73,6 +73,14 @@ pub trait Source: Send + Sync {
     fn is_in_front(&self) -> bool {
         true
     }
+    /// Whether what is there are layers of After Effects; never waits for another program.
+    fn has_ae_layers(&self) -> bool {
+        false
+    }
+    /// What it has of those for Premiere.
+    fn ae_exchange(&self) -> Option<String> {
+        None
+    }
     /// [`Self::native`] and the number of the copy they are of, for a paste that may come. Does not
     /// wait where another program has the clipboard open.
     fn native_ahead(&self) -> Option<(u64, Vec<u8>)> {
@@ -129,6 +137,12 @@ impl Source for System {
     }
     fn native_ahead(&self) -> Option<(u64, Vec<u8>)> {
         bae_platform::clipboard::illustrator_ahead()
+    }
+    fn has_ae_layers(&self) -> bool {
+        bae_platform::clipboard::has_ae_layers()
+    }
+    fn ae_exchange(&self) -> Option<String> {
+        bae_platform::clipboard::ae_exchange()
     }
 }
 
@@ -246,6 +260,7 @@ impl Clipboard {
 
     pub(crate) fn external(&self) -> bool {
         self.is_last()
+            || self.ae_source().is_some()
             || self
                 .source
                 .as_ref()
@@ -257,6 +272,12 @@ impl Clipboard {
         self.source
             .as_ref()
             .is_some_and(|s| self.ahead.is_last(&**s))
+    }
+
+    /// The clipboard, where the last copy is one of layers in After Effects.
+    pub(crate) fn ae_source(&self) -> Option<Arc<dyn Source>> {
+        let source = self.source.as_ref()?;
+        self.ahead.is_ae(&**source).then(|| source.clone())
     }
 
     /// Whether the last copy was one of Illustrator's that did not get through.

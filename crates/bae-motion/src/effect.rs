@@ -1720,10 +1720,10 @@ pub fn register_effect_commands(r: &mut CommandRegistry, defs: Arc<Registry<Effe
 }
 
 fn register(r: &mut CommandRegistry, defs: Arc<Registry<EffectDef>>) -> bae_interop_ae::ImportAe {
-    let effects = defs.clone();
-    let import = bae_interop_ae::ImportAe::new(Arc::new(move |m| {
-        find_def(&effects, m).map(|d| (*d).clone())
-    }));
+    let found = defs.clone();
+    let effects: bae_interop_ae::Effects =
+        Arc::new(move |m: &str| find_def(&found, m).map(|d| (*d).clone()));
+    let import = bae_interop_ae::ImportAe::new(effects.clone());
     let results = [
         r.register(ApplyEffect::new(defs.clone())),
         r.register(crate::roto::Stroke(defs.clone())),
@@ -1746,6 +1746,7 @@ fn register(r: &mut CommandRegistry, defs: Arc<Registry<EffectDef>>) -> bae_inte
         // File ▸ Import ▸ AE Project: effects BAE has get their parameter
         // types; the others import as placeholders.
         r.register(import.clone()),
+        r.register(crate::from_ae::PasteFromAe { effects }),
     ];
     for res in results {
         res.expect("effect command IDs are unique");
