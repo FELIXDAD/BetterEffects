@@ -277,6 +277,24 @@ fn flatten(path: &BezPath, tolerance: f64) -> Vec<SubPath> {
     out
 }
 
+/// The points of one closed contour, with the same curve subdivision as
+/// the stroke. A mask uses an implicit closing edge.
+pub fn closed_contour(path: &BezPath, tolerance: f64) -> impl Iterator<Item = Point> {
+    let mut parts = flatten(path, tolerance);
+    let mut nodes = match parts.pop() {
+        Some(part) if part.closed && parts.is_empty() => part.nodes,
+        _ => Vec::new(),
+    };
+    if nodes
+        .first()
+        .zip(nodes.last())
+        .is_some_and(|(a, b)| a.p == b.p)
+    {
+        nodes.pop();
+    }
+    nodes.into_iter().map(|n| n.p)
+}
+
 /// `nodes` with points added at the distances `at` (sorted).
 fn refine(nodes: &[Node], at: &[f64]) -> Vec<Node> {
     let mut out = Vec::with_capacity(nodes.len() + at.len());
