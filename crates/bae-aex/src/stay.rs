@@ -80,10 +80,11 @@ fn is_started(known: Option<&Known>, runner: (u64, u64)) -> bool {
         Ok(stays) => {
             stays.idle
                 || (known.runner != runner
-                    && stays
-                        .formats
-                        .as_ref()
-                        .is_none_or(|formats| !formats.is_empty()))
+                    && (stays.retry_io
+                        || stays
+                            .formats
+                            .as_ref()
+                            .is_none_or(|formats| !formats.is_empty())))
         }
         Err(why) => why != ADOBES,
     };
@@ -748,10 +749,37 @@ impl Starts {
         if crate::effect::scripts::closing() {
             return;
         }
-        let (stays, left) = match started {
+        let (mut stays, left) = match started {
             Ok((stays, runner)) => (Ok(stays), Some(runner)),
             Err(e) => (Err(e), None),
         };
+        if effect.is_none()
+            && let Ok(s) = &mut stays
+            && s.retry_io
+            && s.formats.as_ref().is_none_or(Vec::is_empty)
+        {
+            // Only the scan worker can try this. Never hold the cache over IPC.
+            let current = stamp(&path);
+            let cached = kept
+                .lock()
+                .files
+                .get(&path)
+                .filter(|k| k.runner == runner && k.stamp == current)
+                .and_then(|k| k.stays.as_ref().ok())
+                .filter(|previous| previous.retry_io)
+                .and_then(|previous| previous.formats.clone());
+            let failed = s.formats.is_none();
+            let found = match cached {
+                Some(formats) => Ok(formats),
+                None => Runner::start_for(&self.runner_exe, &path)
+                    .and_then(|mut r| r.discover_formats(&path, true)),
+            };
+            match found {
+                Ok(formats) => s.formats = Some(formats),
+                Err(e) if failed => stays = Err(e),
+                Err(e) => tracing::info!("AE file plug-in {name} has no Register 6 fallback: {e}"),
+            }
+        }
         match &stays {
             Ok(stays) => tracing::info!(
                 "AE plug-in {name} started in {:?}: idle time {}, commands {:?}",
@@ -1005,6 +1033,7 @@ mod tests {
             Ok(Stays {
                 idle,
                 commands: Vec::new(),
+                retry_io: false,
                 formats: Some(Vec::new()),
             })
         };
@@ -1015,6 +1044,18 @@ mod tests {
         // Another BAE: what failed is tried again, what it asks for stays known.
         assert!(is_started(Some(&known(idle(true), (2, 2), 3)), bae));
         assert!(!is_started(Some(&known(idle(false), (2, 2), 0)), bae));
+        // A failed fallback can become available after an update, but do
+        // not rescan unrelated plug-ins just because the cache predates it.
+        let retry = Stays {
+            retry_io: true,
+            formats: Some(Vec::new()),
+            ..Stays::default()
+        };
+        assert!(!is_started(Some(&known(Ok(retry.clone()), bae, 0)), bae));
+        assert!(is_started(Some(&known(Ok(retry), (2, 2), 0)), bae));
+        let old: Stays =
+            serde_json::from_str(r#"{"idle":false,"commands":[],"formats":[]}"#).unwrap();
+        assert!(!is_started(Some(&known(Ok(old), (2, 2), 0)), bae));
         // A pre-AEIO cache has no record of the file formats. Probe it once.
         let cached: Stays = serde_json::from_str(r#"{"idle":false,"commands":[]}"#).unwrap();
         assert!(is_started(Some(&known(Ok(cached), (2, 2), 0)), bae));

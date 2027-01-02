@@ -11,7 +11,7 @@ use after_effects_sys as ae;
 use super::menus::{command_hook, menu_hook};
 use super::script::{register_idle_hook, utf16_handle};
 use super::{STUB_SLOTS, Stub, bad, fresh, ok, stubs_of, table};
-use crate::gaps::{not_yet, unavailable};
+use crate::gaps::unavailable;
 use crate::general;
 
 /// The hooks for AE's end: whose, the hook, what it is handed.
@@ -209,12 +209,21 @@ static REGISTER_SUITE5: LazyLock<[Stub; STUB_SLOTS]> = LazyLock::new(|| {
     )
 });
 
+thread_local! {
+    static LATER_IO: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
+}
+
+pub(crate) fn take_classic_request() -> bool {
+    LATER_IO.replace(false)
+}
+
 /// The examiner found a different function in slot 7 in both later
 /// versions. Do not inspect any arguments until their layout is known.
 unsafe extern "C" fn unsupported_io() -> ae::A_Err {
-    // Keep the rest of the plug-in (e.g. Cineware's commands) available.
-    not_yet("AEGP_RegisterIO in Register Suite v7/v8");
-    ok()
+    if !general::starting_guest() {
+        LATER_IO.set(true);
+    }
+    unavailable("AEGP_RegisterIO in Register Suite v7/v8")
 }
 
 pub(super) fn suite(version: i32) -> &'static [Stub; STUB_SLOTS] {
@@ -479,7 +488,9 @@ mod tests {
             }
             assert_eq!(later[7] as usize, unsupported_io as *const () as usize);
         }
-        // SAFETY: this startup acknowledgement reads no parameters.
-        assert_eq!(unsafe { unsupported_io() }, ok());
+        // SAFETY: the stub neither accepts nor inspects arguments.
+        assert_eq!(unsafe { unsupported_io() }, 515);
+        assert!(take_classic_request());
+        assert!(!take_classic_request());
     }
 }

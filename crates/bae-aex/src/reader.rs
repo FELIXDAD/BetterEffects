@@ -209,7 +209,11 @@ impl MediaFormat for Importers {
             }
             let resolve = || -> Result<PathBuf, RunnerError> {
                 let mut runner = Runner::start_for(&self.runner, plugin)?;
-                if runner.file_formats(plugin)?.get(flavor.index) != Some(flavor) {
+                if runner
+                    .discover_formats(plugin, flavor.register6)?
+                    .get(flavor.index)
+                    != Some(flavor)
+                {
                     return Err(RunnerError::Failed("file registration changed".into()));
                 }
                 runner.import_file(
@@ -603,10 +607,10 @@ impl Drop for Process {
 type OpenedMovie = (usize, FileInfo, VideoInfo, Option<String>);
 
 impl Process {
-    fn start(location: &Arc<Location>) -> Result<Self, RunnerError> {
+    fn start(location: &Arc<Location>, register6: bool) -> Result<Self, RunnerError> {
         let mut runner = Runner::start_for(&location.exe, &location.plugin)?;
         runner.watch_cpu(bae_platform::process::cpu_time);
-        let modules = runner.file_formats(&location.plugin)?;
+        let modules = runner.discover_formats(&location.plugin, register6)?;
         Ok(Self {
             buffers: None,
             runner,
@@ -748,8 +752,10 @@ impl Slot {
         if self.current.as_ref().is_none_or(|p| !p.runner.alive()) {
             self.current = None;
             self.epoch += 1;
-            self.current =
-                Some(Process::start(&self.location).map_err(|e| MediaError::decode(path, e))?);
+            self.current = Some(
+                Process::start(&self.location, reader.register6)
+                    .map_err(|e| MediaError::decode(path, e))?,
+            );
         }
         let process = self.current.as_mut().unwrap();
         let result = process.open(reader, path);

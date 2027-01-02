@@ -12,6 +12,39 @@ use install::{RUNNER, install};
 use std::path::Path;
 
 #[test]
+fn the_file_process_can_negotiate_the_published_register_suite() {
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = install::install_entry(dir.path(), "aeio_reader", Some("LegacyMain"));
+    let mut normal = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();
+    assert!(normal.file_formats(&plugin).is_err());
+    drop(normal);
+    let mut file = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();
+    let formats = file.discover_formats(&plugin, true).unwrap();
+    assert_eq!(formats.len(), 1);
+    let input = dir.path().join("legacy.b3f");
+    std::fs::write(&input, b"BAE3red!grn!blu!").unwrap();
+    assert!(formats[0].register6);
+    assert!(file.verify_file(&formats[0], &input).unwrap());
+    // Start another process with the same registration as the scanner.
+    drop(file);
+    let mut reopened = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();
+    let again = reopened
+        .discover_formats(&plugin, formats[0].register6)
+        .unwrap();
+    assert_eq!(again, formats);
+    let (id, info) = reopened.open_file(&again[0], &input).unwrap();
+    for (i, color) in [b"red", b"grn", b"blu"].into_iter().enumerate() {
+        let at = bae_aex_host::ipc::FileTime {
+            start: (i as i32, 24),
+            duration: (1, 24),
+        };
+        let frame = reopened.read_file_frame(id, info, at).unwrap();
+        assert_eq!(&frame[1..4], color);
+    }
+    reopened.close_file(id).unwrap();
+}
+
+#[test]
 fn a_reader_can_verify_its_input_before_the_first_frame_and_on_reopen() {
     use bae_aex_host::ipc::FileTime;
     let dir = tempfile::tempdir().unwrap();

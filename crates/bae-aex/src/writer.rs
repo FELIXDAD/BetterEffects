@@ -131,7 +131,7 @@ impl MovieWriter for Writer {
         }
         let edit = || {
             let mut runner = Runner::start_for_user(&self.exe, &self.plugin)?;
-            let modules = runner.file_formats(&self.plugin)?;
+            let modules = runner.discover_formats(&self.plugin, self.format.register6)?;
             if modules.get(self.format.index) != Some(&self.format) {
                 return Err(RunnerError::Failed("AEIO registration changed".into()));
             }
@@ -198,7 +198,7 @@ impl EncoderFormat for Writer {
         let start = || {
             let mut runner = Runner::start_for(&self.exe, &self.plugin)?;
             runner.watch_cpu(bae_platform::process::cpu_time);
-            let modules = runner.file_formats(&self.plugin)?;
+            let modules = runner.discover_formats(&self.plugin, self.format.register6)?;
             if modules.get(self.format.index) != Some(&self.format) {
                 return Err(RunnerError::Failed("AEIO registration changed".into()));
             }

@@ -96,6 +96,33 @@ unsafe fn input(data: Basic, f: impl FnOnce(&Input, &Memory) -> i32) -> i32 {
     }
 }
 
+/// A plug-in with a documented legacy path. The probe never interprets the
+/// records of the newer register suites.
+///
+/// # Safety
+/// The caller supplies the basic suite and ID of this general plug-in.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn LegacyMain(
+    basic: *mut ae::SPBasicSuite,
+    _: i32,
+    _: i32,
+    id: i32,
+    _: *mut ae::AEGP_GlobalRefcon,
+) -> i32 {
+    // SAFETY: check availability only. Do not call through an unknown table.
+    unsafe {
+        let suite = c"AEGP Register Suite".as_ptr();
+        for v in [8, 7] {
+            let mut out = null();
+            if (*basic).AcquireSuite.unwrap()(suite, v, &mut out) == 0 {
+                (*basic).ReleaseSuite.unwrap()(suite, v);
+                return 0;
+            }
+        }
+        register(basic, id, Probe::Three)
+    }
+}
+
 /// # Safety
 /// Called at start-up by a host with a live basic suite and plug-in ID.
 #[unsafe(no_mangle)]
