@@ -352,7 +352,8 @@ alias Cached = vec2<u32>;
 fn cached(c: vec4<f32>) -> Cached { return vec2(pack2x16float(c.xy), pack2x16float(c.zw)); }
 fn uncached(c: Cached) -> vec4<f32> { return vec4(unpack2x16float(c.x), unpack2x16float(c.y)); }
 const EVEN: bool = false;
-fn even_bits(c: Cached) -> u32 { return 0u; }
+// Both packed channels must match the blue half, including the sign of zero.
+fn even_bits(c: Cached) -> u32 { return c.x ^ ((c.y & 65535u) * 65537u); }
 ";
 const FULL_CACHE: &str = "
 alias Cached = vec4<f32>;
@@ -508,6 +509,9 @@ fn kernel(
             lines / 4
         );
         let half = matches!(format, COVERAGE | wgpu::TextureFormat::Rgba16Float);
+        // A red-only coverage pass has no RGB channels to combine.
+        let gray = half && !alone && ends.is_none() && entry == "conv_line";
+        wgsl += &format!("const CHECK_GRAY: bool = {gray};\n");
         wgsl += match (alone, half) {
             (true, _) => NUMBER_CACHE,
             (false, true) => HALF_CACHE,
