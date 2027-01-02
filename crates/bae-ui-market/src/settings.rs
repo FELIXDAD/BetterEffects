@@ -69,12 +69,13 @@ impl Editor {
         editor
     }
 
-    fn rows(&self, ui: &mut Ui) {
+    fn rows(&self, ui: &mut Ui, service: &Service) {
         let Some((controls, preview)) = self.ready.get() else {
             ui.spinner();
             return;
         };
         let local = &controls.local;
+        let revision = local.revision();
         let mut values = controls.values();
         if self.actor.is_some() {
             let size = tr("Size");
@@ -118,6 +119,10 @@ impl Editor {
         ui.add_space(10.);
         if dialog::button(ui, tr("Restore Defaults"), 0.).clicked() {
             local.change(&values, true);
+        }
+        if revision != local.revision() {
+            // A floating editor also needs to wake the viewer and web panels.
+            service.told();
             ui.ctx().request_repaint();
         }
     }
@@ -160,7 +165,7 @@ impl MarketPanel {
             egui::ScrollArea::vertical()
                 .id_salt(editor.plugin.id())
                 .auto_shrink([false, false])
-                .show(ui, |ui| editor.rows(ui));
+                .show(ui, |ui| editor.rows(ui, service));
         });
         if !back {
             self.editor = Some(editor);

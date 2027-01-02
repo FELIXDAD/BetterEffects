@@ -56,6 +56,7 @@ fn settings_report_the_bad_field_even_in_a_later_table() {
         ("ok", "toggle", "default=1", "default"),
         ("ok", "color", "default='#12345g'", "default"),
         ("ok", "text", "options=[]\ndefault='a'", "options"),
+        ("ok", "text", "api='1.3'\ndefault='a'", "api"),
         ("ok", "slider", "min=1\nmax=3\nstep=1\ndefault=4", "default"),
         ("ok", "slider", "min=1\nmax=3\nstep=2\ndefault=2", "default"),
         ("ok", "slider", "min=1\nmax=3\nstep=0\ndefault=1", "step"),
