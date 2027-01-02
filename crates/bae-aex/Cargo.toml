@@ -34,6 +34,8 @@ serde_json.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+# The desktop enables the media providers that serve item sound requests.
+bae-render = { workspace = true, features = ["media"] }
 tempfile.workspace = true
 # Fake plug-in bundles to scan.
 bae-aex-host = { workspace = true, features = ["testing"] }

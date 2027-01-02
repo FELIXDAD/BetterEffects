@@ -587,6 +587,7 @@ fn readers(runner_exe: &Path, known: &BTreeMap<PathBuf, Known>) {
             found.extend(formats.iter().cloned().map(|m| (path.clone(), m)));
         }
     }
+    crate::writer::publish(runner_exe, &found);
     crate::reader::publish(runner_exe, found);
 }
 

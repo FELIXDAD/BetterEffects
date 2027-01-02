@@ -118,8 +118,12 @@ fn frame_hash(id: u64, info: &MediaInfo, request: &FrameRequest, time: Time) -> 
     hasher.finish()
 }
 
+/// Reader-supplied source name and RGB profile bytes, when present.
+pub type SourceProfile = (Option<String>, Option<Arc<[u8]>>);
+
 /// An opened file.
 struct OpenFile {
+    source_color: Option<Box<str>>,
     /// Cache identity: path, size and modification time at open, and the
     /// open options.
     id: u64,
@@ -1679,12 +1683,14 @@ impl MediaLibrary {
         generation.hash(&mut hasher);
         let movie = source.info().kind == MediaKind::Movie;
         let info = source.info().clone();
+        let source_color = source.source_color_description().map(Into::into);
         let (sessions, unopened) = if movie && !source.has_open_decoder() {
             (Vec::new(), Some(source))
         } else {
             (vec![Session::new(source, now, &self.load)], None)
         };
         let opened = Arc::new(OpenFile {
+            source_color,
             id: hasher.finish(),
             info,
             sequence,
@@ -1897,6 +1903,22 @@ impl MediaLibrary {
             return Err(e.to_string());
         }
         Ok(None)
+    }
+
+    /// Reader-owned non-RGB interpretation, or the embedded RGB profile.
+    pub fn source_profile(
+        &self,
+        path: &Path,
+        options: &OpenOptions,
+    ) -> Result<SourceProfile, MediaError> {
+        let file = self.file(path, options)?;
+        Ok((
+            file.source_color.as_deref().map(str::to_owned),
+            file.info
+                .video
+                .as_ref()
+                .and_then(|v| v.color.icc_profile.clone()),
+        ))
     }
 
     /// Metadata of a file (opening it if needed).
