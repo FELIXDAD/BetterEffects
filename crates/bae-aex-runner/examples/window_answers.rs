@@ -266,3 +266,32 @@ pub unsafe extern "C" fn GeneralMain(
     }
     if tool_ok && colors_ok { 0 } else { 515 }
 }
+
+/// # Safety
+/// The host passes the live basic suite during plug-in registration.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn FloatMain(
+    basic: *mut ae::SPBasicSuite,
+    _: ae::A_long,
+    _: ae::A_long,
+    _: ae::AEGP_PluginID,
+    _: *mut ae::AEGP_GlobalRefcon,
+) -> ae::A_Err {
+    let mut result = 515;
+    // SAFETY: the suite and both arguments are valid during registration.
+    unsafe {
+        with(
+            &*basic,
+            ae::kAEGPUtilitySuite,
+            13,
+            |s: &ae::AEGP_UtilitySuite6| {
+                let toggle = s.AEGP_ShowHideAllFloaters.unwrap();
+                result = toggle(0);
+                if result == 0 {
+                    result = toggle(1);
+                }
+            },
+        );
+    }
+    result
+}

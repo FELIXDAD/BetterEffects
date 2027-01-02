@@ -646,3 +646,16 @@ fn separate_plugins_see_the_same_live_toolbar_and_four_panel_colors() {
     b.stay(&plugin, 0).unwrap();
     assert!(windows::notices().is_none());
 }
+
+#[test]
+fn the_two_floater_options_cancel_only_the_ordinary_palette_toggle() {
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = install::install_entry(dir.path(), "window_answers", Some("FloatMain"));
+    let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
+    runner.stay(&plugin, 0).unwrap();
+    assert_eq!(bae_aex_host::windows::take_palette_toggles(), [false, true]);
+    assert_eq!(
+        bae_aex_host::windows::take_palette_toggles(),
+        [false, false]
+    );
+}
