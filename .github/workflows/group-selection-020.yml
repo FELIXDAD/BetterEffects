@@ -1,0 +1,49 @@
+name: Check group selection and clipboard handling
+on:
+  push:
+    branches: [tmp/group-selection-020-1]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  PYTHONUTF8: '1'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: |
+          git switch --detach HEAD~1
+          sudo apt-get update -q
+          sudo apt-get install -y -q libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev
+          rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-unknown-linux-gnu-build, save-if: false }
+      - name: Check property groups, masks, and neighboring edits
+        run: |
+          set -euo pipefail
+          function check_test() {
+            local log="$1"
+            shift
+            cargo --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.package.bae-track.opt-level=0' test --locked "$@" 2>&1 | tee "$log.log" || failed=1
+            grep -q '^test result: ok. [1-9]' "$log.log" || failed=1
+          }
+          failed=0
+          check_test new-groups -p bae-ui-motion --lib -- group_headers_ mask_feedback_ the_feathers_sides_go_together_until_the_chain_is_off reset_leaves_only_the_mode the_path_row_opens_the_mask_shape_dialog a_locked_mask_says_why layer_mask_menu hide_locked_masks_and_update_markers_from_source timeline::tests::multi_edit:: style_transfer_ refused_style_cut copying_a_style_row return_renames_the_selected_group parent_pick_whip_shift_and_cmd_click copied_effects_paste_at_the_bottom_of_every_selected_layer duplicate_and_cut_act_on_the_selected_effects --test-threads=1
+          exit "$failed"
+      - name: Lint the motion commands and timeline
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.package.bae-track.opt-level=0' clippy --locked -p bae-ui-motion -p bae-motion --all-targets --no-deps -- -D warnings 2>&1 | tee lint.log
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: group-selection-checks
+          path: '*.log'
+          retention-days: 5
